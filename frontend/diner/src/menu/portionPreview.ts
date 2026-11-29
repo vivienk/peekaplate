@@ -238,10 +238,11 @@ export function bindPortionPreview(
       if (
         (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
         uploadedPortion === undefined &&
-        (cameraSample || fixtureCamera)
+        (cameraSample || fixtureCamera) &&
+        renderManifest
       ) {
         const { originalReviewPortion } = await import('./portionDemo');
-        const original = originalReviewPortion(parsed.data, visual);
+        const original = originalReviewPortion(renderManifest, visual);
         if (controller.signal.aborted) return;
         if (original) {
           renderManifest = original;
