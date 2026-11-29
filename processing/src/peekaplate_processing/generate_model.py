@@ -145,8 +145,8 @@ def validate_glb(data):
 
 def prepare(review_dir, output_dir, source='cutout'):
     review_dir, output_dir = Path(review_dir), Path(output_dir)
-    if source not in ('cutout', 'presentation'):
-        raise ExtractionError('Choose cutout or presentation explicitly.')
+    if source not in ('cutout', 'presentation', 'approved_angle'):
+        raise ExtractionError('Choose cutout, presentation or approved_angle explicitly.')
     raw = read(review_dir / 'review-manifest.json', MAX_JSON_BYTES)
     try:
         review = json.loads(raw)
@@ -156,8 +156,19 @@ def prepare(review_dir, output_dir, source='cutout'):
             raise ValueError()
         for key in ('dish_id', 'revision_id'):
             UUID(review['dish'][key])
-        filename = source + '.png'
+        filename = 'angle.png' if source == 'approved_angle' else source + '.png'
         image = read(review_dir / filename, MAX_IMAGE_BYTES)
+        if source == 'approved_angle':
+            approval = review['angle_approval']
+            if (approval.get('status') != 'approved'
+                    or approval.get('sha256') != digest(image)
+                    or approval.get('source_photo_sha256') != review['provenance'].get('source_photo_sha256')
+                    or not isinstance(approval.get('source_photo_sha256'), str)
+                    or len(approval['source_photo_sha256']) != 64
+                    or str(UUID(approval['approved_by'])) != approval['approved_by']
+                    or not isinstance(approval.get('approved_at'), str)
+                    or len(approval['approved_at']) < 20):
+                raise ValueError()
         fallback = read(review_dir / 'fallback.jpg', MAX_IMAGE_BYTES)
         for name, data in [(filename, image), ('fallback.jpg', fallback)]:
             if review['files'][name]['sha256'] != digest(data) or review['files'][name]['bytes'] != len(data):
@@ -169,6 +180,8 @@ def prepare(review_dir, output_dir, source='cutout'):
            'status': 'prepared', 'task_id': None, 'dish': review['dish'],
            'source': {'review_asset_id': review['asset_id'], 'review_manifest_sha256': digest(raw),
                       'variant': source, 'sha256': digest(image), 'bytes': len(image),
+                      **({'source_photo_sha256': review['provenance']['source_photo_sha256'],
+                          'approved_angle_sha256': digest(image)} if source == 'approved_angle' else {}),
                       'width': width, 'height': height},
            'fallback': {'sha256': digest(fallback), 'bytes': len(fallback)},
            'options': dict(OPTIONS), 'review': {'status': 'needs_review'},
