@@ -31,6 +31,8 @@ import {
   WK_PREVIEWS,
   WK_TIME,
 } from './data';
+import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
+import { DateRangeFilter } from './date-range-filter';
 import {
   Btn,
   ChartCard,
@@ -209,6 +211,7 @@ export function Overview({
   sim,
   openDish,
   live,
+  onDateRangeChange,
 }: {
   go: (p: Page) => void;
   sim: { scn: Scenario };
@@ -217,7 +220,10 @@ export function Overview({
   openDish: (id: string) => void;
   openInsight?: (id: string) => void;
   live?: LiveDashboardInput & { menu: readonly LiveMenuRow[] };
+  /** Called with the applied range as a half-open UTC window, for the report request. */
+  onDateRangeChange?: (window: UtcWindow, range: DateRange) => void;
 }) {
+  const [dateRange, setDateRange] = useState<DateRange>(() => presetRange('last-7', new Date()));
   const empty = !!live || sim.scn === 'empty';
   const daily = live?.summary?.daily_opens;
   const dailyLabels = daily?.current.map(
@@ -251,7 +257,18 @@ export function Overview({
     <div className="stack">
       <div className="pagehead">
         <span className="eyebrow">Overview · {live ? live.restaurantName : REST.period}</span>
-        <h1>{live ? 'How your menu did this period' : 'How your menu did this week'}</h1>
+        <div className="pagehead__row">
+          <h1>{live ? 'How your menu did this period' : 'How your menu did this week'}</h1>
+          {(!live || onDateRangeChange) && (
+            <DateRangeFilter
+              value={dateRange}
+              onApply={(range) => {
+                setDateRange(range);
+                onDateRangeChange?.(toUtcWindow(range), range);
+              }}
+            />
+          )}
+        </div>
         {live?.reportRefresh}
       </div>
       {empty && (
@@ -1728,7 +1745,7 @@ export function LivePerf({
                     {columns.map(([key]) => (
                       <td key={key} className="r num">
                         <span aria-hidden="true">—</span>
-                        <span className="sr">No data yet</span>
+                        <span className="sr">No data for this period</span>
                       </td>
                     ))}
                   </tr>
@@ -1737,8 +1754,8 @@ export function LivePerf({
           </table>
           {!report.dishes.length && menuMatches.length > 0 && (
             <p className="tbl-note">
-              These are your saved dishes. A dash (—) means no data yet; numbers appear once enough
-              diners visit each dish.
+              These are your saved dishes. A dash (—) means a measurement is unavailable for this
+              reporting period.
             </p>
           )}
           {dishes.length === 0 && (report.dishes.length > 0 || menuMatches.length === 0) && (

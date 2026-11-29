@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import { TextField } from '../foundations/TextField';
-import { CategoryField, mergeCategories } from './category-field';
+import { CategoryField, DietaryField, mergeCategories } from './category-field';
 import { Btn, Icon } from './controls';
 import type { MenuItem } from './data';
 import type { EditState } from './menu';
@@ -268,8 +268,20 @@ export function DishFormView({
                     kind="outlined"
                     size="md"
                     type="button"
-                    disabled={busy || !dr.upload}
-                    onClick={onGeneratePortion}
+                    disabled={
+                      busy || !dr.upload || !dr.rights || portionReview?.status === 'processing'
+                    }
+                    onClick={() => {
+                      if (!dr.rights) {
+                        setErrs((prev) => ({
+                          ...prev,
+                          'f-rights': 'Confirm you have the right to use this photo',
+                        }));
+                        document.getElementById('f-rights')?.focus();
+                        return;
+                      }
+                      onGeneratePortion();
+                    }}
                   >
                     Save photo and generate 2.5D
                   </Btn>
@@ -583,6 +595,7 @@ export function DishFormView({
               set({ alg: dr.alg.filter((x) => x !== t), aiAlg: dr.aiAlg.filter((x) => x !== t) }),
             )}
           </div>
+          <DietaryField id="f-diet" value={dr.diet} onChange={(diet) => set({ diet })} />
           <div className="pp-field">
             <label
               className={`s09-check${requireReviewBox || dr.aiUsed ? ' s09-req' : ''}`}

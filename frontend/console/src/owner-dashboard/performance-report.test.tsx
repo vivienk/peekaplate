@@ -168,8 +168,9 @@ describe('authored performance presentation with report API data', () => {
     );
     expect(markup).toContain('These are your saved dishes.');
     expect(markup).toMatch(/<tr class="tbl-pending"><td><b>QA Lentil Soup<\/b><\/td>/);
-    // One dash per measurement column, each announced as "No data yet".
-    expect(markup.match(/<span class="sr">No data yet<\/span>/g)).toHaveLength(6);
+    // One dash per measurement column, with a matching screen-reader label.
+    expect(markup.match(/<span class="sr">No data for this period<\/span>/g)).toHaveLength(6);
+    expect(markup).toContain('measurement is unavailable for this');
     expect(markup).not.toContain('<ul>');
     expect(markup).toContain('Dish metrics appear when enough eligible visits');
     expect(markup).not.toContain('0 of 0 dishes');
