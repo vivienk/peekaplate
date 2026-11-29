@@ -40,6 +40,7 @@ export function publicBundleToWire(bundle: PublicMenuContentBundle): WireMenuBun
           complete: true,
           ...(dish.portion ? { portion: dish.portion } : {}),
           ...(dish.portion_model ? { portion_model: dish.portion_model } : {}),
+          ...(dish.portion_angle ? { portion_angle: dish.portion_angle } : {}),
           ...(dish.serving_count !== undefined ? { serving_count: dish.serving_count } : {}),
           name: dish.name,
           description: dish.description,
