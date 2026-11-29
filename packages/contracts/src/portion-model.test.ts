@@ -36,7 +36,8 @@ const publicModel = {
   mime_type: 'model/gltf-binary',
   geometry_is_estimated: true,
 };
-const privateValid = (candidate: unknown) => PrivatePortionModelV1Schema.safeParse(candidate).success;
+const privateValid = (candidate: unknown) =>
+  PrivatePortionModelV1Schema.safeParse(candidate).success;
 const publicValid = (candidate: unknown) => PublicPortionModelV1Schema.safeParse(candidate).success;
 
 describe('PortionModel v1 trust boundary', () => {
@@ -44,7 +45,9 @@ describe('PortionModel v1 trust boundary', () => {
     expect(privateValid(privateCandidate)).toBe(true);
     expect(privateValid({ ...privateCandidate, dish_revision_id: undefined })).toBe(false);
     expect(privateValid({ ...privateCandidate, source_photo_sha256: 'bad' })).toBe(false);
-    expect(privateValid({ ...privateCandidate, storage_key: 'menu-assets/public.glb' })).toBe(false);
+    expect(privateValid({ ...privateCandidate, storage_key: 'menu-assets/public.glb' })).toBe(
+      false,
+    );
   });
   it('requires explicit review evidence for public model metadata', () => {
     expect(publicValid(publicModel)).toBe(true);
