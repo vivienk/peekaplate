@@ -584,7 +584,9 @@ export function bindPortionPreview(
     const angled = stage.querySelector<HTMLImageElement>('.pp-portion__approved-angle');
     if (angled) angled.hidden = showOriginal;
     compare.setAttribute('aria-pressed', String(showOriginal));
-    compare.textContent = showOriginal ? 'Show portion preview' : 'Show original photo';
+    compare.textContent = showOriginal
+      ? angledDispose ? 'Show portion preview' : 'Show review candidate'
+      : 'Show original photo';
     reset();
     status.textContent = showOriginal
       ? 'Original photo.'
