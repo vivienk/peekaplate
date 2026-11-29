@@ -101,6 +101,9 @@ export function bindPortionPreview(
   let scroll = 0;
   let attempt: AbortController | undefined;
   let renderer: PortionRenderer | undefined;
+  let model3dDispose: (() => void) | undefined;
+  let model3dButton: HTMLButtonElement | undefined;
+  let model3dAbort: AbortController | undefined;
   let local3d: ReturnType<typeof import('./portion3d').bindLocal3d> | undefined;
   let ar: ReturnType<typeof import('./portionAR').bindPortionAR> | undefined;
   let arEntry: HTMLButtonElement | undefined;
@@ -119,6 +122,13 @@ export function bindPortionPreview(
     motion.key('Home');
     drag = undefined;
     attempt?.abort();
+    model3dAbort?.abort();
+    model3dAbort = undefined;
+    model3dDispose?.();
+    model3dDispose = undefined;
+    model3dButton?.remove();
+    model3dButton = undefined;
+    delete stage.dataset.model3d;
     renderer?.dispose();
     renderer = undefined;
     stage.classList.remove('pp-portion--ready', 'pp-portion--original');
@@ -268,6 +278,54 @@ export function bindPortionPreview(
       status.textContent =
         sampleNotice ??
         `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`;
+      if (dish.portionModel && uploadedPortion === undefined && !fixtureCamera && !cameraSample) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'View in 3D';
+        button.setAttribute('aria-pressed', 'false');
+        controls.append(button);
+        model3dButton = button;
+        button.addEventListener('click', async () => {
+          if (!active || disposed || button.disabled) return;
+          if (model3dDispose) {
+            model3dDispose();
+            model3dDispose = undefined;
+            model3dAbort?.abort();
+            model3dAbort = undefined;
+            delete stage.dataset.model3d;
+            stage.classList.remove('pp-portion--model3d');
+            button.textContent = 'View in 3D';
+            button.setAttribute('aria-pressed', 'false');
+            status.textContent = '2.5D photo cutout. Drag for a slight tilt.';
+            return;
+          }
+          const job = new AbortController();
+          model3dAbort = job;
+          button.disabled = true;
+          status.textContent = 'Loading verified 3D dish…';
+          try {
+            const { mountPublished3d } = await import('./publishedModel3d');
+            if (job.signal.aborted || controller.signal.aborted) return;
+            const dispose = await mountPublished3d(stage, dish.portionModel!, job.signal);
+            if (job.signal.aborted || controller.signal.aborted || disposed) {
+              dispose();
+              return;
+            }
+            model3dDispose = dispose;
+            stage.dataset.model3d = 'true';
+            stage.classList.add('pp-portion--model3d');
+            button.textContent = 'Show 2.5D fallback';
+            button.setAttribute('aria-pressed', 'true');
+            status.textContent = 'Estimated 3D geometry · drag to view genuinely different angles.';
+          } catch {
+            if (!job.signal.aborted && active && !disposed) {
+              status.textContent = '3D unavailable. The 2.5D/photo preview remains available.';
+            }
+          } finally {
+            if (!disposed && !job.signal.aborted) button.disabled = false;
+          }
+        });
+      }
       const demoPortal =
         (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
         !!(visualSelect || fixtureCamera || uploadedPortion);
@@ -442,6 +500,9 @@ export function bindPortionPreview(
   const comparePhoto = () => {
     if (!renderer || root.dataset.portionState !== 'ready') return;
     local3d?.show2d();
+    if (model3dDispose) {
+      model3dButton?.click();
+    }
     showOriginal = !showOriginal;
     stage.classList.toggle('pp-portion--original', showOriginal);
     compare.setAttribute('aria-pressed', String(showOriginal));
