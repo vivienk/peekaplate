@@ -51,7 +51,11 @@ describe('PortionModel v1 trust boundary', () => {
     expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, validation_status: 'needs_review' }).success).toBe(false);
   });
   it('rejects insecure or oversized public models', () => {
-    for (const url of ['http://assets.example.com/model.glb', 'https://user:pass@assets.example.com/model.glb', 'https://assets.example.com/model.glb#fragment']) {
+    for (const url of [
+      'http://assets.example.com/model.glb',
+      'https://user:pass@assets.example.com/model.glb',
+      'https://assets.example.com/model.glb#fragment',
+    ]) {
       expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, url }).success).toBe(false);
     }
     expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, size_bytes: 20_000_001 }).success).toBe(false);
