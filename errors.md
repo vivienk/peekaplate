@@ -5669,3 +5669,14 @@ The [owner workspace integration tests](backend/src/owner-menu.integration.ts)
 now use ready drafts for those verification paths and seed the existing accepted
 state directly for the legacy facts test. The complete database check covers
 both these fixtures and the new rejection cases.
+
+## 2026-11-29 Tripo regression environment
+
+The system Python could not import Pillow when running the Tripo regression. The project environment provides its dependencies; `cd processing && uv run python -m unittest tests.test_generate_model.TripoTransportTests` passes.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T01:32:01.742Z","exitCode":1}
+```
+
+The context check initially rejected an eleventh handoff. Removing the oldest bounded handoff allowed context refresh and `pnpm verify context:check docs:check` to pass.

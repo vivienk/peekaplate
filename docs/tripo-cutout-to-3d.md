@@ -138,7 +138,8 @@ and SHA-256, dish/revision UUIDs, and private needs-review/ineligible provenance
 bounded to 10 MB and 256–2048 pixels with actual transparency. Original bytes are preserved.
 
 Downloaded GLBs are capped at 50 MB. The API host is fixed, redirects are rejected,
-and output downloads only allow `https://cdn.tripo3d.ai` with no bearer credential.
+and output downloads only allow `https://cdn.tripo3d.ai` and
+`https://openapi-dl.data.tripo3d.com` with no bearer credential.
 An unexpected provider CDN is a deliberate failure requiring inspection, not arbitrary
 URL fetching. Structural GLB checks cover version/length/chunks, embedded buffers and
 resources, position accessor bounds, meshes and scene references. This is not a full

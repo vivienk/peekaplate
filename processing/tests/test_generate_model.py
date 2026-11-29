@@ -266,6 +266,14 @@ class TripoTransportTests(unittest.TestCase):
         self.assertTrue(opener.requests[2].full_url.endswith('/tasks/task_one'))
         self.assertIsNone(opener.requests[3].get_header('Authorization'))
 
+    def test_provider_download_hosts_do_not_receive_bearer_credentials(self):
+        for host in ('cdn.tripo3d.ai', 'openapi-dl.data.tripo3d.com'):
+            with self.subTest(host=host):
+                opener = FakeOpener([triangle_glb()])
+                client = TripoClient('synthetic-secret', opener=opener)
+                self.assertEqual(client.download(f'https://{host}/model.glb'), triangle_glb())
+                self.assertIsNone(opener.requests[0].get_header('Authorization'))
+
     def test_credit_rejection_preserves_safe_code_without_provider_text(self):
         error = HTTPError('https://openapi.tripo3d.ai/v3/generation/image-to-model', 403,
                           'private-message', {}, io.BytesIO(b'{"code":2010,"message":"synthetic-secret"}'))
@@ -298,7 +306,11 @@ class TripoTransportTests(unittest.TestCase):
         opener = FakeOpener([])
         client = TripoClient('synthetic', opener=opener)
         for url in ['http://cdn.tripo3d.ai/a', 'https://127.0.0.1/a', 'https://cdn.tripo3d.ai.evil/a',
-                    'https://user:password@cdn.tripo3d.ai/a']:
+                    'https://user:password@cdn.tripo3d.ai/a',
+                    'https://openapi-dl.data.tripo3d.com.evil/a',
+                    'http://openapi-dl.data.tripo3d.com/a',
+                    'https://user@openapi-dl.data.tripo3d.com/a',
+                    'https://openapi-dl.data.tripo3d.com:444/a']:
             with self.subTest(url=url), self.assertRaises(ExtractionError):
                 client.download(url)
         self.assertFalse(opener.requests)
