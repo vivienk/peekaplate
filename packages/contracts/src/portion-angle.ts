@@ -9,14 +9,17 @@ export const PublicAngledPortionV1Schema = z.strictObject({
   dish_revision_id: z.uuid(),
   source_photo_sha256: z.string().regex(/^[a-f0-9]{64}$/),
   owner_approval_id: z.uuid(),
-  url: z.url().max(2048).refine((value) => {
-    try {
-      const url = new URL(value);
-      return url.protocol === 'https:' && !url.username && !url.password && !url.hash;
-    } catch {
-      return false;
-    }
-  }, 'Only public HTTPS image URLs are permitted'),
+  url: z
+    .url()
+    .max(2048)
+    .refine((value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && !url.username && !url.password && !url.hash;
+      } catch {
+        return false;
+      }
+    }, 'Only public HTTPS image URLs are permitted'),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   size_bytes: z.number().int().positive().max(4_000_000),
   mime_type: z.enum(['image/webp', 'image/png']),
