@@ -97,34 +97,23 @@ describe('reviewed 2.5D and GLB publication boundary', () => {
   });
 
   it('rejects unreviewed, stale, mismatched or invalid source inputs', () => {
-    expect(() => prepareReviewedVisuals(input, {
-      ...evidence,
-      approval: { ...evidence.approval, approvalId: 'not-uuid' },
-    })).toThrow();
-    expect(() => prepareReviewedVisuals(input, {
-      ...evidence,
-      approval: { ...evidence.approval, photoId: id(99) },
-    })).toThrow();
-    expect(() => prepareReviewedVisuals(input, {
-      ...evidence,
-      approval: { ...evidence.approval, sourcePhotoSha256: 'b'.repeat(64) },
-    })).toThrow();
-    expect(() => prepareReviewedVisuals(input, {
-      ...evidence,
-      approval: { ...evidence.approval, modelSha256: 'b'.repeat(64) },
-    })).toThrow();
-    expect(() => prepareReviewedVisuals({
-      ...input,
-      model: { ...input.model, sourceAngleSha256: 'f'.repeat(64) },
-    }, evidence)).toThrow();
-    expect(() => prepareReviewedVisuals({
-      ...input,
-      angle: { ...input.angle, bytes: new Uint8Array([1, 2, 3]) },
-    }, evidence)).toThrow();
-    expect(() => prepareReviewedVisuals({
-      ...input,
-      model: { ...input.model, bytes: new Uint8Array([1, 2, 3]) },
-    }, evidence)).toThrow();
+    const invalidApprovals = [
+      { ...evidence.approval, approvalId: 'not-uuid' },
+      { ...evidence.approval, photoId: id(99) },
+      { ...evidence.approval, sourcePhotoSha256: 'b'.repeat(64) },
+      { ...evidence.approval, modelSha256: 'b'.repeat(64) },
+    ];
+    for (const approval of invalidApprovals) {
+      expect(() => prepareReviewedVisuals(input, { ...evidence, approval })).toThrow();
+    }
+    const badInputs = [
+      { ...input, model: { ...input.model, sourceAngleSha256: 'f'.repeat(64) } },
+      { ...input, angle: { ...input.angle, bytes: new Uint8Array([1, 2, 3]) } },
+      { ...input, model: { ...input.model, bytes: new Uint8Array([1, 2, 3]) } },
+    ];
+    for (const candidate of badInputs) {
+      expect(() => prepareReviewedVisuals(candidate, evidence)).toThrow();
+    }
   });
 
   it('accepts angle-only output without requiring any GLB', async () => {
