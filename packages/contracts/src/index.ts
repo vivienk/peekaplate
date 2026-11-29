@@ -1,5 +1,5 @@
-import { PublicAngledPortionV1Schema } from './portion-angle';
 import { PublicPortionSchema, ServingCountSchema } from './portion';
+import { PublicAngledPortionV1Schema } from './portion-angle';
 import { PublicPortionModelV1Schema } from './portion-model';
 
 export * from './owner-actions';
