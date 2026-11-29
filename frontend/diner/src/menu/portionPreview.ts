@@ -293,14 +293,19 @@ export function bindPortionPreview(
         try {
           const { mountApprovedAngle } = await import('./approvedAngle');
           if (controller.signal.aborted || disposed) return;
-          const disposeAngle = await mountApprovedAngle(stage, dish.angledPortion, angleController.signal);
+          const disposeAngle = await mountApprovedAngle(
+            stage,
+            dish.angledPortion,
+            angleController.signal,
+          );
           if (controller.signal.aborted || disposed || angleController.signal.aborted) {
             disposeAngle();
             return;
           }
           angledDispose = disposeAngle;
           stage.dataset.angledPortion = 'true';
-          status.textContent = 'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.';
+          status.textContent =
+            'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.';
         } catch {
           // Failed or missing approved angle retains the current verified 2.5D.
           if (controller.signal.aborted || disposed) return;
