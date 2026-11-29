@@ -1,6 +1,24 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, type Route, test } from '@playwright/test';
+import { OWNER_PAGE_PATHS } from '../../frontend/console/src/owner/routes';
+import { UNEEZA_REPORT } from '../../frontend/console/src/owner-dashboard/uneeza-report';
+import {
+  OWNER_PRODUCTION_DAY_VERSION,
+  OWNER_PRODUCTION_TODAY_VERSION,
+} from '../../packages/contracts/src/owner-report';
 
 const origin = 'http://127.0.0.1:5174';
+const productionOrigin = 'https://peekaplate.app';
+async function serveConsole(route: Route) {
+  const { pathname, search } = new URL(route.request().url());
+  const response = await route.fetch({ url: `${origin}${pathname}${search}` });
+  await route.fulfill({ response });
+}
+
+test.afterEach(async ({ page }, { status }) => {
+  // A failed assertion can leave a deliberately paused fixture request waiting for the test.
+  await page.unrouteAll({ behavior: status === 'passed' ? 'wait' : 'ignoreErrors' });
+});
+
 const email = 'owner@example.test';
 const user = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -23,6 +41,7 @@ const session = {
 async function provider(
   page: Page,
   overrides: Record<string, { status?: number; body: unknown }> = {},
+  appOrigin = origin,
 ) {
   const calls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
   await page.route('https://auth-fixture.supabase.co/auth/v1/**', async (route) => {
@@ -30,16 +49,15 @@ async function provider(
     if (request.method() === 'OPTIONS') {
       await route.fulfill({
         status: 204,
-        headers: { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': '*' },
+        headers: { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Headers': '*' },
       });
       return;
     }
     const path = new URL(request.url()).pathname.split('/').at(-1)!;
-    calls.push({
-      url: request.url(),
-      body: request.postDataJSON() as Record<string, unknown> | null,
-    });
-    const answer = overrides[`${path}:${request.method()}`] ??
+    const body = request.postDataJSON() as Record<string, unknown> | null;
+    calls.push({ url: request.url(), body });
+    const answer = overrides[`${path}:${body?.auth_code}`] ??
+      overrides[`${path}:${request.method()}`] ??
       overrides[path] ?? {
         body:
           path === 'token'
@@ -54,7 +72,7 @@ async function provider(
       status: answer.status ?? 200,
       json: answer.body,
       headers: {
-        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Origin': appOrigin,
         'X-Supabase-Api-Version': '2024-01-01',
         'Access-Control-Expose-Headers': 'X-Supabase-Api-Version',
       },
@@ -63,15 +81,19 @@ async function provider(
   return calls;
 }
 
-async function signInScreen(page: Page) {
-  await page.goto(`${origin}/owner-auth.html`);
+async function signInScreen(page: Page, appOrigin = origin) {
+  await page.goto(`${appOrigin}/owner-auth.html`);
+  await enterEmail(page);
+}
+
+async function enterEmail(page: Page) {
   await page.getByLabel('Email address').fill(email);
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
 }
 
-async function signup(page: Page) {
-  await signInScreen(page);
+async function signup(page: Page, appOrigin = origin) {
+  await signInScreen(page, appOrigin);
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await page.getByLabel('Full name').fill('Synthetic Owner');
   await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
@@ -79,6 +101,834 @@ async function signup(page: Page) {
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
 }
+
+test('signed-out owners return to the sign-in path from each production workspace URL', async ({
+  page,
+}) => {
+  await page.route(`${productionOrigin}/**`, serveConsole);
+  const calls = await provider(page, {}, productionOrigin);
+  let workspaceRequests = 0;
+  await page.route('https://api.peekaplate.app/**', async (route) => {
+    workspaceRequests++;
+    await route.abort();
+  });
+  for (const path of Object.values(OWNER_PAGE_PATHS)) {
+    await page.goto(`${productionOrigin}${path}`);
+    await expect(page).toHaveURL(`${productionOrigin}/owner-auth`);
+    await expect(page.getByLabel('Email address')).toBeVisible();
+  }
+  expect(calls).toEqual([]);
+  expect(workspaceRequests).toBe(0);
+});
+
+test('production deep links resume after sign-in and keep orientation through browser history', async ({
+  page,
+}) => {
+  await page.route(`${productionOrigin}/**`, serveConsole);
+  await provider(page, {}, productionOrigin);
+  const venue = { venueId: user.id, name: 'Synthetic Corner Cafe', permission: 'owner' };
+  let published = true;
+  let setupReads = 0;
+  let reportReads = 0;
+  let unavailableNextReport = false;
+  let workspaceReads = 0;
+  let emptyReport = false;
+  let analysisRequests = 0;
+  const soupQuestion = 'What was the engagement rate for the lentil soup?';
+  await page.route('https://api.peekaplate.app/**', async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    const headers = {
+      'Access-Control-Allow-Origin': productionOrigin,
+      'Access-Control-Allow-Headers': 'Authorization,Content-Type,X-Owner-Report-Ref',
+      'Access-Control-Expose-Headers': 'X-Owner-Report-Ref',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(route.request().headers().authorization).toBe(`Bearer ${session.access_token}`);
+    let json: unknown;
+    if (pathname === '/staff/venues') {
+      workspaceReads++;
+      json = { actorId: user.id, venues: [venue] };
+    } else if (pathname.endsWith('/setup')) {
+      setupReads++;
+      json = {
+        venueId: venue.venueId,
+        restaurantName: venue.name,
+        detailsStatus: 'verified',
+        menuAdded: true,
+        menuVerified: true,
+        published,
+      };
+    } else if (pathname.endsWith('/profile')) json = { profile: null };
+    else if (pathname.endsWith('/jobs')) json = { jobs: [] };
+    else if (pathname.endsWith('/drafts')) json = { drafts: [] };
+    else if (pathname.endsWith('/owner-insight-actions')) {
+      json = { schemaVersion: 1, actions: [] };
+    } else if (pathname.endsWith('/ai/questions')) {
+      analysisRequests++;
+      expect(pathname).toBe(`/api/v1/venues/${venue.venueId}/ai/questions`);
+      expect(route.request().headers()['x-owner-report-ref']).toBe(`fixture-report-${reportReads}`);
+      expect(route.request().postDataJSON()).toEqual({ question: soupQuestion });
+      const period = UNEEZA_REPORT.report_metadata.date_window;
+      json = {
+        schemaVersion: 'owner-report-question.v1',
+        venueId: venue.venueId,
+        source: 'production',
+        reportSnapshot: 'a'.repeat(64),
+        timeWindow: { start: period.start_time, end: period.end_time },
+        status: 'abstained',
+        reason: 'unusable_evidence',
+      };
+    } else if (pathname.endsWith('/analytics/dishes')) {
+      expect(searchParams.get('source')).toBe('production');
+      expect(searchParams.get('displayActions')).toBe('true');
+      reportReads++;
+      if (unavailableNextReport) {
+        unavailableNextReport = false;
+        return route.fulfill({ status: 503, headers });
+      }
+      json = {
+        ...UNEEZA_REPORT,
+        source: 'production',
+        venue_id: venue.venueId,
+        dishes: (emptyReport ? [] : UNEEZA_REPORT.dishes).map((dish, index) =>
+          index === 0
+            ? {
+                ...dish,
+                name: 'Fixture lentil soup',
+                display_actions: {
+                  portion_previews_shown: { value: 12, status: 'NORMAL' },
+                  comparisons_started: { value: 10, status: 'NORMAL' },
+                },
+              }
+            : dish,
+        ),
+        report_metadata: {
+          ...UNEEZA_REPORT.report_metadata,
+          calculation_version: 'production.batch.v1',
+        },
+      };
+      return route.fulfill({
+        status: 200,
+        headers: { ...headers, 'X-Owner-Report-Ref': `fixture-report-${reportReads}` },
+        json,
+      });
+    } else return route.fulfill({ status: 404, headers, json: { error: 'unexpected_path' } });
+    await route.fulfill({ status: 200, headers, json });
+  });
+  await page.goto(`${productionOrigin}/dish-performance?next=https://example.invalid`);
+  await expect(page).toHaveURL(`${productionOrigin}/owner-auth`);
+  expect(workspaceReads).toBe(0);
+  await enterEmail(page);
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(`${productionOrigin}/dish-performance`);
+  await expect(page.getByRole('table').getByText('Fixture lentil soup')).toBeVisible();
+  const question = page.getByRole('textbox', { name: 'Ask a report question' });
+  const sendQuestion = page.getByRole('button', { name: 'Send question' });
+  const askAboutSoup = async () => {
+    await question.fill(soupQuestion);
+    await sendQuestion.click();
+    await expect(
+      page.getByText(
+        'There is not enough verified evidence in this report to answer that question.',
+      ),
+    ).toBeVisible();
+  };
+  await askAboutSoup();
+  expect(analysisRequests).toBe(1);
+  await page.getByRole('button', { name: '2.5D previews', exact: true }).click();
+  await page.getByRole('button', { name: 'View as table', exact: true }).click();
+  await expect(
+    page.getByRole('row', { name: 'Fixture lentil soup 12', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Comparisons started', exact: true }).click();
+  await expect(
+    page.getByRole('row', { name: 'Fixture lentil soup 10', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Show chart', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  const visit = async (label: string, path: string, heading: string) => {
+    await nav.getByRole('button', { name: label, exact: true }).click();
+    await expect(page).toHaveURL(`${productionOrigin}${path}`);
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    await expect(question).toBeEnabled();
+  };
+  const mainPane = page.locator('.owner-main');
+  await mainPane.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect.poll(() => mainPane.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await visit('Overview', '/overview', 'How your menu did this period');
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page).toHaveTitle('PeekaPlate · Overview');
+  await expect.poll(() => mainPane.evaluate((element) => element.scrollTop)).toBe(0);
+  await visit('AI Insight Report', '/ai-insight-report', 'Menu activity report');
+  await visit('Dish performance', '/dish-performance', 'What diners did with each dish');
+  await expect(page.getByRole('table').getByText('Fixture lentil soup')).toBeVisible();
+  expect(reportReads).toBe(1);
+  await visit('Restaurant Setup', '/restaurant-setup', 'Welcome to PeekaPlate');
+  await visit('Actions', '/actions', 'What you decided to do');
+  await visit('Menu', '/menu', 'Your dishes');
+  await askAboutSoup();
+  expect(analysisRequests).toBe(2);
+  expect(reportReads).toBe(1);
+  expect(setupReads).toBe(1);
+  expect(workspaceReads).toBe(1);
+
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  const dishName = page.getByRole('textbox', { name: 'Dish name' });
+  await dishName.fill('Unsaved route test');
+  const cancel = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
+  await page.evaluate(() => window.history.back());
+  await cancel;
+  await expect(page).toHaveURL(`${productionOrigin}/menu`);
+  await expect(dishName).toHaveValue('Unsaved route test');
+  const discard = page.waitForEvent('dialog').then((dialog) => dialog.accept());
+  await page.evaluate(() => window.history.back());
+  await discard;
+  await expect(page).toHaveURL(`${productionOrigin}/actions`);
+  await expect(page.getByRole('heading', { name: 'What you decided to do' })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: 'Your dishes' })).toBeVisible();
+  for (const [path, heading, retryLabel] of [
+    ['/menu', 'Your dishes', 'Retry report'],
+    ['/actions', 'What you decided to do', 'Retry report'],
+    ['/dish-performance', 'What diners did with each dish', 'Refresh report'],
+  ]) {
+    const before = reportReads;
+    unavailableNextReport = true;
+    await page.goto(`${productionOrigin}${path}`);
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    const availability = page.getByRole('complementary', { name: 'Analysis availability' });
+    await expect(
+      availability.getByText(
+        path === '/dish-performance'
+          ? 'Questions are unavailable until the report loads.'
+          : 'Reports aren’t available for this restaurant yet.',
+      ),
+    ).toBeVisible();
+    await expect(availability.getByRole('textbox')).toBeDisabled();
+    await page.getByRole('button', { name: retryLabel, exact: true }).click();
+    await expect(question).toBeEnabled();
+    await askAboutSoup();
+    expect(reportReads).toBe(before + 2);
+  }
+  await page.goto(`${productionOrigin}/dish-performance`);
+  await expect(page.getByRole('table')).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(`${productionOrigin}/dish-performance`);
+  await expect(page.getByRole('table')).toBeVisible();
+
+  const readsBeforeUnpublish = reportReads;
+  published = false;
+  await page.reload();
+  await expect(page).toHaveURL(`${productionOrigin}/restaurant-setup`);
+  await expect(nav.getByRole('button', { name: 'Dish performance' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await expect(question).toHaveCount(0);
+  await page.goto(`${productionOrigin}/menu`);
+  await expect(page.getByRole('heading', { name: 'Your dishes' })).toBeVisible();
+  await expect(question).toHaveCount(0);
+  expect(reportReads).toBe(readsBeforeUnpublish);
+
+  await page.getByLabel('Owner account').click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page).toHaveURL(`${productionOrigin}/owner-auth`);
+  await expect(page).toHaveTitle('PeekaPlate · Owner sign in');
+  const questionsBeforeEmptyReport = analysisRequests;
+  published = true;
+  emptyReport = true;
+  await enterEmail(page);
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(`${productionOrigin}/restaurant-setup`);
+  await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
+  await expect(question).toBeEnabled();
+  expect(reportReads).toBe(readsBeforeUnpublish + 1);
+  await visit('Overview', '/overview', 'How your menu did this period');
+  await askAboutSoup();
+  expect(analysisRequests).toBe(questionsBeforeEmptyReport + 1);
+});
+
+test('the production day report retries transient failures but stops after access denial', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.route(`${productionOrigin}/**`, serveConsole);
+  await provider(page, {}, productionOrigin);
+  const venue = { venueId: user.id, name: 'Synthetic Corner Cafe', permission: 'owner' };
+  const baseline = { start_time: '2026-11-22T08:00:00Z', end_time: '2026-11-23T08:00:00Z' };
+  const current = { start_time: baseline.end_time, end_time: '2026-11-23T17:00:00Z' };
+  const missing = { value: null, status: 'MISSING' };
+  const totals = {
+    menu_sessions: missing,
+    dish_opens: missing,
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  };
+  let reportReads = 0;
+  let daily = true;
+  await page.route('https://api.peekaplate.app/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const headers = {
+      'Access-Control-Allow-Origin': productionOrigin,
+      'Access-Control-Allow-Headers': 'Authorization',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(route.request().headers().authorization).toBe(`Bearer ${session.access_token}`);
+    if (pathname === '/staff/venues') {
+      return route.fulfill({
+        headers,
+        json: { actorId: user.id, venues: [venue] },
+      });
+    }
+    if (pathname.endsWith('/setup')) {
+      return route.fulfill({
+        headers,
+        json: {
+          venueId: venue.venueId,
+          restaurantName: venue.name,
+          detailsStatus: 'verified',
+          menuAdded: true,
+          menuVerified: true,
+          published: true,
+        },
+      });
+    }
+    if (pathname.endsWith('/profile')) return route.fulfill({ headers, json: { profile: null } });
+    if (pathname.endsWith('/jobs')) return route.fulfill({ headers, json: { jobs: [] } });
+    if (pathname.endsWith('/drafts')) return route.fulfill({ headers, json: { drafts: [] } });
+    if (!pathname.endsWith('/analytics/dishes')) return route.fulfill({ status: 404, headers });
+    reportReads++;
+    if (reportReads === 2) return route.fulfill({ status: 503, headers });
+    if (reportReads === 3) return route.abort('failed');
+    if (reportReads === 7) return route.fulfill({ status: 403, headers });
+    return route.fulfill({
+      headers,
+      json: {
+        ...UNEEZA_REPORT,
+        source: 'production',
+        venue_id: venue.venueId,
+        dishes: UNEEZA_REPORT.dishes.map((dish, index) =>
+          index === 0 ? { ...dish, name: `Report response ${reportReads}` } : dish,
+        ),
+        report_metadata: {
+          ...UNEEZA_REPORT.report_metadata,
+          calculation_version: daily ? OWNER_PRODUCTION_DAY_VERSION : 'production.batch.v1',
+          ...(daily && {
+            generated_at: current.end_time,
+            date_window: { ...baseline, duration_hours: 24 },
+          }),
+        },
+        ...(daily && {
+          summary: { periods: { current, baseline }, current: totals, baseline: totals },
+        }),
+      },
+    });
+  });
+  await page.goto(`${productionOrigin}/dish-performance`);
+  await enterEmail(page);
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const table = page.getByRole('table');
+  await expect(table.getByText('Report response 1')).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('button', { name: 'Overview', exact: true })
+    .click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await expect(panel.getByText('Dish Performance uses a different report period.')).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Open Dish Performance to ask a question' }).click();
+  await expect(table.getByText('Report response 1')).toBeVisible();
+  await expect(panel.getByText(/Dish Performance period:/)).toBeVisible();
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  });
+  await page.clock.runFor(60_000);
+  expect(reportReads).toBe(1);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+  await page.clock.runFor(60_000);
+  await expect(page.getByText('Reports aren’t available for this restaurant yet.')).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await page.clock.runFor(60_000);
+  await expect(page.getByRole('alert')).toContainText('We couldn’t load the report.');
+  await page.clock.runFor(60_000);
+  await expect(table.getByText('Report response 4')).toBeVisible();
+
+  daily = false;
+  await page.clock.runFor(60_000);
+  await expect(table.getByText('Report response 5')).toBeVisible();
+  await page.clock.runFor(120_000);
+  expect(reportReads).toBe(5);
+
+  daily = true;
+  await page.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(table.getByText('Report response 6')).toBeVisible();
+  await page.clock.runFor(60_000);
+  await expect(page).toHaveURL(`${productionOrigin}/restaurant-setup`);
+  await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await page.clock.runFor(120_000);
+  expect(reportReads).toBe(7);
+
+  await page.getByLabel('Owner account').click();
+  await page.getByRole('button', { name: 'Refresh access', exact: true }).click();
+  await expect(panel).toBeVisible();
+  expect(reportReads).toBe(8);
+});
+
+test('signed-in mock rehearsal uses Overview counts and the active report reference', async ({
+  page,
+}) => {
+  await page.route(`${productionOrigin}/**`, serveConsole);
+  await provider(page, {}, productionOrigin);
+  const venue = { venueId: user.id, name: 'Synthetic Corner Cafe', permission: 'owner' };
+  const baseline = { start_time: '2026-11-24T08:00:00Z', end_time: '2026-11-25T08:00:00Z' };
+  const current = { start_time: baseline.end_time, end_time: '2026-11-25T12:00:00Z' };
+  const dishPeriod = { ...current, start_time: '2026-11-25T08:35:00Z', duration_hours: 3 };
+  const currentWindow = { start: current.start_time, end: current.end_time };
+  const baselineWindow = { start: baseline.start_time, end: baseline.end_time };
+  const missing = { value: null, status: 'MISSING' } as const;
+  const totals = {
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  };
+  let fixture: 'eleven' | 'zero' | 'missing' = 'eleven';
+  const restaurantVisitsQuestion = 'How many restaurant visits were there this period?';
+  let incorrectVisitsCount = false;
+  const calls: Array<{ reference: string | undefined; question: string }> = [];
+  const openAI = [] as string[];
+  await page.route('https://api.openai.com/**', async (route) => {
+    openAI.push(route.request().url());
+    await route.abort();
+  });
+  await page.route('https://api.peekaplate.app/**', async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const headers = {
+      'Access-Control-Allow-Origin': productionOrigin,
+      'Access-Control-Allow-Headers': 'Authorization,Content-Type,X-Owner-Report-Ref',
+      'Access-Control-Expose-Headers': 'X-Owner-Report-Ref',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(request.headers().authorization).toBe(`Bearer ${session.access_token}`);
+    if (pathname === '/staff/venues') {
+      return route.fulfill({ headers, json: { actorId: user.id, venues: [venue] } });
+    }
+    if (pathname.endsWith('/setup')) {
+      return route.fulfill({
+        headers,
+        json: {
+          venueId: venue.venueId,
+          restaurantName: venue.name,
+          detailsStatus: 'verified',
+          menuAdded: true,
+          menuVerified: true,
+          published: true,
+        },
+      });
+    }
+    if (pathname.endsWith('/profile')) return route.fulfill({ headers, json: { profile: null } });
+    if (pathname.endsWith('/jobs')) return route.fulfill({ headers, json: { jobs: [] } });
+    if (pathname.endsWith('/drafts')) return route.fulfill({ headers, json: { drafts: [] } });
+    const count = fixture === 'eleven' ? 11 : 0;
+    const visits = fixture === 'eleven' ? 17 : 0;
+    const metricCell = (value: number) =>
+      fixture === 'missing' ? missing : { value, status: value === 0 ? 'VALID_ZERO' : 'NORMAL' };
+    const reference = `fixture-overview-${fixture}`;
+    if (pathname.endsWith('/analytics/dishes')) {
+      return route.fulfill({
+        headers: { ...headers, 'X-Owner-Report-Ref': reference },
+        json: {
+          ...UNEEZA_REPORT,
+          source: 'production',
+          venue_id: venue.venueId,
+          report_metadata: {
+            ...UNEEZA_REPORT.report_metadata,
+            calculation_version: OWNER_PRODUCTION_TODAY_VERSION,
+            generated_at: current.end_time,
+            date_window: dishPeriod,
+            freshness: { last_event_ingested_at: current.end_time, is_stale: false },
+          },
+          summary: {
+            periods: { current, baseline },
+            current: {
+              ...totals,
+              dish_opens: metricCell(count),
+              menu_sessions: metricCell(visits),
+            },
+            baseline: {
+              ...totals,
+              dish_opens: { value: 10, status: 'NORMAL' },
+              menu_sessions: { value: 16, status: 'NORMAL' },
+            },
+          },
+        },
+      });
+    }
+    if (pathname.endsWith('/ai/questions')) {
+      const { question } = request.postDataJSON();
+      expect(request.postDataJSON()).toEqual({ question });
+      calls.push({ question, reference: request.headers()['x-owner-report-ref'] });
+      const comparison = question.startsWith('Compare');
+      const restaurantVisits = question === restaurantVisitsQuestion;
+      const base = {
+        schemaVersion: 'owner-report-question.v1',
+        venueId: venue.venueId,
+        source: 'production',
+        reportSnapshot: 'a'.repeat(64),
+        timeWindow: currentWindow,
+        overview: comparison ? { period: 'compare', baselineWindow } : { period: 'current' },
+      };
+      if (question === 'What were verified orders?') {
+        return route.fulfill({
+          headers,
+          json: {
+            ...base,
+            overview: undefined,
+            timeWindow: { start: dishPeriod.start_time, end: dishPeriod.end_time },
+            status: 'abstained',
+            reason: 'unsupported_question',
+          },
+        });
+      }
+      return route.fulfill({
+        headers,
+        json:
+          fixture === 'missing'
+            ? { ...base, status: 'abstained', reason: 'unusable_evidence' }
+            : {
+                ...base,
+                status: 'answered',
+                metric: restaurantVisits ? 'menu_sessions' : 'dish_opens',
+                chart: false,
+                points: [
+                  {
+                    label: 'Current period',
+                    value: restaurantVisits && !incorrectVisitsCount ? visits : count,
+                  },
+                  ...(comparison ? [{ label: 'Previous period', value: 10 }] : []),
+                ],
+              },
+      });
+    }
+    return route.fulfill({ status: 404, headers });
+  });
+
+  await page.goto(`${productionOrigin}/overview`);
+  await enterEmail(page);
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'How your menu did this period' })).toBeVisible();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const input = panel.getByRole('textbox', { name: 'Ask a report question' });
+  async function ask(question: string) {
+    await input.fill(question);
+    await panel.getByRole('button', { name: 'Send question' }).click();
+  }
+  await expect(panel.getByText(/^Overview period:/)).toBeVisible();
+  await expect(panel.getByText('Dish Performance uses a different report period.')).toBeVisible();
+  await ask('What were verified orders?');
+  await expect(panel.getByText(/This report cannot answer that question/)).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Different report period' })).toHaveCount(0);
+  await ask('How many openings?');
+  await expect(panel.getByRole('heading', { name: 'Restaurant-wide dish opens' })).toBeVisible();
+  await expect(panel.getByText('11', { exact: true })).toBeVisible();
+  await ask('Compare dish opens for the current and previous periods');
+  await expect(panel.getByText('11', { exact: true })).toBeVisible();
+  await expect(panel.getByText('10', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/^Current Overview period:/)).toBeVisible();
+  await expect(panel.getByText(/^Previous Overview period:/)).toBeVisible();
+  await ask(restaurantVisitsQuestion);
+  await expect(panel.getByRole('heading', { name: 'Restaurant-wide visits' })).toBeVisible();
+  await expect(panel.getByText('17', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/^Current Overview period:/)).toBeVisible();
+  incorrectVisitsCount = true;
+  await ask(restaurantVisitsQuestion);
+  await expect(panel.getByText(/not enough verified evidence/)).toBeVisible();
+  await expect(panel.getByText('11', { exact: true })).toHaveCount(0);
+  incorrectVisitsCount = false;
+
+  async function refresh(next: 'zero' | 'missing') {
+    fixture = next;
+    await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+    await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+    await ask('How many openings?');
+  }
+  await refresh('zero');
+  await expect(panel.getByText('0', { exact: true })).toBeVisible();
+  await ask(restaurantVisitsQuestion);
+  await expect(panel.getByRole('heading', { name: 'Restaurant-wide visits' })).toBeVisible();
+  await expect(panel.getByText('0', { exact: true })).toBeVisible();
+  await refresh('missing');
+  await expect(panel.getByText(/not enough verified evidence/)).toBeVisible();
+  await expect(panel.getByText('0', { exact: true })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Open Dish Performance to ask a question' }).click();
+  await expect(
+    panel.getByText('Restaurant-wide opening totals use the Overview period.'),
+  ).toBeVisible();
+  expect(calls).toEqual([
+    { reference: 'fixture-overview-eleven', question: 'What were verified orders?' },
+    { reference: 'fixture-overview-eleven', question: 'How many openings?' },
+    {
+      reference: 'fixture-overview-eleven',
+      question: 'Compare dish opens for the current and previous periods',
+    },
+    { reference: 'fixture-overview-eleven', question: restaurantVisitsQuestion },
+    { reference: 'fixture-overview-eleven', question: restaurantVisitsQuestion },
+    { reference: 'fixture-overview-zero', question: 'How many openings?' },
+    { reference: 'fixture-overview-zero', question: restaurantVisitsQuestion },
+    { reference: 'fixture-overview-missing', question: 'How many openings?' },
+  ]);
+  expect(openAI).toEqual([]);
+});
+
+test('production confirms to sign-in, opens S05, resumes saves and retains the authorized workspace', async ({
+  page,
+}) => {
+  await page.route(`${productionOrigin}/**`, serveConsole);
+  const calls = await provider(
+    page,
+    {
+      'token:synthetic-rejected': { status: 400, body: { code: 'flow_state_not_found' } },
+    },
+    productionOrigin,
+  );
+  const venue = {
+    venueId: '30224700-944a-48af-8c6d-d1d7578b229a',
+    name: 'Riverview Cafe',
+    permission: 'owner',
+  };
+  const otherVenue = {
+    ...venue,
+    venueId: '0e200b46-e52c-43b2-8522-71ff3bb523f0',
+    name: 'Willow Cafe',
+  };
+  const details = {
+    name: venue.name,
+    city: 'Phoenix',
+    street: '100 Main Street',
+    line2: '',
+    phone: '(555) 123-4567',
+    email: '',
+    photoId: null,
+  };
+  const venues: (typeof venue)[] = [];
+  const creationRequests: unknown[] = [];
+  const profileRequests: unknown[] = [];
+  const profiles = new Map<string, { version: number; fields: typeof details; status: string }>();
+  await page.route('https://api.peekaplate.app/**', async (route) => {
+    const request = route.request();
+    const headers = {
+      'Access-Control-Allow-Origin': productionOrigin,
+      'Access-Control-Allow-Headers': 'Authorization,Content-Type',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const pathname = new URL(request.url()).pathname;
+    let json: unknown;
+    let status = 200;
+    if (pathname === '/staff/venues') {
+      if (request.method() === 'POST') {
+        creationRequests.push(request.postDataJSON());
+        if (!venues.length) venues.push(venue);
+        status = creationRequests.length === 1 ? 503 : 200;
+        json = { venue };
+      } else json = { actorId: user.id, venues };
+    } else {
+      const venueId = pathname.split('/')[2]!;
+      const selected = venues.find((item) => item.venueId === venueId);
+      if (!selected) return route.fulfill({ status: 403, headers, json: { error: 'forbidden' } });
+      if (pathname.endsWith('/profile')) {
+        if (request.method() === 'PUT') {
+          const input = request.postDataJSON();
+          profileRequests.push(input);
+          profiles.set(venueId, { version: 1, status: 'verified', fields: input.fields });
+          status = profileRequests.length === 1 ? 503 : 200;
+        }
+        json = { profile: profiles.get(venueId) ?? null };
+      } else if (pathname.endsWith('/setup')) {
+        json = {
+          venueId,
+          restaurantName: selected.name,
+          detailsStatus: profiles.get(venueId)?.status ?? 'missing',
+          menuAdded: false,
+          menuVerified: false,
+          published: false,
+        };
+      } else if (pathname.endsWith('/jobs')) json = { jobs: [] };
+      else if (pathname.endsWith('/drafts')) json = { drafts: [] };
+    }
+    await route.fulfill({ status, json, headers });
+  });
+
+  await signup(page, productionOrigin);
+  await page.goto(`${productionOrigin}/auth-confirm.html?code=synthetic-rejected`);
+  await expect(
+    page.getByRole('heading', { name: 'This confirmation link cannot be used' }),
+  ).toBeVisible();
+  const verification = Promise.withResolvers<void>();
+  await page.route('https://auth-fixture.supabase.co/auth/v1/user', async (route) => {
+    await verification.promise;
+    await route.fallback();
+  });
+  await page.goto(`${productionOrigin}/auth-confirm?code=synthetic-production-code`);
+  await expect(page).toHaveURL(`${productionOrigin}/auth-confirm`);
+  await expect(page.getByRole('status')).toHaveText('Confirming your email…');
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
+  verification.resolve();
+  await expect(page).toHaveURL(`${productionOrigin}/owner-auth`);
+  expect(await page.evaluate(() => localStorage.getItem('sb-auth-fixture-auth-token'))).toBeNull();
+  expect(creationRequests).toHaveLength(0);
+  await page.goto(`${productionOrigin}/dish-performance`);
+  await expect(page).toHaveURL(`${productionOrigin}/owner-auth`);
+  await page.getByLabel('Email address').fill(email);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Restaurant Details' })).toBeFocused();
+  await expect(page).toHaveURL(`${productionOrigin}/restaurant-setup`);
+  await expect(page.getByText('Create test restaurant')).toHaveCount(0);
+  expect(creationRequests).toHaveLength(0);
+  const name = page.getByLabel('Restaurant name');
+  await name.fill(details.name);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const channel = new BroadcastChannel('sb-auth-fixture-auth-token');
+        channel.onmessage = ({ data }) => {
+          if (data.event === 'SIGNED_IN') {
+            channel.close();
+            resolve();
+          }
+        };
+        window.dispatchEvent(new Event('visibilitychange'));
+      }),
+  );
+  await expect(name).toHaveValue(details.name);
+  await page.getByLabel('City').fill(details.city);
+  await page.getByLabel('Street address').fill(details.street);
+  await page.getByLabel('Phone number').fill(details.phone);
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await name.fill('x'.repeat(161));
+  await expect(page.getByText('Use 160 characters or fewer')).toBeVisible();
+  await expect(save).toBeDisabled();
+  expect(creationRequests).toHaveLength(0);
+  await name.fill(details.name);
+  await page.evaluate(async () => {
+    const key = 'sb-auth-fixture-auth-token';
+    const saved = localStorage.getItem(key);
+    if (!saved) throw new Error('Fixture session was not persisted');
+    const prior = JSON.parse(saved);
+    const next = { ...prior, access_token: prior.access_token.replace(/[^.]+$/, 'cm90YXRlZA') };
+    localStorage.setItem(key, JSON.stringify(next));
+    const channel = new BroadcastChannel(key);
+    channel.postMessage({ event: 'TOKEN_REFRESHED', session: next });
+    channel.close();
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  await expect(name).toHaveValue(details.name);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText('We couldn’t save your restaurant details')).toBeVisible();
+  await save.click();
+  await expect(page.getByText('We couldn’t save your restaurant details')).toBeVisible();
+  await save.click();
+  await expect(page.getByRole('heading', { name: 'Choose how to add your menu' })).toBeFocused();
+  await expect(
+    page.getByText('Restaurant details saved. Verified. This does not publish your menu.'),
+  ).toBeVisible();
+  expect(creationRequests).toEqual([
+    { name: venue.name, commandId: expect.any(String) },
+    creationRequests[0],
+  ]);
+  expect(profileRequests).toEqual([
+    { expectedVersion: 0, fields: details, commandId: expect.any(String) },
+    profileRequests[0],
+  ]);
+  const exchanges = calls.filter((call) => call.body?.auth_code === 'synthetic-production-code');
+  expect(exchanges).toHaveLength(1);
+  expect(exchanges[0]?.body?.code_verifier).toEqual(expect.stringMatching(/\S+/));
+  expect(calls.filter((call) => new URL(call.url).pathname.endsWith('/logout'))).toHaveLength(1);
+
+  venues.push(otherVenue);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Choose a restaurant' })).toHaveCount(0);
+  await page.getByLabel('Owner account').click();
+  const picker = page.getByRole('combobox', { name: 'Restaurant', exact: true });
+  await expect(picker).toHaveValue(venue.venueId);
+  await picker.selectOption(otherVenue.venueId);
+  await expect(page.getByRole('heading', { name: 'Restaurant Details' })).toBeVisible();
+  await expect(page.getByLabel('Restaurant name')).toHaveValue(otherVenue.name);
+  await page.goto(`${productionOrigin}/auth-confirm.html?code=synthetic-production-code`);
+  await expect(
+    page.getByRole('heading', { name: 'This confirmation link cannot be used' }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'Back to sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
+  expect(creationRequests).toHaveLength(2);
+});
+
+for (const transition of ['popstate', 'back-forward cache'] as const) {
+  test(`interrupting production confirmation with ${transition} still requires sign-in`, async ({
+    page,
+  }) => {
+    await page.route(`${productionOrigin}/**`, serveConsole);
+    await provider(page, {}, productionOrigin);
+    await signup(page, productionOrigin);
+    const response = Promise.withResolvers<void>();
+    const verification = page.waitForRequest('https://auth-fixture.supabase.co/auth/v1/user');
+    await page.route('https://auth-fixture.supabase.co/auth/v1/user', async (route) => {
+      await response.promise;
+      await route.fallback();
+    });
+    await page.goto(`${productionOrigin}/auth-confirm.html?code=synthetic-interrupted`);
+    await verification;
+    await page.evaluate((event) => {
+      if (event === 'popstate') window.dispatchEvent(new PopStateEvent('popstate'));
+      else {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      }
+    }, transition);
+    response.resolve();
+    await expect(
+      page.getByRole('heading', { name: 'This confirmation link cannot be used' }),
+    ).toBeVisible();
+    const saved = await page.evaluate(() => localStorage.getItem('sb-auth-fixture-auth-token'));
+    expect(saved).toBeNull();
+    await page.goto(`${productionOrigin}/owner-auth.html`);
+    await expect(page.getByLabel('Email address')).toBeVisible();
+  });
+}
+
+test('production confirmation discards a recovery-purpose exchange', async ({ page }) => {
+  await page.route(`${productionOrigin}/**`, serveConsole);
+  const calls = await provider(page, {}, productionOrigin);
+  await recoveryEmail(page, productionOrigin);
+  await page.goto(`${productionOrigin}/auth-confirm.html?code=synthetic-recovery-on-confirmation`);
+  await expect(
+    page.getByRole('heading', { name: 'This confirmation link cannot be used' }),
+  ).toBeVisible();
+  expect(
+    calls.filter((call) => call.body?.auth_code === 'synthetic-recovery-on-confirmation'),
+  ).toHaveLength(1);
+  await page.getByRole('link', { name: 'Back to sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
+  await expect(page.getByLabel('Email address')).toBeVisible();
+});
 
 test('Pages clean confirmation callback keeps PKCE and strips the code', async ({ page }) => {
   const calls = await provider(page);
@@ -172,8 +1022,8 @@ test('invalid, injected, implicit and expired links never confirm', async ({ pag
   ).toBeVisible();
 });
 
-async function recoveryEmail(page: Page) {
-  await signInScreen(page);
+async function recoveryEmail(page: Page, appOrigin = origin) {
+  await signInScreen(page, appOrigin);
   await page.getByRole('button', { name: 'Forgot password?', exact: true }).click();
   await page.getByRole('button', { name: 'Send reset link', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();

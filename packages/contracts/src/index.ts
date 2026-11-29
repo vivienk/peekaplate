@@ -6,13 +6,21 @@ export * from './owner-workspace';
 export {
   type PlateCalibration,
   PlateCalibrationSchema,
+  type PlateDimensions,
   type PublicPortion,
   PublicPortionSchema,
+  parsePlateDimensions,
+  parseServingCountInput,
+  resolveServingCount,
   ServingCountSchema,
 } from './portion';
 
 import { z } from 'zod';
-import { ApprovedDishFactsSchema, PublicMenuAllergenCodeSchema } from './owner-menu';
+import {
+  ApprovedDishFactsSchema,
+  PublicMenuAllergenCodeSchema,
+  PublicMenuDietaryCodeSchema,
+} from './owner-menu';
 
 export {
   type ComparisonReport,
@@ -211,8 +219,6 @@ export const PublicMenuIncompleteDishSchema = z.strictObject({
   ...publicMenuDishIdentity,
   complete: z.literal(false),
 });
-
-export const PublicMenuDietaryCodeSchema = z.enum(['vegan', 'vegetarian', 'gluten-free']);
 
 export const PublicMenuCompleteDishSchema = z.strictObject({
   portion: PublicPortionSchema.optional(),
@@ -721,6 +727,10 @@ const dishCompared = observationBase.extend({
       message: 'Compared dishes must be different',
     }),
 });
+const dishPortionOpened = observationBase.extend({
+  type: z.literal('dish_portion_opened'),
+  payload: z.strictObject(dishReference),
+});
 const dishSaved = observationBase.extend({
   type: z.literal('dish_saved'),
   payload: z.strictObject({
@@ -752,6 +762,7 @@ export const ObservationV2Schema = z.discriminatedUnion('type', [
   dishActivityCheckpoint,
   dishDetailClosed,
   dishCompared,
+  dishPortionOpened,
   dishSaved,
   dishUnsaved,
   shortlistViewed,
@@ -764,6 +775,7 @@ export const ObservationTypeSchema = z.enum([
   'dish_detail_closed',
   'dish_activity_checkpoint',
   'dish_compared',
+  'dish_portion_opened',
   'dish_saved',
   'dish_unsaved',
   'shortlist_viewed',
@@ -783,6 +795,7 @@ export const ObservationQueueMessageSchema = z
     producerId: observationUuid,
     localSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     traffic_class: z.enum(['live', 'test', 'demo']).default('live'),
+    sourceEnvironment: z.literal('production').optional(),
     payload: z.record(z.string(), z.unknown()),
     firstReceivedAt: z.iso.datetime({ offset: true }),
   })

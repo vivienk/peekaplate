@@ -21,3 +21,7 @@ Accepted decisions express intent, not proof of completed implementation. Review
 - [0012 — Promote a main commit through staging and production](0012-main-environment-promotion.md) — Accepted; supersedes deployment branch selection in ADRs 0010 and 0011.
 - [0015 — Integration contracts and owner-evidence boundary](0015-integration-contracts-and-owner-evidence.md) — Proposed; S3-ARC-01 approval required.
 - [0016 — Unified Menu Ingestion Orchestration](0016-unified-menu-ingestion-orchestration.md) — Proposed; execution and resource architecture confirmation required.
+- [0017 — Production owner report sources](0017-production-owner-report-sources.md) — Proposed; production source and disclosure verification required before rollout.
+- [0018 — Restaurant totals in completed production batches](0018-production-batch-counts.md) — Proposed; data/product approval required before the production count exception is activated.
+- [0019 — Single-session production owner reporting](0019-production-single-session-reporting.md) — Proposed; removes the minimum session count from the San Francisco day report.
+- [0020 — Today’s Dish Performance in production](0020-production-today-dish-performance.md) — Proposed; measures eligible dish activity within the current Pacific day.

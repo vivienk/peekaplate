@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
-import type { RestaurantProfile } from '@peekaplate/contracts';
-import { type BrowserContext, expect, type Page, test } from '@playwright/test';
+import type { OwnerDishFields, RestaurantProfile } from '@peekaplate/contracts';
+import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { UNEEZA_REPORT } from '../../frontend/console/src/owner-dashboard/uneeza-report';
 import type { DishDraft, MenuJob } from '../../frontend/console/src/owner-menu/api';
 import { JOB, reviewSession } from '../../frontend/console/src/owner-menu/fixtures.test-helpers';
@@ -62,13 +62,28 @@ function claims(authorization: string | undefined): { sub?: string; version?: nu
   }
 }
 
-const reportReference = (actor: string, venueId: string) =>
-  `synthetic-report-reference.${actor}.${venueId}`;
+const reportReference = (actor: string, venueId: string, revision = 0) =>
+  `synthetic-report-reference.${actor}.${venueId}.${revision}`;
+
+const soupQuestion = 'What was the open rate for Soup?';
+const chartQuestion = 'Show me a chart of open rates by dish';
+async function askReportQuestion(panel: Locator, question = soupQuestion) {
+  await panel.getByRole('textbox', { name: 'Ask a report question' }).fill(question);
+  await panel.getByRole('button', { name: 'Send question' }).click();
+}
 
 async function fixture(context: BrowserContext, reportReady = false) {
   const state = {
     venues: [venue],
     reportStatus: 200,
+    reportRevision: 0,
+    reportHasReference: true,
+    reportFirstDishName: UNEEZA_REPORT.dishes[0]!.name,
+    reportWindow: {
+      start_time: UNEEZA_REPORT.report_metadata.date_window.start_time as string,
+      end_time: UNEEZA_REPORT.report_metadata.date_window.end_time as string,
+      duration_hours: 24,
+    },
     denyIdentity: false,
     delayIdentity: false,
     releaseIdentity: () => {},
@@ -83,6 +98,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
     profileSaveStarted: false,
     releaseProfileSave: () => {},
     setupStatus: 200,
+    published: () => false,
     delaySetup: false,
     releaseSetup: () => {},
     delayProfilePhoto: false,
@@ -90,6 +106,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
     jobs: {} as Record<string, MenuJob[]>,
     groups: new Map<string, { jobs: MenuJob[]; hashes: string[] }>(),
     photos: new Map<string, Buffer>(),
+    unavailableDraftPhoto: null as string | null,
     receipts: new Map<string, unknown>(),
     conflictSave: false,
     verificationStatus: 200,
@@ -156,6 +173,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
             priceAmount: '9.50',
             priceCurrency: 'USD',
             servingSize: '1 bowl',
+            servingCount: 1,
             ingredients: { status: 'confirmed', items: ['lentils'] },
             allergens: { status: 'confirmed', items: [] },
             photoId,
@@ -211,7 +229,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
       actor,
       version: claims(request.headers().authorization).version ?? 0,
     });
-    const analysis = url.pathname.match(/^\/api\/v1\/venues\/([0-9a-f-]{36})\/ai\/analysis$/);
+    const analysis = url.pathname.match(/^\/api\/v1\/venues\/([0-9a-f-]{36})\/ai\/questions$/);
     if (analysis && request.method() === 'POST') {
       const body = request.postDataJSON();
       state.analyses.push({
@@ -220,31 +238,42 @@ async function fixture(context: BrowserContext, reportReady = false) {
         body,
         reference: request.headers()['x-owner-report-ref'],
       });
-      if (state.analysisStatus !== 200)
-        return route.fulfill({
-          status: state.analysisStatus,
-          json: { error: 'denied' },
-          headers: { 'Access-Control-Allow-Origin': origin },
-        });
+      const analysisStatus = state.analysisStatus;
       if (state.delayAnalysis)
         await new Promise<void>((resolve) => {
           state.releaseAnalysis = resolve;
         });
+      if (analysisStatus !== 200)
+        return route.fulfill({
+          status: analysisStatus,
+          json: { error: analysisStatus === 409 ? 'report_reference_unavailable' : 'denied' },
+          headers: { 'Access-Control-Allow-Origin': origin },
+        });
+      const selectedDishes = UNEEZA_REPORT.dishes.filter((dish) =>
+        body.question === chartQuestion ? true : dish.name === 'Soup',
+      );
+      const evidence =
+        body.question === 'What was the engagement rate for Bowl?'
+          ? { status: 'abstained', reason: 'unusable_evidence' }
+          : body.question === 'How much revenue did we earn?'
+            ? { status: 'abstained', reason: 'unsupported_question' }
+            : {
+                status: 'answered',
+                metric: 'open_rate',
+                points: selectedDishes.map((dish) => ({
+                  label: dish.name,
+                  value: dish.metrics.open_rate.value,
+                })),
+                chart: body.question === chartQuestion,
+              };
       return route.fulfill({
         json: {
-          schemaVersion: 'owner-analysis.v1',
+          schemaVersion: 'owner-report-question.v1',
           venueId: analysis[1],
-          dishId: body.dishId,
-          goal: body.goal,
           source: 'synthetic',
           reportSnapshot: 'a'.repeat(64),
           timeWindow: state.analysisWindow,
-          status: 'review',
-          metric: 'open_rate',
-          value: 0.5,
-          reason: 'review_evidence',
-          approvalRequired: true,
-          allowedEffects: [],
+          ...evidence,
         },
         headers: { 'Access-Control-Allow-Origin': origin },
       });
@@ -317,7 +346,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
             menuVerified:
               active.length > 0 &&
               active.every((draft) => draft.verification_status === 'verified'),
-            published: false,
+            published: state.published(),
           },
           headers,
         });
@@ -547,12 +576,16 @@ async function fixture(context: BrowserContext, reportReady = false) {
           headers,
         });
       }
-      if (/^drafts\/[^/]+\/photos\/[^/]+$/.test(path))
+      if (/^drafts\/[^/]+\/photos\/[^/]+$/.test(path)) {
+        const photoId = path.split('/')[3]!;
+        if (photoId === state.unavailableDraftPhoto)
+          return route.fulfill({ status: 503, json: { error: 'unavailable' }, headers });
         return route.fulfill({
-          body: state.photos.get(path.split('/')[3]!)!,
+          body: state.photos.get(photoId)!,
           contentType: 'image/png',
           headers,
         });
+      }
       if (path === 'menus/url') {
         state.urlStarted = true;
         if (state.delayUrl)
@@ -579,6 +612,8 @@ async function fixture(context: BrowserContext, reportReady = false) {
           headers,
         });
       }
+      if (request.method() === 'GET' && /^drafts\/[^/]+\/photos\/[^/]+\/portion$/.test(path))
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
       return route.fulfill({ status: 404, json: { error: 'synthetic_not_found' }, headers });
     } else {
       if (state.delayReport)
@@ -589,12 +624,28 @@ async function fixture(context: BrowserContext, reportReady = false) {
         status: state.reportStatus,
         json:
           state.reportStatus === 200
-            ? { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] }
+            ? {
+                ...UNEEZA_REPORT,
+                venue_id: url.pathname.split('/')[4],
+                dishes: UNEEZA_REPORT.dishes.map((dish, index) =>
+                  index === 0 ? { ...dish, name: state.reportFirstDishName } : dish,
+                ),
+                report_metadata: {
+                  ...UNEEZA_REPORT.report_metadata,
+                  date_window: state.reportWindow,
+                },
+              }
             : { error: 'synthetic_denial' },
         headers: {
           'Access-Control-Allow-Origin': origin,
           'Access-Control-Expose-Headers': 'X-Owner-Report-Ref',
-          'X-Owner-Report-Ref': reportReference(actor, url.pathname.split('/')[4]!),
+          ...(state.reportHasReference && {
+            'X-Owner-Report-Ref': reportReference(
+              actor,
+              url.pathname.split('/')[4]!,
+              state.reportRevision,
+            ),
+          }),
         },
       });
     }
@@ -615,8 +666,8 @@ async function acknowledgeDish(page: Page) {
 
 // Fill the additional fields required by the authored S09, without replacing values under test.
 async function completeRequiredDish(page: Page) {
-  const serving = page.getByRole('textbox', { name: /^Serving Size/ });
-  if (!(await serving.inputValue())) await serving.fill('1 bowl');
+  const serving = page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true });
+  if (!(await serving.inputValue())) await serving.fill('1');
   const price = page.getByRole('textbox', { name: /^Price/ });
   if (!(await price.inputValue())) await price.fill('9.50');
   const category = page.getByRole('combobox', { name: 'Category' });
@@ -648,6 +699,27 @@ async function signIn(page: Page, email = 'owner@example.test', openMenu = true)
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
   }
 }
+
+test('staging workspace does not resume a production deep link after sign-in', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await page.goto(`${origin}/dish-performance`);
+  await expect(page.getByLabel('Email address')).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/dish-performance`);
+  await page.getByLabel('Email address').fill('owner@example.test');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(
+    page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', {
+      name: 'Restaurant Setup',
+    }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(`${origin}/dish-performance`);
+  expect(state.apiCalls.some((call) => call.path.endsWith('/analytics/dishes'))).toBe(false);
+});
 
 async function addCategory(page: Page, category: string) {
   await page.getByRole('combobox', { name: 'Category' }).click();
@@ -951,9 +1023,12 @@ for (const width of [1440, 390]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 1052 });
-    await fixture(context);
+    const workspace = await fixture(context);
     const state = await preparedPublication(context);
+    workspace.published = () => state.publicationVersion > 0;
     await signIn(page);
+    const question = page.getByRole('textbox', { name: 'Ask a report question' });
+    await expect(question).toHaveCount(0);
     await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Preview your menu', exact: true }),
@@ -1002,7 +1077,9 @@ for (const width of [1440, 390]) {
     // Figma S13: after publishing, the only action is Go to dashboard.
     await page.getByRole('button', { name: 'Go to dashboard' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toHaveCount(0);
+    await expect(question).toBeEnabled();
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await expect(question).toBeEnabled();
     await page.getByRole('button', { name: 'Review and publish' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toBeVisible();
     expect(state.publishes).toHaveLength(1);
@@ -1143,6 +1220,56 @@ test('long restaurant names fit the dashboard and onboarding account menu', asyn
   await page.locator('summary[aria-label="Owner account"]').click();
   await expect(page.getByLabel('Restaurant', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('saved dish photos replace the menu icon in the menu table, read as private blobs', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  const drafts = state.drafts[venue.venueId]!;
+  const original = drafts[0]!;
+  const firstPhoto = original.manual_fields!.photoId!;
+  const lastPhoto = crypto.randomUUID();
+  state.photos.set(lastPhoto, state.photos.get(firstPhoto)!);
+  state.unavailableDraftPhoto = firstPhoto;
+  for (let index = 0; index < 20; index++) {
+    const id = crypto.randomUUID();
+    const name = index === 19 ? 'Fictional Dessert' : `Fictional Salad ${index + 1}`;
+    drafts.push({
+      ...original,
+      id,
+      draft_id: id,
+      name,
+      manual_fields: { ...original.manual_fields!, name, photoId: index === 19 ? lastPhoto : null },
+    });
+  }
+  const photoReads = () => state.apiCalls.filter((call) => call.path.includes('/photos/'));
+  await signIn(page, undefined, false);
+  await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
+  expect(photoReads()).toHaveLength(0);
+  const failedPhoto = page.waitForResponse(
+    (response) => response.url().endsWith(`/photos/${firstPhoto}`) && response.status() === 503,
+  );
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const withPhoto = page.locator('.mrow').filter({ hasText: 'Fictional Lentil Soup' });
+  await failedPhoto;
+  await expect(withPhoto.locator('.thumb .ic')).toBeVisible();
+  state.unavailableDraftPhoto = null;
+  await page.getByRole('button', { name: 'Reload saved work', exact: true }).click();
+  const photo = withPhoto.locator('.thumb img');
+  await expect(photo).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  const noPhoto = page
+    .locator('.mrow')
+    .filter({ has: page.getByRole('button', { name: 'Edit Fictional Salad 1', exact: true }) });
+  await expect(noPhoto.locator('.thumb .ic')).toBeVisible();
+  const belowFold = page.locator('.mrow').filter({ hasText: 'Fictional Dessert' });
+  await expect(belowFold).not.toBeInViewport();
+  expect(photoReads()).toHaveLength(2);
+  expect(photoReads()[0]?.actor).toBe(ownerId);
+  await belowFold.scrollIntoViewIfNeeded();
+  await expect(belowFold.locator('.thumb img')).toHaveAttribute('src', /^blob:/);
 });
 
 test('menu typography and locked-page copy keep the authored live boundary', async ({
@@ -1447,8 +1574,8 @@ for (const width of [1440, 390]) {
     await capture('owner-report');
     if (process.env.PEEKAPLATE_TEST_OWNER_AI !== 'false') {
       const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-      await panel.getByRole('button', { name: 'Review report' }).click();
-      await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
+      await askReportQuestion(panel);
+      await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
       await capture('ai-report-synthetic-http');
     }
     state.reportStatus = 403;
@@ -1671,6 +1798,28 @@ test('live Screen 9 opened from S06 goes Back to S06 and focus follows each scre
   await expect(s06).toBeFocused();
 });
 
+test('editing a legacy manual dish preserves an absent dietary field', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  expect(state.drafts[venue.venueId]![0]!.manual_fields).not.toHaveProperty('dietary');
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: /^Dietary Info/ })).toHaveText(
+    'Select dietary info',
+  );
+  await page.getByRole('textbox', { name: /^Price/ }).fill('12.50');
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByText('Draft saved. This has not approved or published your menu.'),
+  ).toBeVisible();
+  const saved = state.drafts[venue.venueId]![0]!.manual_fields;
+  expect(saved).toMatchObject({ priceAmount: '12.50' });
+  expect(saved).not.toHaveProperty('dietary');
+});
+
 test('manual dish and original private photo survive save and reload', async ({
   context,
   page,
@@ -1682,6 +1831,22 @@ test('manual dish and original private photo survive save and reload', async ({
   await addCategory(page, 'Soup');
   await page.getByRole('textbox', { name: /^Price/ }).fill('9.50');
   await expect(page.getByRole('textbox', { name: /^Price \(USD\)/ })).toBeVisible();
+  const dietary = page.getByRole('combobox', { name: /^Dietary Info/ });
+  await page.mouse.move(0, 0);
+  await dietary.press('Enter');
+  await dietary.press('Enter');
+  await expect(page.getByRole('option', { name: 'Vegan', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await dietary.press('End');
+  await dietary.press('Enter');
+  await expect(page.getByRole('option', { name: 'Vegetarian', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await dietary.press('Escape');
+  await expect(dietary).toHaveText('Vegan, Gluten-free');
   const original = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
     'base64',
@@ -1698,28 +1863,39 @@ test('manual dish and original private photo survive save and reload', async ({
   expect([...state.photos.values()][0]).toEqual(original);
   expect(state.drafts[venue.venueId]?.[0]?.manual_fields).toMatchObject({
     allergens: { status: 'unknown', items: [] },
-    servingSize: '1 bowl',
+    dietary: ['vegan', 'gluten-free'],
+    servingSize: '1',
+    servingCount: 1,
   });
   await page.reload();
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
   await expect(page.getByRole('textbox', { name: /^Price/ })).toHaveValue('9.50');
-  await page.getByRole('spinbutton', { name: 'People served', exact: true }).fill('2');
+  await expect(dietary).toHaveText('Vegan, Gluten-free');
+  await dietary.click();
+  await page.getByRole('option', { name: 'Vegan', exact: true }).click();
+  await page.getByRole('option', { name: 'Gluten-free', exact: true }).click();
+  await dietary.press('Escape');
+  await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('2');
   await acknowledgeDish(page);
   await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
   ).toBeVisible();
   expect(state.drafts[venue.venueId]?.[0]?.manual_fields).toMatchObject({
-    servingSize: '1 bowl',
+    servingSize: '2',
     servingCount: 2,
+    dietary: [],
   });
   await page.reload();
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
-  await expect(page.getByRole('spinbutton', { name: 'People served', exact: true })).toHaveValue(
-    '2',
-  );
+  await expect(dietary).toHaveText('Select dietary info');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }),
+  ).toHaveValue('2');
+  // Serving size is the only portion input; there is no separate people-served count.
+  await expect(page.getByRole('spinbutton', { name: 'People served', exact: true })).toHaveCount(0);
   await expect(page.getByRole('img', { name: 'Private draft dish' })).toBeVisible();
   const license = page.getByRole('checkbox', {
     name: 'I have the right to use this photo.',
@@ -1750,7 +1926,10 @@ test('URL and manual sources share saved work and queued status is not a fake su
   await page.getByText('Paste URL', { exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Paste URL' })).toBeChecked();
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Menu URL').fill('https://restaurant.example/menu.pdf');
+  const menuUrl = page.getByLabel('Menu URL');
+  await menuUrl.fill('https://restaurant.example/menu.pdf');
+  await expect(menuUrl).toHaveCSS('padding-left', '44px');
+  await expect(menuUrl).toHaveCSS('padding-right', '44px');
   await page.getByRole('button', { name: 'Import menu', exact: true }).click();
   await expect(page.getByText('Queued for processing', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'View saved dishes', exact: true }).click();
@@ -2059,6 +2238,39 @@ test('multiple restaurants require selection and a switch removes the old report
   await expect(page.getByRole('table')).toHaveCount(0);
 });
 
+test('created categories stay with their restaurant during a signed-in visit', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  state.venues = [venue, otherVenue];
+  await signIn(page, undefined, false);
+  const openDish = async (restaurant: typeof venue) => {
+    await openAccount(page);
+    await page.getByLabel('Restaurant', { exact: true }).selectOption(restaurant.venueId);
+    await expect(page.locator('.owner-identity__name')).toHaveText(restaurant.name);
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  };
+  const back = async () => {
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+  };
+  const category = 'Only in restaurant A';
+  const option = page.getByRole('option', { name: category, exact: true });
+  await openDish(venue);
+  await addCategory(page, category);
+  await back();
+  await openDish(otherVenue);
+  await page.getByRole('combobox', { name: 'Category' }).click();
+  await expect(option).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Category' }).press('Escape');
+  await back();
+  await openDish(venue);
+  await page.getByRole('combobox', { name: 'Category' }).click();
+  await expect(option).toHaveCount(1);
+});
+
 test('editor access does not enable owner-only reports or publication', async ({
   context,
   page,
@@ -2103,6 +2315,45 @@ test('report revocation refreshes membership and clears private state', async ({
   await expect(page.getByRole('table')).toHaveCount(0);
 });
 
+for (const permission of ['editor', 'revoked'] as const) {
+  test(`a delayed background report denial rechecks menu access after an owner becomes ${permission}`, async ({
+    context,
+    page,
+  }) => {
+    const state = await fixture(context, true);
+    state.published = () => true;
+    state.delayReport = true;
+    await signIn(page);
+    await expect
+      .poll(() => state.apiCalls.some((call) => call.path.endsWith('/analytics/dishes')))
+      .toBe(true);
+    await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+    const draftName = page.getByRole('textbox', { name: /^Dish name/ });
+    await draftName.fill('Unsaved soup rename');
+
+    state.venues = permission === 'editor' ? [{ ...venue, permission }] : [];
+    state.reportStatus = 403;
+    state.releaseReport();
+    await expect(page.getByRole('complementary', { name: 'PeekaPlate AI' })).toHaveCount(0);
+    if (permission === 'revoked') {
+      await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
+      await expect(draftName).toHaveCount(0);
+      return;
+    }
+
+    await expect(
+      page.getByRole('button', { name: 'Dish performance', exact: true }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    await expect(draftName).toHaveValue('Unsaved soup rename');
+    await acknowledgeDish(page);
+    await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+    await expect(
+      page.getByText('Draft saved. This has not approved or published your menu.'),
+    ).toBeVisible();
+    expect(state.drafts[venue.venueId]?.[0]?.name).toBe('Unsaved soup rename');
+  });
+}
+
 test('an expired identity removes the shell before an API request can use it', async ({
   context,
   page,
@@ -2111,6 +2362,10 @@ test('an expired identity removes the shell before an API request can use it', a
   await signIn(page);
   await expect(page.locator('.owner-shell')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reload saved work', exact: true })).toBeVisible();
+  const draft = state.drafts[venue.venueId]![0]!;
+  const thumbnailPath = `/venues/${venue.venueId}/drafts/${draft.id}/photos/${draft.manual_fields!.photoId}`;
+  // The saved dish's lazy thumbnail is part of the valid session's initial reads.
+  await expect.poll(() => state.apiCalls.some(({ path }) => path === thumbnailPath)).toBe(true);
   const beforeExpiry = [...state.apiCalls];
   state.denyIdentity = true;
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
@@ -2261,17 +2516,17 @@ test('the AI panel opens beside the live report and uses only the signed-in owne
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
   await expect(panel).toBeVisible();
-  const dish = panel.getByLabel('Dish', { exact: true });
-  await expect(dish.locator('option')).toHaveText(UNEEZA_REPORT.dishes.map((d) => d.name));
-  await dish.selectOption({ label: 'Soup' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
-  const soup = UNEEZA_REPORT.dishes.find((d) => d.name === 'Soup');
+  await expect(panel.getByRole('combobox')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Send question' })).toBeDisabled();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(panel.getByText('50%', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('figure')).toHaveCount(0);
   expect(state.analyses).toEqual([
     {
       venueId: venue.venueId,
       actor: ownerId,
-      body: { dishId: soup?.dish_id, goal: 'menu' },
+      body: { question: soupQuestion },
       reference: reportReference(ownerId, venue.venueId),
     },
   ]);
@@ -2293,15 +2548,15 @@ test('switching restaurant clears the AI result and asks only for the new restau
   await page.getByLabel('Restaurant', { exact: true }).selectOption(venue.venueId);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
   await openAccount(page);
   await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
-  await expect(page.getByRole('heading', { name: 'Suggested review' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   await expect(panel.getByText(otherVenue.name)).toBeVisible();
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
   expect(state.analyses.map((call) => call.venueId)).toEqual([venue.venueId, otherVenue.venueId]);
 });
 
@@ -2314,6 +2569,44 @@ test('editor access shows no AI panel', async ({ context, page }) => {
   expect(state.analyses).toEqual([]);
 });
 
+test('the AI answer and requested chart use the displayed report values, including valid zero', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await page.getByRole('button', { name: 'View as table', exact: true }).click();
+  await askReportQuestion(panel, chartQuestion);
+  const chart = panel.getByRole('figure', { name: 'Open rate chart', exact: true });
+  await expect(chart).toBeVisible();
+  for (const [dish, value] of [
+    ['Bowl', '0%'],
+    ['Soup', '50%'],
+    ['Salad', '50%'],
+  ]) {
+    await expect(page.getByRole('row', { name: `${dish} ${value}`, exact: true })).toBeVisible();
+    const item = chart.getByRole('listitem').filter({ hasText: dish });
+    await expect(item.getByText(dish, { exact: true })).toBeVisible();
+    await expect(item.getByText(value, { exact: true })).toBeVisible();
+  }
+  await expect(panel.getByText(/Answer period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+  expect(state.analyses[0]).toMatchObject({
+    venueId: venue.venueId,
+    reference: reportReference(ownerId, venue.venueId),
+    body: { question: chartQuestion },
+  });
+
+  await askReportQuestion(panel, 'What was the engagement rate for Bowl?');
+  await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
+  await expect(chart).toHaveCount(0);
+  await expect(panel.getByText('0%', { exact: true })).toHaveCount(0);
+
+  await askReportQuestion(panel, 'How much revenue did we earn?');
+  await expect(panel.getByText(/This report cannot answer that question/)).toBeVisible();
+});
+
 test('the AI panel shows the report period and an honest error when the review fails', async ({
   context,
   page,
@@ -2322,23 +2615,23 @@ test('the AI panel shows the report period and an honest error when the review f
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await expect(panel.getByText('No questions yet')).toBeVisible();
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
   await expect(panel.getByText(/Oct 19\s*–\s*20, 2026/)).toBeVisible();
-  await context.route(`${api}/api/v1/venues/*/ai/analysis`, (route) =>
+  await context.route(`${api}/api/v1/venues/*/ai/questions`, (route) =>
     route.fulfill({
       status: 503,
       json: { error: 'unavailable' },
       headers: { 'Access-Control-Allow-Origin': origin },
     }),
   );
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(panel.getByRole('alert')).toHaveText(
-    'The report could not be reviewed. Check your session or try again later.',
+    'The report question could not be answered. Check your session or try again later.',
   );
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 });
 
-test('an analysis for a different period than the report on screen shows no suggestion', async ({
+test('an answer for a different period than the report on screen shows no answer or chart', async ({
   context,
   page,
 }) => {
@@ -2348,38 +2641,33 @@ test('an analysis for a different period than the report on screen shows no sugg
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel, chartQuestion);
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
   await expect(panel.getByText(/Nov 11\s*–\s*12, 2026/)).toBeVisible();
-  // Honest guidance: no promise that refreshing and asking again will match.
-  await expect(panel.getByText(/refresh/i)).toHaveCount(0);
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   await expect(panel.getByText(/open rate/i)).toHaveCount(0);
-  await expect(panel.getByText('Review the approved dish card', { exact: false })).toHaveCount(0);
+  await expect(panel.getByRole('figure')).toHaveCount(0);
 
   // Only the start differs: still no suggestion.
   state.analysisWindow = { start: '2026-10-19T06:00:00Z', end: '2026-10-20T07:00:00Z' };
-  await panel.getByLabel('Review focus').selectOption('engagement');
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 
   // The real path: report and analysis each compute a rolling window from their own request time,
   // so an analysis requested 25 seconds later covers a shifted window. Still no suggestion, and
   // the message names both periods with exact times because their dates read the same.
   state.analysisWindow = { start: '2026-10-19T07:00:25Z', end: '2026-10-20T07:00:25Z' };
-  await panel.getByLabel('Review focus').selectOption('crm');
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   await expect(panel.getByText(/Oct 19, 7:00:25\s*AM UTC/)).toBeVisible();
   await expect(panel.getByText(/Oct 19, 7:00:00\s*AM UTC/)).toBeVisible();
 
   // The same instants written differently (".000Z") count as the same period.
   state.analysisWindow = { start: '2026-10-19T07:00:00.000Z', end: '2026-10-20T07:00:00.000Z' };
-  await panel.getByLabel('Review focus').selectOption('menu');
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
 });
 
 test('analysis denial clears the private report and refreshes restaurant access', async ({
@@ -2393,30 +2681,185 @@ test('analysis denial clears the private report and refreshes restaurant access'
   await expect(panel).toBeVisible();
   state.analysisStatus = 403;
   state.venues = [];
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
   await expect(panel).toHaveCount(0);
   await expect(page.getByRole('table')).toHaveCount(0);
 });
 
-test('the panel distinguishes its server-read analysis period from the displayed report', async ({
-  context,
-  page,
-}) => {
+test('the panel identifies its matching signed report period', async ({ context, page }) => {
   await fixture(context, true);
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toBeVisible();
-  await expect(panel.getByText(/Displayed report period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
-  // A suggestion is shown only when the analysis covers the period on screen (see the next test
-  // for a different period).
-  await expect(panel.getByText(/Analysis evidence period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(panel.getByText(/Dish Performance period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+  await expect(panel.getByText(/Answer period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+});
+
+test('renewing the same report reference preserves the draft, chart, and pending question', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const chart = panel.getByRole('figure', { name: 'Open rate chart' });
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+  await askReportQuestion(panel, chartQuestion);
+  await expect(chart).toBeVisible();
+
+  state.reportRevision++;
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(chart).toBeVisible();
+  await expect(draft).toHaveValue(chartQuestion);
+
+  state.delayAnalysis = true;
+  await askReportQuestion(panel);
+  await expect.poll(() => state.analyses.length).toBe(2);
+  expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
+  state.reportRevision++;
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
+  await expect(draft).toHaveValue(soupQuestion);
+  state.releaseAnalysis();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+
+  state.delayAnalysis = false;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(chart).toBeVisible();
+  expect(state.analyses[2]?.reference).toBe(reportReference(ownerId, venue.venueId, 2));
+
+  state.reportHasReference = false;
+  await refresh.click();
   await expect(
-    panel.getByText('Synthetic analysis from a separate server-read snapshot.'),
+    panel.getByText('Reload the report to ask a question about this period.'),
   ).toBeVisible();
-  await expect(panel.getByText(/Answers use only the records shown/)).toHaveCount(0);
+  await expect(chart).toHaveCount(0);
+  await expect(page.getByRole('table')).toBeVisible();
+  await expect(draft).toHaveValue(chartQuestion);
+  await expect(draft).toBeDisabled();
+});
+
+test('renewing the same report reference clears a previous 409 warning', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+
+  state.analysisStatus = 409;
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('alert')).toContainText('The report reference expired or changed');
+  expect(state.analyses[0]?.reference).toBe(reportReference(ownerId, venue.venueId));
+
+  state.reportRevision++;
+  await refresh.click();
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(draft).toHaveValue(soupQuestion);
+
+  state.analysisStatus = 200;
+  await panel.getByRole('button', { name: 'Send question' }).click();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
+});
+
+test('a late 409 cannot restore the warning after the same report reference renews', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+
+  state.analysisStatus = 409;
+  state.delayAnalysis = true;
+  await askReportQuestion(panel);
+  await expect.poll(() => state.analyses.length).toBe(1);
+  expect(state.analyses[0]?.reference).toBe(reportReference(ownerId, venue.venueId));
+
+  state.reportRevision++;
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
+  state.releaseAnalysis();
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(draft).toHaveValue(soupQuestion);
+
+  state.delayAnalysis = false;
+  state.analysisStatus = 200;
+  await panel.getByRole('button', { name: 'Send question' }).click();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
+});
+
+test('refreshing a changed report clears its old chart and sends the replacement reference', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await askReportQuestion(panel, chartQuestion);
+  const chart = panel.getByRole('figure', { name: 'Open rate chart' });
+  await expect(chart).toBeVisible();
+
+  state.reportRevision++;
+  state.analysisWindow = { start: '2026-10-20T07:00:00Z', end: '2026-10-21T07:00:00Z' };
+  state.reportWindow = {
+    start_time: state.analysisWindow.start,
+    end_time: state.analysisWindow.end,
+    duration_hours: 24,
+  };
+  await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+  await expect(panel.getByText(/Dish Performance period:.*Oct 20\s*–\s*21, 2026/)).toBeVisible();
+  await expect(chart).toHaveCount(0);
+  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
+    chartQuestion,
+  );
+  state.analysisStatus = 409;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByRole('alert')).toContainText('The report reference expired or changed');
+  await panel.getByRole('button', { name: 'Reload report' }).click();
+
+  state.analysisStatus = 200;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(chart).toBeVisible();
+  expect(state.analyses.map(({ reference }) => reference)).toEqual([
+    reportReference(ownerId, venue.venueId),
+    reportReference(ownerId, venue.venueId, 1),
+    reportReference(ownerId, venue.venueId, 1),
+  ]);
+
+  state.delayAnalysis = true;
+  await askReportQuestion(panel);
+  await expect.poll(() => state.analyses.length).toBe(4);
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
+  state.reportRevision++;
+  state.reportFirstDishName = 'Updated report dish';
+  await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+  await expect(page.getByRole('table').getByText(state.reportFirstDishName)).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
+    soupQuestion,
+  );
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  state.releaseAnalysis();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 });
 
 test('a pending analysis cannot restore private output after sign-out and another account signs in', async ({
@@ -2428,8 +2871,8 @@ test('a pending analysis cannot restore private output after sign-out and anothe
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('status')).toHaveText('Reviewing the report…');
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
   await expect.poll(() => state.analyses.length).toBe(1);
   await openAccount(page);
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -2438,8 +2881,8 @@ test('a pending analysis cannot restore private output after sign-out and anothe
   await expect(page.locator('.owner-identity__name')).toHaveText(otherVenue.name);
   state.releaseAnalysis();
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
-  await expect(panel.getByText('No questions yet')).toBeVisible();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   expect(state.analyses.map((call) => call.actor)).toEqual([ownerId]);
 });
 
@@ -2452,8 +2895,9 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toBeVisible();
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(panel.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
   const overflow = await page.evaluate(() => ({
     width: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
@@ -2497,6 +2941,7 @@ test('authored S10 verifies actual saved drafts without publication and preserve
         priceAmount: '9.50',
         priceCurrency: 'CAD',
         servingSize: '1 bowl',
+        servingCount: 1,
         ingredients: { status: 'confirmed', items: ['lentils'] },
         allergens: { status: 'confirmed', items: [] },
         photoId,
@@ -2519,18 +2964,19 @@ test('authored S10 verifies actual saved drafts without publication and preserve
   await expect(page.locator('.review-table')).toBeVisible();
   await expect(page.getByRole('main')).toHaveCount(1);
 
+  // The background refresh after a remove no longer locks the list (Adam's slow-delete finding):
+  // while it is still running, the next remove and Undo work straight away.
   state.delayJobs = true;
   const jobsReadsBeforeRemoval = state.jobsReads;
   await page.getByRole('button', { name: 'Remove Fictional Salad', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  await expect.poll(() => state.jobsReads).toBeGreaterThan(jobsReadsBeforeRemoval);
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
   await expect(
     page.getByRole('button', { name: 'Remove Fictional Lentil Soup', exact: true }),
-  ).toBeDisabled();
-  await expect.poll(() => state.jobsReads).toBeGreaterThan(jobsReadsBeforeRemoval);
+  ).toBeEnabled();
   state.delayJobs = false;
   state.releaseJobs();
-  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeFocused();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'Remove Fictional Salad', exact: true }),
@@ -2614,7 +3060,7 @@ test('corrected extracted fields survive review return and a full reload', async
     .click();
   await page.getByRole('button', { name: 'Review ' + item.effective.name, exact: true }).click();
   await page.getByRole('textbox', { name: /^Dish name/ }).fill('Corrected fictional soup');
-  await addCategory(page, 'Soup');
+  await addCategory(page, 'Seaweed specials');
   await page.getByRole('textbox', { name: /^Price/ }).fill('7.25');
   await expect(page.getByRole('textbox', { name: /^Price \(CAD\)/ })).toBeVisible();
   await acknowledgeDish(page);
@@ -2627,6 +3073,10 @@ test('corrected extracted fields survive review return and a full reload', async
   await expect(page.locator('.mrow:not(.mhead)')).toContainText('7.25');
   expect(state.drafts[venue.venueId][0].name).not.toBe('Corrected fictional soup');
   expect(state.review.items[0].effective.name).toBe('Corrected fictional soup');
+  expect(state.review.items[0].effective.category).toBe('Seaweed specials');
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Category' }).click();
+  await expect(page.getByRole('option', { name: 'Seaweed specials', exact: true })).toHaveCount(1);
 });
 
 test('an unready or unavailable extraction does not hide other saved work', async ({
@@ -2879,6 +3329,7 @@ test('completing verification does not prepare or approve anything', async ({ co
         priceAmount: '9.50',
         priceCurrency: 'CAD',
         servingSize: '1 bowl',
+        servingCount: 1,
         ingredients: { status: 'confirmed', items: ['lentils'] },
         allergens: { status: 'confirmed', items: [] },
         photoId: crypto.randomUUID(),
@@ -2967,6 +3418,7 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
         priceAmount: '9.50',
         priceCurrency: 'CAD',
         servingSize: '1 bowl',
+        servingCount: 1,
         ingredients: { status: 'confirmed', items: ['lentils'] },
         allergens: { status: 'confirmed', items: [] },
         photoId,
@@ -2974,6 +3426,9 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
     },
   ];
   let generations = 0;
+  let reads = 0;
+  let approved = false;
+  let finishFirstGeneration: (() => void) | undefined;
   const headers = {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Headers': '*',
@@ -2982,17 +3437,33 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   await context.route(
     `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
     async (route) => {
-      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-      if (new URL(route.request().url()).pathname.endsWith('/image'))
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
         return route.fulfill({ body: image, contentType: 'image/webp', headers });
-      generations++;
+      if (path.endsWith('/approve')) {
+        approved = true;
+        return route.fulfill({ json: { approved }, headers });
+      }
+      if (method === 'GET') {
+        reads++;
+        if (generations === 0)
+          return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      } else {
+        generations++;
+        if (generations === 1)
+          await new Promise<void>((resolve) => {
+            finishFirstGeneration = resolve;
+          });
+      }
       return route.fulfill({
         json: {
           portionReview: {
             status: generations === 1 ? 'failed' : 'needs_review',
             dish_id: id,
             draft_revision_id: photoId,
-            approved: false,
+            approved,
           },
         },
         headers,
@@ -3000,12 +3471,35 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
     },
   );
   await signIn(page);
-  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
-  await expect(
-    page.getByText('The 2.5D cutout could not be generated. The original photo is retained.'),
-  ).toBeVisible();
+  const edit = page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true });
+  await edit.click();
+  const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
+  const generateBtn = page.getByRole('button', {
+    name: 'Save photo and generate 2.5D',
+    exact: true,
+  });
+  await expect.poll(() => reads + generations).toBe(1);
+  await expect(rights).not.toBeChecked();
+  await expect(generateBtn).toBeDisabled();
+  expect(generations).toBe(0);
+  expect(reads).toBe(1);
+  await rights.check();
+  await expect(generateBtn).toBeEnabled();
+  expect(generations).toBe(0);
+  await generateBtn.click();
+  await expect.poll(() => Boolean(finishFirstGeneration)).toBe(true);
+  await expect(page.getByLabel('Dish photo', { exact: true })).toBeEnabled();
+  await expect(generateBtn).toBeDisabled();
   expect(generations).toBe(1);
-  await page.getByRole('button', { name: 'Save photo and generate 2.5D', exact: true }).click();
+  finishFirstGeneration!();
+  await expect(
+    page.getByText(
+      '2.5D processing failed. Please try another photo. The original photo is retained.',
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  expect(generations).toBe(1);
+  await generateBtn.click();
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup' }),
   ).toBeVisible();
@@ -3018,11 +3512,282 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   expect(imageBounds?.height).toBeGreaterThan(0);
   expect(imageBounds?.height).toBeLessThanOrEqual(120);
   expect(generations).toBe(2);
+  await page.getByRole('button', { name: 'Approve 2.5D preview', exact: true }).click();
+  await expect(portionCard.getByText('Approved for publication review')).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await edit.click();
+  await expect(rights).not.toBeChecked();
+  await expect(portionImage).toBeVisible();
+  await expect(portionCard.getByText('Approved for publication review')).toBeVisible();
+  expect(reads).toBe(2);
+  expect(generations).toBe(2);
   await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Lentil Soup updated');
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup updated' }),
   ).toBeVisible();
   expect(generations).toBe(2);
+});
+
+test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmation (S7-VIS-06)', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  let generations = 0;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/*/photos/*/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const parts = new URL(route.request().url()).pathname.split('/');
+      if (parts.at(-1) === 'image') {
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      }
+      if (method === 'GET')
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      const draftIdx = parts.indexOf('drafts');
+      const draftId = draftIdx >= 0 ? parts[draftIdx + 1] : '';
+      const photoId = draftIdx >= 0 ? parts[draftIdx + 3] : '';
+      generations++;
+      return route.fulfill({
+        json: {
+          portionReview: {
+            status: 'needs_review',
+            dish_id: draftId,
+            draft_revision_id: photoId,
+            approved: false,
+          },
+        },
+        headers,
+      });
+    },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
+  await addCategory(page, 'Breakfast');
+  await page.getByRole('textbox', { name: /^Price/ }).fill('11.50');
+  await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('1');
+  await page.getByRole('textbox', { name: /^Ingredients/ }).fill('Eggs');
+  await page.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await page
+    .getByLabel('Dish photo', { exact: true })
+    .setInputFiles({ name: 'omelette.png', mimeType: 'image/png', buffer: image });
+
+  const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
+  await expect(rights).toBeVisible();
+  await expect(rights).not.toBeChecked();
+  const generateBtn = page.getByRole('button', {
+    name: 'Save photo and generate 2.5D',
+    exact: true,
+  });
+  await expect(generateBtn).toBeDisabled();
+  await page
+    .getByRole('checkbox', { name: /I reviewed the AI-drafted text and ingredients/ })
+    .check();
+  const continueButton = page.getByRole('button', { name: 'Continue to review', exact: true });
+  await expect(continueButton).toBeDisabled();
+  expect(state.photos.size).toBe(0);
+  expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(false);
+  expect(generations).toBe(0);
+
+  await rights.check();
+  await expect(generateBtn).toBeEnabled();
+  expect(state.photos.size).toBe(0);
+  expect(generations).toBe(0);
+  await generateBtn.click();
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
+  ).toBeVisible();
+  expect(state.photos.size).toBe(1);
+  expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(true);
+  expect(generations).toBe(1);
+
+  await page
+    .getByLabel('Dish photo', { exact: true })
+    .setInputFiles({ name: 'omelette-replacement.png', mimeType: 'image/png', buffer: image });
+  await expect(rights).not.toBeChecked();
+  await expect(generateBtn).toBeDisabled();
+  await expect(continueButton).toBeDisabled();
+  expect(state.photos.size).toBe(1);
+  expect(generations).toBe(1);
+
+  await rights.check();
+  await continueButton.click();
+  await expect(
+    page.getByText('Draft saved. This has not approved or published your menu.'),
+  ).toBeVisible();
+  await expect(continueButton).toHaveCount(0);
+  expect(state.photos.size).toBe(2);
+  expect(generations).toBe(1);
+});
+
+test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({
+  context,
+  page,
+}, testInfo) => {
+  const state = await fixture(context, true);
+  const draft = state.drafts[venue.venueId]![0]!;
+  const fields = draft.manual_fields as OwnerDishFields;
+  const photoId = fields.photoId!;
+  fields.servingSize = '1';
+  fields.servingCount = 1;
+  const original = Buffer.from(
+    await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 640;
+      const drawing = canvas.getContext('2d')!;
+      drawing.fillStyle = '#eee9de';
+      drawing.fillRect(0, 0, 640, 640);
+      drawing.beginPath();
+      drawing.arc(320, 320, 256, 0, Math.PI * 2);
+      drawing.fillStyle = '#fffdf7';
+      drawing.fill();
+      drawing.strokeStyle = '#8c8170';
+      drawing.lineWidth = 4;
+      drawing.stroke();
+      drawing.fillStyle = '#5b5143';
+      drawing.font = '24px sans-serif';
+      drawing.textAlign = 'center';
+      drawing.fillText('SYNTHETIC PLATE', 320, 330);
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    }),
+    'base64',
+  );
+  state.photos.set(photoId, original);
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${draft.id}/photos/${photoId}/portion**`,
+    (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill({ status: 204, headers })
+        : route.fulfill({
+            json: {
+              portionReview: {
+                status: 'failed',
+                dish_id: draft.id,
+                draft_revision_id: photoId,
+                approved: false,
+              },
+            },
+            headers,
+          }),
+  );
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  const people = page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true });
+  const plate = page.getByRole('textbox', { name: 'Plate size (cm)', exact: true });
+  const confirm = page.getByRole('checkbox', {
+    name: 'I measured this plate and matched its boundary to this photo.',
+    exact: true,
+  });
+  await expect(people).toHaveValue('1');
+  await expect(page.getByRole('spinbutton', { name: 'People served', exact: true })).toHaveCount(0);
+  await expect(plate).toHaveValue('');
+  await expect(confirm).toBeDisabled();
+  await plate.fill('28');
+  await expect(confirm).toBeEnabled();
+  await expect(confirm).not.toBeChecked();
+  await confirm.check();
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByText('Draft saved. This has not approved or published your menu.'),
+  ).toBeVisible();
+  expect(state.drafts[venue.venueId]![0]!.manual_fields).toMatchObject({
+    servingSize: '1',
+    servingCount: 1,
+    portionCalibration: {
+      shape: 'round',
+      width_mm: 280,
+      depth_mm: 280,
+      source_sha256: createHash('sha256').update(original).digest('hex'),
+      source_width_px: 640,
+      source_height_px: 640,
+      boundary: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+      confirmed: true,
+    },
+  });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  await expect(people).toHaveValue('1');
+  await expect(plate).toHaveValue('28');
+  await expect(confirm).toBeChecked();
+  await page.screenshot({ path: testInfo.outputPath('serving-size-desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 390);
+  await page.screenshot({ path: testInfo.outputPath('serving-size-mobile.png'), fullPage: true });
+
+  await test.step('Reject a fractional people count without saving the draft', async () => {
+    const savedVersion = state.drafts[venue.venueId]![0]!.draft_version;
+    await people.fill('1.5');
+    await acknowledgeDish(page);
+    await expect(
+      page.getByRole('button', { name: 'Continue to review', exact: true }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    // Continue is aria-disabled for invalid fields. Enter still exercises form validation;
+    // locator.click() would wait for the button to become enabled until the test times out.
+    await people.press('Enter');
+    await expect(page.getByText('Enter a whole number of people from 1 to 100')).toBeVisible();
+    expect(state.drafts[venue.venueId]![0]!.draft_version).toBe(savedVersion);
+  });
+  await people.fill('2');
+  await expect(plate).toHaveValue('28');
+  await expect(confirm).not.toBeChecked();
+  await confirm.check();
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByText('Draft saved. This has not approved or published your menu.'),
+  ).toBeVisible();
+  expect(state.drafts[venue.venueId]![0]!.manual_fields).toMatchObject({
+    servingSize: '2',
+    servingCount: 2,
+    portionCalibration: { width_mm: 280, depth_mm: 280 },
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  await expect(people).toHaveValue('2');
+  await expect(plate).toHaveValue('28');
+  await expect(confirm).toBeChecked();
+  await plate.fill('30 × 20 cm');
+  await expect(confirm).not.toBeChecked();
+  await expect(confirm).toBeEnabled();
+  await confirm.check();
+  const left = page.getByRole('spinbutton', { name: 'Plate boundary left (%)', exact: true });
+  await left.fill('95');
+  await expect(confirm).not.toBeChecked();
+  await expect(confirm).toBeDisabled();
+  await expect(page.getByText(/Keep the whole boundary inside the photo/)).toBeVisible();
+  await left.fill('10');
+  await confirm.check();
+  await page.getByLabel('Dish photo', { exact: true }).setInputFiles({
+    name: 'replacement-synthetic.png',
+    mimeType: 'image/png',
+    buffer: original,
+  });
+  await expect(confirm).not.toBeChecked();
+  await expect(confirm).toBeDisabled();
+  await expect(
+    page.getByText('Save the new photo before confirming its measurements.'),
+  ).toBeVisible();
 });
 
 test('a dish approved by an earlier preparation can still be edited (Back/Edit)', async ({
@@ -3055,6 +3820,7 @@ test('a dish approved by an earlier preparation can still be edited (Back/Edit)'
         priceAmount: '9.50',
         priceCurrency: 'CAD',
         servingSize: '1 bowl',
+        servingCount: 1,
         ingredients: { status: 'confirmed', items: ['lentils'] },
         allergens: { status: 'confirmed', items: [] },
         photoId: null,
@@ -3095,24 +3861,39 @@ test('Overview uses validated KPI cards and clears their values across restauran
       avg_interaction_time_seconds: { value: null, status: 'SUPPRESSED' },
     },
   };
-  let secondStarted = false;
-  let releaseSecond = () => {};
+  let venueMetric = 31;
+  let delayVenue = false;
+  let firstRequests = 0;
+  const releaseLate = Promise.withResolvers<void>();
+  const finishedLate = Promise.withResolvers<void>();
+  const secondStarted = Promise.withResolvers<void>();
+  const releaseSecond = Promise.withResolvers<void>();
   await context.route(`${api}/api/v1/venues/*/analytics/dishes*`, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const id = new URL(route.request().url()).pathname.split('/')[4];
-    if (id === otherVenue.venueId)
-      await new Promise<void>((resolve) => {
-        releaseSecond = resolve;
-        secondStarted = true;
+    const reportSummary = {
+      ...summary,
+      current: { ...current, menu_sessions: { value: venueMetric, status: 'NORMAL' } },
+    };
+    const late = id === venue.venueId && delayVenue;
+    if (id === venue.venueId) firstRequests++;
+    if (late) await releaseLate.promise;
+    if (id === otherVenue.venueId) {
+      secondStarted.resolve();
+      await releaseSecond.promise;
+    }
+    try {
+      await route.fulfill({
+        json: OwnerDishReportSchema.parse({
+          ...UNEEZA_REPORT,
+          venue_id: id,
+          ...(id === venue.venueId ? { summary: reportSummary } : {}),
+        }),
+        headers: { 'Access-Control-Allow-Origin': origin },
       });
-    await route.fulfill({
-      json: OwnerDishReportSchema.parse({
-        ...UNEEZA_REPORT,
-        venue_id: id,
-        ...(id === venue.venueId ? { summary } : {}),
-      }),
-      headers: { 'Access-Control-Allow-Origin': origin },
-    });
+    } finally {
+      if (late) finishedLate.resolve();
+    }
   });
   await signIn(page, undefined, false);
   await openAccount(page);
@@ -3128,17 +3909,107 @@ test('Overview uses validated KPI cards and clears their values across restauran
   await expect(cards.nth(3).locator('.v')).toHaveText('Unavailable');
   await expect(cards.nth(4).locator('.v')).toHaveText('Unavailable');
   await expect(page.getByRole('heading', { name: 'How your menu did this period' })).toBeVisible();
-  await openAccount(page);
-  await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
-  await expect(cards).toHaveCount(0);
-  await page.getByRole('button', { name: 'Overview', exact: true }).click();
-  await expect.poll(() => secondStarted).toBe(true);
-  await expect(cards.nth(0).locator('.v')).toHaveText('Unavailable');
-  releaseSecond();
-  await expect(cards.nth(0).locator('.v')).toHaveText('Unavailable');
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+  await expect(refresh).toBeEnabled();
+  venueMetric = 57;
+  await refresh.click();
+  await expect(cards.nth(0).locator('.v')).toHaveText('57');
+  const requestsBeforeDelay = firstRequests;
+  venueMetric = 78;
+  delayVenue = true;
+  try {
+    await refresh.click();
+    await expect.poll(() => firstRequests).toBe(requestsBeforeDelay + 1);
+    await expect(refresh).toBeDisabled();
+    await expect(cards.nth(0).locator('.v')).toHaveText('57');
+    await openAccount(page);
+    await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
+    await expect(cards).toHaveCount(0);
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await secondStarted.promise;
+    await expect(cards.nth(0).locator('.v')).toHaveText('Unavailable');
+    releaseSecond.resolve();
+    await expect(refresh).toBeEnabled();
+    releaseLate.resolve();
+    await finishedLate.promise;
+    await expect(cards.nth(0).locator('.v')).toHaveText('Unavailable');
+  } finally {
+    releaseLate.resolve();
+    releaseSecond.resolve();
+  }
   await openAccount(page);
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(cards).toHaveCount(0);
+});
+
+test('Refresh report recovers an unavailable report and clears values when it becomes unavailable', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  state.reportStatus = 503;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+  await expect(refresh).toBeEnabled();
+  await expect(page.getByText('Reports aren’t available for this restaurant yet.')).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  state.reportStatus = 200;
+  await refresh.click();
+  await expect(page.getByRole('table').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
+  await expect(page.getByRole('table')).toBeVisible();
+  state.reportStatus = 503;
+  await refresh.click();
+  await expect(page.getByText('Reports aren’t available for this restaurant yet.')).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(refresh).toBeEnabled();
+  await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 390);
+});
+
+test('Refresh report rejects a wrong-venue response and recovers with the correct venue', async ({
+  context,
+  page,
+}) => {
+  await fixture(context, true);
+  let reportVenueId = venue.venueId;
+  let dishName = 'Initial report bowl';
+  await context.route(`${api}/api/v1/venues/${venue.venueId}/analytics/dishes*`, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          json: {
+            ...UNEEZA_REPORT,
+            venue_id: reportVenueId,
+            dishes: UNEEZA_REPORT.dishes.map((dish, index) =>
+              index === 0 ? { ...dish, name: dishName } : dish,
+            ),
+          },
+          headers: { 'Access-Control-Allow-Origin': origin },
+        })
+      : route.fallback(),
+  );
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const table = page.getByRole('table').first();
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+  await expect(table).toContainText('Initial report bowl');
+
+  reportVenueId = otherVenue.venueId;
+  dishName = 'Other venue bowl';
+  await refresh.click();
+  await expect(page.getByText('We couldn’t verify this report, so it isn’t shown.')).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await expect(page.getByText('Other venue bowl', { exact: true })).toHaveCount(0);
+  await expect(refresh).toBeEnabled();
+
+  reportVenueId = venue.venueId;
+  dishName = 'Refreshed report bowl';
+  await refresh.click();
+  await expect(table).toContainText('Refreshed report bowl');
+  await expect(table).not.toContainText('Initial report bowl');
 });
 
 test('staging creation retries the same command, opens S05 and keeps the next actor isolated', async ({
@@ -3277,4 +4148,63 @@ test('a delayed creation response cannot select a restaurant after the actor sig
   );
   await expect(page.getByRole('option', { name: venue.name, exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Test restaurant name (Staging testing)')).toHaveCount(0);
+});
+
+test('removes several dishes in a row without waiting for each refresh', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const base = {
+    job_id: null,
+    origin: 'manual',
+    draft_version: 1,
+    category: 'Soup',
+    description: 'Synthetic dish.',
+    price_amount: '9.50',
+    price_currency: 'CAD',
+    ingredients: ['lentils'],
+    source_text: null,
+    review_warnings: [],
+    review_status: 'pending',
+    verification_status: 'not_verified',
+  };
+  state.drafts[venue.venueId] = ['Fictional One', 'Fictional Two', 'Fictional Three'].map(
+    (name) => {
+      const id = crypto.randomUUID();
+      return {
+        ...base,
+        id,
+        draft_id: id,
+        name,
+        manual_fields: {
+          name,
+          category: 'Soup',
+          description: 'Synthetic dish.',
+          priceAmount: '9.50',
+          priceCurrency: 'CAD',
+          servingSize: '1 bowl',
+          ingredients: { status: 'confirmed', items: ['lentils'] },
+          allergens: { status: 'confirmed', items: [] },
+        },
+      };
+    },
+  ) as never;
+  await signIn(page, undefined, false);
+  await page.getByRole('button', { name: 'Edit: Add your menu', exact: true }).click();
+  await expect(page.locator('.review-table')).toBeVisible();
+  // Hold every refresh: before, each remove waited for it and the next click was ignored.
+  state.delayJobs = true;
+  for (const name of ['Fictional One', 'Fictional Two']) {
+    await page.getByRole('button', { name: `Remove ${name}`, exact: true }).click();
+    await expect(page.getByRole('button', { name: `Remove ${name}`, exact: true })).toHaveCount(0);
+  }
+  await expect
+    .poll(() => state.drafts[venue.venueId]!.filter((draft) => draft.removed_at).length)
+    .toBe(2);
+  await expect(
+    page.getByRole('button', { name: 'Remove Fictional Three', exact: true }),
+  ).toBeVisible();
+  state.delayJobs = false;
+  state.releaseJobs();
 });

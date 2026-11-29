@@ -42,6 +42,7 @@ import {
   type ReviewCandidateCommand,
   ReviewCandidateCommandSchema,
   type ReviewCandidateItemResponse,
+  resolveServingCount,
   type SubmitMenuIngestionRequest,
   SubmitMenuIngestionRequestSchema,
   type SubmitOrderDeletionResponse,
@@ -118,6 +119,7 @@ import {
   OwnerInsightActionError,
   updateOwnerInsightAction,
 } from './owner-insight-actions';
+import { assertManualDraftReady } from './owner-menu';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
   PREPARED_ASSET_PATH,
@@ -130,13 +132,24 @@ import {
   readPreparedPreviewAsset,
 } from './owner-prepare';
 import { fetchPreparedMenu, listPreparedMenus, type OwnHost } from './owner-publication';
-import { readOwnerReport as queryOwnerReport } from './owner-report';
+import { type OwnerReportSource, readOwnerReport as queryOwnerReport } from './owner-report';
+import { ownerReportDishDayStart, ownerReportDishLiveStart } from './owner-report-batches';
 import {
   buildOwnerReportExportFilename,
   type ExportableOwnerReport,
   serializeOwnerReportCsv,
 } from './owner-report-export';
+import {
+  OwnerReportPostHogUnavailableError,
+  readLivePostHogOwnerEvents,
+} from './owner-report-posthog';
 import { registerOwnerVenueCreation } from './owner-venue-create';
+import {
+  ownerWorkflowAvailable,
+  PRODUCTION_DINER_ORIGIN,
+  PRODUCTION_OWNER_ORIGIN,
+  productionOwnerReportingEnabled,
+} from './owner-workflow-environment';
 import { listOwnerVenues } from './owner-workspace';
 import {
   createPublicMenuResponse,
@@ -182,12 +195,20 @@ export type Bindings = {
   OWNER_AI_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   INGREDIENT_ARTWORK_ENABLED?: string;
   APP_ENV?: string;
+  OWNER_WORKFLOW_ENABLED?: string;
+  OWNER_PRODUCTION_REPORTS_ENABLED?: string;
+  OWNER_PRODUCTION_REPORT_WINDOW?: string;
+  OWNER_PRODUCTION_REPORT_DISH_DAY_START?: string;
+  OWNER_PRODUCTION_REPORT_DISH_LIVE_START?: string;
+  OWNER_REPORT_DISPLAY_ACTIONS_ENABLED?: string;
+  PRODUCTION_OBSERVATION_PROVENANCE_ENABLED?: string;
   DINER_PUBLIC_ORIGIN?: string;
   SYNTHETIC_REPORT_VENUE_ID?: string;
   AUTH_ISSUER?: string;
   LOCAL_DATABASE_URL?: string;
   HYPERDRIVE?: { connectionString: string };
   POSTHOG_PROJECT_ID?: string;
+  POSTHOG_OWNER_REPORT_READ_KEY?: string;
   TEAM_GITHUB_TOKEN?: string;
   LOCAL_GITHUB_API_URL?: string;
   MENU_TOKEN_ISSUER?: string;
@@ -319,7 +340,7 @@ type Dependencies = {
     venueId: string,
     now: Date,
     env: Bindings,
-    source: 'synthetic',
+    source: OwnerReportSource,
   ) => ReturnType<typeof queryOwnerReport>;
   verifyTeam?: (authorization: string, env: Bindings) => Promise<void>;
   verifyMenu?: (authorization: string, env: Bindings) => Promise<MenuAuthority>;
@@ -520,6 +541,7 @@ export const DINER_CORS_ALLOWED_ORIGINS = [
 ] as const;
 
 function allowedDinerOrigin(origin: string, env: Bindings | undefined) {
+  if (env?.APP_ENV === 'production') return origin === PRODUCTION_DINER_ORIGIN ? origin : undefined;
   return DINER_CORS_ALLOWED_ORIGINS.some((allowed) => allowed === origin) ||
     (env?.APP_ENV === 'staging' &&
       env.DINER_PUBLIC_ORIGIN === 'https://routing-staging.peekaplate-diner-staging.pages.dev' &&
@@ -531,7 +553,7 @@ function allowedDinerOrigin(origin: string, env: Bindings | undefined) {
 function dinerLinkResponse(link: { path: string }, env: Bindings) {
   const origin =
     env.APP_ENV === 'production'
-      ? 'https://peekaplate.app'
+      ? PRODUCTION_DINER_ORIGIN
       : env.APP_ENV === 'local'
         ? 'http://127.0.0.1:5186'
         : env.APP_ENV === 'staging' &&
@@ -555,6 +577,26 @@ export const CONSOLE_REPORT_CORS_ALLOWED_ORIGINS = [
   'https://peekaplate-console-staging.pages.dev',
   'http://127.0.0.1:5174',
 ] as const;
+
+function ownerConsoleOrigin(origin: string, env: Bindings | undefined) {
+  if (env?.APP_ENV === 'production')
+    return ownerWorkflowAvailable(env) && origin === PRODUCTION_OWNER_ORIGIN ? origin : undefined;
+  return CONSOLE_REPORT_CORS_ALLOWED_ORIGINS.some((allowed) => allowed === origin)
+    ? origin
+    : undefined;
+}
+
+function ownerReportRequestSource(url: string, env: Bindings): OwnerReportSource | null {
+  const sources = new URL(url).searchParams.getAll('source');
+  if (sources.length !== 1) return null;
+  if (env.APP_ENV === 'production')
+    return productionOwnerReportingEnabled(env) && sources[0] === 'production'
+      ? 'production'
+      : null;
+  return ['staging', 'local'].includes(env.APP_ENV ?? '') && sources[0] === 'synthetic'
+    ? 'synthetic'
+    : null;
+}
 
 /**
  * Native rate limiting for token-scoped observation ingestion.
@@ -657,7 +699,15 @@ const dependencies: Dependencies = {
   consumeObservationRateLimit: consumeJtiRateLimit,
   async enqueueObservation(message, env) {
     if (!env.OBSERVATION_QUEUE) throw new MenuTokenUnavailableError();
-    await env.OBSERVATION_QUEUE.send(ObservationQueueEnvelopeSchema.parse(message));
+    // The public DTO cannot carry this marker. This call follows exact issuer verification.
+    const envelope =
+      message.kind === 'observation.v2' &&
+      env.APP_ENV === 'production' &&
+      env.PRODUCTION_OBSERVATION_PROVENANCE_ENABLED === 'true' &&
+      env.MENU_TOKEN_ISSUER === 'https://api.peekaplate.app/'
+        ? { ...message, sourceEnvironment: 'production' }
+        : message;
+    await env.OBSERVATION_QUEUE.send(ObservationQueueEnvelopeSchema.parse(envelope));
   },
   async execute(actorId, venueId, input, env) {
     const connectionString =
@@ -678,7 +728,8 @@ const dependencies: Dependencies = {
     const client = new Client({ connectionString, connectionTimeoutMillis: 5000 });
     try {
       await client.connect();
-      return await approveMenuRevision(client, actorId, venueId, input);
+      const storage = env.INGESTION_REPORTS_BUCKET?.get ? preparedStorage(env) : undefined;
+      return await approveMenuRevision(client, actorId, venueId, input, storage);
     } finally {
       await client.end();
     }
@@ -690,7 +741,8 @@ const dependencies: Dependencies = {
     const client = new Client({ connectionString, connectionTimeoutMillis: 5000 });
     try {
       await client.connect();
-      return await publishMenu(client, actorId, venueId, input);
+      const storage = env.INGESTION_REPORTS_BUCKET?.get ? preparedStorage(env) : undefined;
+      return await publishMenu(client, actorId, venueId, input, storage);
     } finally {
       await client.end();
     }
@@ -757,6 +809,41 @@ const dependencies: Dependencies = {
         source === 'synthetic' &&
         ['local', 'staging'].includes(env.APP_ENV ?? '') &&
         configuredSyntheticReportVenues(env).includes(venueId.toLowerCase());
+      if (source === 'production' && productionOwnerReportingEnabled(env)) {
+        return await queryOwnerReport(client, actorId, venueId, now, source, {
+          includeSummary: true,
+          productionDay: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-day',
+          productionToday: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-today',
+          productionDishLiveStart: ownerReportDishLiveStart(
+            env.OWNER_PRODUCTION_REPORT_DISH_LIVE_START,
+          ),
+          productionDishDayStart: ownerReportDishDayStart(
+            env.OWNER_PRODUCTION_REPORT_DISH_DAY_START,
+          ),
+          includeDisplayActions: env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true',
+          productionPublications: {
+            storage: preparedStorage(env),
+            origin: 'https://api.peekaplate.app',
+          },
+          readTodayEvents: async (venueId, start, end) => {
+            if (!env.POSTHOG_OWNER_REPORT_READ_KEY || !env.POSTHOG_PROJECT_ID)
+              throw new AuthUnavailableError();
+            try {
+              return await readLivePostHogOwnerEvents({
+                projectId: env.POSTHOG_PROJECT_ID,
+                readKey: env.POSTHOG_OWNER_REPORT_READ_KEY,
+                venueId,
+                windowStart: start.toISOString(),
+                windowEnd: end.toISOString(),
+              });
+            } catch (error) {
+              if (error instanceof OwnerReportPostHogUnavailableError)
+                throw new AuthUnavailableError();
+              throw error;
+            }
+          },
+        });
+      }
       if (!syntheticReport) throw new AuthUnavailableError();
       return await queryOwnerReport(client, actorId, venueId, now, source, {
         trafficClass: syntheticReportTrafficClass(venueId),
@@ -1031,44 +1118,64 @@ export async function approveDishDraftAtomic(
     ) {
       throw new IngestionError('draft_confirmation_required', 409);
     }
-    if (
-      !draft.name ||
-      (manual && (!manual.category || manual.priceAmount === null || manual.priceCurrency === null))
-    ) {
+    if (manual) assertManualDraftReady(manual);
+    if (!draft.name || corrected.allergens?.status === 'proposed') {
       throw new IngestionError('draft_incomplete', 409);
     }
     const approvedPhotoId = manual?.photoId ?? corrected.photo_id ?? null;
+    const portionCalibration = manual ? manual.portionCalibration : corrected.portion_calibration;
+    if (portionCalibration && !approvedPhotoId)
+      throw new IngestionError('portion_calibration_mismatch', 409);
     if (approvedPhotoId) {
-      const photo = await client.query(
-        'SELECT id FROM app_private.dish_draft_photo WHERE tenant_id=$1 AND draft_id=$2 AND id=$3',
+      const photo = await client.query<{ id: string; source_hash: string }>(
+        'SELECT id,source_hash FROM app_private.dish_draft_photo WHERE tenant_id=$1 AND draft_id=$2 AND id=$3',
         [venueId, draftId, approvedPhotoId],
       );
       if (photo.rowCount !== 1) throw new IngestionError('photo_not_found', 404);
+      if (portionCalibration && photo.rows[0]?.source_hash !== portionCalibration.source_sha256)
+        throw new IngestionError('portion_calibration_mismatch', 409);
     }
 
     const newDishId = options.preparedDishId ?? crypto.randomUUID();
     const revisionCommandId = crypto.randomUUID();
+    // Match the reviewed people count when legacy work is approved directly from S10.
+    // Resolution is recorded only in this new revision, never written back into old drafts.
+    const servingCount = resolveServingCount(
+      manual ? manual.servingCount : resolved.serving_count,
+      manual ? manual.servingSize : corrected.serving_size,
+      portionCalibration,
+    );
     const facts = manual
       ? {
-          ...(manual.servingCount !== undefined ? { servingCount: manual.servingCount } : {}),
+          ...(manual.portionCalibration !== undefined
+            ? { portionCalibration: manual.portionCalibration }
+            : {}),
+          ...(manual.servingSize !== undefined ? { servingSize: manual.servingSize } : {}),
+          ...(servingCount !== undefined ? { servingCount } : {}),
           category: manual.category,
           priceAmount: manual.priceAmount,
           priceCurrency: manual.priceCurrency,
           ingredients: manual.ingredients.status === 'confirmed' ? manual.ingredients.items : null,
           allergens: manual.allergens.status === 'confirmed' ? manual.allergens.items : null,
+          ...(manual.dietary !== undefined ? { dietary: manual.dietary } : {}),
           photoId: manual.photoId,
         }
       : reviewed
         ? {
-            ...(resolved.serving_count !== undefined
-              ? { servingCount: resolved.serving_count }
+            ...(corrected.portion_calibration !== undefined
+              ? { portionCalibration: corrected.portion_calibration }
               : {}),
+            ...(corrected.serving_size !== undefined
+              ? { servingSize: corrected.serving_size }
+              : {}),
+            ...(servingCount !== undefined ? { servingCount } : {}),
             category: resolved.category,
             priceAmount: resolved.price_amount,
             priceCurrency: resolved.price_currency,
             ingredients: resolved.ingredients,
             allergens:
               corrected.allergens?.status === 'confirmed' ? corrected.allergens.items : null,
+            ...(corrected.dietary !== undefined ? { dietary: corrected.dietary } : {}),
             photoId: approvedPhotoId,
           }
         : undefined;
@@ -1144,17 +1251,50 @@ export async function approveDishDraftAtomic(
   }
 }
 
+const HSTS_HEADER_VALUE = 'max-age=2592000';
+
+function isHttpsRequest(request: Request): boolean {
+  return new URL(request.url).protocol === 'https:';
+}
+
 export function createApp(services: Dependencies = dependencies) {
   const app = new Hono<{ Bindings: Bindings }>();
   app.use('*', async (c, next) => {
-    c.header('Cache-Control', 'no-store');
-    c.header('X-Request-ID', crypto.randomUUID());
+    const requestId = crypto.randomUUID();
+    const isProduction = c.env?.APP_ENV === 'production';
+    const https = isHttpsRequest(c.req.raw);
+
+    if (isProduction && !https) {
+      const target = new URL(c.req.url);
+      target.protocol = 'https:';
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: target.toString(),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Request-ID': requestId,
+        },
+      });
+    }
+
+    c.header('X-Request-ID', requestId);
     await next();
+
+    if (!c.res.headers.has('Cache-Control')) {
+      c.header('Cache-Control', 'no-store');
+    }
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Request-ID', requestId);
+    if (isProduction && https) {
+      c.header('Strict-Transport-Security', HSTS_HEADER_VALUE);
+    }
   });
   registerOwnerAnalysisRoutes(app, {
     verify: services.verify,
     ...(services.readOwnerReport ? { readReport: services.readOwnerReport } : {}),
     allowedOrigins: CONSOLE_REPORT_CORS_ALLOWED_ORIGINS,
+    allowedOrigin: ownerConsoleOrigin,
     syntheticVenues: SYNTHETIC_REPORT_VENUE_ALLOWLIST,
     ...(services.now ? { now: services.now } : {}),
   });
@@ -1168,7 +1308,7 @@ export function createApp(services: Dependencies = dependencies) {
   app.use(
     '/staff/venues',
     cors({
-      origin: [...CONSOLE_REPORT_CORS_ALLOWED_ORIGINS],
+      origin: (origin, c) => ownerConsoleOrigin(origin, c.env),
       allowMethods: ['GET', 'POST', 'OPTIONS'],
       allowHeaders: ['Authorization', 'Content-Type'],
       maxAge: 86400,
@@ -1176,8 +1316,7 @@ export function createApp(services: Dependencies = dependencies) {
   );
   app.get('/staff/venues', async (c) => {
     const env = c.env ?? {};
-    if (!['local', 'staging'].includes(env.APP_ENV ?? ''))
-      return c.json({ error: 'not_found' }, 404);
+    if (!ownerWorkflowAvailable(env)) return c.json({ error: 'not_found' }, 404);
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer \S+$/i.test(authorization))
       return c.json({ error: 'unauthorized' }, 401);
@@ -1195,6 +1334,7 @@ export function createApp(services: Dependencies = dependencies) {
     verify: services.verify,
     database: withDatabase,
     allowedOrigins: CONSOLE_REPORT_CORS_ALLOWED_ORIGINS,
+    productionOrigin: PRODUCTION_OWNER_ORIGIN,
   });
   app.get('/.well-known/jwks.json', async (c) => {
     if (!services.readMenuJwks) throw new AuthUnavailableError();
@@ -1250,7 +1390,7 @@ export function createApp(services: Dependencies = dependencies) {
     )
       return next();
     return cors({
-      origin: [...CONSOLE_REPORT_CORS_ALLOWED_ORIGINS],
+      origin: (origin, context) => ownerConsoleOrigin(origin, context.env),
       allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS'],
       allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
       exposeHeaders: ['Location'],
@@ -1260,7 +1400,7 @@ export function createApp(services: Dependencies = dependencies) {
   app.use(
     '/venues/:venueId/owner-insight-actions',
     cors({
-      origin: [...CONSOLE_REPORT_CORS_ALLOWED_ORIGINS],
+      origin: (origin, c) => ownerConsoleOrigin(origin, c.env),
       allowMethods: ['GET', 'OPTIONS'],
       allowHeaders: ['Authorization'],
       maxAge: 86400,
@@ -1411,11 +1551,10 @@ export function createApp(services: Dependencies = dependencies) {
     const result = await services.readAnalytics(projectId, kind, parsed.data, env);
     return c.json(TeamAnalyticsResponseSchema.parse(result));
   });
-  // CORS only: authentication, the synthetic-source rule and venue access below are unchanged.
   app.use(
     '/api/v1/venues/:venueId/analytics/dishes',
     cors({
-      origin: [...CONSOLE_REPORT_CORS_ALLOWED_ORIGINS],
+      origin: (origin, c) => ownerConsoleOrigin(origin, c.env),
       allowMethods: ['GET', 'OPTIONS'],
       allowHeaders: ['Authorization'],
       exposeHeaders: [OWNER_REPORT_REFERENCE_HEADER],
@@ -1431,40 +1570,64 @@ export function createApp(services: Dependencies = dependencies) {
     const scope = VenueScopeSchema.safeParse(c.req.param());
     if (!scope.success) return c.json({ error: 'invalid_request' }, 400);
     const env = c.env ?? {};
-    const sources = new URL(c.req.url).searchParams.getAll('source');
-    if (
-      !['local', 'staging'].includes(env.APP_ENV ?? '') ||
-      sources.length !== 1 ||
-      sources[0] !== 'synthetic'
-    ) {
+    const source = ownerReportRequestSource(c.req.url, env);
+    if (!source) {
       return c.json({ error: 'service_unavailable' }, 503);
     }
-    if (!configuredSyntheticReportVenues(env).includes(scope.data.venueId.toLowerCase())) {
+    if (
+      source === 'synthetic' &&
+      !configuredSyntheticReportVenues(env).includes(scope.data.venueId.toLowerCase())
+    ) {
       return c.json({ error: 'service_unavailable' }, 503);
     }
     if (!services.readOwnerReport) throw new AuthUnavailableError();
     const now = services.now?.() ?? new Date();
     const venueId = scope.data.venueId.toLowerCase();
-    const report = await services.readOwnerReport(actorId, venueId, now, env, 'synthetic');
+    const report = await services.readOwnerReport(actorId, venueId, now, env, source);
+    c.header('Cache-Control', 'no-store');
+    const showDisplayActions =
+      source !== 'production' ||
+      (env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true' &&
+        c.req.query('displayActions') === 'true');
+    let responseReport = report;
+    if (!showDisplayActions) {
+      const legacy = OwnerDishReportSchema.parse(report);
+      const missing = { value: null, status: 'MISSING' } as const;
+      responseReport = {
+        ...legacy,
+        dishes: legacy.dishes.map(({ display_actions: _, ...dish }) => dish),
+        ...(legacy.summary
+          ? {
+              summary: {
+                ...legacy.summary,
+                current: { ...legacy.summary.current, portion_previews_shown: missing },
+                baseline: { ...legacy.summary.baseline, portion_previews_shown: missing },
+              },
+            }
+          : {}),
+      };
+    }
     if (env.OWNER_AI_RESPONSES_ENABLED === 'true' && env.OWNER_AI_REPORT_REFERENCE_SECRET) {
       try {
+        const parsedReport = OwnerDishReportSchema.parse(report);
         const reference = await mintOwnerReportReference(
-          OwnerDishReportSchema.parse(report),
+          parsedReport,
           { actorId, venueId },
           env.OWNER_AI_REPORT_REFERENCE_SECRET,
           now,
+          showDisplayActions,
         );
         c.header(OWNER_REPORT_REFERENCE_HEADER, reference);
       } catch {
         // The owner can still read the authorized report when its optional AI reference is unavailable.
       }
     }
-    return c.json(report);
+    return c.json(responseReport);
   });
   app.use(
     '/api/v1/venues/:venueId/analytics/dishes/export',
     cors({
-      origin: [...CONSOLE_REPORT_CORS_ALLOWED_ORIGINS],
+      origin: (origin, c) => ownerConsoleOrigin(origin, c.env),
       allowMethods: ['GET', 'OPTIONS'],
       allowHeaders: ['Authorization'],
       maxAge: 86400,
@@ -1479,15 +1642,14 @@ export function createApp(services: Dependencies = dependencies) {
     const scope = VenueScopeSchema.safeParse(c.req.param());
     if (!scope.success) return c.json({ error: 'invalid_request' }, 400);
     const env = c.env ?? {};
-    const sources = new URL(c.req.url).searchParams.getAll('source');
-    if (
-      !['local', 'staging'].includes(env.APP_ENV ?? '') ||
-      sources.length !== 1 ||
-      sources[0] !== 'synthetic'
-    ) {
+    const source = ownerReportRequestSource(c.req.url, env);
+    if (!source) {
       return c.json({ error: 'service_unavailable' }, 503);
     }
-    if (!configuredSyntheticReportVenues(env).includes(scope.data.venueId.toLowerCase())) {
+    if (
+      source === 'synthetic' &&
+      !configuredSyntheticReportVenues(env).includes(scope.data.venueId.toLowerCase())
+    ) {
       return c.json({ error: 'service_unavailable' }, 503);
     }
     if (!services.readOwnerReport) throw new AuthUnavailableError();
@@ -1496,7 +1658,7 @@ export function createApp(services: Dependencies = dependencies) {
       scope.data.venueId.toLowerCase(),
       services.now?.() ?? new Date(),
       env,
-      'synthetic',
+      source,
     );
     const typedReport = report as ExportableOwnerReport;
     const csv = serializeOwnerReportCsv(typedReport);
@@ -1655,8 +1817,7 @@ export function createApp(services: Dependencies = dependencies) {
     '/venues/:venueId/prepared-menus/:menuId/:revisionId/assets/:assetId/:file',
   ]) {
     app.get(path, async (c) => {
-      if (!['local', 'staging'].includes(c.env?.APP_ENV ?? ''))
-        return c.json({ error: 'not_found' }, 404);
+      if (!ownerWorkflowAvailable(c.env)) return c.json({ error: 'not_found' }, 404);
       const authorization = c.req.header('Authorization');
       if (!authorization || !/^Bearer \S+$/i.test(authorization))
         return c.json({ error: 'unauthorized' }, 401);
@@ -1699,8 +1860,7 @@ export function createApp(services: Dependencies = dependencies) {
   // Part A: after S10/S11 verification the owner's verified dishes become a prepared menu for
   // S13. Owner-only (checked again inside the admit function); never approves or publishes.
   app.post('/venues/:venueId/prepared-menus/prepare', async (c) => {
-    if (!['local', 'staging'].includes(c.env?.APP_ENV ?? ''))
-      return c.json({ error: 'not_found' }, 404);
+    if (!ownerWorkflowAvailable(c.env)) return c.json({ error: 'not_found' }, 404);
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer \S+$/i.test(authorization))
       return c.json({ error: 'unauthorized' }, 401);
@@ -1737,11 +1897,14 @@ export function createApp(services: Dependencies = dependencies) {
   });
 
   app.get('/venues/:venueId/owner-insight-actions', async (c) => {
+    const env = c.env ?? {};
+    if (env.APP_ENV === 'production' && !ownerWorkflowAvailable(env))
+      return c.json({ error: 'not_found' }, 404);
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer \S+$/i.test(authorization)) {
       return c.json({ error: 'unauthorized' }, 401);
     }
-    const actorId = await services.verify(authorization, c.env ?? {});
+    const actorId = await services.verify(authorization, env);
     const scope = VenueScopeSchema.safeParse(c.req.param());
     if (!scope.success) return c.json({ error: 'invalid_request' }, 400);
 
@@ -1753,12 +1916,7 @@ export function createApp(services: Dependencies = dependencies) {
     }
     if (!services.listOwnerActions) throw new AuthUnavailableError();
 
-    const result = await services.listOwnerActions(
-      actorId,
-      scope.data.venueId,
-      query.data,
-      c.env ?? {},
-    );
+    const result = await services.listOwnerActions(actorId, scope.data.venueId, query.data, env);
     return c.json(result);
   });
 
@@ -1868,8 +2026,7 @@ export function createApp(services: Dependencies = dependencies) {
   });
 
   app.post('/venues/:venueId/menus/uploads', async (c) => {
-    if (c.env?.APP_ENV !== 'staging' && c.env?.APP_ENV !== 'local')
-      return c.json({ error: 'not_found' }, 404);
+    if (!ownerWorkflowAvailable(c.env)) return c.json({ error: 'not_found' }, 404);
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer \S+$/i.test(authorization))
       return c.json({ error: 'unauthorized' }, 401);
@@ -2461,6 +2618,7 @@ export async function handleQueueBatch(
       (env.EXTRACTION_SERVICE_URL
         ? createHttpPythonExtractor({
             serviceUrl: env.EXTRACTION_SERVICE_URL,
+            environment: env.APP_ENV === 'production' ? 'production' : 'staging',
             ...(env.EXTRACTION_SERVICE_SECRET !== undefined
               ? { authToken: env.EXTRACTION_SERVICE_SECRET }
               : {}),

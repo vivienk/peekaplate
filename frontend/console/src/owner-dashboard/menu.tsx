@@ -149,12 +149,15 @@ export function DishForm(props: {
   cancel: () => void;
   toReview: () => void;
   requireReviewBox?: boolean;
+  /** The page's Category list; the demo's fixed list when absent. */
+  categories?: readonly string[];
+  onAddCategory?: (category: string) => void;
 }) {
   const fromInsight = props.ed.from ? INSIGHTS.find((i) => i.id === props.ed.from) : undefined;
   return (
     <DishFormView
       {...props}
-      categories={CATS}
+      categories={props.categories ?? CATS}
       imageFor={imgOf}
       onSelectPhoto={(file) =>
         toDataUrl(file, (url) => {
@@ -199,6 +202,12 @@ function DinerCard({ d, showIng }: { d: MenuItem; showIng: boolean }) {
               <b>Allergens:</b> {d.alg.join(', ')}
             </>
           )}
+          {d.diet.length > 0 && (
+            <>
+              <br />
+              <b>Dietary:</b> {d.diet.join(', ')}
+            </>
+          )}
         </p>
       ) : (
         <p className="muted" style={{ fontSize: 13 }}>
@@ -238,6 +247,7 @@ export function Review({
         ch('desc') && 'Description',
         orig.ing.join('|') !== dr.ing.join('|') && 'Ingredients',
         orig.alg.join('|') !== dr.alg.join('|') && 'Allergens',
+        orig.diet.join('|') !== dr.diet.join('|') && 'Dietary',
         (orig.upload || '') !== (dr.upload || '') && 'Photo',
       ].filter(Boolean)
     : ['New dish'];

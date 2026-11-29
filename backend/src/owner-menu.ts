@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  CandidateCorrectedFieldsSchema,
   type OwnerDishFields,
   OwnerDishFieldsSchema,
   type SaveOwnerDishDraft,
@@ -107,20 +108,50 @@ export async function saveOwnerDishDraft(
     )
       throw new IngestionError('draft_not_editable', 409);
     const previous = OwnerDishFieldsSchema.parse(draft?.manual_fields ?? {});
+    const servingSize =
+      input.fields.servingSize === undefined ? previous.servingSize : input.fields.servingSize;
+    const retainedServingCount =
+      input.fields.servingCount === undefined ? previous.servingCount : input.fields.servingCount;
+    const calibrationContextChanged =
+      input.fields.photoId !== previous.photoId ||
+      (retainedServingCount ?? null) !== (previous.servingCount ?? null) ||
+      servingSize !== previous.servingSize;
+    const portionCalibration =
+      input.fields.portionCalibration === undefined
+        ? calibrationContextChanged
+          ? previous.portionCalibration === undefined
+            ? undefined
+            : null
+          : previous.portionCalibration
+        : input.fields.portionCalibration;
+    // Once measurements are withdrawn, old numeric size text must stay unknown as a people count.
+    const servingCount =
+      retainedServingCount === undefined &&
+      previous.portionCalibration != null &&
+      portionCalibration == null
+        ? null
+        : retainedServingCount;
     const fields = OwnerDishFieldsSchema.parse({
       ...input.fields,
-      servingSize:
-        input.fields.servingSize === undefined ? previous.servingSize : input.fields.servingSize,
-      servingCount:
-        input.fields.servingCount === undefined ? previous.servingCount : input.fields.servingCount,
+      dietary: input.fields.dietary ?? previous.dietary,
+      servingSize,
+      ...(portionCalibration === undefined ? {} : { portionCalibration }),
+      servingCount,
     });
     if (fields.photoId !== null) {
-      const photo = await client.query(
-        'SELECT id FROM app_private.dish_draft_photo WHERE tenant_id=$1 AND draft_id=$2 AND id=$3',
+      const photo = await client.query<{ id: string; source_hash: string }>(
+        'SELECT id,source_hash FROM app_private.dish_draft_photo WHERE tenant_id=$1 AND draft_id=$2 AND id=$3',
         [venueId, draftId, fields.photoId],
       );
       if (photo.rowCount !== 1) throw new IngestionError('photo_not_found', 404);
+      if (
+        fields.portionCalibration &&
+        photo.rows[0]?.source_hash !== fields.portionCalibration.source_sha256
+      )
+        throw new IngestionError('portion_calibration_mismatch', 409);
     }
+    if (fields.portionCalibration && !fields.photoId)
+      throw new IngestionError('portion_calibration_mismatch', 409);
     const version = input.expectedVersion + 1;
     const result = await client.query<DishDraftRow>(
       `INSERT INTO app_private.dish_drafts
@@ -603,6 +634,66 @@ export async function rejectDraftPhoto(
   });
 }
 
+export function assertManualDraftReady(fields: OwnerDishFields): void {
+  if (
+    fields.name === null ||
+    fields.category === null ||
+    fields.priceAmount === null ||
+    fields.priceCurrency === null ||
+    fields.ingredients.status === 'proposed' ||
+    fields.allergens.status === 'proposed'
+  ) {
+    throw new IngestionError('draft_incomplete', 409);
+  }
+}
+
+async function assertDraftReadyForVerification(
+  client: Client,
+  venueId: string,
+  draft: DishDraftRow,
+): Promise<void> {
+  if (draft.origin === 'manual') {
+    assertManualDraftReady(OwnerDishFieldsSchema.parse(draft.manual_fields ?? {}));
+    return;
+  }
+
+  let resolvedName = draft.name;
+  if (draft.job_id) {
+    const jobRes = await client.query<{ active_review_extraction_id: string | null }>(
+      'SELECT active_review_extraction_id FROM app_private.menu_ingestion_jobs WHERE tenant_id=$1 AND id=$2',
+      [venueId, draft.job_id],
+    );
+    const activeExtractionId = jobRes.rows[0]?.active_review_extraction_id;
+    if (activeExtractionId) {
+      const reviewRes = await client.query<{
+        review_status: string;
+        corrected_fields: unknown;
+        incomplete_fields: string[];
+      }>(
+        'SELECT review_status, corrected_fields, incomplete_fields FROM app_private.candidate_review_current WHERE tenant_id=$1 AND extraction_id=$2 AND candidate_id=$3',
+        [venueId, activeExtractionId, draft.candidate_id ?? draft.draft_id],
+      );
+      const review = reviewRes.rows[0];
+      if (review) {
+        if (
+          ['rejected', 'incomplete'].includes(review.review_status) ||
+          review.incomplete_fields.length > 0
+        ) {
+          throw new IngestionError('draft_incomplete', 409);
+        }
+        const corrected = CandidateCorrectedFieldsSchema.parse(review.corrected_fields);
+        if (corrected.allergens?.status === 'proposed') {
+          throw new IngestionError('draft_incomplete', 409);
+        }
+        resolvedName = corrected.name ?? resolvedName;
+      }
+    }
+  }
+  if (!resolvedName) {
+    throw new IngestionError('draft_incomplete', 409);
+  }
+}
+
 export async function verifyOwnerDish(
   client: Client,
   actorId: string,
@@ -650,6 +741,10 @@ export async function verifyOwnerDish(
       if (draft.verification_status !== receipt.rows[0].result.draft.verification_status)
         throw new CommandError('version_conflict', 409);
       return receipt.rows[0].result;
+    }
+
+    if (verified) {
+      await assertDraftReadyForVerification(client, venueId, draft);
     }
 
     const targetStatus = verified ? 'verified' : 'not_verified';

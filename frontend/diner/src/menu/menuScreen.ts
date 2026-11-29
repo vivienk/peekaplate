@@ -1,8 +1,11 @@
+import { PRODUCTION_DINER_ORIGIN } from '@peekaplate/analytics/posthog';
 import {
   type CompareAction,
   type CompareSide,
   type Comparison,
-  dishComparedPayload,
+  comparisonDishes,
+  dishComparedPayloads,
+  MAX_COMPARE_CHOICES,
   replaceExclusions,
   replaceSide,
   startComparison,
@@ -32,9 +35,9 @@ import {
   track,
 } from '../tracking';
 import type { MenuToken } from '../tracking/delivery';
-import { completeDishes } from './adapter';
+import { completeDishes, FIXTURE_NOTICE } from './adapter';
 import { menuMode } from './config';
-import { renderDishDetail } from './dishDetail';
+import { renderDishDetail, renderDishOpenFailed } from './dishDetail';
 import { createMenuViewedTrigger, type DetailOpening, trackDishDetailOpened } from './events';
 import type { FixtureScenario } from './fixtures';
 import { createFixtureMenuSource, demoBundle } from './fixtures';
@@ -63,7 +66,6 @@ const SCENARIO_NAMES: ReadonlySet<FixtureScenario> = new Set<FixtureScenario>([
   'offline',
 ]);
 
-const FIXTURE_LABEL = 'Fixture data';
 const ALL_CATEGORY_ID = SEARCH_ALL_CATEGORY_ID;
 
 let menuObserver: IntersectionObserver | null = null;
@@ -118,7 +120,7 @@ function stateHeading(): string {
 }
 
 function fixtureNotice(): string {
-  return fixtureMode ? `<p class="pp-notice">${FIXTURE_LABEL}</p>` : '';
+  return fixtureMode ? `<p class="pp-notice">${FIXTURE_NOTICE}</p>` : '';
 }
 
 function completeDishById(menu: Menu, dishId: string): CompleteDish | undefined {
@@ -239,7 +241,7 @@ function renderMenu(
           <img class="pp-search__icon" src="${UI_ICONS.search}" alt="" aria-hidden="true" width="18" height="18" />
         </button>
       </header>
-      ${toastAreaMarkup()}
+      ${menu.notice ? `<p class="pp-notice">${escapeHtml(menu.notice)}</p>` : ''}
       ${
         import.meta.env.VITE_OWNER_SIGN_IN_URL
           ? `<p class="pp-owner-link-wrap"><a class="pp-owner-link" href="${escapeHtml(import.meta.env.VITE_OWNER_SIGN_IN_URL)}" target="_blank" rel="noopener noreferrer">Restaurant owner? Sign in</a></p>`
@@ -258,6 +260,7 @@ function renderMenu(
           )
           .join('')}
       </nav>
+      ${toastAreaMarkup()}
 
       <section class="pp-dishes" aria-live="polite">
         ${blocks
@@ -274,8 +277,6 @@ function renderMenu(
       ${searchEmptyMarkup()}
 
       <p class="pp-end">End of menu</p>
-      ${menu.notice ? `<p class="pp-notice">${escapeHtml(menu.notice)}</p>` : ''}
-      <p class="pp-notice">Compare is not available yet.</p>
     </div>
   `;
 
@@ -463,7 +464,9 @@ export function mountMenuScreen(container: HTMLElement): void {
   const menuViewedTrigger = createMenuViewedTrigger();
   // QR is out of scope (Nov 1), so this is always direct_link.
   const entrySource = 'direct_link' as const;
-  const canTrackUi = () => fixtureMode || (isLiveTracking() && isTrackingAllowed());
+  const production = import.meta.env.MODE === 'production';
+  const canTrackUi = () =>
+    (!production && fixtureMode) || (isLiveTracking() && isTrackingAllowed());
 
   const cleanupExposure = () => {
     exposureTimers.forEach((timer) => window.clearTimeout(timer));
@@ -623,11 +626,36 @@ export function mountMenuScreen(container: HTMLElement): void {
   ) => {
     if (!currentMenu || !saveState) return;
     const menu = currentMenu;
-    const dish = completeDishes(menu).find((dish) => dish.dishId === requestedDish.dishId);
+    // Review only: ?preview=open-failed shows the Open failed screen for any dish (never in production).
+    const forceOpenFailed =
+      import.meta.env.MODE !== 'production' &&
+      new URLSearchParams(window.location.search).get('preview') === 'open-failed';
+    const dish = forceOpenFailed ? undefined : completeDishById(menu, requestedDish.dishId);
     if (!dish) {
-      if (compareBack) leaveCompare();
-      else if (from === 'saved_screen') showSaved();
-      else showMenu('opener');
+      // A dish that is no longer on the menu still goes back silently (tested behaviour, DIN-02).
+      // Review only: ?preview=open-failed shows the Figma Open failed screen instead.
+      if (!forceOpenFailed) {
+        if (compareBack) leaveCompare();
+        else if (from === 'saved_screen') showSaved();
+        else showMenu('opener');
+        return;
+      }
+      // Figma DishDetail_OpenFailed. Back goes where the diner came from; Try again opens it again.
+      switchScreen('detail');
+      const leave = () => {
+        if (compareBack) leaveCompare();
+        else if (from === 'saved_screen') showSaved();
+        else showMenu('opener');
+      };
+      renderDishOpenFailed(
+        container,
+        requestedDish.name,
+        leave,
+        () => showDetail(requestedDish, from, returning, compareBack),
+        from === 'saved_screen' && !compareBack ? 'Back to Saved' : 'Back to menu',
+        menu.notice,
+      );
+      window.scrollTo(0, 0);
       return;
     }
     switchScreen('detail');
@@ -639,6 +667,14 @@ export function mountMenuScreen(container: HTMLElement): void {
       menu.notice,
       compareBack ? undefined : () => showPicker(dish, from),
       Boolean(compareBack),
+      () => {
+        if (!canTrackUi()) return;
+        track('dish_portion_opened', {
+          publication_revision_id: menu.publicationRevisionId,
+          dish_id: dish.dishId,
+          dish_revision_id: dish.dishRevisionId,
+        });
+      },
     );
     if (fromSaved && !compareBack) {
       container.querySelector('.pp-detail__back')?.setAttribute('aria-label', 'Back to Saved');
@@ -729,13 +765,14 @@ export function mountMenuScreen(container: HTMLElement): void {
     switchScreen('compare');
     renderComparePicker(container, {
       menu,
-      keptDish: dish,
+      keptDishes: [dish],
+      selectionLimit: MAX_COMPARE_CHOICES,
       onClose: () => {
         showDetail(dish, from, true);
         container.querySelector<HTMLElement>('.pp-detail__compare')?.focus();
       },
-      onConfirm: (pickedDishId) => {
-        const comparison = startComparison(menu, dish.dishId, pickedDishId, newComparisonId);
+      onConfirm: (pickedDishIds) => {
+        const comparison = startComparison(menu, dish.dishId, pickedDishIds, newComparisonId);
         if (comparison) showResult(comparison, 'start');
       },
     });
@@ -784,8 +821,14 @@ export function mountMenuScreen(container: HTMLElement): void {
     window.scrollTo(0, focus ? compareScroll : 0);
     if (!action || !canTrackUi()) return;
     try {
-      const payload = dishComparedPayload(menu, comparison, action, state.isSaveAvailable());
-      if (payload) track('dish_compared', payload);
+      for (const payload of dishComparedPayloads(
+        menu,
+        comparison,
+        action,
+        state.isSaveAvailable(),
+        focus?.side,
+      ))
+        track('dish_compared', payload);
     } catch {}
   };
 
@@ -793,9 +836,10 @@ export function mountMenuScreen(container: HTMLElement): void {
   const showReplacePicker = (comparison: Comparison, side: CompareSide) => {
     if (!currentMenu) return;
     const menu = currentMenu;
-    const keptId = side === 'first' ? comparison.otherDishId : comparison.firstDishId;
-    const keptDish = completeDishById(menu, keptId);
-    if (!keptDish) {
+    const keptDishes = comparisonDishes(menu, comparison)
+      .filter((entry) => entry.side !== side)
+      .map((entry) => entry.dish);
+    if (!keptDishes.length) {
       leaveCompare();
       return;
     }
@@ -803,12 +847,14 @@ export function mountMenuScreen(container: HTMLElement): void {
     switchScreen('compare');
     renderComparePicker(container, {
       menu,
-      keptDish,
+      keptDishes,
+      selectionLimit: 1,
       exclude: replaceExclusions(comparison),
       confirmLabel: 'Replace Dish',
       title: 'Replace Dish',
       onClose: () => showResult(comparison, undefined, back),
-      onConfirm: (pickedDishId) => {
+      onConfirm: ([pickedDishId]) => {
+        if (!pickedDishId) return;
         const next = replaceSide(menu, comparison, side, pickedDishId);
         if (next !== comparison) showResult(next, 'replace', back);
       },
@@ -1001,7 +1047,14 @@ export function mountMenuScreen(container: HTMLElement): void {
                 };
                 // Every verified load, first or re-read, re-arms the timer for the new expiry.
                 activeRefresher?.schedule(info.expiresAt);
-                if (liveTrackingOn) return;
+                // The owner’s post-publish phone preview loads this URL in an iframe.
+                if (
+                  liveTrackingOn ||
+                  (production &&
+                    (location.origin !== PRODUCTION_DINER_ORIGIN || window.top !== window))
+                ) {
+                  return;
+                }
                 liveTrackingOn = true;
                 tracking.enableLiveTracking(
                   delivery.createLiveDeliver({
@@ -1011,7 +1064,15 @@ export function mountMenuScreen(container: HTMLElement): void {
                     token: () => menuToken,
                     canSend: () => !controller.signal.aborted && tracking.isLiveTracking(),
                   }),
+                  () =>
+                    menuToken && !controller.signal.aborted
+                      ? {
+                          venueId: route.venueId,
+                          publicationRevisionId: menuToken.publicationRevisionId,
+                        }
+                      : undefined,
                 );
+                if (production) tracking.setTrackingAllowed(true);
               },
             });
             activeRefresher = createMenuRefresher({

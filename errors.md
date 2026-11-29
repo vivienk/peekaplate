@@ -5259,6 +5259,459 @@ properties. The launcher uses Node's strip-only loader. Import the same shared
 error directly and use explicit class fields so the launcher can load it. The
 launcher test verifies startup and propagation of the frontend's exit status.
 
+
+## 2026-11-17 — Screen 9 serving size did not reach physical portion placement
+
+The owner serving text survived draft saves but did not carry physical measurements
+into approved facts or the published portion. People served reached the diner only
+as a count. Five contract/diner regressions, six owner form regressions and eight
+backend regressions failed before the new measurement path was implemented.
+The focused checks now preserve confirmed photo-bound dimensions across manual
+and extracted edits, approval and immutable publication; unknown people count is
+not an invented number or a physical scale multiplier.
+
+The exact source-photo check needs EXIF-oriented dimensions. A rotation reproducer
+returned raw 80 by 40 dimensions where the rendered source was 40 by 80. A bounded
+JPEG/PNG metadata reader fixes that calibration-only path; ordinary photo reads
+remain unchanged. Ambiguous orientation evidence cannot authorize physical size.
+Published asset rereads use the immutable snapshot calibration, never the current
+draft, so later size edits do not hide an earlier publication.
+
+Local browser execution was blocked before test assertions: the pinned Chromium
+was absent, its download was incomplete, and the installed Chromium could not
+create a required socket under the host permissions. No sandbox settings were
+changed to bypass that restriction. Browser assertions and screenshots remain
+for the normal CI/browser environment. Docker/Postgres executables were also
+unavailable locally; new database integration assertions require the CI lane.
+
+The initial context refresh rejected a backend summary longer than the existing
+1,000-character bound. The summary was shortened and the renamed editor path
+corrected before refreshing fingerprints and running the combined checks.
+
+Combined local verification passed: `pnpm check` completed 2,431 unit tests
+(with five skipped) and 122 script tests, lint, types, context and docs.
+`pnpm verify build` also passed, including the staging Worker dry-run.
+Browser/database execution and real-device scale remain separate evidence.
+
+## 2026-11-17 — Serving size must count people, independently of plate measurements
+
+The first Screen 9 measurement implementation overloaded Serving Size with
+centimetres and retained a duplicate People served field. The corrected form has
+one Serving size (people) input and a separate optional Plate size (cm) control.
+The canonical count never multiplies physical dimensions. New frontend regressions
+failed before the correction; two diner-label regressions and eleven backend
+behavioral regressions also reproduced the mismatch and stale count calibration.
+
+An omitted calibration previously survived count-only changes because invalidation
+checked only the photo and legacy serving text. Both manual and extracted commands
+now invalidate it on canonical count changes, including clearing or supplying an
+unknown count. Explicitly reconfirmed photo evidence can bind the same physical
+plate to a new count. Immutable published snapshots keep their original facts.
+
+Compatibility resolution treats an explicit canonical count or null as
+authoritative. It only recovers an uncalibrated plain integer legacy value; notes,
+fractions, ranges and older calibrated numbers stay unknown. Review and explicit
+approval share that rule, so a recovered count cannot disappear between S10 and
+publication when S09 was not reopened. Passive reads do not rewrite old drafts.
+
+The new plate input initially allowed typing before saved-photo metadata loaded;
+the photo-identity remount could discard that text. A regression reproduced the
+enabled input and it now waits for the saved photo. Count edits retain typed plate
+dimensions while clearing confirmation. Local browser execution retains the host
+socket limitation recorded above; browser/database assertions require CI.
+
+The combined check then caught a demo-bundle regression after all 2,482 unit
+tests passed: the menu-review preview reached the broad contracts entry point
+through new count-helper imports, including an unrelated analytics-report schema.
+The existing no-analytics script gate failed (121 script tests passed, one failed).
+A lean `contracts/portion` export and pure console count helper removed that
+dependency. All six preview-build script tests passed afterward; the guard was
+not weakened. The schema marker did not prove analytics was executed or sent.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-18T01:09:58.691Z","exitCode":1}
+```
+
+Final local verification of the people-count correction passed: `corepack pnpm check`
+completed 2,482 unit tests (five skipped), all 122 script tests, lint, strict types,
+context and documentation checks. `corepack pnpm verify build` passed, including
+the staging Worker dry-run. Browser/database CI and physical-device scale remain
+separate acceptance evidence.
+
+CI run 44214796982 passed the quality and database lanes, then the new Screen 9
+workspace browser regression exceeded its 30-second test budget while the other
+74 workspace cases passed. The fractional-count assertion attempted to click
+Continue even though that input intentionally sets the button's aria-disabled
+state. Source inspection confirms that click cannot reach the custom validation
+assertion. The test now checks the disabled state and uses the existing Enter-key
+submit path, retaining the same timeout, both save/reload flows and screenshots.
+Browser execution must confirm this correction on the next pinned commit.
+
+Independent review found that removing an older calibration could erase the only
+evidence that a bare legacy value meant centimetres. Manual and extracted saves
+left the people count absent, so later approval recovered `28` as 28 people.
+Six regressions failed through the actual save/review and approval commands,
+including photo replacement, explicit withdrawal and incomplete review markers;
+14 existing/control cases passed. The save paths now persist an explicit unknown
+count when that calibration is lost. An incomplete count stays incomplete until
+the marker is removed, then stays explicitly unknown unless a count is supplied.
+No passive migration, historical revision or replay normalization was added.
+All 20 approval cases and all 63 focused backend cases pass after the fix.
+
+The combined post-review local checks passed: `corepack pnpm check` completed
+2,490 unit tests (five skipped), all 122 script tests, strict types, formatting,
+context and documentation checks. `corepack pnpm verify build` passed the
+workspace builds and staging Worker dry-run. Current-head browser CI and the
+independent delta reviews remain required; no hosted deployment was performed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-21T18:41:26.560Z","exitCode":1}
+```
+{"id":"ERR-20261121-CLOUD-001","status":"resolved","area":"pages-deployment-routing","cause":"Agent-mode Wrangler delegated new production Pages project creation to ordinary Worker upload.","prevention":"Apply the verified Pages creation opt-out in ERR-20261018-CLOUD-004. Confirm concrete project type, bindings and exact deployment target.","regression":"Cloudflare lists both intended Pages projects; the two newly uploaded, unrouted Workers were removed. No production domain or Meta staging deployment was changed."}
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-21T18:45:29.985Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-21T18:47:43.156Z","exitCode":1}
+```
+
+```json
+{"kind":"resolution","references":{"check":"lint","timestamp":"2026-11-21T18:47:43.156Z","exitCode":1},"status":"resolved","cause":"Generated Wrangler and browser outputs were inside the lint scope.","fix":"Moved the generated output directories out of the candidate worktree.","regression":"pnpm check passed lint, typecheck, unit and script tests, context and documentation links after moving the artifacts."}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-21T18:55:18.221Z","exitCode":1}
+```
+
+### ERR-20261121-TRACK-001 | Screen 13 preview counted as diner traffic
+
+The published phone iframe loaded on the same origin as a standalone menu and
+started production tracking. The desktop production browser regression recorded
+PostHog requests from that iframe before the fix. The verified menu now starts
+the shared analytics pipeline only in a top-level production window. Desktop
+and mobile verify that the frame can render dishes and portions with zero
+requests to either destination. The same URL in a standalone tab sends the
+menu-view and portion event IDs to both intercepted destinations.
+
+### ERR-20261121-AUTH-001 | Production signup confirmation required a second click
+
+Opening the signup email landed on a callback with a Continue button before
+the owner could sign in. The existing browser case required that extra click.
+Production now exchanges the code automatically and returns to the owner
+sign-in entry after verification. The browser regression checks an invalid
+link followed by a valid one, exactly one successful exchange, URL scrubbing
+and interruption during verification. It uses the Supabase SDK with fixture
+HTTP responses.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-21T21:16:32.061Z","exitCode":1}
+```
+
+```json
+{"kind":"resolution","references":{"check":"test","timestamp":"2026-11-21T21:16:32.061Z","exitCode":1},"status":"resolved","cause":"The local Workerd SQLite fixture reported SQLITE_IOERR_TRUNCATE and timed out during the full run.","fix":"Reran the affected suite in isolation and repeated the complete check without changing the fixture.","regression":"The eight isolated cases and the subsequent pnpm check passed."}
+```
+
+### ERR-20261121-PUBLISH-001 | Published production diner link rejected by Screen 13
+
+Production published a fictional dish and returned HTTP 200 with the matching
+diner URL. The console accepted only the staging diner host and displayed a
+link error. The regression first reproduced `200 invalid_response`, then confirmed
+that the owner client accepts the matching host and rejects a cross-environment
+host, a mismatched path and a query. The normal copy and preview components
+use the validated URL.
+
+The same QA run found a separate form issue. Screen 9 allows a blank dish
+description, but the bundle producer requires it and Screen 13 reports
+`nothing_to_prepare` if every approved dish lacks one. Adding a description
+through the existing editor allowed preparation and publication. The validation
+and error message still need alignment.
+
+### ERR-20261121-REPORT-001 | Published production venues could not load owner reports
+
+Two isolated production restaurants published through Screen 13. Both owner
+dashboards requested their own venue as `source=synthetic`; the production
+preflight omitted the allowed-origin header. Production now has its own
+source and origin gate, with a default Worker/database regression that uses
+two owners and fixture PostHog responses. Hosted activation still requires
+the secure production query binding and reviewed evidence.
+
+The production provider adapter also has a regression for a disallowed
+redirect. A local workerd probe reproduced that `redirect: 'error'` throws
+before the request. The adapter uses `redirect: 'manual'` and rejects
+non-success statuses without forwarding the private key.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-21T22:20:19.851Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-21T22:31:50.163Z","exitCode":1}
+```
+
+The first local database check overlapped an owner browser suite on port 5174.
+The second overlapped the unit suite and hit the 15-second owner summary fixture
+deadline. The following database-only `pnpm verify test:db` passed all 199
+integration tests and the local Worker demo. Run these suites separately on this
+workstation. No test deadline or database behavior was changed.
+
+### ERR-20261121-ACTIONS-001 | Production owner Actions preflight had no allowed origin
+
+The Actions list only allowed the previous development and staging origins.
+An app-level regression reproduced the missing production CORS header. The
+route now uses the existing owner console origin policy for GET and OPTIONS.
+Production also requires the owner workflow flag. Bearer verification and
+restaurant owner authorization remain required. The focused CORS, service, and
+client tests passed. Hosted verification remains pending.
+
+### ERR-20261121-PORTION-001 | Production portion container rejected its production origin
+
+The Python app accepted only the staging origin, while the production Worker
+forwarded its own origin. The Worker health test mocked the container and
+missed startup validation. The app now validates the exact origin for the
+supplied environment and reports that environment in health. The production
+portion-only binding serves the existing private upload path while denying
+OCR, source and budget endpoints. The Python startup regression and Worker
+route and credential-scope tests cover the boundary. Hosted validation is
+pending.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-22T05:38:04.684Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-22T05:45:49.556Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-22T05:49:29.193Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-22T05:50:20.723Z","exitCode":1}
+```
+
+The batch integration fixture advanced its clock five minutes while using a five-minute JWT.
+The next request reached authentication with an expired fixture token. The fixture now covers both
+reporting intervals with one test session and asserts HTTP status before parsing the report. Grouped
+type checking also caught the Workers decoder options and invalid temporary error types. The batch
+decoder supplies `ignoreBOM`, and unavailable production evidence uses `AuthUnavailableError`.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-22T05:52:18.337Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-22T06:00:05.014Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-22T06:32:07.207Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-22T06:33:42.669Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-22T06:36:06.883Z","exitCode":2}
+```
+
+The display-action count fields widened the legacy metric object with optional values, and the
+metric-description map supplied an optional prop to the chart. Own display-action counts in an
+optional sidecar on each production dish row and supply a complete set of metric descriptions.
+The contract checks and production deep-link browser test cover the changed fields and chart cells.
+
+The first backward-compatible projection returned before legacy report references were generated.
+Keep the reference path and project only the response. The owner AI report-reference regression
+test covers non-batch reports. The production database fixture verifies that a disabled compatible
+Worker can still read a sealed batch and return its original fields.
+
+## Production question box cannot submit a completed batch
+
+Production report reads skipped reference issuance for completed batches. The signer's rolling
+window check also required the report end time to equal request time. A signed-in owner could
+therefore not send the question even with the UI and API flags configured. Use the report reader's
+completed-batch calculation when signing, preserve the request anchor across the next batch
+boundary and keep unknown freshness gated. The report reference and production browser tests
+cover the signed submission and the empty-report state.
+
+## 2026-11-16 direct-vision ingredient handoff
+
+The new ingredient tracer initially failed because V4Dish rejected ingredients as an extra field; the existing direct path always emitted null. The enhancement adds bounded same-description proposals and reconstructable description spans without changing the public DishDraft or V1 artifact envelope. Vision transcription remains unverified; AI-02 still abstains from allergen/diet classifications.
+
+The first integration fixture accidentally exercised run_pipeline's OCR default rather than explicitly selecting vision_v4. After selecting the intended mode, a second assertion wrongly required an empty box_evidence key that serialization is allowed to omit. Both fixture assumptions were corrected without changing transport validators or OCR evidence semantics.
+
+Observed final verification: 11 ingredient controls, 35 input-mode/fallback controls, 17 review-export controls, 15 ingredient-intelligence controls and 14 service-artifact controls passed (92 total), with network blocked. Real-menu quality and hosted acceptance remain separate.
+
+## 2026-11-17 V4 Google structured-output constraint
+
+The frozen comparison traced every Google AI Studio V4 request with the schema only in
+the system prompt and no API-level format field; saved responses arrived fenced and
+sometimes malformed, so parsing fell back to regex salvage and could drop a dish
+without a per-dish error. The request bind now sends `response_format` type
+`json_schema` (name `v4_batch`, `strict: true`) carrying the unchanged
+`V4Batch.model_json_schema()` dictionary, and the prompt's box examples use the same
+named object. SDK schema conversion was refused because it rewrites the contract by
+requiring optional fields; the schema hash is unchanged. A provider format rejection
+is surfaced as an error and never retried prompt-only. Non-Google providers keep the
+prompt-embedded schema, and the parser, attempt capture and deadlines are unchanged.
+
+No live provider request was made by this change. Offline request-seam controls and
+the authorized structured-output benchmark remain for parent execution; no accuracy
+or acceptance claim follows.
+
+## 2026-11-20 V4 price-evidence and provider extra_body regressions
+
+Review and full-suite execution on the staged V4 changes reproduced two defects:
+(1) `single_price_amount` skipped printed-text verification when `price_text` was
+absent or blank, retaining a numeric `price_amount` without printed price text;
+(2) `ModelProviderConfig.request_options` passed `extra_body=None` for Nara/generic
+providers, failing `test_nara_settings_take_precedence_without_openrouter_parameters`
+(`None != {}`). `single_price_amount` now requires matching non-empty `price_text`,
+and `request_options` / the generic fallback pass `dict(self.extra_body or {})` / `{}`.
+Regressions in `processing/tests/test_input_modes.py`, `processing/tests/test_vision_ingredients.py`,
+and `processing/tests/test_workflow.py` failed before the fixes and pass afterward.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-20T18:00:47.405Z","exitCode":1}
+```
+
+```json
+{"kind":"observation","references":{"check":"test","timestamp":"2026-11-20T18:00:47.405Z"},"status":"open","area":"local-docs-check","cause":"scripts/verify.test.mjs:62 invokes docs:check on the local working directory, which scanned gitignored local .agents/skills/* directories and reported broken template links outside tracked repository files. Zero tracked markdown files failed docs:check; the other 121/122 script tests and all Vitest unit tests passed.","followup":"Confirm docs:check and scripts/verify.test.mjs pass on a clean CI checkout without local gitignored .agents/skills/* folders."}
+```
+
+## 2026-11-23 V4 alternative ingredient review
+
+The focused regression exposed that a bare alternative such as chicken or beef could retain both terms as affirmative ingredients. The projection now excludes ingredients in a clause containing an alternative, with an independent clause still retained. The regression is processing/tests/test_vision_ingredients.py::VisionIngredientTests.test_bare_alternatives_are_not_affirmative_ingredients.
+
+## Owner totals disappear after a quiet reporting interval
+
+The production owner route selected only the latest five-minute interval, so a quiet cutoff
+hid earlier activity still present in canonical storage. San Francisco day mode accumulates
+the restaurant-wide visit and open counts through settled cutoffs. Dish-level values and
+protected rollups use one sealed, completed local day so successive refreshes cannot expose a
+small intraday change. The production-report integration covers quiet cutoffs, late arrival
+at midnight, fixed dish data, the CSV period and cross-restaurant denial.
+
+The daily refresh timer stopped when a retryable error replaced the ready report. Keep its daily
+mode tied to the same authorized report source while displaying the error, and clear it on terminal
+access failures. The owner authentication browser test covers recovery on a later visible tick.
+
+The first legacy fallback after the cutover still reused protected metrics from the previous
+interval ending at the boundary. Mask both intervals in the response once the current cutoff is
+past that boundary while retaining the underlying sealed report. The first daily active-time
+summary also applied suppression from UTC buckets it did not expose. Use the completed Pacific
+day and per-dish privacy floors for that summary. The signed production-report integration checks
+the first fallback response and a ten-session cohort split across UTC midnight.
+
+## Single-session production day reports
+
+The new production day disclosure rule exposed legacy gates in the SQL reader, display-action
+aggregation, and shared report serialization. The one-session contract regression failed before
+the fix. Daily mode now accepts eligible single-session aggregates while retaining the legacy
+floor outside that mode. The internal schema still validates nonzero denominators and strips
+cohort counts from every public response. Typechecking caught generic schema indexing during the
+change, which was corrected by narrowing to the existing metric-cell shape.
+
+The local PostgreSQL fixture uses a temporary Vitest config with the embedded database adapter.
+Vitest does not accept the setup-file setting as a command-line argument.
+
+An initial daily refresh returned HTTP 503 after a completed day with one rendered portion.
+The refresh used the legacy summary validator for the sealed daily baseline. The report reader
+now validates the baseline with the production day schema, and the first settled refresh and
+CSV export are covered in the production report integration.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-24T07:21:11.647Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-25T06:21:30.913Z","exitCode":2}
+```
+
+## 2026-11-25 signed-in menu URL padding
+
+The released owner menu URL field rendered with 16 px horizontal padding and the pasted text overlapped both icons. The shared auth input rule loaded later with equal specificity inside the signed-in onboarding layout. The component-specific selector now keeps 44 px of padding on both sides. The signed-in URL/manual-source browser regression failed at 16 px before the fix.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-25T09:00:01.094Z","exitCode":2}
+```
+
+## 2026-11-25 2.5D portion generation timeouts
+
+```json
+{"id":"ERR-20261125-PORTION-001","status":"resolved","area":"portion-cutout-timeouts","cause":"Each disposable cutout subprocess imported rembg, which unconditionally imports pymatting and triggers Numba JIT compilation/caching of unused alpha-matting kernels (>180s at 0.5 vCPU in production, or fast cache-locator failure under --read-only), while the console aborted portion POSTs at 120s and the Worker lacked waitUntil for R2 persistence.","prevention":"Set NUMBA_DISABLE_JIT=1 and OMP_NUM_THREADS=1 in cutout.py and Dockerfile warmup; give generateDraftPortion a 240s per-call timeout with timeout-specific copy; wrap processPrivateDishPhoto in executionCtx.waitUntil.","sources":["processing/src/peekaplate_processing/cutout.py","processing/Dockerfile","backend/src/owner-menu-routes.ts","frontend/console/src/owner-menu/api.ts","frontend/console/src/owner-menu/jobs.ts","frontend/console/src/owner/OwnerMenuWorkspace.tsx"],"regression":"0.5-vCPU 4g --read-only container repro with noka-ikari-steak-ramen.png: BEFORE took 3.54s (fallback_retained/automatic_cutout_unavailable with /tmp tmpfs only) and 69.04s (ready with writable /home/extractor tmpfs); AFTER took 9.36s (ready, matching portion_bd9fdd60ac726fa6c2a7ae055f27b93c). Unit, vitest, lint, typecheck, context:check and docs:check passed."}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-25T11:19:02.122Z","exitCode":1}
+```
+
+Clarification for `ERR-20261125-PORTION-001`: both settings apply to the runtime cutout subprocess. The final change uses the existing Dockerfile and model download step.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-25T13:08:57.700Z","exitCode":1}
+```
+
+The Worker transport integration test reported SQLITE_BUSY_RECOVERY and timed out in the parallel suite. The full suite passed with `pnpm exec vitest run --maxWorkers=1` (2575 passed, 5 skipped). The source of the lock is unconfirmed.
+
+## 2026-11-26 owner review gate database fixtures
+
+The [database check on f50aba4e](https://github.com/vivienk/peekaplate/actions/runs/45947289663/job/140334842094)
+found five cases that used incomplete drafts to exercise successful verification
+or used a fresh approval to simulate previously accepted proposed ingredients.
+The [owner workspace integration tests](backend/src/owner-menu.integration.ts)
+now use ready drafts for those verification paths and seed the existing accepted
+state directly for the legacy facts test. The complete database check covers
+both these fixtures and the new rejection cases.
+
+## 2026-11-27 Screen 9 photo rights and overlapping portion retries
+
+Opening an existing draft started a generation POST while the rights checkbox was unchecked.
+Screen 9 now reads the cached preview on reopen and sends generation only after an explicit
+rights-confirmed action. The [workspace regression](tests/e2e/owner-workspace.spec.ts) covers
+reopen, replacement and saving to review. Separately, an immediate retry could exhaust its 12s
+backoff before the first request saved its result. The [transport regression](backend/src/owner-portion-preview.test.ts)
+keeps both requests active and confirms the retry reads the record written to R2 at virtual 29s.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-28T05:12:48.140Z","exitCode":1}
+```
+
+The local test database could not start because Docker's Linux engine was unavailable.
+The mixed manual and extracted dietary publication regression runs in the CI database lane.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-28T05:18:16.694Z","exitCode":1}
+```
+
 ## November 10 evening DATA-01 acceptance synchronization
 
 Fixed develop96b8de1 includes the reviewed bundle producer, report CORS/release

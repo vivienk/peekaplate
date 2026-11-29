@@ -1,8 +1,10 @@
 import {
   canonicalJson,
+  type PlateCalibration,
   type PublicMenuAllergenCode,
   type PublicMenuContentBundle,
   PublicMenuContentBundleSchema,
+  type PublicMenuDietaryCode,
   type PublicMenuDish,
   type PublicPortion,
   sha256,
@@ -21,6 +23,7 @@ import {
 
 /** Approved facts for one dish, already resolved from `dish_current`, drafts and RES-01.2. */
 export type ApprovedDishSource = {
+  portionCalibration?: PlateCalibration | null;
   servingCount?: number | null;
   dishId: string;
   dishRevisionId: string;
@@ -31,6 +34,7 @@ export type ApprovedDishSource = {
   ingredients: unknown;
   reviewState: 'none' | 'corrected' | 'incomplete' | 'rejected';
   approvedAllergens?: PublicMenuAllergenCode[] | null;
+  approvedDietary?: PublicMenuDietaryCode[];
   approvedCategory?: string | null;
   /** The owner-selected photo snapshotted onto this approved revision (approved facts). */
   approvedPhotoId?: string | null;
@@ -39,7 +43,7 @@ export type ApprovedDishSource = {
 /**
  * An owner-uploaded, owner-approved dish photo for Part A preparation. It is the exact stored
  * upload (hash-checked by the caller), bound to one approved dish revision and its selected
- * photo ID. It is not a processed T0 asset and never a calibrated AR source.
+ * photo ID. The photo alone authorizes neither a portion nor physical dimensions.
  */
 export type OwnerApprovedPhoto = {
   dishId: string;
@@ -76,6 +80,7 @@ export type BundleDiagnosticCode =
   | 'ingredients_missing'
   | 'alt_missing'
   | 'asset_missing'
+  | 'allergens_unreviewed'
   | 'asset_revision_mismatch';
 
 export type BundleDiagnostic = { dishId: string; code: BundleDiagnosticCode };
@@ -169,7 +174,12 @@ export async function produceMenuBundle(
           'invalid_request',
           `Dish ${source.dishId} category differs from its approved revision`,
         );
-      const built = await buildDish(input, requested, source, assets, options);
+      const effectiveAllergens =
+        source.approvedAllergens === undefined ? requested.allergens : source.approvedAllergens;
+      const built = await buildDish(input, requested, source, assets, effectiveAllergens, options);
+      if (effectiveAllergens === null) {
+        diagnostics.push({ dishId: requested.dish_id, code: 'allergens_unreviewed' });
+      }
       diagnostics.push(...built.gaps.map((code) => ({ dishId: requested.dish_id, code })));
       categoryDishes.push(built.dish);
       if (built.asset) assetEntries.push(built.asset);
@@ -237,6 +247,7 @@ async function buildDish(
   requested: MenuBundleRequestDish,
   source: ApprovedDishSource,
   assets: ReadonlyMap<string, VerifiedT0Asset>,
+  effectiveAllergens: MenuBundleRequestDish['allergens'],
   options: ProduceOptions,
 ): Promise<{
   dish: PublicMenuDish;
@@ -334,12 +345,23 @@ async function buildDish(
   }
   if (
     requested.portion?.physical_size &&
-    (source.servingCount == null ||
-      requested.portion.physical_size.serving_count !== source.servingCount)
+    requested.portion.physical_size.serving_count !== (source.servingCount ?? undefined)
   ) {
     throw new BundleProducerError(
       'asset_revision_mismatch',
       'Plate calibration must match the approved serving count',
+    );
+  }
+  if (
+    !asset &&
+    requested.portion?.physical_size &&
+    (!source.portionCalibration ||
+      canonicalJson(requested.portion.physical_size.plate) !==
+        canonicalJson(source.portionCalibration))
+  ) {
+    throw new BundleProducerError(
+      'asset_revision_mismatch',
+      'Physical dimensions must match the measurement approved on this dish revision',
     );
   }
   if (
@@ -419,9 +441,8 @@ async function buildDish(
       description,
       price: { amount: price.amount, currency },
       ingredients,
-      allergens:
-        source.approvedAllergens === undefined ? requested.allergens : source.approvedAllergens,
-      dietary: requested.dietary,
+      allergens: effectiveAllergens,
+      dietary: source.approvedDietary ?? requested.dietary,
       images,
     },
     gaps,

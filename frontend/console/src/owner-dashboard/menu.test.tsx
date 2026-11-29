@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { mergeCategories } from './category-field';
 import { newDraft } from './data';
 import { DishForm, priceInput, Review, Saved } from './menu';
 
@@ -9,12 +10,13 @@ describe('Screen 8 (Review) and Screen 9 (Saved) menu verification UI', () => {
     name: 'Avocado Toast',
     cat: 'Breakfast',
     price: 14,
-    size: '1 slice',
+    size: '1',
     desc: 'Toasted seeded bread with avocado',
     ing: ['Avocado', 'Bread'],
     aiIng: [],
     alg: ['Gluten'],
     aiAlg: [],
+    diet: [],
     upload: 'data:image/png;base64,sample',
     rights: true,
     aiUsed: false,
@@ -78,7 +80,7 @@ describe('Screen 9 (Add dish) form', () => {
     const html = render(newDraft());
     expect(html).toContain('>Add dish</h1>');
     expect(html).toContain('Select category');
-    expect(html).toContain('Serving Size');
+    expect(html).toContain('Serving size (people)');
     expect(html).toContain('Add an allergen');
     expect(html).toContain('Allergens are hidden from diners until you approve them');
     expect(html).toContain('Continue to review');
@@ -92,7 +94,7 @@ describe('Screen 9 (Add dish) form', () => {
       name: 'Avocado Toast',
       cat: 'Breakfast',
       price: '14.00',
-      size: '1 slice',
+      size: '1',
       ing: ['Avocado', 'Maple syrup'],
       aiIng: ['Maple syrup'],
       aiUsed: true,
@@ -106,13 +108,29 @@ describe('Screen 9 (Add dish) form', () => {
     expect(html).toContain('>AI<');
   });
 
+  it('shows an optional Dietary dropdown below Allergens', () => {
+    const html = render(newDraft());
+    expect(html).toMatch(/id="f-diet"[^>]*role="combobox"/);
+    expect(html).toContain('>Dietary Info<');
+    expect(html).toContain('Select dietary info');
+    expect(html).toMatch(/class="pp-field__hint"[^>]*>Select up to 2 options</);
+    expect(html).not.toMatch(/id="f-diet"[^>]*aria-required/);
+    expect(html.indexOf('id="f-alg"')).toBeLessThan(html.indexOf('id="f-diet"'));
+  });
+
+  it('shows the chosen dietary labels in the field', () => {
+    const html = render({ ...newDraft(), diet: ['Vegan', 'Gluten-free'] });
+    expect(html).toContain('Vegan, Gluten-free');
+    expect(html).not.toContain('Select dietary info');
+  });
+
   it('keeps Continue inactive while the photo is missing', () => {
     const html = render({
       ...newDraft(),
       name: 'Avocado Toast',
       cat: 'Breakfast',
       price: '14.00',
-      size: '1 slice',
+      size: '1',
       ing: ['Avocado'],
     });
     expect(html).toMatch(/aria-disabled="true"[^>]*>Continue to review/);
@@ -125,7 +143,7 @@ describe('Screen 9 (Add dish) form', () => {
       name: 'Avocado Toast',
       cat: 'Breakfast',
       price: '14',
-      size: '1 slice',
+      size: '1',
       ing: ['Avocado'],
       aiUsed: true,
       aiReviewed: false,
@@ -133,6 +151,31 @@ describe('Screen 9 (Add dish) form', () => {
       rights: true,
     });
     expect(html).toMatch(/aria-disabled="true"[^>]*>Continue to review/);
+  });
+});
+
+describe('Review summary dietary line', () => {
+  it('lists dietary labels next to allergens and flags a dietary change', () => {
+    const orig = {
+      ...newDraft(),
+      id: 'd1',
+      name: 'Lentil Bowl',
+      ing: ['Lentils'],
+      diet: ['Vegan'],
+    };
+    const draft = { ...orig, diet: ['Vegan', 'Gluten-free'] };
+    const html = renderToStaticMarkup(
+      <Review
+        ed={{ step: 'review', draft, origId: 'd1' }}
+        orig={orig}
+        back={vi.fn()}
+        confirm={vi.fn()}
+        cancel={vi.fn()}
+      />,
+    );
+    expect(html).toContain('<b>Dietary:</b> Vegan');
+    expect(html).toContain('Dietary');
+    expect(html).not.toContain('<b>Dietary:</b> Vegan, Gluten-free');
   });
 });
 
@@ -144,5 +187,13 @@ describe('Screen 9 price input', () => {
     expect(priceInput('14.999')).toBe('14.99');
     expect(priceInput('1.2.3')).toBe('1.23');
     expect(priceInput('12 USD')).toBe('12');
+  });
+});
+
+describe('Screen 9 category list', () => {
+  it('keeps every category once, in first-seen order and spelling', () => {
+    expect(
+      mergeCategories(['Breakfast', 'Salads'], ['breakfast ', '', 'Soups'], ['SOUPS', 'Specials']),
+    ).toEqual(['Breakfast', 'Salads', 'Soups', 'Specials']);
   });
 });

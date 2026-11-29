@@ -1,12 +1,61 @@
 // Owner dish report (S3-RES-03 / S3-DATA-02).
 import { toOwnerReport } from '@peekaplate/contracts';
+import {
+  OWNER_PRODUCTION_BATCH_VERSION,
+  OWNER_PRODUCTION_DAY_VERSION,
+  OWNER_PRODUCTION_TODAY_VERSION,
+  type OwnerDishReport,
+  OwnerDishReportSchema,
+  type OwnerReportSummary,
+  PRIVACY_FLOOR_SESSIONS,
+} from '@peekaplate/contracts/owner-report';
 import type { Client } from 'pg';
+import { AuthUnavailableError } from './auth';
 import { CommandError } from './dish-command';
 import { verifySyntheticCompleteness } from './owner-ai/synthetic-completeness';
+import type { PreparedStorage } from './owner-prepare';
+import {
+  OWNER_BATCH_MS,
+  OWNER_BATCH_SETTLE_MS,
+  readBatchedOwnerReport,
+  readDailyOwnerReport,
+} from './owner-report-batches';
+import { readOwnerReportDisplayActions } from './owner-report-display-actions';
+import {
+  liveEvidenceParameters,
+  type OwnerReportLiveEvidence,
+  PRODUCTION_REPORT_FILTER,
+  REPORT_PUBLICATION_FILTER,
+  REPORT_PUBLICATIONS,
+  TODAY_REPORT_EVIDENCE,
+} from './owner-report-evidence';
+import { evaluateBatchFreshness } from './owner-report-freshness';
+import type { LivePostHogOwnerEvent } from './owner-report-posthog';
+import { readReportPublications } from './owner-report-publications';
 import { readOwnerReportSummary } from './owner-report-summary';
 
 const REPORT_PERMISSIONS = ['owner'];
-type OwnerReportSource = 'production' | 'synthetic';
+export type OwnerReportSource = 'production' | 'synthetic';
+
+type ReportOptions = {
+  trafficClass?: 'live' | 'test';
+  includeSummary?: boolean;
+  includeDisplayActions?: boolean;
+  syntheticSeal?: string;
+  validationNow?: Date;
+  readTodayEvents?: (venueId: string, start: Date, end: Date) => Promise<LivePostHogOwnerEvent[]>;
+  productionPublications?: { storage: PreparedStorage; origin: string };
+  productionDay?: boolean;
+  productionToday?: boolean;
+  productionDishDayStart?: Date | undefined;
+  productionDishLiveStart?: Date | undefined;
+};
+
+type DailyScope = {
+  baselineStart: Date;
+  dishStart: Date;
+  settledBaseline?: OwnerReportSummary['baseline'];
+};
 
 export async function readOwnerReport(
   client: Client,
@@ -14,12 +63,7 @@ export async function readOwnerReport(
   venueId: string,
   now: Date,
   source: OwnerReportSource = 'production',
-  options: {
-    trafficClass?: 'live' | 'test';
-    includeSummary?: boolean;
-    syntheticSeal?: string;
-    validationNow?: Date;
-  } = {},
+  options: ReportOptions = {},
 ): Promise<unknown> {
   let started = false;
   try {
@@ -46,35 +90,60 @@ export async function readOwnerReport(
     // Tenant scope is set only after the owner permission is confirmed.
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [venueId]);
 
-    const query = options.trafficClass === 'test' ? TEST_OWNER_REPORT_QUERY : OWNER_REPORT_QUERY;
-    const result = await client.query(query, [
-      venueId,
-      new Date(now.getTime() - 24 * 60 * 60 * 1000),
-      now,
-    ]);
-    const summary = options.includeSummary
-      ? await readOwnerReportSummary(client, venueId, now, options.trafficClass ?? 'live')
-      : undefined;
-    const complete =
-      source === 'synthetic' &&
-      options.trafficClass === 'test' &&
-      (await verifySyntheticCompleteness(client, {
-        ...(options.syntheticSeal ? { seal: options.syntheticSeal } : {}),
-        venueId,
-        anchor: now,
-        validationNow: options.validationNow ?? new Date(),
-      }));
-    const internal = buildInternalReport(result.rows, venueId, now, source);
+    const { productionDishDayStart, productionDishLiveStart } = options;
+    const legacyCutover =
+      productionDishLiveStart &&
+      (!productionDishDayStart || productionDishLiveStart < productionDishDayStart)
+        ? productionDishLiveStart
+        : productionDishDayStart;
+    const report =
+      source === 'production' && options.readTodayEvents && options.productionPublications
+        ? options.productionDay || options.productionToday
+          ? await readDailyOwnerReport(
+              venueId,
+              now,
+              options.productionPublications.storage,
+              ({ start, end, baselineStart }, midnightReport) =>
+                midnightReport
+                  ? advanceDailyReport(client, venueId, start, end, options, midnightReport)
+                  : measureReport(client, venueId, end, source, options, 0, {
+                      baselineStart,
+                      dishStart: baselineStart,
+                    }),
+              productionDishDayStart,
+              options.productionToday
+                ? {
+                    startsAt: productionDishLiveStart,
+                    measure: ({ start, end, baselineStart }, dishStart, midnight) => {
+                      if (!midnight.summary) throw new AuthUnavailableError();
+                      return measureReport(
+                        client,
+                        venueId,
+                        end,
+                        source,
+                        options,
+                        end.getTime() - start.getTime(),
+                        {
+                          baselineStart,
+                          dishStart,
+                          settledBaseline: midnight.summary.baseline,
+                        },
+                      );
+                    },
+                  }
+                : undefined,
+            )
+          : await readBatchedOwnerReport(
+              venueId,
+              now,
+              options.productionPublications.storage,
+              (end) => measureReport(client, venueId, end, source, options, OWNER_BATCH_MS),
+              legacyCutover,
+            )
+        : await measureReport(client, venueId, now, source, options);
     await client.query('COMMIT');
     started = false;
-    return toOwnerReport({
-      ...internal,
-      report_metadata: {
-        ...internal.report_metadata,
-        freshness: { ...internal.report_metadata.freshness, is_stale: complete ? false : null },
-      },
-      ...(summary ? { summary } : {}),
-    });
+    return report;
   } catch (error) {
     if (started) {
       try {
@@ -85,6 +154,233 @@ export async function readOwnerReport(
     }
     throw error;
   }
+}
+
+async function readReportEvidence(
+  client: Client,
+  venueId: string,
+  start: Date,
+  end: Date,
+  batch: boolean,
+  options: ReportOptions,
+  publicationStart = start,
+): Promise<OwnerReportLiveEvidence> {
+  if (!options.productionPublications || !options.readTodayEvents) throw new AuthUnavailableError();
+  const { storage, origin } = options.productionPublications;
+  // Earliest release time makes source selection stable across UTC midnight.
+  const today = new Date(end.getTime() + (batch ? OWNER_BATCH_SETTLE_MS : 0));
+  today.setUTCHours(0, 0, 0, 0);
+  const starts = new Date(Math.max(today.getTime(), start.getTime()));
+  const evidence = {
+    start: today,
+    events: end > starts ? await options.readTodayEvents(venueId, starts, end) : [],
+  };
+  return {
+    ...evidence,
+    publications: await readReportPublications(
+      client,
+      storage,
+      origin,
+      venueId,
+      end,
+      evidence,
+      publicationStart,
+    ),
+  };
+}
+
+async function advanceDailyReport(
+  client: Client,
+  venueId: string,
+  start: Date,
+  end: Date,
+  options: ReportOptions,
+  midnightReport: OwnerDishReport,
+) {
+  const midnight = midnightReport.summary;
+  if (!midnight) throw new AuthUnavailableError();
+  const evidence = await readReportEvidence(client, venueId, start, end, true, options);
+  const summary = await readOwnerReportSummary(
+    client,
+    venueId,
+    end,
+    'live',
+    evidence,
+    end.getTime() - start.getTime(),
+    true,
+    new Date(midnight.periods.baseline.start_time),
+    midnight.baseline,
+  );
+  return OwnerDishReportSchema.parse({
+    ...midnightReport,
+    summary,
+    report_metadata: { ...midnightReport.report_metadata, generated_at: end.toISOString() },
+  });
+}
+
+async function measureReport(
+  client: Client,
+  venueId: string,
+  now: Date,
+  source: OwnerReportSource,
+  options: ReportOptions,
+  durationMs = 86_400_000,
+  day?: DailyScope,
+) {
+  const isBatch = Boolean(day) || durationMs === OWNER_BATCH_MS;
+  const productionDay = source === 'production' && day !== undefined;
+  const productionToday = productionDay && day.settledBaseline !== undefined;
+  const windowStart = new Date(now.getTime() - durationMs);
+  const dishStart = day?.dishStart ?? windowStart;
+  const liveEvidence =
+    source === 'production' && options.readTodayEvents
+      ? await readReportEvidence(
+          client,
+          venueId,
+          productionToday ? windowStart : dishStart,
+          now,
+          isBatch,
+          options,
+          productionToday
+            ? windowStart
+            : (day?.baselineStart ?? new Date(now.getTime() - 2 * durationMs)),
+        )
+      : undefined;
+  const query = liveEvidence
+    ? PRODUCTION_OWNER_REPORT_QUERY
+    : options.trafficClass === 'test'
+      ? TEST_OWNER_REPORT_QUERY
+      : OWNER_REPORT_QUERY;
+  const result = await client.query(query, [
+    venueId,
+    dishStart,
+    now,
+    ...(liveEvidence ? liveEvidenceParameters(liveEvidence) : []),
+  ]);
+  const summary = options.includeSummary
+    ? await readOwnerReportSummary(
+        client,
+        venueId,
+        now,
+        options.trafficClass ?? 'live',
+        liveEvidence,
+        durationMs,
+        isBatch,
+        day?.baselineStart,
+        day?.settledBaseline,
+      )
+    : undefined;
+  const complete =
+    source === 'synthetic' &&
+    options.trafficClass === 'test' &&
+    (await verifySyntheticCompleteness(client, {
+      ...(options.syntheticSeal ? { seal: options.syntheticSeal } : {}),
+      venueId,
+      anchor: now,
+      validationNow: options.validationNow ?? new Date(),
+    }));
+  const rows = result.rows;
+  const exposedDishes = new Set(
+    rows
+      .filter((row) => Number(row.total_sessions) >= PRIVACY_FLOOR_SESSIONS)
+      .map((row) => String(row.dish_id)),
+  );
+  const displayActions =
+    isBatch && options.includeDisplayActions && liveEvidence
+      ? await readOwnerReportDisplayActions(
+          client,
+          venueId,
+          dishStart,
+          now,
+          liveEvidence,
+          exposedDishes,
+          productionDay,
+        )
+      : undefined;
+  if (productionDay && displayActions) {
+    const observedDishes = new Set(rows.map((row) => String(row.dish_id)));
+    for (const [dishId, name] of displayActions.dishNames) {
+      if (observedDishes.has(dishId)) continue;
+      // A comparison partner or a rendered portion can have no exposure or open
+      // in the reporting window. The action is still measured on that dish.
+      rows.push({
+        dish_id: dishId,
+        dish_name: name,
+        total_sessions: 0,
+        open_eligible_sessions: 0,
+        timed_sessions: 0,
+        total_openings: 0,
+        average_active_seconds: null,
+        last_event_ingested_at: null,
+      });
+    }
+  }
+  const internal = buildInternalReport(
+    rows,
+    venueId,
+    now,
+    source,
+    now.getTime() - dishStart.getTime(),
+    productionToday
+      ? OWNER_PRODUCTION_TODAY_VERSION
+      : productionDay
+        ? OWNER_PRODUCTION_DAY_VERSION
+        : undefined,
+  );
+  const batchFreshness =
+    isBatch && liveEvidence
+      ? evaluateBatchFreshness({
+          batchWindowStart: windowStart.toISOString(),
+          batchWindowEnd: now.toISOString(),
+          now: options.validationNow ?? new Date(),
+          // Live production lacks an authoritative queue-drain watermark; fail closed as unknown.
+          watermark: null,
+        })
+      : null;
+  return toOwnerReport({
+    ...internal,
+    ...(displayActions
+      ? {
+          dishes: internal.dishes.map((dish) => {
+            const activity = displayActions.byDish.get(String(dish.dish_id));
+            return activity ? { ...dish, display_actions: activity } : dish;
+          }),
+        }
+      : {}),
+    report_metadata: {
+      ...internal.report_metadata,
+      freshness: {
+        last_event_ingested_at: liveEvidence
+          ? null
+          : internal.report_metadata.freshness.last_event_ingested_at,
+        is_stale: complete ? false : (batchFreshness?.is_stale ?? null),
+      },
+    },
+    ...(summary
+      ? {
+          // Overview labels the whole day. A partial cutover count belongs only on Dish Performance.
+          summary:
+            displayActions && (!productionToday || dishStart.getTime() === windowStart.getTime())
+              ? {
+                  ...summary,
+                  ...(productionDay && !productionToday
+                    ? {
+                        baseline: {
+                          ...summary.baseline,
+                          portion_previews_shown: displayActions.portionTotal,
+                        },
+                      }
+                    : {
+                        current: {
+                          ...summary.current,
+                          portion_previews_shown: displayActions.portionTotal,
+                        },
+                      }),
+                }
+              : summary,
+        }
+      : {}),
+  });
 }
 
 // D7 rates are formed from distinct session sets, not event counts.
@@ -281,7 +577,13 @@ const OWNER_REPORT_QUERY = `
     SELECT
       openings.dish_id,
       COUNT(*) AS total_openings,
-      COUNT(*) FILTER (WHERE openings.has_final_checkpoint) AS timed_openings
+      COUNT(*) FILTER (WHERE openings.has_final_checkpoint) AS timed_openings,
+      COUNT(DISTINCT openings.session_id) FILTER (
+        WHERE openings.has_final_checkpoint
+      ) AS timed_opening_sessions,
+      COUNT(DISTINCT openings.session_id) FILTER (
+        WHERE NOT openings.has_final_checkpoint
+      ) AS untimed_opening_sessions
     FROM opening_metrics openings
     GROUP BY openings.dish_id
   )
@@ -289,7 +591,9 @@ const OWNER_REPORT_QUERY = `
     metrics.*,
     timing.average_active_seconds,
     coverage.total_openings,
-    coverage.timed_openings
+    coverage.timed_openings,
+    coverage.timed_opening_sessions,
+    coverage.untimed_opening_sessions
   FROM dish_metrics metrics
   LEFT JOIN timing_metrics timing USING (dish_id)
   LEFT JOIN opening_coverage_metrics coverage USING (dish_id);
@@ -300,6 +604,15 @@ const TEST_OWNER_REPORT_QUERY = OWNER_REPORT_QUERY.replace(
   'FROM app_private.owner_observation_v1 obs',
   'FROM app_private.owner_test_observation_v1 obs',
 );
+// The capture provider supplies inclusion IDs. Canonical facts retain authority over scope and values.
+const PRODUCTION_OWNER_REPORT_QUERY = OWNER_REPORT_QUERY.replace(
+  'WITH filtered_observations AS',
+  `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, filtered_observations AS`,
+).replace(
+  'AND obs.dish_id IS NOT NULL',
+  `AND obs.dish_id IS NOT NULL AND dish.dish_id IS NOT NULL
+  ${PRODUCTION_REPORT_FILTER} ${REPORT_PUBLICATION_FILTER}`,
+);
 const numberOrNull = (value: unknown) => (value === null ? null : Number(value));
 
 function rateMetric(
@@ -307,12 +620,21 @@ function rateMetric(
   denominator: number,
   belowDishFloor: boolean,
   eligibleSessions: number,
+  minimumSessions: number,
+  protectSmallPartitions = false,
 ) {
   if (belowDishFloor)
     return { value: null, status: 'SUPPRESSED', eligible_sessions: eligibleSessions };
   if (denominator === 0)
     return { value: null, status: 'NOT_MEASURABLE', eligible_sessions: eligibleSessions };
-  if (eligibleSessions < 10)
+  if (eligibleSessions < minimumSessions)
+    return { value: null, status: 'SUPPRESSED', eligible_sessions: eligibleSessions };
+  if (
+    protectSmallPartitions &&
+    numerator > 0 &&
+    numerator < denominator &&
+    Math.min(numerator, denominator - numerator) < PRIVACY_FLOOR_SESSIONS
+  )
     return { value: null, status: 'SUPPRESSED', eligible_sessions: eligibleSessions };
   if (numerator === 0)
     return { value: 0, status: 'VALID_ZERO', eligible_sessions: eligibleSessions };
@@ -323,12 +645,17 @@ function rateMetric(
   };
 }
 
-function averageMetric(value: number | null, eligibleSessions: number, belowDishFloor: boolean) {
+function averageMetric(
+  value: number | null,
+  eligibleSessions: number,
+  belowDishFloor: boolean,
+  minimumSessions: number,
+) {
   if (belowDishFloor)
     return { value: null, status: 'SUPPRESSED', eligible_sessions: eligibleSessions };
   if (eligibleSessions === 0)
     return { value: null, status: 'NOT_MEASURABLE', eligible_sessions: eligibleSessions };
-  if (eligibleSessions < 10)
+  if (eligibleSessions < minimumSessions)
     return { value: null, status: 'SUPPRESSED', eligible_sessions: eligibleSessions };
   if (value === null) throw new Error('Timed sessions have no average active time');
   if (value === 0) return { value: 0, status: 'VALID_ZERO', eligible_sessions: eligibleSessions };
@@ -347,8 +674,17 @@ function buildInternalReport(
   venueId: string,
   now: Date,
   source: OwnerReportSource = 'production',
+  durationMs = 86_400_000,
+  dayVersion?: typeof OWNER_PRODUCTION_DAY_VERSION | typeof OWNER_PRODUCTION_TODAY_VERSION,
 ) {
-  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const productionDay = dayVersion !== undefined;
+  const start = new Date(now.getTime() - durationMs);
+  const isBatch = productionDay || durationMs === OWNER_BATCH_MS;
+  const legacyBatch = isBatch && !productionDay;
+  const minimumSessions = productionDay ? 1 : PRIVACY_FLOOR_SESSIONS;
+  const visibleRows = legacyBatch
+    ? rows.filter((row) => Number(row.total_sessions) >= minimumSessions)
+    : rows;
   const lastEventIngestedAt = rows.reduce<string | null>((latest, row) => {
     const timestamp = timestampOrNull(row.last_event_ingested_at);
     return timestamp && (!latest || timestamp > latest) ? timestamp : latest;
@@ -359,28 +695,36 @@ function buildInternalReport(
     venue_id: venueId,
     source,
     report_metadata: {
-      calculation_version: `${source}.v1`,
+      calculation_version:
+        dayVersion ?? (isBatch ? OWNER_PRODUCTION_BATCH_VERSION : `${source}.v1`),
       generated_at: now.toISOString(),
       date_window: {
-        duration_hours: 24,
-        start_time: yesterday.toISOString(),
+        duration_hours: Math.floor(durationMs / 3_600_000),
+        start_time: start.toISOString(),
         end_time: now.toISOString(),
       },
       coverage: {
-        total_dishes_monitored: rows.length,
-        measurable_dishes_count: rows.filter((row) => Number(row.total_sessions) >= 10).length,
+        total_dishes_monitored: visibleRows.length,
+        measurable_dishes_count: productionDay
+          ? visibleRows.length
+          : visibleRows.filter((row) => Number(row.total_sessions) >= minimumSessions).length,
       },
       freshness: {
         is_stale: null,
         last_event_ingested_at: lastEventIngestedAt,
       },
-      report_status: rows.length === 0 ? 'EMPTY' : 'NORMAL',
+      report_status: visibleRows.length === 0 ? 'EMPTY' : 'NORMAL',
     },
-    dishes: rows.map((row) => {
+    dishes: visibleRows.map((row) => {
       const totalSessions = Number(row.total_sessions);
       const openEligibleSessions = Number(row.open_eligible_sessions);
       const timedSessions = Number(row.timed_sessions);
-      const belowDishFloor = totalSessions < 10;
+      const belowDishFloor = !productionDay && totalSessions < minimumSessions;
+      const coverageHasSmallSessionGroup =
+        legacyBatch &&
+        [row.timed_opening_sessions, row.untimed_opening_sessions]
+          .map(Number)
+          .some((count) => count > 0 && count < minimumSessions);
 
       return {
         dish_id: row.dish_id,
@@ -389,36 +733,45 @@ function buildInternalReport(
         metrics: {
           active_sessions: {
             value: belowDishFloor ? null : totalSessions,
-            status: belowDishFloor ? 'SUPPRESSED' : 'NORMAL',
+            status: belowDishFloor ? 'SUPPRESSED' : totalSessions === 0 ? 'VALID_ZERO' : 'NORMAL',
           },
           avg_interaction_time_seconds: averageMetric(
             numberOrNull(row.average_active_seconds),
             timedSessions,
             belowDishFloor,
+            minimumSessions,
           ),
           timing_coverage: rateMetric(
             Number(row.timed_openings),
             Number(row.total_openings),
-            belowDishFloor,
+            belowDishFloor || coverageHasSmallSessionGroup,
             openEligibleSessions,
+            minimumSessions,
+            legacyBatch,
           ),
           open_rate: rateMetric(
             Number(row.exposed_open_sessions),
             totalSessions,
             belowDishFloor,
             totalSessions,
+            minimumSessions,
+            legacyBatch,
           ),
           engagement_rate: rateMetric(
             Number(row.engaged_sessions),
             openEligibleSessions,
             belowDishFloor,
             openEligibleSessions,
+            minimumSessions,
+            legacyBatch,
           ),
           save_rate: rateMetric(
             Number(row.saved_sessions),
             totalSessions,
             belowDishFloor,
             totalSessions,
+            minimumSessions,
+            legacyBatch,
           ),
         },
       };

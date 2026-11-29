@@ -47,8 +47,32 @@ describe('owner workspace HTTP boundary', () => {
     expect(await response.json()).toEqual({ actorId, venues: [] });
     expect((await app.request('/staff/venues?venueId=other', { headers }, env)).status).toBe(400);
     expect(
-      (await app.request('/staff/venues', { headers }, { APP_ENV: 'production' })).status,
+      (
+        await app.request(
+          'https://api.peekaplate.app/staff/venues',
+          { headers },
+          { APP_ENV: 'production' },
+        )
+      ).status,
     ).toBe(404);
+  });
+
+  it('allows only the exact owner origin on an explicitly enabled production Worker', async () => {
+    const readOwnerVenues = vi.fn(async () => [venue]);
+    const app = createApp({ verify: async () => actorId, execute: vi.fn(), readOwnerVenues });
+    const production = { APP_ENV: 'production', OWNER_WORKFLOW_ENABLED: 'true' };
+    const path = 'https://api.peekaplate.app/staff/venues';
+    const origin = 'https://peekaplate.app';
+    const result = await app.request(path, { headers: { ...headers, Origin: origin } }, production);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ actorId, venues: [venue] });
+    expect(result.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(readOwnerVenues).toHaveBeenCalledWith(actorId, production);
+    for (const blocked of ['https://diner.peekaplate.app', 'https://peekaplate.app.example.test']) {
+      const denied = await app.request(path, { headers: { Origin: blocked } }, production);
+      expect(denied.status).toBe(401);
+      expect(denied.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    }
   });
 
   it('fails safely if identity or database availability cannot be established', async () => {

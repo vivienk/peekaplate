@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createOwnerMenuClient, OwnerMenuApiError, sha256Hex } from './api';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createOwnerMenuClient, OwnerMenuApiError, PORTION_TIMEOUT_MS, sha256Hex } from './api';
 import { JOB, reviewSession, VENUE } from './fixtures.test-helpers';
 
 type Call = { url: string; init: RequestInit };
@@ -16,10 +16,13 @@ function fakeFetch(responses: Array<{ status: number; body: unknown } | Error>) 
   return { calls, fetchImpl };
 }
 
-function client(responses: Array<{ status: number; body: unknown } | Error>) {
+function client(
+  responses: Array<{ status: number; body: unknown } | Error>,
+  baseUrl = 'https://peekaplate-api-staging.vxkong.workers.dev/',
+) {
   const fake = fakeFetch(responses);
   const api = createOwnerMenuClient({
-    baseUrl: 'https://peekaplate-api-staging.vxkong.workers.dev/',
+    baseUrl,
     getToken: () => 'staff-token',
     fetch: fake.fetchImpl,
   });
@@ -46,6 +49,29 @@ const job = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('owner menu client', () => {
+  it('accepts the API’s S13 share link only on the matching diner host', async () => {
+    const path = '/diner/riverview_cafe';
+    const production = `https://diner.peekaplate.app${path}`;
+    const staging = `https://routing-staging.peekaplate-diner-staging.pages.dev${path}`;
+    const response = (url: string) => ({ status: 200, body: { path, url } });
+    const { api } = client(
+      [
+        production,
+        staging,
+        `${production}?token=invalid`,
+        production.replace(path, '/diner/other'),
+      ].map(response),
+      'https://api.peekaplate.app',
+    );
+    await expect(api.dinerLink(VENUE, JOB)).resolves.toBe(production);
+    for (let i = 0; i < 3; i++) {
+      await expect(api.dinerLink(VENUE, JOB)).rejects.toMatchObject({ code: 'invalid_response' });
+    }
+    const stage = client([response(staging), response(production)]).api;
+    await expect(stage.dinerLink(VENUE, JOB)).resolves.toBe(staging);
+    await expect(stage.dinerLink(VENUE, JOB)).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
   it('preserves the exact prepared menu identity for the S13 handoff', async () => {
     const prepared = { menuId: VENUE, menuRevisionId: JOB, completeDishes: 1 };
     const { api } = client([{ status: 200, body: prepared }]);
@@ -352,6 +378,10 @@ describe('owner menu client', () => {
 });
 
 describe('timeouts', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('fails a request with no answer as a retryable timeout instead of waiting forever', async () => {
     // A fetch that never answers until it is aborted.
     const hanging = ((_url: string, init: RequestInit) =>
@@ -370,6 +400,76 @@ describe('timeouts', () => {
       code: 'timeout',
       isRetryable: true,
     });
+  });
+
+  it('reads the saved portion and approval without requesting generation', async () => {
+    const record = {
+      status: 'needs_review',
+      dish_id: JOB,
+      draft_revision_id: JOB,
+      approved: true,
+    };
+    const { api, calls } = client([
+      { status: 200, body: { portionReview: record } },
+      { status: 404, body: { error: 'not_found' } },
+      { status: 404, body: { error: 'photo_not_found' } },
+      { status: 200, body: { portionReview: { ...record, dish_id: VENUE } } },
+    ]);
+
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toEqual({
+      status: 'needs_review',
+      approved: true,
+    });
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toBeNull();
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).rejects.toMatchObject({
+      code: 'photo_not_found',
+    });
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).rejects.toMatchObject({
+      code: 'invalid_response',
+    });
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      expect(call.init.method).toBe('GET');
+      expect(call.url).toMatch(`/venues/${VENUE}/drafts/${JOB}/photos/${JOB}/portion`);
+      expect(header(call, 'Authorization')).toBe('Bearer staff-token');
+    }
+  });
+
+  it('gives portion generation longer than the 220s server bound without raising regular upload timeouts', async () => {
+    vi.useFakeTimers();
+    const hanging = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        );
+      })) as unknown as typeof fetch;
+    const api = createOwnerMenuClient({
+      baseUrl: 'https://peekaplate-api-staging.vxkong.workers.dev',
+      getToken: () => 'staff-token',
+      fetch: hanging,
+    });
+    expect(PORTION_TIMEOUT_MS).toBeGreaterThan(220_000);
+
+    // Regular photo uploads still time out at 120s.
+    const uploadFailure = api
+      .uploadDraftPhoto(VENUE, JOB, new Blob(['x'], { type: 'image/png' }), 'photo_key_0123456789')
+      .catch((error: unknown) => error);
+    // Portion generation stays alive past 120s and past the 220s server bound.
+    let portionSettled = false;
+    const portionFailure = api.generateDraftPortion(VENUE, JOB, JOB).catch((error: unknown) => {
+      portionSettled = true;
+      return error;
+    });
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    await expect(uploadFailure).resolves.toMatchObject({ code: 'timeout', isRetryable: true });
+    expect(portionSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(portionSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(PORTION_TIMEOUT_MS - 220_000);
+    await expect(portionFailure).resolves.toMatchObject({ code: 'timeout', isRetryable: true });
   });
 });
 

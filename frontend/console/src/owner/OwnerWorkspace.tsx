@@ -1,30 +1,51 @@
-import type { RestaurantSetup } from '@peekaplate/contracts';
 import {
-  OWNER_ANALYSIS_ACTIONS,
-  OWNER_ANALYSIS_LIMITATION,
-  type OwnerAnalysisRequest,
-  type OwnerAnalysisResult,
+  canonicalJson,
+  type OwnerVenue,
+  type RestaurantProfile,
+  type RestaurantSetup,
+} from '@peekaplate/contracts';
+import {
+  OWNER_REPORT_QUESTION_MAX_LENGTH,
+  type OwnerReportQuestionResult,
 } from '@peekaplate/contracts/owner-analysis';
-import type { OwnerDishReport } from '@peekaplate/contracts/owner-report';
+import {
+  isOwnerProductionCalendarVersion,
+  OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_TIME_ZONE,
+  type OwnerDishReport,
+} from '@peekaplate/contracts/owner-report';
 import {
   type FormEvent,
   type ReactNode,
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import type { OwnerAuthRuntime, SignedInOwner } from '../auth/supabase-auth';
-import { OwnerAccountMenu } from '../onboarding/OnboardingLayout';
+import type { RestaurantDetails as Details } from '../onboarding/details';
+import { OnboardingLayout, OwnerAccountMenu } from '../onboarding/OnboardingLayout';
+import { RestaurantDetails } from '../onboarding/RestaurantDetails';
+import { focusScreenHeading } from '../onboarding/useHeadingFocus';
 import {
-  createOwnerAnalysisClient,
   OwnerAnalysisAccessError,
   OwnerAnalysisReferenceError,
 } from '../owner-dashboard/ai-preview/analysis-client';
+import { mergeCategories } from '../owner-dashboard/category-field';
+import { Btn } from '../owner-dashboard/controls';
 import { Actions, type LiveMenuRow, Overview, type Page, Report } from '../owner-dashboard/pages';
-import { ReportView, useOwnerReport } from '../owner-dashboard/report-data';
+import type { ReportState } from '../owner-dashboard/report-api';
+import {
+  formatOwnerReportTime,
+  formatOwnerReportValue,
+  OWNER_REPORT_STATE_TEXT,
+  ReportView,
+  useOwnerReport,
+} from '../owner-dashboard/report-data';
+import { createOwnerMenuClient, newCommandId, OwnerMenuApiError } from '../owner-menu/api';
 import { Button, Input } from '../ui';
 import { FirstDashboardAside, FirstDashboardTopbar } from './FirstDashboard';
 import { Icon } from './icons';
@@ -32,10 +53,14 @@ import type { MenuSnapshot } from './menu-snapshot';
 import { OwnerMenuWorkspace } from './OwnerMenuWorkspace';
 import { type OwnerPage, OwnerShell } from './OwnerShell';
 import { fetchOwnerActions, type OwnerActionsState } from './owner-actions-api';
+import { createOwnerReportQuestionClient } from './report-question-client';
+import { OWNER_PAGE_LABELS } from './routes';
+import { useOwnerPage } from './useOwnerPage';
 import {
-  createTestRestaurant,
+  createRestaurant,
   fetchOwnerWorkspace,
   readWorkspaceApiBase,
+  restaurantDetailsSaver,
   type WorkspaceState,
 } from './workspace-api';
 import './owner.css';
@@ -58,6 +83,7 @@ export function OwnerWorkspace({
   auth,
   owner,
   apiBase,
+  production = false,
   aiEnabled = false,
   dishAssistanceEnabled = false,
   onSessionExpired,
@@ -67,7 +93,8 @@ export function OwnerWorkspace({
   auth: OwnerAuthRuntime;
   owner: SignedInOwner;
   apiBase: string | null;
-  /** Shows the #164 AI panel beside the live report. Off unless the build turns it on. */
+  production?: boolean;
+  /** Enables questions about the live report. Off unless the build turns it on. */
   aiEnabled?: boolean;
   dishAssistanceEnabled?: boolean;
   onSessionExpired: () => void;
@@ -77,14 +104,31 @@ export function OwnerWorkspace({
   const [state, setState] = useState<WorkspaceState>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState('');
-  const [page, setPage] = useState<OwnerPage>('setup');
+  const [createdCategories, setCreatedCategories] = useState<Record<string, string[]>>({});
   const [navigation, setNavigation] = useState(0);
-  const [reportAttempt, setReportAttempt] = useState(0);
+  const [firstProfile, setFirstProfile] = useState<{
+    venueId: string;
+    status: RestaurantProfile['status'];
+    navigation: number;
+  } | null>(null);
+  const [deniedReportScope, setDeniedReportScope] = useState<string | null>(null);
   const [detailsRequested, setDetailsRequested] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [menuRead, setMenuRead] = useState<{ actor: string; value: MenuSnapshot } | null>(null);
+  const canLeave = useCallback(
+    () =>
+      !dirty || window.confirm('Leave these unsaved changes? Your saved draft stays available.'),
+    [dirty],
+  );
+  const resetView = useCallback(() => {
+    setDetailsRequested(false);
+    setNavigation((value) => value + 1);
+  }, []);
+  const [page, setPage] = useOwnerPage(production, canLeave, resetView);
+  const [menuRead, setMenuRead] = useState<{ actor: string; value: MenuSnapshot | null } | null>(
+    null,
+  );
   const updateMenu = useCallback(
-    (value: MenuSnapshot | null) => setMenuRead(value ? { actor: owner.id, value } : null),
+    (value: MenuSnapshot | null) => setMenuRead({ actor: owner.id, value }),
     [owner.id],
   );
   const [setupRead, setSetupRead] = useState<{ actor: string; value: RestaurantSetup } | null>(
@@ -94,16 +138,7 @@ export function OwnerWorkspace({
     (value: RestaurantSetup | null) => setSetupRead(value ? { actor: owner.id, value } : null),
     [owner.id],
   );
-  const canLeave = () =>
-    !dirty || window.confirm('Leave these unsaved changes? Your saved draft stays available.');
   const pickerId = useId();
-  // The report on screen, tagged with the restaurant it belongs to, so the AI panel never offers
-  // one restaurant's dishes under another.
-  const [shown, setShown] = useState<{
-    scope: string;
-    report: OwnerDishReport;
-    reference?: string | undefined;
-  } | null>(null);
   const getAccessToken = useCallback(() => auth.accessTokenFor(owner.id), [auth, owner.id]);
 
   useEffect(() => {
@@ -125,12 +160,13 @@ export function OwnerWorkspace({
 
   const refresh = useCallback(() => {
     setDetailsRequested(false);
+    setFirstProfile(null);
     setState({ kind: 'loading' });
     setMenuRead(null);
     setSetupRead(null);
-    setPage('setup');
+    setPage('setup', 'replace');
     setAttempt((value) => value + 1);
-  }, []);
+  }, [setPage]);
   const accessFailure = useCallback(
     (kind: 'signed_out' | 'denied') => {
       if (kind === 'signed_out') onSessionExpired();
@@ -141,7 +177,7 @@ export function OwnerWorkspace({
   const venues = state.kind === 'ready' ? state.venues : [];
   const selected =
     venues.find((venue) => venue.venueId === selectedId) ??
-    (!selectedId && venues.length === 1 ? venues[0] : undefined);
+    (production || (!selectedId && venues.length === 1) ? venues[0] : undefined);
   const workspaceSetup =
     setupRead?.actor === owner.id && setupRead.value.venueId === selected?.venueId
       ? setupRead.value
@@ -153,7 +189,7 @@ export function OwnerWorkspace({
           published: null,
         };
   const menu =
-    menuRead?.actor === owner.id && menuRead.value.venueId === selected?.venueId
+    menuRead?.actor === owner.id && menuRead.value?.venueId === selected?.venueId
       ? menuRead.value
       : null;
   const pages = ownerDashboardPages(
@@ -162,12 +198,72 @@ export function OwnerWorkspace({
     workspaceSetup.published,
   );
   const activePage = pages.has(page) ? page : 'setup';
+  const checkingPage = selected?.permission === 'owner' && !menuRead && !pages.has(page);
+  const workspaceReady = state.kind === 'ready' && !checkingPage;
+  const readyPage = workspaceReady ? (selected ? activePage : 'setup') : null;
+  useEffect(() => {
+    if (production && workspaceReady)
+      setPage(selected && page === activePage ? page : 'setup', 'replace');
+  }, [activePage, page, production, selected, setPage, workspaceReady]);
+  useEffect(() => {
+    if (!production || !readyPage) return;
+    const previousTitle = document.title;
+    document.title = `PeekaPlate · ${OWNER_PAGE_LABELS[readyPage]}`;
+    const frame = window.requestAnimationFrame(() => {
+      const main = document.getElementById('owner-content');
+      if (!main) return;
+      main.closest('.owner-main')?.scrollTo(0, 0);
+      window.scrollTo(0, 0);
+      main.focus({ preventScroll: true });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.title = previousTitle;
+    };
+  }, [production, readyPage]);
+  useEffect(() => {
+    if (!production || selected || state.kind !== 'ready' || !dirty) return;
+    function onUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [dirty, production, selected, state.kind]);
   const scope = selected ? `${owner.id}:${selected.venueId}` : '';
-  const showReport = useCallback(
-    (report: OwnerDishReport | null, reference?: string) =>
-      setShown(report ? { scope, report, reference } : null),
-    [scope],
+  const reportScope = JSON.stringify([scope, apiBase]);
+  const reportPage =
+    activePage === 'overview' || activePage === 'report' || activePage === 'performance';
+  const showAi =
+    aiEnabled &&
+    selected?.permission === 'owner' &&
+    (reportPage || workspaceSetup.published === true);
+  // Report pages and the composer use the same validated response and signed reference.
+  // After a report denial, rechecking membership must not restart the background read in a loop.
+  const {
+    state: reportState,
+    retry,
+    reload,
+    refreshing,
+  } = useOwnerReport(
+    apiBase &&
+      selected?.permission === 'owner' &&
+      (reportPage || (showAi && deniedReportScope !== reportScope))
+      ? { mode: 'live', apiBase, venueId: selected.venueId, getAccessToken }
+      : null,
   );
+  useEffect(() => {
+    if (reportState.kind === 'denied') {
+      setDeniedReportScope(reportScope);
+      // A former owner may still have editor access. Recheck before discarding an active draft.
+      if (!reportPage && dirty) setAttempt((value) => value + 1);
+      else accessFailure('denied');
+    } else if (reportState.kind === 'signed_out') {
+      accessFailure('signed_out');
+    } else if (reportState.kind === 'ready') {
+      setDeniedReportScope((current) => (current === reportScope ? null : current));
+    }
+  }, [reportState.kind, reportScope, reportPage, dirty, accessFailure]);
   const signOut = (
     <Button
       variant="text"
@@ -179,8 +275,8 @@ export function OwnerWorkspace({
       Sign out
     </Button>
   );
-  const createRestaurant =
-    apiBase && readWorkspaceApiBase(apiBase) ? (
+  const testRestaurant =
+    !production && apiBase && readWorkspaceApiBase(apiBase) ? (
       <CreateTestRestaurant
         key={`${owner.id}:${apiBase}`}
         apiBase={apiBase}
@@ -226,16 +322,33 @@ export function OwnerWorkspace({
         {signOut}
       </main>
     );
+  if (venues.length === 0 && production)
+    return (
+      <FirstRestaurant
+        apiBase={apiBase}
+        actorId={owner.id}
+        getAccessToken={getAccessToken}
+        onAccessFailure={accessFailure}
+        onDiscovered={(venues) => setState({ kind: 'ready', venues })}
+        onSaved={(venue, profile) => {
+          setFirstProfile({ venueId: venue.venueId, status: profile.status, navigation });
+          setSelectedId(venue.venueId);
+          setState({ kind: 'ready', venues: [venue] });
+        }}
+        onDirtyChange={setDirty}
+        accountActions={signOut}
+      />
+    );
   if (venues.length === 0)
     return (
       <main className="owner-workspace-state">
         <h1>No restaurant access yet</h1>
         <p>
-          {createRestaurant
+          {testRestaurant
             ? 'Your account is ready. Create a test restaurant to start, or check access to an existing restaurant.'
             : 'Your account is ready. Contact PeekaPlate to connect your restaurant.'}
         </p>
-        {createRestaurant}
+        {testRestaurant}
         <Button variant="outline" onClick={refresh}>
           Check access again
         </Button>
@@ -243,31 +356,32 @@ export function OwnerWorkspace({
       </main>
     );
 
-  const picker = (
-    <div className="owner-workspace-picker">
-      <label htmlFor={pickerId}>Restaurant</label>
-      <select
-        id={pickerId}
-        value={selected?.venueId ?? ''}
-        onChange={(event) => {
-          if (!canLeave()) return;
-          setSelectedId(event.target.value);
-          setMenuRead(null);
-          setSetupRead(null);
-          setDetailsRequested(false);
-          setPage('setup');
-        }}
-      >
-        {!selected && <option value="">Choose a restaurant</option>}
-        {venues.map((venue) => (
-          <option key={venue.venueId} value={venue.venueId}>
-            {venue.name}
-          </option>
-        ))}
-      </select>
-      {createRestaurant}
-    </div>
-  );
+  const picker =
+    production && venues.length === 1 ? null : (
+      <div className="owner-workspace-picker">
+        <label htmlFor={pickerId}>Restaurant</label>
+        <select
+          id={pickerId}
+          value={selected?.venueId ?? ''}
+          onChange={(event) => {
+            if (!canLeave()) return;
+            setSelectedId(event.target.value);
+            setMenuRead(null);
+            setSetupRead(null);
+            setDetailsRequested(false);
+            setPage('setup');
+          }}
+        >
+          {!selected && <option value="">Choose a restaurant</option>}
+          {venues.map((venue) => (
+            <option key={venue.venueId} value={venue.venueId}>
+              {venue.name}
+            </option>
+          ))}
+        </select>
+        {testRestaurant}
+      </div>
+    );
   if (!selected)
     return (
       <main className="owner-workspace-state">
@@ -277,29 +391,47 @@ export function OwnerWorkspace({
       </main>
     );
 
-  const reportShown =
-    ['overview', 'report', 'performance'].includes(activePage) && shown?.scope === scope
-      ? shown.report
-      : null;
-  const aside =
-    aiEnabled && selected.permission === 'owner' && reportShown ? (
-      <LiveAiPanel
-        key={scope}
+  const canRetryReport =
+    reportState.kind === 'error' ||
+    reportState.kind === 'unavailable' ||
+    reportState.kind === 'invalid';
+  const reportAvailability = (
+    <FirstDashboardAside
+      setup={workspaceSetup}
+      ariaLabel="Analysis availability"
+      reportStatus={
+        showAi && deniedReportScope !== reportScope && reportState.kind !== 'ready'
+          ? {
+              message: reportPage
+                ? 'Questions are unavailable until the report loads.'
+                : OWNER_REPORT_STATE_TEXT[reportState.kind],
+              refreshing,
+              ...(canRetryReport && !reportPage ? { onRetry: retry } : {}),
+            }
+          : undefined
+      }
+    />
+  );
+  let aside = reportAvailability;
+  if (showAi) {
+    aside = (
+      <OwnerReportAiAside
+        key={reportScope}
         apiBase={apiBase}
         venueId={selected.venueId}
         restaurantName={selected.name}
         getAccessToken={getAccessToken}
-        report={reportShown}
-        reportReference={shown?.scope === scope ? shown.reference : undefined}
-        onReloadReport={() => {
-          setShown(null);
-          setReportAttempt((value) => value + 1);
-        }}
+        report={reportState.kind === 'ready' ? reportState.report : null}
+        page={activePage}
+        fallback={reportAvailability}
+        showOverviewPeriod={activePage !== 'performance'}
+        reportReference={reportState.kind === 'ready' ? reportState.reference : undefined}
+        onOpenDishPerformance={() => openPage('performance')}
+        onReloadReport={reload}
         onAccessFailure={accessFailure}
       />
-    ) : (
-      <FirstDashboardAside setup={workspaceSetup} ariaLabel="Analysis availability" />
     );
+  }
 
   const accountActions = (
     <>
@@ -318,17 +450,26 @@ export function OwnerWorkspace({
       <Button
         variant="text"
         onClick={() => {
-          if (canLeave()) refresh();
+          if (!canLeave()) return;
+          setDeniedReportScope(null);
+          refresh();
         }}
       >
         Refresh access
       </Button>
       {signOut}
-      <small className="owner-workspace-design-note">
-        (Account placement awaiting design review)
-      </small>
+      {!production && (
+        <small className="owner-workspace-design-note">
+          (Account placement awaiting design review)
+        </small>
+      )}
     </>
   );
+  const openPage = (next: OwnerPage) => {
+    if (!pages.has(next) || !canLeave()) return;
+    setPage(next);
+    resetView();
+  };
   const renderShell = (content: ReactNode) => (
     <div className="owner-root owner-workspace">
       <OwnerShell
@@ -340,13 +481,7 @@ export function OwnerWorkspace({
         visible={
           new Set<OwnerPage>(['overview', 'report', 'performance', 'menu', 'actions', 'setup'])
         }
-        onNavigate={(next) => {
-          if (pages.has(next) && canLeave()) {
-            setDetailsRequested(false);
-            setPage(next);
-            setNavigation((value) => value + 1);
-          }
-        }}
+        onNavigate={openPage}
         aside={aside}
         topbar={
           <div className="owner-workspace-toolbar">
@@ -366,58 +501,159 @@ export function OwnerWorkspace({
         : next === 'welcome'
           ? 'setup'
           : next;
-    if (pages.has(target) && canLeave()) {
-      setPage(target);
-      setDetailsRequested(false);
-      setNavigation((value) => value + 1);
-    }
+    openPage(target);
   };
-  if (activePage === 'actions')
-    return renderShell(
-      <LiveActions
-        key={scope}
-        apiBase={apiBase}
-        venueId={selected.venueId}
-        restaurantName={workspaceSetup.restaurantName}
-        getAccessToken={getAccessToken}
-        onAccessFailure={accessFailure}
-      />,
-    );
-  if (activePage === 'overview' || activePage === 'report' || activePage === 'performance')
-    return renderShell(
-      <LiveDashboardReport
-        key={`${scope}:${reportAttempt}`}
-        page={activePage}
-        apiBase={apiBase}
-        venueId={selected.venueId}
-        restaurantName={workspaceSetup.restaurantName}
-        menu={menu?.dishes ?? []}
-        getAccessToken={getAccessToken}
-        onAccessFailure={accessFailure}
-        onReport={showReport}
-        go={navigate}
-      />,
-    );
+  const showMenu = activePage === 'menu' || activePage === 'setup';
   return (
-    <OwnerMenuWorkspace
-      key={`${owner.id}:${selected.venueId}`}
-      apiBase={apiBase}
-      actorId={owner.id}
-      venueId={selected.venueId}
-      restaurantName={selected.name}
-      canPublish={selected.permission === 'owner'}
-      dishAssistanceEnabled={dishAssistanceEnabled}
-      section={activePage === 'menu' ? 'menu' : 'overview'}
-      navigation={navigation}
-      detailsRequested={detailsRequested}
-      getAccessToken={getAccessToken}
-      onAccessFailure={accessFailure}
-      onDirtyChange={setDirty}
-      onSetupChange={updateSetup}
-      onMenuChange={updateMenu}
-      renderShell={renderShell}
-      accountActions={accountActions}
-    />
+    <>
+      {(showMenu || production) && (
+        <OwnerMenuWorkspace
+          key={scope}
+          active={showMenu}
+          apiBase={apiBase}
+          actorId={owner.id}
+          venueId={selected.venueId}
+          addedCategories={createdCategories[scope] ?? []}
+          onAddCategory={(category) =>
+            setCreatedCategories((previous) => ({
+              ...previous,
+              [scope]: mergeCategories(previous[scope] ?? [], [category]),
+            }))
+          }
+          restaurantName={selected.name}
+          canPublish={selected.permission === 'owner'}
+          dishAssistanceEnabled={dishAssistanceEnabled}
+          section={activePage === 'menu' ? 'menu' : 'overview'}
+          navigation={navigation}
+          detailsRequested={detailsRequested}
+          offerInitialDetails={
+            production && selected.permission === 'owner' && activePage === 'setup'
+          }
+          firstProfileStatus={
+            firstProfile?.venueId === selected.venueId && firstProfile.navigation === navigation
+              ? firstProfile.status
+              : undefined
+          }
+          getAccessToken={getAccessToken}
+          onAccessFailure={accessFailure}
+          onDirtyChange={setDirty}
+          onSetupChange={updateSetup}
+          onMenuChange={updateMenu}
+          renderShell={renderShell}
+          accountActions={accountActions}
+        />
+      )}
+      {activePage === 'actions' &&
+        renderShell(
+          <LiveActions
+            key={scope}
+            apiBase={apiBase}
+            venueId={selected.venueId}
+            restaurantName={workspaceSetup.restaurantName}
+            getAccessToken={getAccessToken}
+            onAccessFailure={accessFailure}
+          />,
+        )}
+      {reportPage &&
+        renderShell(
+          <LiveDashboardReport
+            key={scope}
+            page={activePage}
+            restaurantName={workspaceSetup.restaurantName}
+            menu={menu?.dishes ?? []}
+            state={reportState}
+            retry={retry}
+            refreshing={refreshing}
+            go={navigate}
+          />,
+        )}
+    </>
+  );
+}
+
+function FirstRestaurant({
+  apiBase,
+  actorId,
+  getAccessToken,
+  onAccessFailure,
+  onDiscovered,
+  onSaved,
+  onDirtyChange,
+  accountActions,
+}: {
+  apiBase: string;
+  actorId: string;
+  getAccessToken: () => Promise<string | null>;
+  onAccessFailure: (kind: 'signed_out' | 'denied') => void;
+  onDiscovered: (venues: OwnerVenue[]) => void;
+  onSaved: (venue: OwnerVenue, profile: RestaurantProfile) => void;
+  onDirtyChange: (dirty: boolean) => void;
+  accountActions: ReactNode;
+}) {
+  const pending = useRef<AbortController | null>(null);
+  const creation = useRef<{ name: string; commandId: string; venue?: OwnerVenue } | null>(null);
+  const [saveDetails] = useState(restaurantDetailsSaver);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    focusScreenHeading();
+    return () => pending.current?.abort();
+  }, []);
+
+  async function save(details: Details, photo: File | null) {
+    if (pending.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    pending.current = controller;
+    setBusy(true);
+    setFailed(false);
+    const attempt = (creation.current ??= { name: details.name, commandId: newCommandId() });
+    async function checkMembership() {
+      const result = await fetchOwnerWorkspace({ apiBase, actorId, getAccessToken, signal });
+      if (signal.aborted) return;
+      if (result.kind === 'ready' && result.venues.length) onDiscovered(result.venues);
+      else if (result.kind === 'signed_out') onAccessFailure('signed_out');
+      else setFailed(true);
+    }
+    try {
+      if (!attempt.venue) {
+        const result = await createRestaurant({ apiBase, getAccessToken, signal, ...attempt });
+        if (signal.aborted) return;
+        if (result.kind === 'conflict') return await checkMembership();
+        if (result.kind === 'signed_out' || result.kind === 'denied')
+          return onAccessFailure(result.kind);
+        if (result.kind !== 'created') return setFailed(true);
+        attempt.venue = result.venue;
+      }
+      const client = createOwnerMenuClient({ baseUrl: apiBase, getToken: getAccessToken, signal });
+      const profile = await saveDetails(client, attempt.venue.venueId, details, photo, null);
+      if (signal.aborted) return;
+      if (profile) onSaved(attempt.venue, profile);
+      else setFailed(true);
+    } catch (reason) {
+      if (signal.aborted) return;
+      if (reason instanceof OwnerMenuApiError) {
+        if (reason.status === 401 || reason.status === 403)
+          return onAccessFailure(reason.status === 401 ? 'signed_out' : 'denied');
+        if (reason.status === 409) return await checkMembership();
+      }
+      setFailed(true);
+    } finally {
+      pending.current = null;
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
+  return (
+    <OnboardingLayout accountActions={accountActions}>
+      <RestaurantDetails
+        mode="onboarding"
+        saving={busy}
+        saveFailed={failed}
+        onSave={(details, photo) => void save(details, photo)}
+        onDirtyChange={onDirtyChange}
+      />
+    </OnboardingLayout>
   );
 }
 
@@ -452,7 +688,7 @@ function CreateTestRestaurant({
     pending.current = controller;
     setBusy(true);
     setError('');
-    const result = await createTestRestaurant({
+    const result = await createRestaurant({
       apiBase,
       ...command.current,
       getAccessToken,
@@ -505,48 +741,64 @@ function CreateTestRestaurant({
 const noop = () => {};
 function LiveDashboardReport({
   page,
-  apiBase,
-  venueId,
   restaurantName,
   menu,
-  getAccessToken,
-  onAccessFailure,
-  onReport,
+  state,
+  retry,
+  refreshing,
   go,
 }: {
   page: 'overview' | 'report' | 'performance';
-  apiBase: string;
-  venueId: string;
   restaurantName: string;
   menu: LiveMenuRow[];
-  getAccessToken: () => Promise<string | null>;
-  onAccessFailure: (kind: 'signed_out' | 'denied') => void;
-  onReport: (report: OwnerDishReport | null, reference?: string) => void;
+  state: ReportState;
+  retry: () => void;
+  refreshing: boolean;
   go: (page: Page) => void;
 }) {
-  const { state, retry } = useOwnerReport({ mode: 'live', apiBase, venueId, getAccessToken });
   const report = state.kind === 'ready' ? state.report : null;
-  const reference = state.kind === 'ready' ? state.reference : undefined;
-  useEffect(() => {
-    onReport(report, reference);
-  }, [report, reference, onReport]);
-  useEffect(() => () => onReport(null), [onReport]);
-  useEffect(() => {
-    if (state.kind === 'signed_out' || state.kind === 'denied') onAccessFailure(state.kind);
-  }, [state.kind, onAccessFailure]);
+  const reportRefresh =
+    state.kind === 'ready' ||
+    state.kind === 'unavailable' ||
+    state.kind === 'invalid' ||
+    (page === 'overview' && state.kind === 'error') ? (
+      <div className="row">
+        <Btn type="button" size="md" onClick={retry} disabled={refreshing}>
+          Refresh report
+        </Btn>
+        <span className="muted" aria-live="polite">
+          {refreshing ? 'Refreshing report…' : ''}
+        </span>
+      </div>
+    ) : null;
   const reportContent = (
     <ReportView
       state={state}
+      savedMenu={menu}
       onRetry={retry}
+      refreshing={refreshing}
+      refreshControl={page === 'performance' ? reportRefresh : undefined}
       presentation={page === 'performance' ? 'performance' : 'data'}
     />
   );
+  const version = report?.report_metadata.calculation_version;
+  const summaryDay = isOwnerProductionCalendarVersion(version);
   const live = {
     restaurantName,
     reportContent,
+    reportRefresh,
     summary: report?.summary,
     summaryFreshness: report?.report_metadata.freshness.is_stale,
-    period: report ? reportPeriod(report.report_metadata.date_window) : undefined,
+    summarySource: report?.source,
+    summaryBatch: report?.report_metadata.calculation_version === 'production.batch.v1',
+    summaryDay,
+    summaryToday: version === OWNER_PRODUCTION_TODAY_VERSION,
+    period: report
+      ? reportPeriod(
+          report.summary?.periods.current ?? report.report_metadata.date_window,
+          summaryDay,
+        )
+      : undefined,
   };
   return (
     <div className="owner-dashboard-content">
@@ -628,25 +880,6 @@ function LiveActions({
   );
 }
 
-// PeekaPlate AI panel in the live shell, built on Rania's "AI panel" component (Figma 2462:15103):
-// header with restaurant and report-period chips, intro text, messages, composer. Identity and
-// restaurant come only from the signed-in workspace: the token getter is bound to this owner and the
-// venue is the authorised selection. The analysis API (#164) takes a dish and a review focus rather
-// than free text, so the composer offers those two pickers in place of Figma's text box (design gap
-// flagged for Rania). Only `{ dishId, goal }` is sent; nothing is published or changed.
-const FOCUS_OPTIONS: { value: OwnerAnalysisRequest['goal']; label: string }[] = [
-  { value: 'menu', label: 'Menu presentation' },
-  { value: 'engagement', label: 'Dish engagement' },
-  { value: 'crm', label: 'Customer retention (CRM)' },
-];
-
-export function matchReportQuestion(question: string): OwnerAnalysisRequest['goal'] | null {
-  const words = question.toLowerCase();
-  if (/\b(open|engagement|attention|interaction|view)\b/.test(words)) return 'engagement';
-  if (/\b(save|bookmark|menu|presentation|describe|description)\b/.test(words)) return 'menu';
-  if (/\b(customer|retention|crm)\b/.test(words)) return 'crm';
-  return null;
-}
 const PERIOD_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -654,12 +887,16 @@ const PERIOD_FORMAT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
 });
 // Report windows are end-exclusive, so the last day shown is the millisecond before the end.
-function reportPeriod(window: { start_time: string; end_time: string }): string {
+function reportPeriod(window: { start_time: string; end_time: string }, pacific = false): string {
+  if (pacific)
+    return `${formatOwnerReportTime(window.start_time, OWNER_REPORT_TIME_ZONE)} – ${formatOwnerReportTime(window.end_time, OWNER_REPORT_TIME_ZONE)}`;
   const start = new Date(window.start_time);
+  if (Date.parse(window.end_time) - start.getTime() === 300_000) {
+    return `${window.start_time.slice(0, 10)} · ${window.start_time.slice(11, 16)}–${window.end_time.slice(11, 16)} UTC`;
+  }
   const end = new Date(Math.max(start.getTime(), new Date(window.end_time).getTime() - 1));
   return PERIOD_FORMAT.formatRange(start, end);
 }
-const percent = (value: number | null) => `${((value ?? 0) * 100).toFixed(1)}%`;
 const EXACT_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -682,9 +919,7 @@ export function periodPair(
     `${EXACT_FORMAT.format(new Date(window.start_time))} – ${EXACT_FORMAT.format(new Date(window.end_time))}`;
   return { report: exact(report), analysis: exact(analysisWindow) };
 }
-// The analysis reads its own server snapshot. Its suggestion is shown only when that snapshot
-// covers exactly the report period on screen (compared as instants, so "…07:00:00Z" and
-// "…07:00:00.000Z" match); otherwise it would read as advice about numbers the owner isn't seeing.
+// Show answers only for the exact report period on screen, compared as instants.
 export function samePeriod(
   report: { start_time: string; end_time: string },
   analysis: { start: string; end: string },
@@ -698,10 +933,169 @@ export function samePeriod(
 }
 
 type Reply =
-  | { kind: 'loading'; scope: string }
-  | { kind: 'error'; scope: string }
-  | { kind: 'reference_error'; scope: string }
-  | { kind: 'result'; scope: string; result: OwnerAnalysisResult; dishName: string };
+  | { kind: 'loading' }
+  | { kind: 'error' }
+  | { kind: 'reference_error'; reference: string }
+  | { kind: 'result'; result: OwnerReportQuestionResult };
+
+const reportQuestionMetrics = {
+  active_sessions: ['Visits', 'count'],
+  open_rate: ['Open rate', 'rate'],
+  avg_interaction_time_seconds: ['Average interaction time', 'seconds'],
+  timing_coverage: ['Timing coverage', 'rate'],
+  save_rate: ['Save rate', 'rate'],
+  engagement_rate: ['Engagement rate', 'rate'],
+  portion_previews_shown: ['2.5D previews shown', 'count'],
+  comparisons_started: ['Comparisons started', 'count'],
+  dish_opens: ['Restaurant-wide dish opens', 'count'],
+  menu_sessions: ['Restaurant-wide visits', 'count'],
+} as const;
+
+type Period = Pick<OwnerDishReport['report_metadata']['date_window'], 'start_time' | 'end_time'>;
+type AnswerEvidence =
+  | { kind: 'verified'; window: Period; baseline?: Period }
+  | { kind: 'mismatch'; periods: ReturnType<typeof periodPair> }
+  | { kind: 'unverified' }
+  | { kind: 'unsupported' };
+
+function reportAnswerEvidence(
+  result: OwnerReportQuestionResult,
+  report: OwnerDishReport,
+  displayedWindow: Period,
+): AnswerEvidence {
+  if (result.status === 'abstained' && result.reason === 'unsupported_question') {
+    return { kind: 'unsupported' };
+  }
+  const summary = report.summary;
+  const overview = result.overview;
+  if (!overview) {
+    return samePeriod(displayedWindow, result.timeWindow)
+      ? { kind: 'verified', window: displayedWindow }
+      : { kind: 'mismatch', periods: periodPair(displayedWindow, result.timeWindow) };
+  }
+  if (!summary) return { kind: 'unverified' };
+  const period = overview.period === 'baseline' ? 'baseline' : 'current';
+  const window = summary.periods[period];
+  if (!samePeriod(window, result.timeWindow)) {
+    return { kind: 'mismatch', periods: periodPair(window, result.timeWindow) };
+  }
+  let baseline: Period | undefined;
+  if (overview.period === 'compare') {
+    baseline = summary.periods.baseline;
+    if (!samePeriod(baseline, overview.baselineWindow)) {
+      return { kind: 'mismatch', periods: periodPair(baseline, overview.baselineWindow) };
+    }
+  }
+  if (result.status === 'answered') {
+    const { metric } = result;
+    if (metric !== 'dish_opens' && metric !== 'menu_sessions') return { kind: 'unverified' };
+    const counts = [summary[period][metric]];
+    if (baseline) counts.push(summary.baseline[metric]);
+    if (
+      report.report_metadata.freshness.is_stale !== false ||
+      result.points.length !== counts.length ||
+      !counts.every(
+        (count, index) =>
+          (count.status === 'NORMAL' || count.status === 'VALID_ZERO') &&
+          result.points[index]?.value === count.value,
+      )
+    ) {
+      return { kind: 'unverified' };
+    }
+  }
+  return baseline ? { kind: 'verified', window, baseline } : { kind: 'verified', window };
+}
+
+function ReportAnswer({
+  answer,
+}: {
+  answer: Extract<OwnerReportQuestionResult, { status: 'answered' }>;
+}) {
+  const caption = useId();
+  const [label, kind] = reportQuestionMetrics[answer.metric];
+  const scale = kind === 'rate' ? 1 : Math.max(1, ...answer.points.map(({ value }) => value));
+  const points = (
+    <ul className="owner-ai__values" role="list">
+      {answer.points.map(({ label, value }, index) => (
+        <li key={`${label}:${index}`}>
+          <span>{label}</span>
+          <strong>{formatOwnerReportValue(value, kind)}</strong>
+          {answer.chart && (
+            <span className="owner-ai__chart-track" aria-hidden="true">
+              <span style={{ inlineSize: `${(value / scale) * 100}%` }} />
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      <h3>{label}</h3>
+      {answer.chart ? (
+        <figure className="owner-ai__chart" aria-labelledby={caption}>
+          <figcaption id={caption} className="owner-visually-hidden">
+            {label} chart
+          </figcaption>
+          {points}
+        </figure>
+      ) : (
+        points
+      )}
+    </>
+  );
+}
+
+type LiveAiPanelProps = {
+  apiBase: string;
+  venueId: string;
+  restaurantName: string;
+  getAccessToken: () => Promise<string | null>;
+  report: OwnerDishReport;
+  showOverviewPeriod: boolean;
+  reportReference?: string | undefined;
+  onOpenDishPerformance: () => void;
+  onReloadReport: () => void;
+  onAccessFailure: (kind: 'signed_out' | 'denied') => void;
+  question: string;
+  setQuestion: (question: string) => void;
+};
+
+// The draft belongs to the signed-in owner and restaurant. Responses belong to the displayed
+// snapshot. Renewing the signature for that snapshot should only update the token for the next ask.
+function OwnerReportAiAside({
+  report,
+  page,
+  fallback,
+  ...panel
+}: Omit<LiveAiPanelProps, 'question' | 'setQuestion' | 'report'> & {
+  report: OwnerDishReport | null;
+  page: OwnerPage;
+  fallback: ReactNode;
+}) {
+  const [question, setQuestion] = useState('');
+  const hasReference = Boolean(panel.reportReference);
+  const replyKey = useMemo(
+    () =>
+      report && hasReference
+        ? `${page}:${canonicalJson({
+            ...report,
+            dishes: [...report.dishes].sort((a, b) => a.dish_id.localeCompare(b.dish_id)),
+          })}`
+        : page,
+    [page, report, hasReference],
+  );
+  if (!report) return fallback;
+  return (
+    <LiveAiPanel
+      key={replyKey}
+      {...panel}
+      report={report}
+      question={question}
+      setQuestion={setQuestion}
+    />
+  );
+}
 
 function LiveAiPanel({
   apiBase,
@@ -709,83 +1103,87 @@ function LiveAiPanel({
   restaurantName,
   getAccessToken,
   report,
+  showOverviewPeriod,
   reportReference,
+  onOpenDishPerformance,
   onReloadReport,
   onAccessFailure,
-}: {
-  apiBase: string;
-  venueId: string;
-  restaurantName: string;
-  getAccessToken: () => Promise<string | null>;
-  report: OwnerDishReport;
-  reportReference?: string | undefined;
-  onReloadReport: () => void;
-  onAccessFailure: (kind: 'signed_out' | 'denied') => void;
-}) {
-  const ids = useId();
-  const dishes = report.dishes;
-  const [picked, setPicked] = useState('');
-  const [goal, setGoal] = useState<OwnerAnalysisRequest['goal']>('menu');
-  const [question, setQuestion] = useState('');
-  const [questionError, setQuestionError] = useState<string | null>(null);
-  const [reply, setReply] = useState<Reply | null>(null);
+  question,
+  setQuestion,
+}: LiveAiPanelProps) {
+  const inputId = useId();
+  const [storedReply, setReply] = useState<Reply | null>(null);
+  // The report can renew its signature without replacing its snapshot or the pending question.
+  const reply =
+    storedReply?.kind === 'reference_error' && storedReply.reference !== reportReference
+      ? null
+      : storedReply;
   const pending = useRef<AbortController | null>(null);
-  const dishId = dishes.some((dish) => dish.dish_id === picked)
-    ? picked
-    : (dishes[0]?.dish_id ?? '');
-  const scope = `${venueId}:${dishId}:${goal}:${report.report_metadata.date_window.start_time}:${report.report_metadata.date_window.end_time}:${report.report_metadata.generated_at}:${reportReference ?? ''}`;
-  const analyze = useMemo(
-    () => createOwnerAnalysisClient({ baseUrl: apiBase, venueId, getAccessToken }),
+  const askReport = useMemo(
+    () => createOwnerReportQuestionClient({ apiBase, venueId, getAccessToken }),
     [apiBase, venueId, getAccessToken],
   );
-  // A reply belongs to one restaurant, dish and focus; changing any of them hides it and stops a
-  // request still on its way.
-  useEffect(
-    () => () => {
-      pending.current?.abort();
-      pending.current = null;
-    },
-    [analyze, scope],
+  const dishWindow = report.report_metadata.date_window;
+  const summaryWindow = report.summary?.periods.current;
+  const overviewWindow = showOverviewPeriod ? summaryWindow : undefined;
+  const window = overviewWindow ?? dishWindow;
+  const periodsDiffer =
+    summaryWindow &&
+    !samePeriod(summaryWindow, {
+      start: dishWindow.start_time,
+      end: dishWindow.end_time,
+    });
+  const differentDishWindow = showOverviewPeriod && periodsDiffer;
+  const timeZoneIsPacific = isOwnerProductionCalendarVersion(
+    report.report_metadata.calculation_version,
   );
-  const shown = reply?.scope === scope ? reply : null;
+  const result = reply?.kind === 'result' ? reply.result : undefined;
+  const evidence = result ? reportAnswerEvidence(result, report, window) : undefined;
+  const otherDishAnswer =
+    result && !result.overview && differentDishWindow && samePeriod(dishWindow, result.timeWindow);
+  let answerPeriodLabel = 'Answer period';
+  if (result?.overview) {
+    answerPeriodLabel =
+      result.overview.period === 'baseline'
+        ? 'Previous Overview period'
+        : 'Current Overview period';
+  }
+  const busy = reply?.kind === 'loading';
+
+  useLayoutEffect(() => () => pending.current?.abort(), []);
 
   async function ask(event: FormEvent) {
     event.preventDefault();
-    if (!dishId || !reportReference || pending.current) return;
-    const requestGoal = question.trim() ? matchReportQuestion(question) : goal;
-    if (!requestGoal) {
-      setQuestionError('Ask about menu presentation, engagement, saves, or customer retention.');
-      return;
-    }
-    setQuestionError(null);
+    const text = question.trim();
+    if (!text || !reportReference || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
-    const dishName = dishes.find((dish) => dish.dish_id === dishId)?.name ?? '';
-    const requestScope = `${venueId}:${dishId}:${requestGoal}:${report.report_metadata.date_window.start_time}:${report.report_metadata.date_window.end_time}:${report.report_metadata.generated_at}:${reportReference}`;
-    setReply({ kind: 'loading', scope: requestScope });
+    setReply({ kind: 'loading' });
     try {
-      const result = await analyze(
-        { dishId, goal: requestGoal },
-        controller.signal,
-        reportReference,
-      );
-      if (!controller.signal.aborted)
-        setReply({ kind: 'result', scope: requestScope, result, dishName });
+      const answer = await askReport(text, reportReference, controller.signal);
+      if (!controller.signal.aborted) {
+        setReply(
+          answer.source === report.source ? { kind: 'result', result: answer } : { kind: 'error' },
+        );
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error instanceof OwnerAnalysisAccessError) {
           setReply(null);
           onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
-        } else if (error instanceof OwnerAnalysisReferenceError) {
-          setReply({ kind: 'reference_error', scope: requestScope });
-        } else setReply({ kind: 'error', scope: requestScope });
+        } else {
+          setReply(
+            error instanceof OwnerAnalysisReferenceError
+              ? { kind: 'reference_error', reference: reportReference }
+              : { kind: 'error' },
+          );
+        }
       }
     } finally {
       if (pending.current === controller) pending.current = null;
     }
   }
 
-  const busy = shown?.kind === 'loading';
   return (
     <aside className="owner-ai" aria-label="PeekaPlate AI">
       <div className="owner-ai__head">
@@ -798,181 +1196,123 @@ function LiveAiPanel({
         <div className="owner-chips">
           <span className="owner-chip owner-chip--surface">{restaurantName}</span>
           <span className="owner-chip owner-chip--surface">
-            Displayed report period: {reportPeriod(report.report_metadata.date_window)}
+            {overviewWindow ? 'Overview period' : 'Dish Performance period'}:{' '}
+            {reportPeriod(window, timeZoneIsPacific)}
           </span>
         </div>
       </div>
-      <div className="owner-ai__body" data-ai-state={shown?.kind ?? 'empty'} aria-live="polite">
-        {!reportReference && (
-          <p className="owner-muted">
-            Analysis needs a current server report reference. Reload the report; analysis stays
-            unavailable if no reference is issued.
-          </p>
+      <div className="owner-ai__body" data-ai-state={reply?.kind ?? 'empty'} aria-live="polite">
+        {differentDishWindow && (
+          <div>
+            <p>Dish Performance uses a different report period.</p>
+            <Button variant="outline" onClick={onOpenDishPerformance}>
+              Open Dish Performance to ask a question
+            </Button>
+          </div>
         )}
-        <p className="owner-muted">
-          Choose a dish for analysis from a separate authorized server-read snapshot. Its evidence
-          period may differ from the report displayed here.
-        </p>
-        {dishes.length === 0 && (
-          <>
-            <h3>No questions yet</h3>
-            <p className="owner-muted">There are no dishes in this report to ask about yet.</p>
-          </>
-        )}
-        {dishes.length > 0 && !shown && (
-          <>
-            <h3>No questions yet</h3>
-            <p className="owner-muted">
-              Choose a dish and a focus below. Suggestions are for review only; nothing is changed
-              or sent to diners.
+        {(!reportReference || reply?.kind === 'reference_error') && (
+          <div role={reply?.kind === 'reference_error' ? 'alert' : undefined}>
+            <p>
+              {reply?.kind === 'reference_error'
+                ? 'The report reference expired or changed. Reload the report, then ask again.'
+                : 'Reload the report to ask a question about this period.'}
             </p>
-          </>
-        )}
-        {shown?.kind === 'loading' && (
-          <p className="owner-muted" role="status">
-            Reviewing the report…
-          </p>
-        )}
-        {shown?.kind === 'error' && (
-          <p className="owner-ai__error" role="alert">
-            The report could not be reviewed. Check your session or try again later.
-          </p>
-        )}
-        {shown?.kind === 'reference_error' && (
-          <div role="alert">
-            <p>The report reference expired or changed. Reload the report, then ask again.</p>
             <Button variant="outline" onClick={onReloadReport}>
               Reload report
             </Button>
           </div>
         )}
-        {shown?.kind === 'result' &&
-          !samePeriod(report.report_metadata.date_window, shown.result.timeWindow) && (
-            <div className="owner-ai__answer" data-ai-period="mismatch">
-              <h3>Different report period</h3>
-              {(() => {
-                const periods = periodPair(
-                  report.report_metadata.date_window,
-                  shown.result.timeWindow,
-                );
-                return (
-                  <p>
-                    This analysis was calculated for {periods.analysis}, which is not exactly the
-                    report period shown here ({periods.report}). Its suggestion is not shown, so it
-                    can’t be mistaken for advice about these numbers.
-                  </p>
-                );
-              })()}
-              <p className="owner-muted">
-                Suggestions appear only when the analysis and the report on screen cover the same
-                period. No menu changes or customer messages are sent.
+        {reportReference && !reply && (
+          <p className="owner-muted">
+            {overviewWindow
+              ? 'Ask about this report. Try “How many openings?”'
+              : 'Ask about this report. Try “Chart the save rates by dish.”'}
+          </p>
+        )}
+        {reportReference && !reply && !showOverviewPeriod && periodsDiffer && (
+          <p className="owner-muted">Restaurant-wide opening totals use the Overview period.</p>
+        )}
+        {busy && (
+          <p className="owner-muted" role="status">
+            Checking the report…
+          </p>
+        )}
+        {reply?.kind === 'error' && (
+          <p className="owner-ai__error" role="alert">
+            The report question could not be answered. Check your session or try again later.
+          </p>
+        )}
+        {result && evidence && (
+          <div className="owner-ai__answer">
+            {evidence.kind === 'mismatch' && (
+              <>
+                <h3>Different report period</h3>
+                <p>
+                  The answer covers {evidence.periods.analysis}. The displayed report covers{' '}
+                  {evidence.periods.report}.{' '}
+                  {otherDishAnswer
+                    ? 'Ask from Dish Performance for this period.'
+                    : 'Reload the report before asking again.'}
+                </p>
+              </>
+            )}
+            {evidence.kind === 'unverified' && (
+              <p>There is not enough verified evidence in this report to answer that question.</p>
+            )}
+            {evidence.kind === 'unsupported' && (
+              <p>
+                This report cannot answer that question. Ask about activity shown in this report.
               </p>
-            </div>
-          )}
-        {shown?.kind === 'result' &&
-          samePeriod(report.report_metadata.date_window, shown.result.timeWindow) && (
-            <div className="owner-ai__answer">
-              {shown.result.status === 'review' && shown.result.metric !== null ? (
-                <>
-                  <h3>Suggested review: {shown.dishName}</h3>
-                  <p>{OWNER_ANALYSIS_ACTIONS[shown.result.metric]}</p>
+            )}
+            {evidence.kind === 'verified' && (
+              <>
+                {result.status === 'answered' ? (
+                  <ReportAnswer answer={result} />
+                ) : (
+                  <p>
+                    There is not enough verified evidence in this report to answer that question.
+                  </p>
+                )}
+                <p className="owner-muted">
+                  {answerPeriodLabel}: {reportPeriod(evidence.window, timeZoneIsPacific)}
+                </p>
+                {evidence.baseline && (
                   <p className="owner-muted">
-                    {shown.result.metric.replaceAll('_', ' ')}: {percent(shown.result.value)}
+                    Previous Overview period: {reportPeriod(evidence.baseline, timeZoneIsPacific)}
                   </p>
-                </>
-              ) : (
-                <>
-                  <h3>No recommendation for {shown.dishName}</h3>
-                  <p>
-                    {shown.result.reason === 'unsupported_goal'
-                      ? 'This report has no customer-retention or CRM evidence.'
-                      : 'There is not enough verified evidence to suggest a next step.'}
-                  </p>
-                </>
-              )}
-              <p className="owner-muted">
-                Analysis evidence period:{' '}
-                {reportPeriod({
-                  start_time: shown.result.timeWindow.start,
-                  end_time: shown.result.timeWindow.end,
-                })}
-              </p>
-              <p className="owner-muted">
-                Synthetic analysis from a separate server-read snapshot.
-              </p>
-              <p className="owner-muted">{OWNER_ANALYSIS_LIMITATION}</p>
-              <p className="owner-muted">No menu changes or customer messages are sent.</p>
-            </div>
-          )}
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
-      <form className="owner-ai__composer owner-ai__composer--pickers" onSubmit={ask}>
-        <label className="owner-visually-hidden" htmlFor={`${ids}-question`}>
+      <form className="owner-ai__composer" onSubmit={ask}>
+        <label className="owner-visually-hidden" htmlFor={inputId}>
           Ask a report question
         </label>
         <input
-          id={`${ids}-question`}
+          id={inputId}
           className="owner-ai__input"
           value={question}
           onChange={(event) => {
-            const value = event.target.value;
-            setQuestion(value);
-            setQuestionError(null);
-            const matched = matchReportQuestion(value);
-            if (matched) setGoal(matched);
+            setQuestion(event.target.value);
+            pending.current?.abort();
+            pending.current = null;
+            setReply(null);
           }}
-          placeholder="Ask about engagement, saves, or menu presentation"
-          disabled={dishes.length === 0}
+          placeholder="Ask a report question"
+          required
+          maxLength={OWNER_REPORT_QUESTION_MAX_LENGTH}
+          disabled={!reportReference}
         />
-        {questionError && (
-          <p className="owner-ai__error" role="alert">
-            {questionError}
-          </p>
-        )}
-        <label className="owner-visually-hidden" htmlFor={`${ids}-dish`}>
-          Dish
-        </label>
-        <select
-          id={`${ids}-dish`}
-          className="owner-ai__input"
-          value={dishId}
-          disabled={dishes.length === 0}
-          onChange={(event) => setPicked(event.target.value)}
+        <button
+          type="submit"
+          className="owner-ai__send"
+          disabled={busy || !reportReference || !question.trim()}
+          aria-label="Send question"
         >
-          {dishes.map((dish) => (
-            <option key={dish.dish_id} value={dish.dish_id}>
-              {dish.name}
-            </option>
-          ))}
-        </select>
-        <div className="owner-ai__row">
-          <label className="owner-visually-hidden" htmlFor={`${ids}-focus`}>
-            Review focus
-          </label>
-          <select
-            id={`${ids}-focus`}
-            className="owner-ai__input"
-            value={goal}
-            onChange={(event) => {
-              setGoal(event.target.value as OwnerAnalysisRequest['goal']);
-              setQuestion('');
-              setQuestionError(null);
-            }}
-          >
-            {FOCUS_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            className="owner-ai__send"
-            disabled={busy || dishes.length === 0 || !reportReference}
-            aria-label="Review report"
-          >
-            <Icon name="send" size={18} />
-          </button>
-        </div>
+          <Icon name="send" size={18} />
+        </button>
       </form>
     </aside>
   );

@@ -2,9 +2,15 @@
 // shown exactly as the API returns them; nothing is recalculated here. S3-RES-03 connects it to the
 // report API (#107). Without the API settings (static previews) it shows a saved copy of a report
 // from Uneeza's synthetic P0 v2 data, labelled as such.
-import { type OwnerDishReport, OwnerDishReportSchema } from '@peekaplate/contracts/owner-report';
-import { useEffect, useState } from 'react';
-import { LivePerf } from './pages';
+import {
+  isOwnerProductionCalendarVersion,
+  OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_TIME_ZONE,
+  type OwnerDishReport,
+  OwnerDishReportSchema,
+} from '@peekaplate/contracts/owner-report';
+import { type ReactNode, useEffect, useState } from 'react';
+import { type LiveMenuRow, LivePerf } from './pages';
 import { fetchOwnerReport, type ReportState } from './report-api';
 import { Note } from './ui';
 import { UNEEZA_REPORT } from './uneeza-report';
@@ -29,14 +35,17 @@ const STATUS_TEXT: Record<Exclude<Status, 'NORMAL' | 'VALID_ZERO'>, string> = {
   EVIDENCE_CHECK_FAILED: 'Couldn’t verify',
 };
 
+export function formatOwnerReportValue(value: number, kind: Kind): string {
+  if (kind === 'rate') return `${Math.round(value * 1000) / 10}%`;
+  if (kind === 'seconds') return `${value} s`;
+  return value.toLocaleString('en-US');
+}
+
 function show(cell: Cell, kind: Kind) {
   if (cell.status !== 'NORMAL' && cell.status !== 'VALID_ZERO') {
     return <span className="muted">{STATUS_TEXT[cell.status]}</span>;
   }
-  const v = cell.value ?? 0;
-  if (kind === 'rate') return `${Math.round(v * 1000) / 10}%`;
-  if (kind === 'seconds') return `${v} s`;
-  return v.toLocaleString('en-US');
+  return formatOwnerReportValue(cell.value ?? 0, kind);
 }
 
 const COLUMNS: [keyof OwnerDishReport['dishes'][number]['metrics'], string, Kind][] = [
@@ -54,13 +63,13 @@ function freshnessLabel(isStale: boolean | null) {
   return isStale ? 'out of date' : 'up to date';
 }
 
-const fmt = (iso: string) =>
+export const formatOwnerReportTime = (iso: string, timeZone = 'UTC') =>
   new Date(iso).toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
-    timeZone: 'UTC',
+    timeZone,
     timeZoneName: 'short',
   });
 
@@ -98,55 +107,115 @@ export function reportSourceFromEnv(
 // Loads the report for one restaurant. Changing restaurant clears the old report at once, and an
 // answer for a previous restaurant or attempt is dropped, so one restaurant's numbers never show
 // under another.
-export function useOwnerReport(source: ReportSource): { state: ReportState; retry: () => void } {
-  const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<ReportState>(
-    source.mode === 'saved' ? { kind: 'ready', report: SAVED_REPORT } : { kind: 'loading' },
-  );
-  const live = source.mode === 'live' ? source : null;
+export function useOwnerReport(source: ReportSource | null): {
+  state: ReportState;
+  refreshing: boolean;
+  retry: () => void;
+  reload: () => void;
+} {
+  const live = source?.mode === 'live' ? source : null;
   const apiBase = live?.apiBase;
   const venueId = live?.venueId;
   const getAccessToken = live?.getAccessToken;
-  const [identity, setIdentity] = useState({ apiBase, venueId, getAccessToken });
+  const [load, setLoad] = useState(() => ({
+    request: { apiBase, venueId, getAccessToken },
+    state: { kind: 'loading' } as ReportState,
+    refreshing: false,
+    daily: false,
+  }));
+  const { request, state, refreshing, daily } = load;
   if (
-    identity.apiBase !== apiBase ||
-    identity.venueId !== venueId ||
-    identity.getAccessToken !== getAccessToken
+    request.apiBase !== apiBase ||
+    request.venueId !== venueId ||
+    request.getAccessToken !== getAccessToken
   ) {
     // Reset during render so the previous source's values cannot reach the next commit.
-    setIdentity({ apiBase, venueId, getAccessToken });
-    setState({ kind: 'loading' });
+    setLoad({
+      request: { apiBase, venueId, getAccessToken },
+      state: { kind: 'loading' },
+      refreshing: false,
+      daily: false,
+    });
   }
   useEffect(() => {
+    const { apiBase, venueId, getAccessToken } = request;
     if (!apiBase || !venueId || !getAccessToken) return;
-    // attempt is read so Retry runs this again.
-    void attempt;
     const controller = new AbortController();
-    setState({ kind: 'loading' });
+    const { signal } = controller;
     void (async () => {
       let next: ReportState;
       try {
-        next = await fetchOwnerReport({
-          apiBase,
-          venueId,
-          accessToken: await getAccessToken(),
-          signal: controller.signal,
-        });
+        const accessToken = await getAccessToken();
+        if (signal.aborted) return;
+        next = await fetchOwnerReport({ apiBase, venueId, accessToken, signal });
       } catch {
         next = { kind: 'error' };
       }
-      if (!controller.signal.aborted) setState(next);
+      if (signal.aborted) return;
+      // Remember the validated report mode during a transient failure, while clearing its data.
+      setLoad((current) =>
+        current.request === request
+          ? {
+              request,
+              state: next,
+              refreshing: false,
+              daily:
+                next.kind === 'ready'
+                  ? isOwnerProductionCalendarVersion(
+                      next.report.report_metadata.calculation_version,
+                    )
+                  : current.daily && (next.kind === 'error' || next.kind === 'unavailable'),
+            }
+          : current,
+      );
     })();
     return () => controller.abort();
-  }, [apiBase, venueId, getAccessToken, attempt]);
+  }, [request]);
+  useEffect(() => {
+    if (!daily || !apiBase || !venueId || !getAccessToken) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      setLoad((current) => {
+        if (
+          current.refreshing ||
+          current.request.venueId !== venueId ||
+          current.request.apiBase !== apiBase ||
+          current.request.getAccessToken !== getAccessToken ||
+          !current.daily
+        )
+          return current;
+        return { ...current, request: { ...current.request }, refreshing: true };
+      });
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [daily, apiBase, venueId, getAccessToken]);
+  function refresh(discard: boolean) {
+    setLoad((current) => {
+      if (
+        current.request !== request ||
+        current.state.kind === 'loading' ||
+        (current.refreshing && !discard)
+      )
+        return current;
+      return {
+        ...current,
+        request: current.refreshing ? request : { ...request },
+        ...(discard && { state: { kind: 'loading' } }),
+        refreshing: true,
+      };
+    });
+  }
   return {
-    state: source.mode === 'saved' ? { kind: 'ready', report: SAVED_REPORT } : state,
-    retry: () => setAttempt((n) => n + 1),
+    state: source?.mode === 'saved' ? { kind: 'ready', report: SAVED_REPORT } : state,
+    refreshing,
+    retry: () => refresh(false),
+    reload: () => refresh(true),
   };
 }
 
 // Proposed wording for the page states; Adam, Shirley and Rania to confirm.
-const STATE_TEXT: Record<Exclude<ReportState['kind'], 'ready' | 'loading'>, string> = {
+export const OWNER_REPORT_STATE_TEXT: Record<Exclude<ReportState['kind'], 'ready'>, string> = {
+  loading: 'Loading report…',
   signed_out: 'Sign in to see your restaurant’s reports.',
   denied: 'You don’t have access to this restaurant’s reports.',
   unavailable: 'Reports aren’t available for this restaurant yet.',
@@ -158,15 +227,29 @@ export function ReportView({
   state,
   saved = false,
   onRetry,
+  refreshing = false,
+  refreshControl,
   presentation = 'data',
+  savedMenu = [],
 }: {
   state: ReportState;
+  savedMenu?: readonly Pick<LiveMenuRow, 'id' | 'name'>[];
   saved?: boolean;
   onRetry?: () => void;
+  refreshing?: boolean;
+  refreshControl?: ReactNode;
   presentation?: 'data' | 'performance';
 }) {
   if (state.kind === 'ready')
-    return <ReportTable report={state.report} saved={saved} presentation={presentation} />;
+    return (
+      <ReportTable
+        report={state.report}
+        saved={saved}
+        presentation={presentation}
+        refreshControl={refreshControl}
+        savedMenu={savedMenu}
+      />
+    );
   return (
     <div className="stack">
       <div className="pagehead">
@@ -178,17 +261,18 @@ export function ReportView({
             ? 'What diners did with each dish'
             : 'Dish report from the report API'}
         </h1>
+        {refreshControl}
       </div>
       {state.kind === 'loading' ? (
         <div className="card" role="status">
-          Loading report…
+          {OWNER_REPORT_STATE_TEXT.loading}
         </div>
       ) : (
         <div className="card" role={state.kind === 'error' ? 'alert' : 'status'}>
-          <p>{STATE_TEXT[state.kind]}</p>
+          <p>{OWNER_REPORT_STATE_TEXT[state.kind]}</p>
           {state.kind === 'error' && onRetry && (
-            <button type="button" className="btn primary" onClick={onRetry}>
-              Try again
+            <button type="button" className="btn primary" onClick={onRetry} disabled={refreshing}>
+              {refreshing ? 'Retrying…' : 'Try again'}
             </button>
           )}
         </div>
@@ -212,7 +296,7 @@ export function ReportData({
   onReport?: (report: OwnerDishReport | null, reference?: string) => void;
   presentation?: 'data' | 'performance';
 }) {
-  const { state, retry } = useOwnerReport(source);
+  const { state, retry, refreshing } = useOwnerReport(source);
   useEffect(() => {
     if (state.kind === 'signed_out' || state.kind === 'denied') onAccessFailure?.(state.kind);
   }, [state.kind, onAccessFailure]);
@@ -227,6 +311,7 @@ export function ReportData({
       state={state}
       saved={source.mode === 'saved'}
       onRetry={retry}
+      refreshing={refreshing}
       presentation={presentation}
     />
   );
@@ -236,24 +321,46 @@ function ReportTable({
   report: r,
   saved,
   presentation,
+  refreshControl,
+  savedMenu,
 }: {
   report: OwnerDishReport;
+  savedMenu: readonly Pick<LiveMenuRow, 'id' | 'name'>[];
   saved: boolean;
   presentation: 'data' | 'performance';
+  refreshControl?: ReactNode;
 }) {
   const m = r.report_metadata;
+  const reportDay = isOwnerProductionCalendarVersion(m.calculation_version);
+  const zone = reportDay ? OWNER_REPORT_TIME_ZONE : 'UTC';
   if (presentation === 'performance')
     return (
       <LivePerf
         report={r}
-        period={`${fmt(m.date_window.start_time)} – ${fmt(m.date_window.end_time)} (end exclusive)`}
+        savedMenu={savedMenu}
+        headerAction={refreshControl}
+        period={`${formatOwnerReportTime(m.date_window.start_time, zone)} – ${formatOwnerReportTime(m.date_window.end_time, zone)} (end exclusive)`}
         summary={`${m.coverage.measurable_dishes_count} measurable · report ${m.report_status.toLowerCase()} · ${freshnessLabel(m.freshness.is_stale)}`}
         notice={
           saved ? (
             <Note kind="warn">Saved copy of a report: synthetic test data. Not real diners.</Note>
           ) : r.source === 'synthetic' ? (
             <Note kind="warn">Synthetic test data from the report API. Not real diners.</Note>
-          ) : null
+          ) : m.calculation_version === OWNER_PRODUCTION_TODAY_VERSION ? (
+            <Note>Today’s verified dish activity updates through the cutoff shown above.</Note>
+          ) : reportDay ? (
+            <Note>
+              Dish Performance shows the previous completed San Francisco day. Today’s restaurant
+              totals are on Overview.
+            </Note>
+          ) : m.calculation_version === 'production.batch.v1' ? (
+            <Note>
+              Each completed five-minute batch needs at least ten eligible visits per dish. Overview
+              shows restaurant totals.
+            </Note>
+          ) : (
+            <Note>Today uses matched PostHog events. Earlier UTC days use Supabase.</Note>
+          )
         }
         columns={COLUMNS}
         display={(cell, kind) =>
@@ -267,9 +374,11 @@ function ReportTable({
     <div className="stack">
       <div className="pagehead">
         <span className="eyebrow">
-          Report data · {fmt(m.date_window.start_time)} – {fmt(m.date_window.end_time)}
+          Report data · {formatOwnerReportTime(m.date_window.start_time, zone)} –{' '}
+          {formatOwnerReportTime(m.date_window.end_time, zone)}
         </span>
         <h1>Dish report from the report API</h1>
+        {refreshControl}
       </div>
       {saved ? (
         <Note kind="warn">

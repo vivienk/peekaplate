@@ -6,6 +6,7 @@ import { DishEditor, type DishEditorProps } from './DishEditor';
 import { dishFromReviewItem, emptyManualDish } from './dishForm';
 import { evidenceExcerpts } from './evidence';
 import { EXTRACTION_ID, reviewSession } from './fixtures.test-helpers';
+import { calibrationPhotoId, confirmedCalibration } from './portionCalibration.test-helpers';
 
 const captured = vi.hoisted(() => ({
   props: null as ComponentProps<typeof DishFormView> | null,
@@ -45,6 +46,100 @@ const render = (props: Partial<DishEditorProps> = {}) =>
   );
 
 describe('live Screen 9 on the authored #172 presentation', () => {
+  it('confirms only the matching saved original and does not require a people count', () => {
+    const value = {
+      ...emptyManualDish(),
+      servingSize: '28',
+      photoId: calibrationPhotoId,
+      portionCalibration: confirmedCalibration,
+    };
+    const calibrationPhoto = {
+      photoId: calibrationPhotoId,
+      url: 'blob:reopened-original',
+      source_sha256: confirmedCalibration.source_sha256,
+      source_width_px: confirmedCalibration.source_width_px,
+      source_height_px: confirmedCalibration.source_height_px,
+    };
+    const confirmation = (html: string) =>
+      html.match(/<input[^>]+id="dish-portion-confirm"[^>]*>/)?.[0] ?? '';
+    const saved = confirmation(render({ value, calibrationPhoto }));
+    expect(saved).toContain('checked=""');
+    expect(saved).not.toContain('disabled');
+    const unknown = confirmation(
+      render({ value: { ...value, portionCalibration: undefined }, calibrationPhoto }),
+    );
+    expect(unknown).not.toContain('checked');
+    expect(unknown).toContain('disabled');
+    const pendingHtml = render({ value, calibrationPhoto, photoPending: true });
+    const pending = confirmation(pendingHtml);
+    expect(pending).not.toContain('checked');
+    expect(pending).toContain('disabled');
+    expect(pendingHtml.match(/<input[^>]+id="dish-plate-size"[^>]*>/)?.[0]).toContain('disabled');
+    const loading = render({ value });
+    expect(loading.match(/<input[^>]+id="dish-plate-size"[^>]*>/)?.[0]).toContain('disabled');
+    const other = confirmation(
+      render({ value, calibrationPhoto: { ...calibrationPhoto, source_sha256: 'b'.repeat(64) } }),
+    );
+    expect(other).not.toContain('checked');
+    const legacy = confirmation(
+      render({ value: { ...value, servingSize: '1 bowl' }, calibrationPhoto }),
+    );
+    expect(legacy).toContain('checked');
+    expect(legacy).not.toContain('disabled');
+  });
+
+  it('keeps legacy descriptive text out of both the people and plate measurement inputs', () => {
+    const html = render({ value: { ...emptyManualDish(), servingSize: '1 bowl' } });
+    expect(html).toContain('Serving size (people)');
+    expect(html).toMatch(/id="f-size"[^>]+value=""/);
+    expect(html).toMatch(/id="dish-plate-size"[^>]+value=""/);
+    expect(html).toContain('Approximate until you confirm the measurements on the saved photo.');
+    expect(html).not.toMatch(/type="checkbox"[^>]+checked=""/);
+  });
+
+  it('clears measurement confirmation when the serving-size people input changes', () => {
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        servingSize: '1',
+        servingCount: '1',
+        photoId: calibrationPhotoId,
+        portionCalibration: confirmedCalibration,
+      },
+      onChange,
+    });
+    const props = captured.props!;
+    if (props.ed.step !== 'form') throw new Error('expected authored form');
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, size: '2' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ servingSize: '2', servingCount: '2', portionCalibration: null }),
+    );
+  });
+
+  it('keeps legacy serving text on unrelated edits without dropping the canonical people count', () => {
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        servingSize: '1 bowl',
+        servingCount: '2',
+        photoId: calibrationPhotoId,
+        portionCalibration: confirmedCalibration,
+      },
+      onChange,
+    });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, name: 'Renamed dish' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        servingSize: '1 bowl',
+        servingCount: '2',
+        portionCalibration: confirmedCalibration,
+      }),
+    );
+  });
+
   it.each([{ items: [] }, { items: ['Carrot'] }])(
     'leaves review unchanged when ingredients add nothing: %j',
     async ({ items }) => {
@@ -92,6 +187,13 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     expect(onReviewConfirmedChange).toHaveBeenCalledWith(false);
   });
 
+  it('marks the review tick box required with the red star only when it is required', () => {
+    expect(render({ onReviewConfirmedChange: noop })).toMatch(
+      /class="s09-check s09-req"[^>]*><input id="f-ai"[^>]*aria-required="true"/,
+    );
+    expect(render()).toMatch(/class="s09-check"[^>]*><input id="f-ai"[^>]*aria-required="false"/);
+  });
+
   it('connects the optional callbacks to the authored controls', () => {
     const suggestIngredients = vi.fn(async () => ['Carrot']);
     const suggestAllergens = vi.fn(async () => ['milk']);
@@ -127,14 +229,40 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     expect(captured.props!.ed.draft.aiAlg).toEqual(['milk']);
     expect(html).toContain('Suggested by AI');
     expect(html).toContain('Allergens not confirmed');
+    // The review box names allergens whenever AI suggested some, because ticking it confirms them.
+    expect(html).toContain('I reviewed the AI-drafted text, ingredients and allergens.');
     const reviewed = captured.props!;
     reviewed.setEd({ ...reviewed.ed, draft: { ...reviewed.ed.draft, aiReviewed: true } });
     const accepted = onChange.mock.lastCall![0];
     expect(accepted.ingredients.status).toBe('confirmed');
-    expect(accepted.allergens.status).toBe('proposed');
-    render({ value: accepted, reviewConfirmed: true });
+    expect(accepted.allergens).toEqual({ status: 'confirmed', items: ['milk'] });
+    const after = render({ value: accepted, reviewConfirmed: true });
     expect(captured.props!.ed.draft.aiIng).toEqual([]);
-    expect(captured.props!.ed.draft.aiAlg).toEqual(['milk']);
+    expect(captured.props!.ed.draft.aiAlg).toEqual([]);
+    expect(after).toContain('Contains: milk');
+  });
+
+  it('keeps unreviewed AI allergens unconfirmed and the original review wording without them', () => {
+    const value = emptyManualDish();
+    const plain = render({ value, onReviewConfirmedChange: noop });
+    expect(plain).toContain('I reviewed the AI-drafted text and ingredients. They are accurate.');
+    expect(plain).not.toContain('ingredients and allergens');
+  });
+
+  it('says an empty AI allergen answer is not allergen-free and leaves the dish unchanged', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    const suggestAllergens = vi.fn(async () => [] as string[]);
+    const html = () => render({ value: emptyManualDish(), onChange, suggestAllergens });
+    html();
+    captured.buttons
+      .filter((button) => button.children === 'Suggest with AI')
+      .at(-1)!
+      .onClick?.({} as never);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(suggestAllergens).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('does not turn an empty suggestion into an allergen-free claim', () => {
@@ -211,24 +339,33 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     });
     expect(html).toContain('Preparing the 2.5D preview');
     expect(html).not.toContain('src="blob:generated-cutout"');
+    // Running S07 upload bar while processing: no invented percentage.
+    expect(html).toMatch(
+      /class="pp-onboard-progress s09-25d-progress pp-onboard-progress--running"/,
+    );
+    expect(html).not.toContain('aria-valuenow');
     const unavailable = render({ portionReview: { status: 'failed' } });
     expect(unavailable).toContain('original dish photo remains the View Portion fallback');
+    expect(unavailable).toContain('>Failed</span>');
+    expect(unavailable).toContain('s09-25d-progress--failed');
+    expect(unavailable).toContain('role="alert"');
+    expect(render()).not.toContain('role="progressbar"');
   });
 
-  it('adds optional people served without replacing the authored serving-size text', () => {
+  it('uses the authored required serving field for the saved people count', () => {
     const html = render({
       value: { ...emptyManualDish(), servingSize: '1 bowl', servingCount: '2' },
     });
-    expect(html).toMatch(/id="f-size"[^>]+value="1 bowl"/);
-    expect(html).toContain('People served');
+    expect(html).toMatch(/id="f-size"[^>]+value="2"/);
+    expect(html).toContain('Serving size (people)');
     expect(html).toMatch(/type="number"[^>]+min="1"[^>]+max="100"[^>]+step="1"/);
-    expect(html).toMatch(/id="dish-serving-count"[^>]+value="2"/);
-    const blank = render().match(/<input[^>]+id="dish-serving-count"[^>]*>/)?.[0] ?? '';
+    expect(html).not.toContain('dish-serving-count');
+    const blank = render().match(/<input[^>]+id="f-size"[^>]*>/)?.[0] ?? '';
     expect(blank).toContain('value=""');
-    expect(blank).not.toContain('required');
+    expect(blank).toContain('required');
   });
 
-  it('keeps OCR evidence, actual CAD currency and unknown allergens on the authored form', () => {
+  it('hides the OCR excerpt but keeps actual CAD currency and unknown allergens on the authored form', () => {
     const session = reviewSession();
     const item = session.items[0]!;
     const html = render({
@@ -240,8 +377,9 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     expect(html).toContain('s09-grid');
     expect(html).toContain('Price (CAD)');
     expect(html).toContain('Printed on the menu: 8.50 / 12.50 CAD');
-    expect(html).toContain('From the menu');
-    expect(html).toContain('Garden Soup - vegetables - 8.50 / 12.50 CAD');
+    // The raw OCR excerpt is no longer shown on the editor, even when evidence is passed in.
+    expect(html).not.toContain('From the menu');
+    expect(html).not.toContain('Garden Soup - vegetables - 8.50 / 12.50 CAD');
     expect(html).toContain('Diners will see: Allergens not confirmed.');
     expect(html).toContain('For allergy questions, please ask the restaurant staff.');
     expect(html).not.toContain('USD pilot default');
@@ -292,6 +430,27 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     expect(
       button(render({ ...props, reviewConfirmed: true, licenseConfirmed: true })),
     ).not.toContain(' disabled=""');
+  });
+  it('disables Save photo and generate 2.5D until photo rights are confirmed (S7-VIS-06)', () => {
+    const value = { ...emptyManualDish(), photoId: '00000000-0000-4000-8000-000000000111' };
+    const props = {
+      value,
+      photoUrl: 'blob:private-photo',
+      onReviewConfirmedChange: noop,
+      onLicenseConfirmedChange: noop,
+      onGeneratePortion: noop,
+    };
+    const button = (html: string) =>
+      html.match(/<button[^>]*>Save photo and generate 2\.5D<\/button>/)?.[0] ?? '';
+    expect(button(render({ ...props, reviewConfirmed: true, licenseConfirmed: false }))).toContain(
+      'disabled=""',
+    );
+    expect(
+      button(render({ ...props, reviewConfirmed: true, licenseConfirmed: true })),
+    ).not.toContain(' disabled=""');
+    expect(
+      button(render({ ...props, reviewConfirmed: true, licenseConfirmed: true, busy: true })),
+    ).toContain('disabled=""');
   });
   it('disables editable descendants while an existing save is running', () => {
     expect(render({ busy: true })).toContain('<fieldset disabled=""');

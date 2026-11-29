@@ -1,14 +1,26 @@
 import {
   type OwnerReportSummary,
   OwnerReportSummarySchema,
+  ProductionBatchSummarySchema,
+  ProductionDaySummarySchema,
 } from '@peekaplate/contracts/owner-report';
 import type { Client } from 'pg';
+import {
+  liveEvidenceParameters,
+  type OwnerReportLiveEvidence,
+  PRODUCTION_REPORT_FILTER,
+  REPORT_PUBLICATION_FILTER,
+  REPORT_PUBLICATIONS,
+  TODAY_REPORT_EVIDENCE,
+} from './owner-report-evidence';
 
+const baselineStartExpression = '$2::timestamptz - ($3::timestamptz-$2::timestamptz)';
+const baselineInterval = `UNION ALL SELECT 'baseline', ${baselineStartExpression}, $2::timestamptz`;
 // The same authorized read-only snapshot and canonical traffic class as the dish report.
 const query = `/* owner_summary.v1 */
 WITH periods AS (
   SELECT 'current' AS period, $2::timestamptz AS starts, $3::timestamptz AS ends
-  UNION ALL SELECT 'baseline', $2::timestamptz - ($3::timestamptz-$2::timestamptz), $2::timestamptz
+  ${baselineInterval}
 ), scoped AS MATERIALIZED (
   SELECT p.period, obs.* FROM periods p
   JOIN app_private.owner_observation_v1 obs ON obs.tenant_id=$1
@@ -58,6 +70,19 @@ SELECT p.period,
    OR EXISTS(SELECT 1 FROM opened_cohorts WHERE period=p.period AND opened BETWEEN 1 AND 9)) AS has_small_timed_dish
 FROM periods p`;
 
+const productionQuery = query
+  .replace('WITH periods AS', `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, periods AS`)
+  .replace(
+    'AND obs.occurred_at>=p.starts AND obs.occurred_at<p.ends',
+    `AND obs.occurred_at>=p.starts AND obs.occurred_at<p.ends
+    ${PRODUCTION_REPORT_FILTER}
+    ${REPORT_PUBLICATION_FILTER}
+    AND (obs.dish_id IS NULL OR EXISTS (
+      SELECT 1 FROM app_private.dish_current d
+      WHERE d.tenant_id=obs.tenant_id AND d.dish_id=obs.dish_id
+    ))`,
+  );
+
 type Row = Record<string, unknown>;
 type DailyRow = { start_time: string; end_time: string; opens: number; sessions: number };
 function dailyRows(row: Row | undefined): DailyRow[] | undefined {
@@ -80,7 +105,11 @@ function dailyRows(row: Row | undefined): DailyRow[] | undefined {
     };
   });
 }
-function metrics(row: Row | undefined): OwnerReportSummary['current'] {
+function metrics(
+  row: Row | undefined,
+  productionBatch: boolean,
+  includeUtcBuckets: boolean,
+): OwnerReportSummary['current'] {
   const missing = { value: null, status: 'MISSING' } as const;
   if (!row)
     return {
@@ -102,20 +131,25 @@ function metrics(row: Row | undefined): OwnerReportSummary['current'] {
   if (typeof row.has_small_dish !== 'boolean' || typeof row.has_small_timed_dish !== 'boolean')
     throw new Error('Invalid summary cohort evidence');
   const protectedSubset =
-    row.has_small_dish ||
-    row.has_small_timed_dish ||
-    dailyRows(row)?.some((bucket) => bucket.sessions > 0 && bucket.sessions < 10);
+    includeUtcBuckets &&
+    (row.has_small_dish ||
+      row.has_small_timed_dish ||
+      dailyRows(row)?.some((bucket) => bucket.sessions > 0 && bucket.sessions < 10));
   const value = (number: number | null, cohort: number) => {
     if (protectedSubset) return { value: null, status: 'SUPPRESSED' } as const;
     if (cohort === 0) return { value: null, status: 'NOT_MEASURABLE' } as const;
-    if (cohort < 10) return { value: null, status: 'SUPPRESSED' } as const;
+    if (includeUtcBuckets && cohort < 10) return { value: null, status: 'SUPPRESSED' } as const;
     if (number === null || !Number.isFinite(number))
       throw new Error('Missing measured summary value');
     return { value: number, status: number === 0 ? 'VALID_ZERO' : 'NORMAL' } as const;
   };
+  const capturedCount = (count: number) =>
+    count === 0
+      ? ({ value: null, status: 'NOT_MEASURABLE' } as const)
+      : ({ value: count, status: 'NORMAL' } as const);
   return {
-    menu_sessions: value(menus, menus),
-    dish_opens: value(opens, openingSessions),
+    menu_sessions: productionBatch ? capturedCount(menus) : value(menus, menus),
+    dish_opens: productionBatch ? capturedCount(opens) : value(opens, openingSessions),
     avg_interaction_time_seconds: value(
       row.average_active_seconds === null ? null : Number(row.average_active_seconds),
       timedSessions,
@@ -130,18 +164,43 @@ export async function readOwnerReportSummary(
   venueId: string,
   now: Date,
   trafficClass: 'live' | 'test',
+  liveEvidence?: OwnerReportLiveEvidence,
+  durationMs = 86_400_000,
+  productionBatch = false,
+  dayBaselineStart?: Date,
+  settledBaseline?: OwnerReportSummary['baseline'],
 ): Promise<OwnerReportSummary> {
-  const start = new Date(now.getTime() - 86_400_000);
+  const start = new Date(now.getTime() - durationMs);
   const result = await client.query(
-    trafficClass === 'test'
-      ? query.replace('app_private.owner_observation_v1', 'app_private.owner_test_observation_v1')
-      : query,
-    [venueId, start, now],
+    settledBaseline
+      ? productionQuery.replace(baselineInterval, '')
+      : dayBaselineStart
+        ? productionQuery.replace(baselineStartExpression, '$7::timestamptz')
+        : liveEvidence
+          ? productionQuery
+          : trafficClass === 'test'
+            ? query.replace(
+                'app_private.owner_observation_v1',
+                'app_private.owner_test_observation_v1',
+              )
+            : query,
+    [
+      venueId,
+      start,
+      now,
+      ...(liveEvidence ? liveEvidenceParameters(liveEvidence) : []),
+      ...(dayBaselineStart && !settledBaseline ? [dayBaselineStart] : []),
+    ],
   );
   const currentRow = result.rows.find((row) => row.period === 'current');
   const baselineRow = result.rows.find((row) => row.period === 'baseline');
-  const current = metrics(currentRow);
-  const baseline = metrics(baselineRow);
+  // The Pacific-day report displays whole-day cohorts without UTC buckets.
+  const includeUtcBuckets = !dayBaselineStart;
+  const current = metrics(currentRow, productionBatch, includeUtcBuckets);
+  if (dayBaselineStart) {
+    current.avg_interaction_time_seconds = { value: null, status: 'MISSING' };
+  }
+  const baseline = settledBaseline ?? metrics(baselineRow, productionBatch, includeUtcBuckets);
   const daily = (row: Row | undefined, totals: OwnerReportSummary['current']) =>
     dailyRows(row)?.map((bucket) => ({
       start_time: bucket.start_time,
@@ -153,13 +212,18 @@ export async function readOwnerReportSummary(
             ? { value: null, status: 'NOT_MEASURABLE' as const }
             : { value: bucket.opens, status: 'NORMAL' as const },
     }));
-  const currentDaily = daily(currentRow, current);
-  const baselineDaily = daily(baselineRow, baseline);
-  return OwnerReportSummarySchema.parse({
+  const currentDaily = includeUtcBuckets ? daily(currentRow, current) : undefined;
+  const baselineDaily = includeUtcBuckets ? daily(baselineRow, baseline) : undefined;
+  const schema = dayBaselineStart
+    ? ProductionDaySummarySchema
+    : productionBatch
+      ? ProductionBatchSummarySchema
+      : OwnerReportSummarySchema;
+  return schema.parse({
     periods: {
       current: { start_time: start.toISOString(), end_time: now.toISOString() },
       baseline: {
-        start_time: new Date(start.getTime() - 86_400_000).toISOString(),
+        start_time: (dayBaselineStart ?? new Date(start.getTime() - durationMs)).toISOString(),
         end_time: start.toISOString(),
       },
     },

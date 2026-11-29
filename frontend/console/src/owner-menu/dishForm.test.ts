@@ -7,10 +7,12 @@ import {
   dishFromManualDraft,
   dishFromReviewItem,
   emptyManualDish,
+  invalidateChangedCalibration,
   manualSaveCommand,
   reviewCorrection,
 } from './dishForm';
 import { EXTRACTION_ID, reviewSession } from './fixtures.test-helpers';
+import { calibrationPhotoId, confirmedCalibration } from './portionCalibration.test-helpers';
 
 const firstItem = () => {
   const item = reviewSession().items[0];
@@ -111,6 +113,20 @@ describe('reviewCorrection', () => {
     expect(reloaded.allergens).toEqual(form.allergens);
     expect(reloaded.photoId).toBe(form.photoId);
   });
+  it('saves owner-chosen dietary codes and explicitly clears them after reload', () => {
+    const original = firstItem();
+    const form = dishFromReviewItem(EXTRACTION_ID, original);
+    expect(form).not.toHaveProperty('dietary');
+    form.dietary = ['vegan', 'gluten-free'];
+    expect(reviewCorrection(original, form)).toEqual({ dietary: ['vegan', 'gluten-free'] });
+    const saved = { ...original, effective: { ...original.effective, dietary: form.dietary } };
+    const reloaded = dishFromReviewItem(EXTRACTION_ID, saved);
+    expect(reloaded.dietary).toEqual(['vegan', 'gluten-free']);
+    expect(reviewCorrection(saved, reloaded)).toBeNull();
+    reloaded.dietary = [];
+    expect(reviewCorrection(saved, reloaded)).toEqual({ dietary: [] });
+  });
+
   it('sends only the fields the owner changed', () => {
     const item = firstItem();
     const form = dishFromReviewItem(EXTRACTION_ID, item);
@@ -199,6 +215,10 @@ describe('manual dishes', () => {
       ingredients: { status: 'confirmed', items: ['Carrot'] },
       allergens: { status: 'confirmed', items: ['milk'] },
     });
+    const commandId = crypto.randomUUID();
+    const edited = { ...form, name: 'Updated soup' };
+    expect(manualSaveCommand(edited, 2, commandId).fields).not.toHaveProperty('dietary');
+    expect(manualSaveCommand({ ...edited, dietary: [] }, 2, commandId).fields.dietary).toEqual([]);
   });
 });
 
@@ -277,5 +297,90 @@ describe('serving count from Screen 9', () => {
     expect(reviewCorrection(item, { ...resumed, servingCount: '' })).toMatchObject({
       serving_count: null,
     });
+  });
+});
+
+describe('optional photo-bound plate size from Screen 9', () => {
+  it('requires fresh confirmation for a changed photo but keeps it through unrelated text edits', () => {
+    const form = {
+      ...emptyManualDish(),
+      servingSize: '28',
+      photoId: calibrationPhotoId,
+      portionCalibration: confirmedCalibration,
+    };
+    expect(
+      invalidateChangedCalibration(form, { ...form, photoId: crypto.randomUUID() }),
+    ).toHaveProperty('portionCalibration', null);
+    expect(invalidateChangedCalibration(form, { ...form, name: 'Renamed soup' })).toHaveProperty(
+      'portionCalibration',
+      confirmedCalibration,
+    );
+  });
+
+  it('saves and reloads manual calibration independently of an unknown people count', () => {
+    const form = {
+      ...emptyManualDish(),
+      servingSize: '28 cm',
+      photoId: calibrationPhotoId,
+      portionCalibration: confirmedCalibration,
+    };
+    const command = manualSaveCommand(form, 0, crypto.randomUUID());
+    expect(command.fields.portionCalibration).toEqual(confirmedCalibration);
+    expect(command.fields.servingCount).toBeNull();
+    const saved = dishFromManualDraft({
+      id: 'd1',
+      draft_id: 'd1',
+      job_id: null,
+      origin: 'manual',
+      draft_version: 1,
+      name: null,
+      category: null,
+      description: null,
+      price_amount: null,
+      price_currency: null,
+      ingredients: null,
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      manual_fields: command.fields,
+    });
+    expect(saved.portionCalibration).toEqual(confirmedCalibration);
+  });
+
+  it('corrects, reloads, and explicitly clears extracted calibration', () => {
+    const item = firstItem();
+    const form = {
+      ...dishFromReviewItem(EXTRACTION_ID, item),
+      servingSize: '28',
+      photoId: calibrationPhotoId,
+      portionCalibration: confirmedCalibration,
+    };
+    expect(reviewCorrection(item, form)).toMatchObject({
+      serving_size: '28',
+      photo_id: calibrationPhotoId,
+      portion_calibration: confirmedCalibration,
+    });
+    item.effective = {
+      ...item.effective,
+      serving_size: '28',
+      photo_id: calibrationPhotoId,
+      portion_calibration: confirmedCalibration,
+    };
+    const saved = dishFromReviewItem(EXTRACTION_ID, item);
+    expect(saved.portionCalibration).toEqual(confirmedCalibration);
+    expect(reviewCorrection(item, saved)).toBeNull();
+    expect(reviewCorrection(item, { ...saved, portionCalibration: null })).toEqual({
+      portion_calibration: null,
+    });
+  });
+
+  it.each(['1 bowl', '28', '28 cm'])('never confirms a legacy label just by parsing %s', (size) => {
+    const command = manualSaveCommand(
+      { ...emptyManualDish(), servingSize: size },
+      0,
+      crypto.randomUUID(),
+    );
+    expect(command.fields).not.toHaveProperty('portionCalibration');
+    expect(command.fields.servingSize).toBe(size);
   });
 });

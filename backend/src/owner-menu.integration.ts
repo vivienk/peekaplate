@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
-import { OwnerDishFieldsSchema, SaveOwnerDishDraftSchema } from '@peekaplate/contracts';
+import {
+  OwnerDishFieldsSchema,
+  type PlateCalibration,
+  SaveOwnerDishDraftSchema,
+} from '@peekaplate/contracts';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadApprovedDishSources } from './bundle-producer/repository';
@@ -15,7 +19,12 @@ import {
   dispatchReadyUploadGroup,
 } from './ingestion/intake';
 import { processIngestionQueueBatch } from './ingestion/orchestrator';
-import { claimIngestionJob, getIngestionJob, persistExtractedDrafts } from './ingestion/repository';
+import {
+  approveDishDraft,
+  claimIngestionJob,
+  getIngestionJob,
+  persistExtractedDrafts,
+} from './ingestion/repository';
 import {
   promoteDraftPhoto,
   rejectDraftPhoto,
@@ -39,6 +48,12 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
   const other = crypto.randomUUID();
   const actor = crypto.randomUUID();
   const viewer = crypto.randomUUID();
+  const verifiableDish = {
+    name: 'Fictional soup',
+    category: 'Soups',
+    priceAmount: '7',
+    priceCurrency: 'USD',
+  };
   beforeAll(async () => {
     await admin.connect();
     await runtime.connect();
@@ -183,7 +198,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
   });
   it('removes and restores the same private draft with separate replayable versions', async () => {
     const id = crypto.randomUUID();
-    await save(id, { name: 'Fictional soup', servingSize: '1 bowl' });
+    await save(id, { ...verifiableDish, servingSize: '1 bowl' });
     await verifyOwnerDish(runtime, actor, venue, id, crypto.randomUUID(), true, 1);
     const input = {
       commandId: crypto.randomUUID(),
@@ -220,7 +235,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect(restored.removed_at).toBeNull();
     expect(restored.manual_fields).toEqual(removed.manual_fields);
     expect(restored.verification_status).toBe('verified');
-    await save(id, { name: 'Still editable', servingSize: '1 bowl' }, 1);
+    await save(id, { ...verifiableDish, name: 'Still editable', servingSize: '1 bowl' }, 1);
     const events = await admin.query(
       "SELECT version,schema_version,event_type,payload FROM app_private.es_event WHERE tenant_id=$1 AND stream_id=$2 AND stream_type='owner_draft' ORDER BY version",
       [venue, id],
@@ -270,7 +285,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       name: 'Fictional soup',
       category: 'Soup',
       description: 'Fictional vegetables',
-      servingCount: 2,
+      servingSize: '2',
       priceAmount: '8.50',
       priceCurrency: 'USD',
       ingredients: { status: 'confirmed', items: ['Carrot'] },
@@ -337,6 +352,94 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     const first = await createDishRevision(runtime, actor, venue, input);
     expect(await createDishRevision(runtime, actor, venue, input)).toEqual(first);
     expect(first.facts).toBeUndefined();
+  });
+  it('freezes people count with independent photo measurements and clears measurements after count edits', async () => {
+    const draftId = crypto.randomUUID();
+    const fields = {
+      name: 'Measured synthetic soup',
+      category: 'Soups',
+      priceAmount: '9',
+      priceCurrency: 'USD',
+    };
+    await save(draftId, fields);
+    const photo = await storeDraftPhoto(
+      runtime,
+      actor,
+      venue,
+      draftId,
+      image(),
+      'image/png',
+      async () => {},
+    );
+    const calibration: PlateCalibration = {
+      shape: 'round',
+      width_mm: 280,
+      depth_mm: 280,
+      source_sha256: photo.source_hash,
+      source_width_px: 800,
+      source_height_px: 600,
+      boundary: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+      confirmed: true,
+    };
+    await expect(
+      save(
+        draftId,
+        {
+          ...fields,
+          photoId: photo.id,
+          servingSize: '2',
+          servingCount: 2,
+          portionCalibration: { ...calibration, source_sha256: 'b'.repeat(64) },
+        },
+        1,
+      ),
+    ).rejects.toMatchObject({ code: 'portion_calibration_mismatch' });
+    await save(
+      draftId,
+      {
+        ...fields,
+        photoId: photo.id,
+        servingSize: '2',
+        servingCount: 2,
+        portionCalibration: calibration,
+      },
+      1,
+    );
+    const approve = () =>
+      approveDishDraftAtomic(runtime, actor, venue, draftId, {
+        commandId: crypto.randomUUID(),
+        expectedDraftVersion: 2,
+        confirmed: true,
+      });
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET manual_fields=jsonb_set(manual_fields,'{portionCalibration,source_sha256}',$3::jsonb) WHERE tenant_id=$1 AND id=$2",
+      [venue, draftId, JSON.stringify('b'.repeat(64))],
+    );
+    await expect(approve()).rejects.toMatchObject({ code: 'portion_calibration_mismatch' });
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET manual_fields=jsonb_set(manual_fields,'{portionCalibration,source_sha256}',$3::jsonb) WHERE tenant_id=$1 AND id=$2",
+      [venue, draftId, JSON.stringify(photo.source_hash)],
+    );
+    const approved = await approve();
+    expect(approved.publishedRevision.facts).toMatchObject({
+      servingSize: '2',
+      servingCount: 2,
+      portionCalibration: calibration,
+      photoId: photo.id,
+    });
+    expect(
+      (await loadApprovedDishSources(runtime, venue, [approved.publishedRevision.dishId])).get(
+        approved.publishedRevision.dishId,
+      ),
+    ).toMatchObject({ servingCount: 2, portionCalibration: calibration });
+    expect(
+      (await save(draftId, { ...fields, photoId: photo.id, servingCount: 3 }, 2)).manual_fields,
+    ).toMatchObject({ servingSize: '2', servingCount: 3, portionCalibration: null });
+    expect(
+      (await loadApprovedDishSources(runtime, venue, [approved.publishedRevision.dishId])).get(
+        approved.publishedRevision.dishId,
+      ),
+    ).toMatchObject({ servingCount: 2, portionCalibration: calibration });
   });
   it('replays an identical photo upload after approval without rewriting storage', async () => {
     const id = crypto.randomUUID();
@@ -564,13 +667,30 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       priceCurrency: 'USD',
       ingredients: { status: 'proposed', items: ['Unverified ingredient'] },
     });
-    const accepted = await approveDishDraftAtomic(runtime, actor, venue, id, {
+    // Recreate the accepted state from before proposed ingredients blocked approval.
+    const accepted = await createDishRevision(runtime, actor, venue, {
       commandId: crypto.randomUUID(),
-      expectedDraftVersion: 1,
-      confirmed: true,
+      dishId: crypto.randomUUID(),
+      expectedVersion: 0,
+      name: 'Fictional salad',
+      description: '',
+      facts: {
+        category: 'Salad',
+        priceAmount: '10',
+        priceCurrency: 'USD',
+        ingredients: null,
+        allergens: null,
+        photoId: null,
+      },
+    });
+    await approveDishDraft(runtime, {
+      actorId: actor,
+      tenantId: venue,
+      draftId: id,
+      publishedDishId: accepted.dishId,
     });
     const next = await createDishRevision(runtime, actor, venue, {
-      dishId: accepted.publishedRevision.dishId,
+      dishId: accepted.dishId,
       commandId: crypto.randomUUID(),
       expectedVersion: 1,
       name: 'Edited salad',
@@ -1084,18 +1204,31 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
         corrected: { photo_id: foreignPhoto.id },
       }),
     ).rejects.toMatchObject({ code: 'not_found' });
+    const portionCalibration: PlateCalibration = {
+      shape: 'round',
+      width_mm: 280,
+      depth_mm: 280,
+      source_sha256: photo.source_hash,
+      source_width_px: 800,
+      source_height_px: 600,
+      boundary: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+      confirmed: true,
+    };
     review = await saveCandidateReviewCommand(runtime, actor, venue, extractionId, candidateId, {
       commandId: crypto.randomUUID(),
       expectedVersion: review.review.version,
       action: 'correct',
       corrected: {
-        serving_size: '1 bowl',
+        serving_size: '2',
+        portion_calibration: portionCalibration,
         photo_id: photo.id,
         allergens: { status: 'confirmed', items: ['milk'] },
       },
     });
     expect(review.effective).toMatchObject({
-      serving_size: '1 bowl',
+      serving_size: '2',
+      serving_count: 2,
+      portion_calibration: portionCalibration,
       photo_id: photo.id,
       allergens: { status: 'confirmed', items: ['milk'] },
     });
@@ -1122,7 +1255,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       },
     );
     expect(preview.status).toBe(200);
-    expect(await preview.json()).toEqual({ portionReview: previewRecord });
+    expect(await preview.json()).toEqual({ portionReview: { ...previewRecord, approved: false } });
     const changed = (
       await admin.query(
         'SELECT id,draft_version,verification_status FROM app_private.dish_drafts WHERE tenant_id=$1 AND id=$2',
@@ -1187,6 +1320,9 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect(approved.publishedRevision.facts?.priceAmount).toBe('9.00');
     expect(approved.publishedRevision.facts?.photoId).toBe(photo.id);
     expect(approved.publishedRevision.facts?.allergens).toEqual(['milk']);
+    expect(approved.publishedRevision.facts?.portionCalibration).toEqual(portionCalibration);
+    expect(approved.publishedRevision.facts?.servingSize).toBe('2');
+    expect(approved.publishedRevision.facts?.servingCount).toBe(2);
     await saveCandidateReviewCommand(runtime, actor, venue, extractionId, candidateId, {
       commandId: crypto.randomUUID(),
       expectedVersion: review.review.version,
@@ -1358,7 +1494,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
 
   it('HTTP verification requires authority and reviewed version before accepting the draft', async () => {
     const id = crypto.randomUUID();
-    await save(id);
+    await save(id, verifiableDish);
     const app = createApp({ verify: async () => actor, execute: vi.fn() });
     const env = { APP_ENV: 'local', LOCAL_DATABASE_URL: runtimeUrl! };
     const request = (body: unknown, venueId = venue, authenticated = true) =>
@@ -1395,14 +1531,16 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
   it('dish verification rejects stale content and is invalidated by a later edit', async () => {
     const id = crypto.randomUUID();
     await save(id);
-    await save(id, { name: 'Updated soup' }, 1);
+    await save(id, { ...verifiableDish, name: 'Updated soup' }, 1);
     await expect(
       verifyOwnerDish(runtime, actor, venue, id, crypto.randomUUID(), true, 1),
     ).rejects.toMatchObject({ code: 'version_conflict' });
     const verified = await verifyOwnerDish(runtime, actor, venue, id, crypto.randomUUID(), true, 2);
     expect(verified.draft.draft_version).toBe(2);
     expect(verified.draft.verification_status).toBe('verified');
-    expect((await save(id, { name: 'Changed again' }, 2)).verification_status).toBe('not_verified');
+    expect(
+      (await save(id, { ...verifiableDish, name: 'Changed again' }, 2)).verification_status,
+    ).toBe('not_verified');
   });
 
   it('photo approval and rejection serialize successive commands and replay without storage effects', async () => {
@@ -1448,7 +1586,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
 
   it('promotes staged photos to menu-assets safely and decouples from dish verification', async () => {
     const draftId = crypto.randomUUID();
-    await save(draftId);
+    await save(draftId, verifiableDish);
 
     const storageObjects = new Map<string, ArrayBuffer>();
     const storage = {

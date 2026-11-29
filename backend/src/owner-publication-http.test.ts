@@ -20,13 +20,54 @@ describe('prepared menu HTTP boundary', () => {
     });
     expect((await app.request(path, {}, env)).status).toBe(401);
     expect(listPreparedMenus).not.toHaveBeenCalled();
-    expect((await app.request(path, { headers }, { APP_ENV: 'production' })).status).toBe(404);
+    expect(
+      (
+        await app.request(
+          `https://api.peekaplate.app${path}`,
+          { headers },
+          { APP_ENV: 'production' },
+        )
+      ).status,
+    ).toBe(404);
     expect((await app.request(`${path}?venueId=other`, { headers }, env)).status).toBe(400);
     expect((await app.request(`${path}/${actorId}/${actorId}`, { headers }, env)).status).toBe(404);
     expect(fetchPreparedMenu).not.toHaveBeenCalled();
     listPreparedMenus.mockRejectedValueOnce(new PublicationCommandError('forbidden', 403));
     expect((await app.request(path, { headers }, env)).status).toBe(403);
     expect(fetchPreparedMenu).not.toHaveBeenCalled();
+  });
+
+  it('keeps prepared menus and preparation actor-scoped when production is enabled', async () => {
+    const listPreparedMenus = vi.fn(async () => []);
+    const prepareOwnerMenu = vi
+      .fn()
+      .mockRejectedValue(new PublicationCommandError('forbidden', 403));
+    const app = createApp({
+      verify: async () => actorId,
+      execute: vi.fn(),
+      listPreparedMenus,
+      fetchPreparedMenu: vi.fn(),
+      prepareOwnerMenu,
+    });
+    const production = { APP_ENV: 'production', OWNER_WORKFLOW_ENABLED: 'true' };
+    const origin = 'https://peekaplate.app';
+    const req = { headers: { ...headers, Origin: origin } };
+    const response = await app.request(`https://api.peekaplate.app${path}`, req, production);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(listPreparedMenus).toHaveBeenCalledWith(actorId, venueId, production);
+    const denied = await app.request(
+      `https://api.peekaplate.app${path}/prepare`,
+      { ...req, method: 'POST' },
+      production,
+    );
+    expect(denied.status).toBe(403);
+    expect(prepareOwnerMenu).toHaveBeenCalledWith(
+      actorId,
+      venueId,
+      'https://api.peekaplate.app',
+      production,
+    );
   });
 
   it('uses the verified actor and exact console origin with private no-store reads', async () => {

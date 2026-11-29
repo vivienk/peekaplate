@@ -4,7 +4,8 @@
 // 1. Each verified, still-pending draft is approved through the existing approval command
 //    (approveDishDraftAtomic) with the owner's persisted verification and the exact draft/review
 //    versions. That command snapshots the approved facts (category, price, ingredients, confirmed
-//    allergens, serving count, selected photo) onto a canonical dish revision.
+//    allergens, serving count, confirmed photo measurements, selected photo) onto a canonical
+//    dish revision.
 // 2. The existing producer reads those canonical revisions (loadApprovedDishSources) and builds
 //    the bundle (produceMenuBundle), with owner-approved photos bound to each revision and the
 //    agreed text-only fallback for dishes without a photo.
@@ -17,6 +18,7 @@
 // per draft, and already-approved dishes are included again on the next run.
 import {
   canonicalJson,
+  type PlateCalibration,
   type PublicMenuContentBundle,
   type PublicPortion,
   sha256,
@@ -29,6 +31,7 @@ import {
 } from './bundle-producer/approved-portions';
 import { derivedUuid } from './bundle-producer/ids';
 import { logoDimensions } from './bundle-producer/logo-image';
+import { calibratedPhotoDimensions } from './bundle-producer/photo-dimensions';
 import {
   type ApprovedDishSource,
   type BundleDiagnostic,
@@ -40,7 +43,7 @@ import { loadApprovedDishSources } from './bundle-producer/repository';
 import { type MenuBundleRequest, MenuBundleRequestSchema } from './bundle-producer/request';
 import { IngestionError } from './ingestion/repository';
 import { exportApprovedPrivatePortion, previewKey } from './owner-portion-preview';
-import { readPublicMenu } from './public-menu';
+import { type PublicMenuRecord, readPublicMenu } from './public-menu';
 import { beginAuthorizedOwner } from './publication-command';
 
 export const PREPARED_BUNDLE_PATH = '/public/prepared-bundles';
@@ -96,22 +99,31 @@ function portionStorage(storage: PreparedStorage) {
   };
 }
 
-async function approvedOwnerPortion(
-  storage: PreparedStorage,
-  expected: {
-    venueId: string;
-    dishId: string;
-    dishRevisionId: string;
-    draftId: string;
-    photoId: string;
-    sourceHash: string;
-    origin: string;
-  },
-) {
+type OwnerPortionSource = {
+  venueId: string;
+  dishId: string;
+  dishRevisionId: string;
+  draftId: string;
+  photoId: string;
+  sourceHash: string;
+  sourceStorageKey: string;
+  sourceContentType: string;
+  origin: string;
+  portionCalibration?: PlateCalibration | null;
+  servingCount?: number | null;
+};
+
+async function approvedOwnerPortion(storage: PreparedStorage, expected: OwnerPortionSource) {
   const key = previewKey(expected.venueId, expected.draftId, expected.photoId, expected.sourceHash);
   const artifact = await exportApprovedPrivatePortion(portionStorage(storage), key);
-  // This path has no independent physical calibration evidence.
-  if (artifact.portion.physical_size) throw new Error('owner_portion_not_calibrated');
+  // The measurements come from approved facts (or the exact immutable published snapshot).
+  // Check the actual selected photo here, never the browser's declared source dimensions.
+  let sourceDimensions: { width: number; height: number } | undefined;
+  if (expected.portionCalibration) {
+    const source = await readHashedObject(storage, expected.sourceStorageKey, expected.sourceHash);
+    if (!source) throw new Error('owner_portion_source_unavailable');
+    sourceDimensions = calibratedPhotoDimensions(source, expected.sourceContentType);
+  }
   return prepareApprovedPortion(
     {
       ...artifact,
@@ -122,6 +134,7 @@ async function approvedOwnerPortion(
     },
     {
       ...expected,
+      ...(sourceDimensions ? { sourceDimensions } : {}),
       assetBaseUrl: `${expected.origin}${PREPARED_ASSET_PATH}`,
       layerUrl: (hash) => assetUrl(expected.origin, expected.venueId, expected.photoId, hash),
     },
@@ -219,13 +232,15 @@ async function readOwnerRestaurant(
 }
 
 /** The owner-selected photo of each approved revision, hash-checked against storage. */
+type PreparedOwnerPhoto = OwnerApprovedPhoto & { storageKey: string; contentType: string };
+
 async function readOwnerPhotos(
   client: Client,
   venueId: string,
   origin: string,
   storage: PreparedStorage,
   sources: ReadonlyMap<string, ApprovedDishSource>,
-): Promise<Map<string, OwnerApprovedPhoto>> {
+): Promise<Map<string, PreparedOwnerPhoto>> {
   const wanted = [...sources.values()].filter((source) => source.approvedPhotoId);
   if (wanted.length === 0) return new Map();
   const rows = await client.query<{
@@ -248,7 +263,7 @@ async function readOwnerPhotos(
       wanted.map((source) => source.approvedPhotoId),
     ],
   );
-  const photos = new Map<string, OwnerApprovedPhoto>();
+  const photos = new Map<string, PreparedOwnerPhoto>();
   for (const row of rows.rows) {
     const source = sources.get(row.dish_id);
     // Only the photo the owner selected on this exact revision (tenant- and draft-bound above).
@@ -263,6 +278,8 @@ async function readOwnerPhotos(
       photoId: row.id,
       url: assetUrl(origin, venueId, row.id, row.source_hash),
       sha256: row.source_hash,
+      storageKey: row.storage_key,
+      contentType: row.content_type,
       width: size.width,
       height: size.height,
     });
@@ -331,32 +348,22 @@ export async function prepareOwnerMenu(
       return found.rows[0]?.version ?? 0;
     });
     const reviewVersion = draft.has_session ? (draft.review_version ?? 0) : undefined;
-    try {
-      await approve(client, actorId, venueId, draft.id, {
-        commandId: await derivedUuid(
-          'owner-prepare-approval:v1',
-          venueId,
-          draft.id,
-          String(draft.draft_version),
-          String(reviewVersion ?? ''),
-          String(current),
-        ),
-        expectedVersion: current,
-        expectedDraftVersion: draft.draft_version,
-        ...(reviewVersion === undefined ? {} : { expectedReviewVersion: reviewVersion }),
-        ...(draft.has_session && draft.extraction_id ? { extractionId: draft.extraction_id } : {}),
-        confirmed: true,
-        preparedDishId: dishId,
-      });
-    } catch (error) {
-      // A verified dish that cannot become a public fact stays out and is reported; any other
-      // failure stops here and the next run continues from the dishes already approved.
-      if (error instanceof IngestionError && error.code === 'draft_incomplete') {
-        diagnostics.push({ dishId, code: 'review_incomplete' });
-        continue;
-      }
-      throw error;
-    }
+    await approve(client, actorId, venueId, draft.id, {
+      commandId: await derivedUuid(
+        'owner-prepare-approval:v1',
+        venueId,
+        draft.id,
+        String(draft.draft_version),
+        String(reviewVersion ?? ''),
+        String(current),
+      ),
+      expectedVersion: current,
+      expectedDraftVersion: draft.draft_version,
+      ...(reviewVersion === undefined ? {} : { expectedReviewVersion: reviewVersion }),
+      ...(draft.has_session && draft.extraction_id ? { extractionId: draft.extraction_id } : {}),
+      confirmed: true,
+      preparedDishId: dishId,
+    });
   }
 
   // 2. Every approved, verified dish of the venue, in menu order, from its canonical revision.
@@ -389,6 +396,12 @@ export async function prepareOwnerMenu(
       draftId: draft.id,
       photoId: photo.photoId,
       sourceHash: photo.sha256,
+      sourceStorageKey: photo.storageKey,
+      sourceContentType: photo.contentType,
+      ...(source.portionCalibration !== undefined
+        ? { portionCalibration: source.portionCalibration }
+        : {}),
+      ...(source.servingCount !== undefined ? { servingCount: source.servingCount } : {}),
       origin,
     };
     const key = previewKey(venueId, draft.id, photo.photoId, photo.sha256);
@@ -512,6 +525,15 @@ async function readPublishedSnapshot(
   // Reuse the publication -> approval -> exact bundle join used by the public menu envelope.
   const menu = await readPublicMenu(client, venueId, menuId);
   if (!menu) return null;
+  return verifyPublishedSnapshot(storage, menu);
+}
+
+type PublishedSnapshot = Pick<PublicMenuRecord, 'venueId' | 'menuId' | 'menuRevisionId'> & {
+  bundle: Pick<PublicMenuRecord['bundle'], 'url' | 'contentHash'>;
+};
+
+export async function verifyPublishedSnapshot(storage: PreparedStorage, menu: PublishedSnapshot) {
+  const { venueId, menuId } = menu;
   const origin = new URL(menu.bundle.url).origin;
   if (
     menu.bundle.url !==
@@ -567,14 +589,7 @@ type AssetRow = {
   storage_key: string;
   content_type: string;
   hash: string;
-  approvedPortion?: {
-    venueId: string;
-    dishId: string;
-    dishRevisionId: string;
-    draftId: string;
-    photoId: string;
-    sourceHash: string;
-    origin: string;
+  approvedPortion?: OwnerPortionSource & {
     portion: PublicPortion;
   };
 };
@@ -594,8 +609,13 @@ async function snapshotAsset(
       if (!layer) continue;
       // The hash-verified published approval binds this historical revision/photo. Draft edits
       // and preparation must not change live bytes; private approval revocation still does.
-      const found = await client.query<{ draft_id: string; source_hash: string }>(
-        `SELECT p.draft_id,p.source_hash FROM app_private.dish_draft_photo p
+      const found = await client.query<{
+        draft_id: string;
+        source_hash: string;
+        storage_key: string;
+        content_type: string;
+      }>(
+        `SELECT p.draft_id,p.source_hash,p.storage_key,p.content_type FROM app_private.dish_draft_photo p
         WHERE p.tenant_id=$1 AND p.id=$2 AND p.verification_status='verified'
           AND p.storage_key='menu-assets/' || p.tenant_id || '/' || p.id || '/' || p.source_hash`,
         [content.venue_id, assetId],
@@ -613,6 +633,12 @@ async function snapshotAsset(
           draftId: row.draft_id,
           photoId: assetId,
           sourceHash: row.source_hash,
+          sourceStorageKey: row.storage_key,
+          sourceContentType: row.content_type,
+          ...(dish.portion.physical_size
+            ? { portionCalibration: dish.portion.physical_size.plate }
+            : {}),
+          ...(dish.serving_count !== undefined ? { servingCount: dish.serving_count } : {}),
           origin,
           portion: dish.portion,
         },
