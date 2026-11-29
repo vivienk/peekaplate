@@ -114,7 +114,7 @@ export const CreateDishRevisionSchema = z.strictObject({
   expectedVersion: z.number().int().nonnegative().max(2_147_483_646),
   name: postgresText.trim().min(1).max(160),
   description: postgresText.trim().max(4000),
-  facts: ApprovedDishFactsSchema.optional(),
+  facts: ApprovedDishFactsSchema.omit({ alternatePhoto: true }).optional(),
 });
 
 export const DishRevisionSchema = z.strictObject({

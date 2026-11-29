@@ -22,6 +22,36 @@ const firstItem = () => {
   return item;
 };
 
+it('binds the optional captured photo to the original in both draft save paths', () => {
+  const sourcePhotoId = '00000000-0000-4000-8000-000000000011';
+  const photoId = '00000000-0000-4000-8000-000000000012';
+  const alternatePhoto = { photoId, sourcePhotoId };
+  const commandId = '00000000-0000-4000-8000-000000000013';
+  const manual = { ...emptyManualDish(), photoId: sourcePhotoId, alternatePhoto };
+  const fields = manualSaveCommand(manual, 1, commandId).fields;
+  expect(fields).toMatchObject({ photoId: sourcePhotoId, alternatePhoto });
+  expect(
+    dishFromManualDraft({ manual_fields: fields } as Parameters<typeof dishFromManualDraft>[0]),
+  ).toMatchObject({ photoId: sourcePhotoId, alternatePhoto });
+  expect(
+    manualSaveCommand({ ...manual, alternatePhoto: null }, 2, commandId).fields.alternatePhoto,
+  ).toBeNull();
+
+  const item = firstItem();
+  item.effective.photo_id = sourcePhotoId;
+  const extracted = dishFromReviewItem(EXTRACTION_ID, item);
+  expect(reviewCorrection(item, { ...extracted, alternatePhoto })).toMatchObject({
+    alternate_photo: alternatePhoto,
+  });
+  item.effective.alternate_photo = alternatePhoto;
+  const reopened = dishFromReviewItem(EXTRACTION_ID, item);
+  expect(reopened).toMatchObject({ photoId: sourcePhotoId, alternatePhoto });
+  expect(reviewCorrection(item, reopened)?.alternate_photo).toBeUndefined();
+  expect(reviewCorrection(item, { ...reopened, alternatePhoto: null })).toMatchObject({
+    alternate_photo: null,
+  });
+});
+
 describe('dishFromReviewItem', () => {
   it('defaults an unread currency to the USD pilot policy without claiming OCR evidence', () => {
     const item = firstItem();

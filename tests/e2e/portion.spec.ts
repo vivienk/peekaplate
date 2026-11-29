@@ -27,6 +27,7 @@ type Mode =
   | 'angle-only'
   | 'angle-broken-cutout'
   | 'angle-broken'
+  | 'captured-angle'
   | 'model-cutout';
 async function openMenu(page: Page, mode: Mode = 'valid') {
   const model = mode === 'model-cutout' ? portalTestGLB(true) : undefined;
@@ -50,6 +51,29 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           size_bytes: model.length,
           mime_type: 'model/gltf-binary',
           geometry_is_estimated: true,
+        };
+      }
+      if (mode === 'captured-angle' && dish.images) {
+        const sourcePhotoId = '55555555-5555-4555-8555-555555555555';
+        const capturedPhotoId = '66666666-6666-4666-8666-666666666666';
+        const photoBase = `https://assets.example.test/capture-angle/${dish.dish_id}`;
+        dish.images.detail.url = `${photoBase}/${sourcePhotoId}/${hash(images[0]!)}`;
+        dish.portion_angle = {
+          schema_version: 1,
+          dish_id: dish.dish_id,
+          dish_revision_id: dish.dish_revision_id,
+          source_photo_id: sourcePhotoId,
+          source_photo_sha256: hash(images[0]!),
+          owner_approval_id: capturedPhotoId,
+          captured_photo_id: capturedPhotoId,
+          url: `${photoBase}/${capturedPhotoId}/${hash(blue)}`,
+          sha256: hash(blue),
+          size_bytes: blue.length,
+          mime_type: 'image/png',
+          width: 64,
+          height: 64,
+          angle: 'three_quarter',
+          geometry_is_estimated: false,
         };
       }
       if (mode === 'angle-only' || mode === 'angle-broken' || mode === 'angle-broken-cutout') {
@@ -168,6 +192,12 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     route.fulfill({ contentType: 'application/json', body: bytes }),
   );
   await page.route('https://assets.example.test/**', async (route) => {
+    if (mode === 'captured-angle' && route.request().url().includes('/capture-angle/'))
+      return route.fulfill({
+        contentType: 'image/png',
+        body: route.request().url().endsWith(hash(blue)) ? blue : images[0]!,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      });
     if (model && route.request().url().endsWith('/review-model.glb')) {
       return route.fulfill({
         contentType: 'model/gltf-binary',
@@ -281,6 +311,23 @@ test('a published model context loss returns to the verified cutout', async ({ p
   await expect(canvas).toHaveCount(0);
   await expect(page.locator('.pp-portion__css')).toBeVisible();
   await expect(page.locator('.pp-portion__status')).toContainText('3D unavailable');
+});
+
+test('a captured three-quarter photo leaves its interactive cutout available', async ({ page }) => {
+  await openMenu(page, 'captured-angle');
+  await openPortion(page);
+  await expect(page.getByRole('img', { name: /Owner-approved three-quarter/ })).toBeVisible();
+  await expect(page.locator('.pp-portion__status')).toContainText('three-quarter photograph');
+  await page.getByText('Preview controls', { exact: true }).click();
+  await page.getByRole('button', { name: 'Show interactive 2.5D' }).click();
+  await expect(page.locator('.pp-portion__css')).toBeVisible();
+  await expect(page.locator('.pp-portion__approved-angle')).toBeHidden();
+  const stage = page.getByRole('group', { name: /portion preview/ });
+  await stage.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.pp-portion__status')).toContainText('Drag to tilt the plate');
+  await page.getByRole('button', { name: 'Show three-quarter photo' }).click();
+  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
 });
 
 test('an angle loading independently does not hide the original photograph', async ({ page }) => {

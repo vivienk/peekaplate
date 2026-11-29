@@ -73,7 +73,13 @@ function toDish(dish: WireDish, categoryId: string, categoryName: string): Dish 
   return {
     ...(angle.success &&
     angle.data.dish_id === dish.dish_id &&
-    angle.data.dish_revision_id === dish.dish_revision_id
+    angle.data.dish_revision_id === dish.dish_revision_id &&
+    (angle.data.geometry_is_estimated ||
+      dish.images?.detail.url ===
+        new URL(
+          `../${angle.data.source_photo_id}/${angle.data.source_photo_sha256}`,
+          angle.data.url,
+        ).href)
       ? { angledPortion: angle.data }
       : {}),
     ...(portionModel.success &&

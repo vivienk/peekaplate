@@ -5722,3 +5722,36 @@ The system Python could not import Pillow when running the Tripo regression. The
 ```
 
 The context check initially rejected an eleventh handoff. Removing the oldest bounded handoff allowed context refresh and `pnpm verify context:check docs:check` to pass.
+
+## 2026-11-29 Screen 9 alternate photo confirmation
+
+The initial save attempt disabled the form before moving focus to the alternate
+photo confirmation. Validate confirmation before entering the busy state so the
+required field receives focus. The [workspace browser regression](tests/e2e/owner-workspace.spec.ts)
+checks focus and confirms the alternate is neither uploaded nor approved before
+the owner confirms it.
+
+The oriented dimension reader returns width and height. The shared photo
+reader now accepts exactly those fields, which avoids requiring a logo filename
+extension from the EXIF reader. The [owner prepare integration](backend/src/owner-prepare.integration.ts)
+checks the resulting signed dimensions and both stored photo hashes.
+
+The local database suite's browser transport briefly collided with a parallel
+workspace test on port 5174. Run the database suite with the workspace test
+server stopped. The database migration and publication cases use the runtime
+role in both environments.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:49:23.133Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-29T19:49:28.375Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-29T19:50:22.026Z","exitCode":1}
+```

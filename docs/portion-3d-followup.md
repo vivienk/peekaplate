@@ -32,7 +32,7 @@ not an unrelated cutout. This will create **estimated geometry** and cannot
 certify exact unseen food surfaces. The current Tripo service is local-only
 and still takes PR25 review cutouts; production integration is outstanding.
 
-## This draft PR's scope
+## Estimated 3D research scope
 
 Introduce strict **private candidate** and **public metadata** schemas for an
 estimated GLB model with source-photo SHA-256, dish/revision binding, provider,
@@ -41,23 +41,30 @@ publication authority. The diner now accepts an optional signed-bundle GLB refer
 Three.js orbit interaction after verifying the model's exact byte length and
 SHA-256. The existing 2.5D cutout stays mounted as fallback. This renderer is
 only exercised when a genuine approved and published GLB reference exists.
-No provider call, deploy, public upload or GLB generation occurs in this PR.
+Provider jobs and generated GLB publication require separate approval.
 
-## Required implementation before merging as a complete user-facing fix
+## Captured three-quarter photo in the owner flow
 
 For the production three-quarter view, use a second photograph of the actual
 dish that shows the alternate angle. Retain the original photograph and its
 reviewed cutout. A captured image can satisfy ADR 0004 without inventing food
 surfaces or claiming calibrated depth. The review-only thumbnail does
-not meet that condition. The canonical owner workflow still needs to admit
-and approve the alternate photo, bind its exact bytes to the current dish
-revision, and publish it through the existing protected bundle producer.
-Any generated geometry involving unseen surfaces requires a separate
-approved change to the visual policy.
+not meet that condition. Screen 9 accepts an independently confirmed
+alternate photo of the same dish. Dish verification and approval check its
+relationship to the primary photo and the current draft. Screen 13 publishes
+the prepared revision through the protected bundle producer. The diner can
+switch between the verified photo and the existing interactive 2.5D when both
+are available. Replacing the primary clears the draft's alternate selection.
 
-Local regressions cover a cutout request that fails with a usable angled
-asset, keeping the photo visible while an angle loads, and hosted bytes and
-venue matching. They use synthetic signed-menu and hosting routes.
+Local regressions cover Screen 9 approval, exact bytes and tenant binding,
+publication denial on missing or changed bytes, and the 2.5D toggle. Before
+signing off production, publish two real captures of one approved QA dish
+through Screen 13 and open both modes on the public diner link.
+
+## Gates for estimated 3D generation
+
+Generated geometry involving unseen surfaces requires a separate approved
+change to the visual policy.
 
 1. **Owner generation:** authenticate staff and venue; confirm photo rights and reviewed angled-image rights;
    select current approved source photo/revision and its approved angled render; submit one bounded Tripo/Meshy
@@ -99,5 +106,5 @@ venue matching. They use synthetic signed-menu and hosting routes.
 - [ ] Mobile performance, CORS, safety and accessible controls verified.
 - [ ] Signed hosted acceptance for one dish and compatible deployment manifest.
 
-Until the above pass, label the current production feature **2.5D photo cutout
-with limited parallax**, not complete multi-angle food visualization.
+Use **three-quarter photograph** for the captured image and **interactive
+2.5D** for the cutout. Both provide approximate visual guidance.

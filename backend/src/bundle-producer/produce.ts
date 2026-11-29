@@ -41,6 +41,7 @@ export type ApprovedDishSource = {
   approvedCategory?: string | null;
   /** The owner-selected photo snapshotted onto this approved revision (approved facts). */
   approvedPhotoId?: string | null;
+  approvedAlternatePhoto?: { photoId: string; sha256: string };
 };
 
 /**
@@ -335,7 +336,10 @@ async function buildDish(
   const preparedVisuals = options.ownerVisuals?.get(source.dishId);
   const wrongAngle = preparedVisuals?.angle
     ? preparedVisuals.angle.dish_id !== source.dishId ||
-      preparedVisuals.angle.dish_revision_id !== source.dishRevisionId
+      preparedVisuals.angle.dish_revision_id !== source.dishRevisionId ||
+      (preparedVisuals.angle.geometry_is_estimated === false &&
+        (preparedVisuals.angle.captured_photo_id !== source.approvedAlternatePhoto?.photoId ||
+          preparedVisuals.angle.sha256 !== source.approvedAlternatePhoto.sha256))
     : false;
   const wrongModel = preparedVisuals?.model
     ? preparedVisuals.model.dish_id !== source.dishId ||

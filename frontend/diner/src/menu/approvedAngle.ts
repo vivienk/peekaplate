@@ -41,7 +41,9 @@ export async function mountApprovedAngle(
   const url = URL.createObjectURL(new Blob([bytes], { type: angled.mime_type }));
   const image = new Image();
   image.className = 'pp-portion__approved-angle';
-  image.alt = 'Reviewed, AI-estimated three-quarter view of this dish';
+  image.alt = angled.geometry_is_estimated
+    ? 'Reviewed, AI-estimated three-quarter view of this dish'
+    : 'Owner-approved three-quarter photograph of this dish';
   image.draggable = false;
   image.style.cssText =
     'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;pointer-events:none;';

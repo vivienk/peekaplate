@@ -59,6 +59,7 @@ export function bindPortionPreview(
   const key = crypto.randomUUID();
   instructions.id = `portion-instructions-${key}`;
   let showOriginal = false;
+  let preferCutout = false;
   let shown = false;
   let visual: 'cutout' | 'generated' =
     (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
@@ -106,6 +107,7 @@ export function bindPortionPreview(
   let model3dAbort: AbortController | undefined;
   let angledAbort: AbortController | undefined;
   let angledDispose: (() => void) | undefined;
+  let angleToggle: HTMLButtonElement | undefined;
   let local3d: ReturnType<typeof import('./portion3d').bindLocal3d> | undefined;
   let ar: ReturnType<typeof import('./portionAR').bindPortionAR> | undefined;
   let arEntry: HTMLButtonElement | undefined;
@@ -130,6 +132,8 @@ export function bindPortionPreview(
     angledAbort = undefined;
     angledDispose?.();
     angledDispose = undefined;
+    angleToggle?.remove();
+    angleToggle = undefined;
     model3dDispose?.();
     model3dDispose = undefined;
     model3dButton?.remove();
@@ -140,6 +144,7 @@ export function bindPortionPreview(
     renderer = undefined;
     stage.classList.remove('pp-portion--ready', 'pp-portion--original', 'pp-portion--model3d');
     showOriginal = false;
+    preferCutout = false;
     compare.textContent = 'Show original photo';
     compare.setAttribute('aria-pressed', 'false');
     stage.removeAttribute('tabindex');
@@ -175,7 +180,7 @@ export function bindPortionPreview(
   };
   const refreshVisual = () => {
     const model = !showOriginal && Boolean(model3dDispose);
-    const angle = !showOriginal && !model && Boolean(angledDispose);
+    const angle = !showOriginal && !model && !preferCutout && Boolean(angledDispose);
     const cutout = !showOriginal && !model && !angle && Boolean(renderer);
     const visible = model || angle || cutout;
     stage.classList.toggle('pp-portion--ready', visible);
@@ -187,6 +192,21 @@ export function bindPortionPreview(
     else delete stage.dataset.angledPortion;
     const image = stage.querySelector<HTMLImageElement>('.pp-portion__approved-angle');
     if (image) image.hidden = !angle;
+    if (angleToggle) {
+      angleToggle.hidden = showOriginal || model;
+      angleToggle.textContent = angle ? 'Show interactive 2.5D' : 'Show three-quarter photo';
+    }
+    if (angle && dish.angledPortion?.geometry_is_estimated === false) {
+      stage.setAttribute(
+        'aria-description',
+        'Captured three-quarter photograph. Escape returns to dish details.',
+      );
+    } else {
+      stage.setAttribute(
+        'aria-description',
+        'Use arrow keys for a slight tilt. Escape returns to dish details.',
+      );
+    }
     if (
       !shown &&
       visible &&
@@ -201,7 +221,9 @@ export function bindPortionPreview(
       : model
         ? 'Estimated 3D geometry · drag to view different angles.'
         : angle
-          ? 'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.'
+          ? dish.angledPortion?.geometry_is_estimated === false
+            ? 'Owner-approved three-quarter photograph · visual guidance, approximate scale.'
+            : 'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.'
           : cutout
             ? (sampleNotice ??
               `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`)
@@ -359,6 +381,15 @@ export function bindPortionPreview(
             return;
           }
           angledDispose = disposeAngle;
+          if (renderer && approvedAngle.geometry_is_estimated === false) {
+            angleToggle = document.createElement('button');
+            angleToggle.type = 'button';
+            angleToggle.addEventListener('click', () => {
+              preferCutout = !preferCutout;
+              refreshVisual();
+            });
+            controls.append(angleToggle);
+          }
           refreshVisual();
         } catch {
           // Failed or missing approved angle retains the current verified 2.5D.

@@ -90,7 +90,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "200496517c9aac52f2a9fdd920ad521363ce3c50429309a9860adcad208f7626"
+      "sourceFingerprint": "3ccefe4987910e9718533cd24c8bb832d58690144cfb58bed71165629fcd4f00"
     },
     {
       "id": "tokens",
@@ -290,7 +290,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4db9a0e90bbc5ab419c4de6561fe2897c0d61236ba94a75e2981c153fc9d5401"
+      "sourceFingerprint": "ffba28cf723bbefa4e2d22f1d1162fdb76e34284d24807b6bb7fe6577b03c192"
     },
     {
       "id": "console",
@@ -487,7 +487,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "e2f192e51c9aa0fcce0c86d7a7c3498f1df60f90b942e9474c1cc8d44a4bd2ad"
+      "sourceFingerprint": "8353bbe783deba6c6fe72eac5b4be69c262716f36cd7d4fb9c76c61d5e15060a"
     },
     {
       "id": "backend",
@@ -774,7 +774,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "06f30f67f02b8c2ea8a8fe138f97a27c5923ea3e9839bb224d7e083ef2d6c3a5"
+      "sourceFingerprint": "a9b2435a815a7ecc2126973c67218d41d8d984c72c138b5dc9d83dfe2b24cfd5"
     },
     {
       "id": "database",
@@ -937,7 +937,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "bc9193eeaada4ed1c12908f32db56e7f96779ab08bdd6b846310c8bfa61ba306"
+      "sourceFingerprint": "ea748d62630f70ade74bf87e96194ea7e0630f923647b79295762611795a20df"
     },
     {
       "id": "agents",
@@ -1192,19 +1192,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Resume the existing private job separately; offline tests do not establish live provider availability."
     },
     {
-      "date": "2026-11-22",
+      "date": "2026-11-29",
       "modules": [
+        "contracts",
         "backend",
         "console",
-        "delivery"
+        "diner"
       ],
-      "summary": "Allow dashboard questions for the exact sealed production report batch. Preserve signed scope, current membership, report privacy and the unknown-freshness abstention. The empty report composer explains why there is no dish to analyse.",
+      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch back to interactive 2.5D or the original photo.",
       "files": [
-        "backend/src/owner-ai/report-reference.ts",
-        "frontend/console/src/owner/OwnerWorkspace.tsx",
-        "docs/production-release.md"
+        "packages/contracts/src/portion-angle.ts",
+        "backend/src/owner-prepare.ts",
+        "backend/src/owner-prepare.integration.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/diner/src/menu/portionPreview.ts",
+        "tests/e2e/portion.spec.ts"
       ],
-      "next": "Release the approved production API and console with their dashboard AI flags enabled. After publication, verify the question box uses the same signed report on dashboard and direct workspace routes, and abstains on unknown freshness."
+      "next": "Roll out the compatible diner before the API and console. Publish a same-plate real capture pair on the production QA menu and check both the capture and 2.5D."
     },
     {
       "date": "2026-11-23",

@@ -36,6 +36,7 @@ export type DishForm = {
   allergens: { status: ValueStatus; items: AllergenCode[] };
   dietary?: PublicMenuDietaryCode[];
   photoId: string | null;
+  alternatePhoto?: OwnerDishFields['alternatePhoto'];
   // Editor-only AI markers; save commands persist review status, never these display tags.
   aiIng?: string[];
   descriptionIngredients?: string[];
@@ -232,6 +233,7 @@ export function dishFromReviewItem(
     allergens: effective.allergens ?? { status: 'unknown', items: [] },
     ...(effective.dietary !== undefined && { dietary: [...effective.dietary] }),
     photoId: effective.photo_id ?? null,
+    ...(effective.alternate_photo !== undefined && { alternatePhoto: effective.alternate_photo }),
     source: {
       extractionId,
       candidateId: review.candidateId,
@@ -274,6 +276,7 @@ export function dishFromManualDraft(draft: DishDraft): DishForm {
     allergens: { status: fields.allergens.status, items: [...fields.allergens.items] },
     ...(fields.dietary !== undefined && { dietary: [...fields.dietary] }),
     photoId: fields.photoId,
+    ...(fields.alternatePhoto !== undefined && { alternatePhoto: fields.alternatePhoto }),
     source: null,
   };
 }
@@ -307,6 +310,7 @@ export function manualSaveCommand(
       allergens: list(form.allergens),
       ...(form.dietary !== undefined ? { dietary: form.dietary } : {}),
       photoId: form.photoId,
+      ...(form.alternatePhoto !== undefined ? { alternatePhoto: form.alternatePhoto } : {}),
       ...(form.servingCount !== undefined
         ? { servingCount: servingCountValue(form.servingCount) }
         : {}),
@@ -364,6 +368,12 @@ export function reviewCorrection(
   )
     corrected.dietary = form.dietary;
   if (form.photoId !== (effective.photo_id ?? null)) corrected.photo_id = form.photoId;
+  if (
+    form.alternatePhoto !== undefined &&
+    (form.alternatePhoto?.photoId !== effective.alternate_photo?.photoId ||
+      form.alternatePhoto?.sourcePhotoId !== effective.alternate_photo?.sourcePhotoId)
+  )
+    corrected.alternate_photo = form.alternatePhoto;
   if (
     form.portionCalibration !== undefined &&
     JSON.stringify(form.portionCalibration) !==

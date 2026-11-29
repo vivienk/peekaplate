@@ -259,6 +259,54 @@ export function matchesReviewedVisuals(
   );
 }
 
+/** Only for current, promoted photo rows with exact private storage verification. */
+export function prepareProtectedCapturedAngle(
+  venueId: string,
+  primary: { photoId: string; sha256: string },
+  capture: {
+    dishId: string;
+    dishRevisionId: string;
+    photoId: string;
+    sha256: string;
+    url: string;
+    sizeBytes: number;
+    contentType: string;
+    width: number;
+    height: number;
+  },
+): PreparedReviewedVisuals {
+  if (capture.photoId === primary.photoId || capture.sha256 === primary.sha256)
+    throw new Error('The alternate capture must be a different photograph');
+  const angle = PublicAngledPortionV1Schema.parse({
+    schema_version: 1,
+    dish_id: capture.dishId,
+    dish_revision_id: capture.dishRevisionId,
+    source_photo_sha256: primary.sha256,
+    owner_approval_id: capture.photoId,
+    captured_photo_id: capture.photoId,
+    source_photo_id: primary.photoId,
+    url: capture.url,
+    sha256: capture.sha256,
+    size_bytes: capture.sizeBytes,
+    mime_type: capture.contentType,
+    width: capture.width,
+    height: capture.height,
+    angle: 'three_quarter',
+    geometry_is_estimated: false,
+  });
+  const prepared = { angle, files: [] };
+  reviewed.set(prepared, {
+    venueId,
+    photoId: primary.photoId,
+    photoHash: primary.sha256,
+    angle: canonicalJson(angle),
+    model: undefined,
+    hostedFiles: [],
+    verified: true,
+  });
+  return prepared;
+}
+
 export async function verifyHostedReviewedVisuals(
   value: PreparedReviewedVisuals,
   doFetch: typeof fetch = fetch,
