@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   PublicMenuContentBundleSchema,
@@ -5,6 +6,7 @@ import {
   verifyPublicMenuContentBytes,
 } from '@peekaplate/contracts';
 import { describe, expect, it } from 'vitest';
+import { prepareReviewedVisuals, verifyHostedReviewedVisuals } from './approved-visuals';
 import { derivedUuid } from './ids';
 import { normalizePrice } from './price';
 import {
@@ -178,6 +180,77 @@ async function producerError(promise: Promise<unknown>) {
 function dishes(result: ProducedMenuBundle) {
   return result.bundle.categories.flatMap((category) => category.dishes);
 }
+
+it('publishes only hosted, independently approved owner visual bytes and binds asset manifest', async () => {
+  const photoId = id(44);
+  const photoHash = 'a'.repeat(64);
+  const image = new Uint8Array(64);
+  image.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  const imageHash = createHash('sha256').update(image).digest('hex');
+  const approved = {
+    approvalId: id(50),
+    approvedBy: id(51),
+    approvedAt: '2026-11-29T00:00:00Z',
+    photoId,
+    sourcePhotoSha256: photoHash,
+    angleSha256: imageHash,
+  };
+  const prepared = prepareReviewedVisuals(
+    { angle: { bytes: image, mimeType: 'image/png', width: 64, height: 64 } },
+    {
+      venueId: VENUE,
+      dishId: LEEKS,
+      dishRevisionId: id(120),
+      photoId,
+      photoSha256: photoHash,
+      assetBaseUrl: 'https://assets.example.test',
+      approval: approved,
+    },
+  );
+  const request = requestInput();
+  request.categories[0]!.dishes[0]!.t0_asset_id = null;
+  const options = {
+    ownerPhotos: new Map([[LEEKS, {
+      dishId: LEEKS,
+      dishRevisionId: id(120),
+      photoId,
+      url: 'https://assets.example.test/approved.jpg',
+      sha256: photoHash,
+      width: 800,
+      height: 800,
+    }]]),
+    ownerVisuals: new Map([[LEEKS, prepared]]),
+  };
+  await expect(
+    produceMenuBundle(parseRequest(request), sources({ [LEEKS]: { approvedPhotoId: photoId } }), assets(), options),
+  ).rejects.toMatchObject({ code: 'asset_revision_mismatch' });
+  await verifyHostedReviewedVisuals(prepared, (async () => new Response(image)) as typeof fetch);
+  const good = await produceMenuBundle(
+    parseRequest(request),
+    sources({ [LEEKS]: { approvedPhotoId: photoId } }),
+    assets(),
+    options,
+  );
+  const dish = good.bundle.categories[0]?.dishes[0];
+  expect(dish?.complete && dish.portion_angle?.sha256).toBe(imageHash);
+  expect(dish?.complete && dish.portion_model).toBeUndefined();
+  const without = await produceMenuBundle(
+    parseRequest(request),
+    sources({ [LEEKS]: { approvedPhotoId: photoId } }),
+    assets(),
+    { ownerPhotos: options.ownerPhotos },
+  );
+  expect(good.assetManifestHash).not.toBe(without.assetManifestHash);
+  expect(good.contentHash).not.toBe(without.contentHash);
+  await expect(
+    produceMenuBundle(
+      parseRequest(request),
+      sources({ [LEEKS]: { approvedPhotoId: id(99) } }),
+      assets(),
+      options,
+    ),
+  ).rejects.toMatchObject({ code: 'asset_revision_mismatch' });
+});
 
 describe('S4-RES bundle producer: AC-S1 shape', () => {
   it('normalizes uppercase UUIDs in request identities', () => {
