@@ -3,15 +3,20 @@ import { z } from 'zod';
 // A generated GLB is estimated geometry, not a calibrated or measured dish.
 // This schema validates metadata only. It NEVER grants publication authority.
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
-const modelKey = z.string().regex(/^portion-models-private\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[a-f0-9]{64}\/model\.glb$/);
-const httpsModelUrl = z.url().max(2048).refine((raw) => {
-  try {
-    const url = new URL(raw);
-    return url.protocol === 'https:' && !url.username && !url.password && !url.hash;
-  } catch {
-    return false;
-  }
-}, '3D model URLs must use HTTPS without credentials or fragments');
+const modelKey = z
+  .string()
+  .regex(/^portion-models-private\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[a-f0-9]{64}\/model\.glb$/);
+const httpsModelUrl = z
+  .url()
+  .max(2048)
+  .refine((raw) => {
+    try {
+      const url = new URL(raw);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.hash;
+    } catch {
+      return false;
+    }
+  }, '3D model URLs must use HTTPS without credentials or fragments');
 
 export const PrivatePortionModelV1Schema = z.strictObject({
   schema_version: z.literal(1),
