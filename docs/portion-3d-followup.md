@@ -8,6 +8,30 @@ This is not novel-view reconstruction. PR #274 optimized this segmentation,
 not geometry generation. The local Tripo model viewer and camera portal are
 excluded from production builds.
 
+## Selected seafood-crudo three-quarter view
+
+The user-selected ~35° angle is included in
+[visual-reviews/README.md](visual-reviews/README.md) as a compressed
+review-only thumbnail. The full-resolution generated image remains a separate
+review input. This sample does **not** have a verified transparent alpha
+background: the checkerboard is baked into the generated image, and the
+image has not been approved for public delivery.
+
+A new optional `portion_angle` signed-bundle contract and verified diner
+loader now prefer a reviewed three-quarter image over the original flat cutout.
+On failed image verification, existing 2.5D/photo remains available.
+The image must first pass transparency, identity, source-rights, exact-byte
+hosting and explicit owner visual approval checks. No public asset from this
+sample has been published.
+
+When `portion_model` and `portion_angle` are present together, the signed
+menu requires matching `source_photo_sha256` and exact
+`source_angle_sha256`. Generation must use the **approved full-resolution
+angled image** (`generation_input: 'approved_angle'`) as its visual input,
+not an unrelated cutout. This will create **estimated geometry** and cannot
+certify exact unseen food surfaces. The current Tripo service is local-only
+and still takes PR25 review cutouts; production integration is outstanding.
+
 ## This draft PR's scope
 
 Introduce strict **private candidate** and **public metadata** schemas for an
@@ -21,8 +45,8 @@ No provider call, deploy, public upload or GLB generation occurs in this PR.
 
 ## Required implementation before merging as a complete user-facing fix
 
-1. **Owner generation:** authenticate staff and venue; confirm photo rights;
-   select current approved source photo/revision; submit one bounded Tripo/Meshy
+1. **Owner generation:** authenticate staff and venue; confirm photo rights and reviewed angled-image rights;
+   select current approved source photo/revision and its approved angled render; submit one bounded Tripo/Meshy
    image-to-3D job using server-side secrets only. Enforce attempts, timeout,
    spending limits and idempotency; never silently resubmit uncertain paid jobs.
 2. **Private storage:** validate GLB structure/content, size and SHA-256; strip
@@ -47,6 +71,9 @@ No provider call, deploy, public upload or GLB generation occurs in this PR.
 
 ## Acceptance gates
 
+- [x] User-selected three-quarter visual reference thumbnail checked in, review-only.
+- [x] Published angled-fallback metadata and verified diner loader implemented.
+- [ ] Full-resolution transparent generated angle reviewed and approved by owner.
 - [ ] Real approved source photo; owner authorization and rights.
 - [ ] Paid provider workflow with capped cost, idempotency and recovery.
 - [ ] GLB parsed/validated, hash-checked and privately stored.
@@ -54,7 +81,7 @@ No provider call, deploy, public upload or GLB generation occurs in this PR.
 - [ ] Immutable publication rejects stale, cross-dish and cross-tenant models.
 - [x] Source wiring for published GLB to orbit-capable production diner renderer.
 - [ ] Browser/device evidence that a real published model genuinely orbits.
-- [ ] Failure falls back to original 2.5D/photo without blocking menus.
+- [ ] Hosted proof: 3D failure uses approved angled view, then cutout/photo.
 - [ ] Mobile performance, CORS, safety and accessible controls verified.
 - [ ] Signed hosted acceptance for one dish and compatible deployment manifest.
 
