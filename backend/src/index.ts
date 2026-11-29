@@ -119,7 +119,7 @@ import {
   OwnerInsightActionError,
   updateOwnerInsightAction,
 } from './owner-insight-actions';
-import { assertManualDraftReady } from './owner-menu';
+import { assertManualDraftReady, resolveApprovedAlternatePhoto } from './owner-menu';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
   PREPARED_ASSET_PATH,
@@ -1135,6 +1135,11 @@ export async function approveDishDraftAtomic(
       if (portionCalibration && photo.rows[0]?.source_hash !== portionCalibration.source_sha256)
         throw new IngestionError('portion_calibration_mismatch', 409);
     }
+    const alternate = manual ? manual.alternatePhoto : corrected.alternate_photo;
+    const approvedAlternate = alternate
+      ? await resolveApprovedAlternatePhoto(client, venueId, draftId, approvedPhotoId, alternate)
+      : undefined;
+    if (alternate && !approvedAlternate) throw new IngestionError('alternate_photo_mismatch', 409);
 
     const newDishId = options.preparedDishId ?? crypto.randomUUID();
     const revisionCommandId = crypto.randomUUID();
@@ -1179,7 +1184,13 @@ export async function approveDishDraftAtomic(
             photoId: approvedPhotoId,
           }
         : undefined;
-    const parsedFacts = facts === undefined ? undefined : ApprovedDishFactsSchema.safeParse(facts);
+    const parsedFacts =
+      facts === undefined
+        ? undefined
+        : ApprovedDishFactsSchema.safeParse({
+            ...facts,
+            ...(approvedAlternate ? { alternatePhoto: approvedAlternate } : {}),
+          });
     if (parsedFacts && !parsedFacts.success) throw new IngestionError('draft_incomplete', 409);
     const revision = await createDishRevision(
       client,
