@@ -95,6 +95,13 @@ are capped at 2048, combined layer bytes at 180 KB, and serialized manifest at 2
 The renderer verifies fetched lengths, hashes and decoded dimensions; it does not
 send credentials or follow redirects. Production asset hosting requires CORS.
 
+Menu cards and the dish-detail hero show the published portion's single positive-depth
+layer as a transparent cutout in the photo's footprint, with the photo's alt text. It loads
+as an ordinary `<img>` like the photo; the client byte/hash check remains in View Portion.
+Several foreground layers, review-only preview portions and a cutout that fails to load
+keep the photo. View Portion still uses the unchanged photo element for loading, Show
+original photo, fallback and the camera.
+
 The public shape is distinct from PR25's private processing manifests. Those outputs
 remain `needs_review` and `publication.eligible=false`; they are not promoted by this
 viewer. Reviewed asset mapping, approval-bound manifests and immutable publication
