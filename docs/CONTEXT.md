@@ -279,7 +279,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/merged-diner-staging.md",
         "playwright.portion-published.config.ts",
         "tests/e2e/portion-published.spec.ts",
-        "frontend/diner/src/menu/portionScale.test.ts"
+        "frontend/diner/src/menu/portionScale.test.ts",
+        "frontend/diner/src/menu/approvedAngle.ts",
+        "frontend/diner/src/menu/publishedModel3d.ts"
       ],
       "adrs": [
         "docs/adr/0004-visual-tiers.md"
@@ -288,7 +290,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "c478ded46962cb36e3d42561d4606859581c7fe041a5dcdc4a4ad979fabab6ba"
+      "sourceFingerprint": "ae320ca326316c968a08887039991f5487704cc4c432b409c092c2d75b7a0648"
     },
     {
       "id": "console",
