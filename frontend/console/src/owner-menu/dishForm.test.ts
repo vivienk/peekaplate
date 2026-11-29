@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allergenFromLabel,
   allergenOutcome,
   approvalIssues,
   approveCommand,
@@ -451,5 +452,23 @@ describe('optional photo-bound plate size from Screen 9', () => {
     );
     expect(command.fields).not.toHaveProperty('portionCalibration');
     expect(command.fields.servingSize).toBe(size);
+  });
+});
+
+describe('allergenFromLabel', () => {
+  it('maps typed names and the Figma icon names to the supported codes', () => {
+    expect(allergenFromLabel('Gluten')).toBe('wheat');
+    expect(allergenFromLabel(' wheat ')).toBe('wheat');
+    expect(allergenFromLabel('Soya')).toBe('soy');
+    expect(allergenFromLabel('Peanuts')).toBe('peanut');
+    expect(allergenFromLabel('Crustacean')).toBe('crustacean shellfish');
+    expect(allergenFromLabel('Tree  nuts')).toBe('nuts');
+    expect(allergenFromLabel('Dairy')).toBe('milk');
+    expect(allergenFromLabel('Eggs')).toBe('egg');
+  });
+
+  it('has no code for allergens outside the supported list', () => {
+    for (const name of ['Celery', 'Mustard', 'Lupins', 'Shellfish', 'Sulphites', ''])
+      expect(allergenFromLabel(name)).toBeNull();
   });
 });

@@ -10,11 +10,13 @@ import { DIETARY_LABELS } from '../owner-dashboard/category-field';
 import { DishFormView } from '../owner-dashboard/DishFormView';
 import type { MenuItem } from '../owner-dashboard/data';
 import {
+  allergenFromLabel,
   allergenOutcome,
   type DishForm,
   invalidateChangedCalibration,
   pilotPriceCurrency,
   STAFF_ALLERGY_LINE,
+  SUPPORTED_ALLERGENS_HINT,
 } from './dishForm';
 import type { EvidenceExcerpt } from './evidence';
 import { PortionCalibrationEditor } from './PortionCalibrationEditor';
@@ -118,6 +120,12 @@ export function DishEditor({
     <div className="owner-menu-design">
       <DishFormView
         descriptionActionLabel="Shorten description with AI"
+        allergenLabel={(text) => {
+          const code = allergenFromLabel(text);
+          return code
+            ? { value: code }
+            : { error: `“${text.trim()}” isn’t a supported allergen. ${SUPPORTED_ALLERGENS_HINT}` };
+        }}
         ed={{ step: 'form', draft: menu, origId: menu.id }}
         orig={menu.id ? menu : null}
         setEd={(next) => {

@@ -89,6 +89,41 @@ export function emptyManualDish(): DishForm {
 const text = (value: string | null | undefined) => value ?? '';
 const orNull = (value: string) => (value.trim() === '' ? null : value.trim());
 
+// Allergen names an owner may type, including the Figma icon names (Allergens-dietary-info-icons:
+// Gluten, Soya, Peanuts, Crustacean), mapped to the supported codes. Shellfish is left out on
+// purpose: Figma keeps it separate from Crustacean (molluscs), which has no supported code yet.
+const ALLERGEN_ALIASES: Readonly<Record<string, AllergenCode>> = {
+  milk: 'milk',
+  dairy: 'milk',
+  egg: 'egg',
+  eggs: 'egg',
+  fish: 'fish',
+  crustacean: 'crustacean shellfish',
+  crustaceans: 'crustacean shellfish',
+  'crustacean shellfish': 'crustacean shellfish',
+  nuts: 'nuts',
+  nut: 'nuts',
+  'tree nut': 'nuts',
+  'tree nuts': 'nuts',
+  peanut: 'peanut',
+  peanuts: 'peanut',
+  wheat: 'wheat',
+  gluten: 'wheat',
+  soy: 'soy',
+  soya: 'soy',
+  soybean: 'soy',
+  soybeans: 'soy',
+  sesame: 'sesame',
+};
+
+/** The supported allergen code for what the owner typed, or null when there is none. */
+export function allergenFromLabel(text: string): AllergenCode | null {
+  return ALLERGEN_ALIASES[text.trim().toLowerCase().replace(/\s+/g, ' ')] ?? null;
+}
+
+export const SUPPORTED_ALLERGENS_HINT =
+  'Use milk, egg, fish, crustacean shellfish, nuts, peanut, wheat (gluten), soy or sesame.';
+
 // Ingredients named in a dish's own description (Jeffin, Nov 29): the menu scan sometimes lists
 // only some of them. A plain text split, no AI: commas, "and", "with", "on", "in" and similar join
 // words separate the parts. A part is skipped when it negates or offers a choice ("no nuts",
