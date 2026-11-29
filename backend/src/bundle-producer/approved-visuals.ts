@@ -64,7 +64,7 @@ type Expected = {
 
 const reviewed = new WeakMap<
   PreparedReviewedVisuals,
-  { photoId: string; photoHash: string; angle?: string; model?: string; verified: boolean }
+  { photoId: string; photoHash: string; angle: string | undefined; model: string | undefined; verified: boolean }
 >();
 
 function verifyImage(bytes: Uint8Array, mime: string): void {
@@ -261,9 +261,7 @@ export async function verifyHostedReviewedVisuals(
       const response = await doFetch(file.url, {
         method: 'GET',
         signal: controller.signal,
-        credentials: 'omit',
         redirect: 'error',
-        cache: 'no-store',
       });
       if (!response.ok) throw new Error('Reviewed visual is not hosted');
       const bytes = new Uint8Array(await response.arrayBuffer());
