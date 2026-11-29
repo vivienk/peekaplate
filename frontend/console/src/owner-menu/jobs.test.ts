@@ -89,6 +89,13 @@ describe('errorMessage', () => {
 
   it('explains known codes and never shows a raw code', () => {
     expect(errorMessage('menu_file_link_required')).toContain('direct link');
+    expect(errorMessage('ssrf_destination_prohibited')).toContain('public restaurant website');
+    expect(errorMessage('invalid_source_url')).toContain('http:// or https://');
+    expect(errorMessage('url_access_denied')).toContain('public');
+    expect(errorMessage('url_fetch_timeout')).toContain('too long');
+    expect(errorMessage('url_fetch_failed')).toContain('could not load');
+    expect(errorMessage('invalid_upload_format')).toContain('PDF, JPEG, or PNG');
+    expect(errorMessage('body_too_large')).toContain('12 MB');
     expect(errorMessage('something_new')).not.toContain('something_new');
   });
 });

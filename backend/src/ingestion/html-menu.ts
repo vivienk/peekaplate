@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ReviewCandidateResult } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import { withOwnerMenuTransaction } from '../owner-menu';
-import { safeFetch } from '../retrieval/fetcher';
-import { parseHtmlSource } from '../retrieval/parser';
+import { type SafeFetchResult } from '../retrieval/fetcher';
+import { discoverMenuAssets, parseHtmlSource } from '../retrieval/parser';
+import { safeFetchMenuSource } from './intake';
 import {
   createIngestionJob,
   type DishDraftRow,
@@ -14,17 +15,9 @@ import {
 const MAX_HTML_DISHES = 150;
 const SOURCE_KIND = 'jsonld_menu';
 
-/**
- * Only source-grounded Schema.org MenuItem entries are eligible. Arbitrary page
- * paragraphs cannot become a dish merely because they contain a price.
- */
-export async function retrieveStructuredHtmlMenu(url: string) {
-  const source = await safeFetch(url);
-  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(source.contentType)) {
-    return { source, items: [] };
-  }
+function extractMenuItemsFromHtml(source: SafeFetchResult) {
   const parsed = parseHtmlSource(source.content, 'url-jsonld', source.finalUrl);
-  const items = parsed.segments
+  return parsed.segments
     .filter((segment) => segment.metadata?.schema_type === 'MenuItem')
     .slice(0, MAX_HTML_DISHES)
     .map((segment) => {
@@ -51,6 +44,27 @@ export async function retrieveStructuredHtmlMenu(url: string) {
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
+}
+
+/**
+ * Only source-grounded Schema.org MenuItem entries are eligible. Arbitrary page
+ * paragraphs cannot become a dish merely because they contain a price.
+ */
+export async function retrieveStructuredHtmlMenu(url: string) {
+  let source = await safeFetchMenuSource(url);
+  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(source.contentType)) {
+    return { source, items: [] };
+  }
+  let items = extractMenuItemsFromHtml(source);
+  if (items.length === 0) {
+    const assets = discoverMenuAssets(source.content, source.finalUrl);
+    if (assets.fileUrls.length === 0 && assets.pageUrls.length === 1) {
+      source = await safeFetchMenuSource(assets.pageUrls[0]!);
+      if (/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(source.contentType)) {
+        items = extractMenuItemsFromHtml(source);
+      }
+    }
+  }
   return { source, items };
 }
 

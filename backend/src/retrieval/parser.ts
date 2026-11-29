@@ -293,6 +293,144 @@ export function decodeCodePoint(cp: number): string {
   return String.fromCodePoint(cp);
 }
 
+export type DiscoveredMenuAssets = {
+  fileUrls: string[];
+  pageUrls: string[];
+};
+
+const SUPPORTED_FILE_EXT = /\.(pdf|png|jpe?g)$/i;
+const SUPPORTED_IMAGE_EXT = /\.(png|jpe?g)$/i;
+const NON_HTML_EXT = /\.(pdf|png|jpe?g|webp|svg|gif|ico|css|js|json|xml|zip)$/i;
+const NON_MENU_IMAGE_NAME = /(?:^|[-_./])(logo|icon|favicon|sprite|avatar|badge)(?:[-_./]|$)/i;
+const NON_MENU_PAGE_HINT =
+  /\b(catering|gift|merch|career|privacy|terms|login|signin|cart|checkout)\b/i;
+
+function resolveHttpUrl(raw: string, baseUrl: string): string | null {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('#') ||
+    /^(?:javascript|mailto|tel|data|blob):/i.test(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const resolved = new URL(trimmed, baseUrl);
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    resolved.hash = '';
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function readHtmlAttr(attrs: string, name: string): string {
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(
+    attrs,
+  );
+  return (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim();
+}
+
+/**
+ * Discovers candidate menu PDF/image URLs and bounded same-origin menu subpage
+ * links from fetched HTML, ignoring inline script/style template blocks.
+ */
+export function discoverMenuAssets(htmlContent: string, baseUrl: string): DiscoveredMenuAssets {
+  const fileUrls: string[] = [];
+  const pageUrls: string[] = [];
+  const pushFile = (url: string) => {
+    if (!fileUrls.includes(url) && fileUrls.length < 30) fileUrls.push(url);
+  };
+  const pushPage = (url: string) => {
+    if (!pageUrls.includes(url) && pageUrls.length < 10) pageUrls.push(url);
+  };
+
+  let baseOrigin = '';
+  let normalizedBase = '';
+  try {
+    const parsedBase = new URL(baseUrl);
+    baseOrigin = parsedBase.origin;
+    parsedBase.hash = '';
+    normalizedBase = parsedBase.toString().replace(/\/+$/, '');
+  } catch {
+    return { fileUrls, pageUrls };
+  }
+
+  // Strip script/style blocks so JS template strings (e.g. `<img src="${...}">`)
+  // are never mistaken for real DOM menu resources.
+  const markup = htmlContent
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+
+  const anchorRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = anchorRegex.exec(markup)) !== null) {
+    const resolved = resolveHttpUrl(match[1] ?? '', baseUrl);
+    if (!resolved) continue;
+    const parsed = new URL(resolved);
+    if (SUPPORTED_FILE_EXT.test(parsed.pathname)) {
+      pushFile(resolved);
+      continue;
+    }
+    const linkText = (match[2] ?? '').replace(/<[^>]+>/g, ' ').trim();
+    const combined = `${parsed.pathname} ${linkText}`;
+    if (
+      parsed.origin === baseOrigin &&
+      !NON_HTML_EXT.test(parsed.pathname) &&
+      /\bmenu\b/i.test(combined) &&
+      !NON_MENU_PAGE_HINT.test(combined) &&
+      resolved.replace(/\/+$/, '') !== normalizedBase
+    ) {
+      pushPage(resolved);
+    }
+  }
+
+  const embedRegex = /<(?:iframe|embed)\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
+  while ((match = embedRegex.exec(markup)) !== null) {
+    const resolved = resolveHttpUrl(match[1] ?? '', baseUrl);
+    if (resolved && SUPPORTED_FILE_EXT.test(new URL(resolved).pathname)) {
+      pushFile(resolved);
+    }
+  }
+
+  const objectRegex = /<object\b[^>]*\bdata=["']([^"']+)["'][^>]*>/gi;
+  while ((match = objectRegex.exec(markup)) !== null) {
+    const resolved = resolveHttpUrl(match[1] ?? '', baseUrl);
+    if (resolved && SUPPORTED_FILE_EXT.test(new URL(resolved).pathname)) {
+      pushFile(resolved);
+    }
+  }
+
+  const imgRegex = /<(?:img|source)\b([^>]*)>/gi;
+  while ((match = imgRegex.exec(markup)) !== null) {
+    const attrs = match[1] ?? '';
+    const srcsetFirst = readHtmlAttr(attrs, 'srcset').split(',')[0]?.trim().split(/\s+/)[0] ?? '';
+    const rawSrc =
+      readHtmlAttr(attrs, 'src') ||
+      readHtmlAttr(attrs, 'data-src') ||
+      readHtmlAttr(attrs, 'data-lazy-src') ||
+      srcsetFirst;
+    const resolved = resolveHttpUrl(rawSrc, baseUrl);
+    if (!resolved) continue;
+    const pathname = new URL(resolved).pathname;
+    if (!SUPPORTED_IMAGE_EXT.test(pathname)) continue;
+    const filename = pathname.split('/').pop() ?? '';
+    if (NON_MENU_IMAGE_NAME.test(filename)) continue;
+    const hintText = [
+      filename,
+      readHtmlAttr(attrs, 'alt'),
+      readHtmlAttr(attrs, 'title'),
+      readHtmlAttr(attrs, 'id'),
+      readHtmlAttr(attrs, 'class'),
+    ].join(' ');
+    if (/\bmenu\b/i.test(hintText) || /menu/i.test(filename)) {
+      pushFile(resolved);
+    }
+  }
+
+  return { fileUrls, pageUrls };
+}
+
 export function decodeHtmlEntities(str: string): string {
   return str.replace(
     /&(?:#[xX]([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z]+));/g,

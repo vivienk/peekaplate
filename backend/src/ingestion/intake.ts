@@ -3,7 +3,7 @@ import type { Client } from 'pg';
 import { getDocumentProxy } from 'unpdf';
 import { withOwnerMenuTransaction } from '../owner-menu';
 import { type SafeFetchResult, safeFetch } from '../retrieval/fetcher';
-import { parseHtmlSource } from '../retrieval/parser';
+import { discoverMenuAssets } from '../retrieval/parser';
 import { canonicalStringify } from '../review-command';
 import {
   createIngestionJob,
@@ -72,22 +72,96 @@ export function selectUnambiguousMenuFile(links: readonly string[]): string | nu
   return explicitlyNamed.length === 1 ? (explicitlyNamed[0] ?? null) : null;
 }
 
+const HTML_MIME_TYPES = new Set(['text/html', 'application/xhtml+xml']);
+
+function isHtmlContentType(contentType: string): boolean {
+  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  return HTML_MIME_TYPES.has(mime);
+}
+
+function normalizeRemoteContentType(contentType: string, finalUrl: string): string {
+  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime === 'image/jpg') return 'image/jpeg';
+  if (mime === 'application/octet-stream' || mime === '') {
+    try {
+      const pathname = new URL(finalUrl).pathname.toLowerCase();
+      if (pathname.endsWith('.pdf')) return 'application/pdf';
+      if (pathname.endsWith('.png')) return 'image/png';
+      if (pathname.endsWith('.jpg') || pathname.endsWith('.jpeg')) return 'image/jpeg';
+    } catch {
+      // Keep original contentType; readMenuUpload will reject if unsupported.
+    }
+  }
+  return mime || 'application/octet-stream';
+}
+
+/**
+ * Wraps safeFetch for menu URL intake, mapping SSRF and network/HTTP errors to
+ * structured IngestionError codes instead of falling through as 503.
+ */
+export async function safeFetchMenuSource(url: string): Promise<SafeFetchResult> {
+  try {
+    return await safeFetch(url);
+  } catch (error: unknown) {
+    if (error instanceof IngestionError) throw error;
+    if (error instanceof Error && error.name === 'SecurityValidationError') {
+      const code = (error as { code?: string }).code;
+      if (code === 'INVALID_URL' || code === 'MISSING_HOSTNAME') {
+        throw new IngestionError('invalid_source_url', 400, error.message);
+      }
+      if (code === 'DNS_LOOKUP_FAILED' || code === 'NO_DNS_RECORDS') {
+        throw new IngestionError('url_fetch_failed', 422, error.message);
+      }
+      throw new IngestionError('ssrf_destination_prohibited', 400, error.message);
+    }
+    if (error instanceof Error && error.name === 'FetchError') {
+      const { code, statusCode } = error as { code?: string; statusCode?: number };
+      if (code === 'RESPONSE_TOO_LARGE') {
+        throw new IngestionError('file_too_large', 413, error.message);
+      }
+      if (code === 'REQUEST_TIMEOUT') {
+        throw new IngestionError('url_fetch_timeout', 504, error.message);
+      }
+      if (code === 'HTTP_ERROR' && (statusCode === 401 || statusCode === 403)) {
+        throw new IngestionError('url_access_denied', 422, error.message);
+      }
+      throw new IngestionError('url_fetch_failed', 422, error.message);
+    }
+    throw error;
+  }
+}
+
 export async function materializeMenuUrl(
   url: string,
   key: string,
   fetchedSource?: SafeFetchResult,
 ): Promise<MenuUpload> {
-  let source = fetchedSource ?? (await safeFetch(url));
-  if (source.contentType.split(';')[0]?.trim().toLowerCase() === 'text/html') {
-    const candidates = parseHtmlSource(source.content, 'menu-url', source.finalUrl).discoveredLinks;
-    const selected = selectUnambiguousMenuFile(candidates);
-    if (!selected) throw new IngestionError('menu_file_link_required', 422);
-    source = await safeFetch(selected);
+  let source = fetchedSource ?? (await safeFetchMenuSource(url));
+  if (isHtmlContentType(source.contentType)) {
+    let assets = discoverMenuAssets(source.content, source.finalUrl);
+    let selected = selectUnambiguousMenuFile(assets.fileUrls);
+    if (!selected && assets.fileUrls.length === 0 && assets.pageUrls.length === 1) {
+      const subSource = await safeFetchMenuSource(assets.pageUrls[0]!);
+      if (!isHtmlContentType(subSource.contentType)) {
+        source = subSource;
+      } else {
+        assets = discoverMenuAssets(subSource.content, subSource.finalUrl);
+        selected = selectUnambiguousMenuFile(assets.fileUrls);
+        if (!selected) throw new IngestionError('menu_file_link_required', 422);
+        source = await safeFetchMenuSource(selected);
+      }
+    } else {
+      if (!selected) throw new IngestionError('menu_file_link_required', 422);
+      source = await safeFetchMenuSource(selected);
+    }
   }
   const upload = await readMenuUpload(
     new Request(source.finalUrl, {
       method: 'POST',
-      headers: { 'Content-Type': source.contentType, 'Idempotency-Key': key },
+      headers: {
+        'Content-Type': normalizeRemoteContentType(source.contentType, source.finalUrl),
+        'Idempotency-Key': key,
+      },
       body: source.bytes as BodyInit,
     }),
   );

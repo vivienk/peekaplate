@@ -151,7 +151,8 @@ export async function safeFetch(
           signal: AbortSignal.timeout(timeoutMs),
           headers: {
             'User-Agent': 'PeekaPlateMenuDiscovery/1.0',
-            Accept: 'text/html,application/xhtml+xml,text/plain,application/pdf',
+            Accept:
+              'text/html,application/xhtml+xml,text/plain,application/pdf,image/jpeg,image/png',
           },
         });
       } catch (err: unknown) {
@@ -229,7 +230,8 @@ export async function safeFetch(
 
       // 5. Successful 200 response: check content type & enforce size limit
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      const isHtml = contentType.includes('text/html');
+      const isHtml =
+        contentType.includes('text/html') || contentType.includes('application/xhtml+xml');
       const maxAllowedBytes = isHtml ? MAX_HTML_BYTES : MAX_SOURCE_BYTES;
 
       const { text, bytes, size, sha256 } = await readBoundedBody(response, maxAllowedBytes);
