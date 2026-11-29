@@ -33,9 +33,8 @@ export async function mountApprovedAngle(
     await reader.cancel().catch(() => {});
   }
   if (offset !== bytes.byteLength) throw new Error('Angled preview size mismatch');
-  const hash = Array.from(
-    new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-    (value) => value.toString(16).padStart(2, '0'),
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (value) =>
+    value.toString(16).padStart(2, '0'),
   ).join('');
   if (hash !== angled.sha256) throw new Error('Angled preview hash mismatch');
   signal.throwIfAborted();
@@ -44,7 +43,8 @@ export async function mountApprovedAngle(
   image.className = 'pp-portion__approved-angle';
   image.alt = 'Reviewed, AI-estimated three-quarter view of this dish';
   image.draggable = false;
-  image.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;pointer-events:none;';
+  image.style.cssText =
+    'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;pointer-events:none;';
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
