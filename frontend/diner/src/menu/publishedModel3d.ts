@@ -90,8 +90,10 @@ export async function mountPublished3d(
     throw new Error('Invalid 3D geometry bounds');
   }
   object.position.sub(bounds.getCenter(new THREE.Vector3()));
-  object.scale.setScalar(1 / largest);
-  scene.add(object);
+  const normalized = new THREE.Group();
+  normalized.scale.setScalar(1 / largest);
+  normalized.add(object);
+  scene.add(normalized);
   const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
   camera.position.set(0, 0.65, 2.8);
   const controls = new OrbitControls(camera, renderer.domElement);
