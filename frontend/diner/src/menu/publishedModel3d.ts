@@ -39,26 +39,35 @@ export async function mountPublished3d(
     await reader.cancel().catch(() => {});
   }
   if (offset !== bytes.length) throw new Error('3D model size mismatch');
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((n) =>
-    n.toString(16).padStart(2, '0'),
-  ).join('');
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('');
   if (hash !== model.sha256) throw new Error('3D model hash mismatch');
   const view = new DataView(bytes.buffer);
-  if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67 ||
-    view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== bytes.byteLength ||
-    view.getUint32(16, true) !== 0x4e4f534a) {
+  if (
+    bytes.byteLength < 20 ||
+    view.getUint32(0, true) !== 0x46546c67 ||
+    view.getUint32(4, true) !== 2 ||
+    view.getUint32(8, true) !== bytes.byteLength ||
+    view.getUint32(16, true) !== 0x4e4f534a
+  ) {
     throw new Error('Invalid GLB header');
   }
   const jsonLength = view.getUint32(12, true);
-  if (jsonLength < 2 || 20 + jsonLength > bytes.byteLength) throw new Error('Invalid GLB JSON chunk');
+  if (jsonLength < 2 || 20 + jsonLength > bytes.byteLength)
+    throw new Error('Invalid GLB JSON chunk');
   const glbDocument = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength))) as {
     buffers?: { uri?: string }[];
     images?: { uri?: string }[];
     extensionsUsed?: string[];
   };
-  if (glbDocument.buffers?.some((buffer) => !!buffer.uri) ||
-      glbDocument.images?.some((image) => !!image.uri) ||
-      glbDocument.extensionsUsed?.some((ext) => ['KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(ext))) {
+  if (
+    glbDocument.buffers?.some((buffer) => !!buffer.uri) ||
+    glbDocument.images?.some((image) => !!image.uri) ||
+    glbDocument.extensionsUsed?.some((ext) =>
+      ['KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(ext),
+    )
+  ) {
     // Only self-contained GLB assets; no hidden fetches or decoder downloads.
     throw new Error('External GLB resources are not permitted');
   }
@@ -70,7 +79,11 @@ export async function mountPublished3d(
   root.className = 'pp-portion__model3d';
   root.setAttribute('aria-label', 'Rotatable estimated 3D dish');
   root.style.cssText = 'position:absolute;inset:0;z-index:3;touch-action:none;';
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    powerPreference: 'low-power',
+  });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
