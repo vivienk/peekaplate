@@ -1,4 +1,4 @@
-import { PublicPortionModelV1Schema, PublicPortionSchema } from '@peekaplate/contracts';
+import { PublicAngledPortionV1Schema, PublicPortionModelV1Schema, PublicPortionSchema } from '@peekaplate/contracts';
 import {
   ALLERGENS,
   type CompleteDish,
@@ -65,7 +65,13 @@ function toDish(dish: WireDish, categoryId: string, categoryName: string): Dish 
   );
   const portion = PublicPortionSchema.safeParse(dish.portion);
   const portionModel = PublicPortionModelV1Schema.safeParse(dish.portion_model);
+  const angle = PublicAngledPortionV1Schema.safeParse(dish.portion_angle);
   return {
+    ...(angle.success &&
+    angle.data.dish_id === dish.dish_id &&
+    angle.data.dish_revision_id === dish.dish_revision_id
+      ? { angledPortion: angle.data }
+      : {}),
     ...(portionModel.success &&
     portionModel.data.dish_id === dish.dish_id &&
     portionModel.data.dish_revision_id === dish.dish_revision_id
