@@ -352,6 +352,20 @@ main:has(> .pp-compare) {
   background: #1f222a;
 }
 
+/* An approved 2.5D cutout sits on the page without the photo's square crop, in the same footprint. */
+.pp-card__media--cutout {
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+.pp-dish-image--cutout {
+  object-fit: contain;
+  background: transparent;
+  border-radius: 0;
+  filter: drop-shadow(var(--pp-shadow-dish));
+}
+
 .pp-card__body {
   flex: 1 1 0;
   min-width: 0;
@@ -865,6 +879,25 @@ main:has(> .pp-compare) {
   aspect-ratio: 1 / 1;
   background: #1f222a;
   filter: none;
+}
+
+.pp-detail__cutout {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  aspect-ratio: 1 / 1;
+}
+
+/* Outside View Portion the cutout replaces the photo; the preview keeps using the photo. */
+.pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--cutout > .pp-detail__image,
+.pp-detail--preview .pp-detail__cutout {
+  display: none;
+}
+
+.pp-detail:not(.pp-detail--preview)
+  .pp-detail__image-wrap--cutout:not(.pp-detail__image-wrap--cutout-pending)[aria-busy="true"] {
+  background: none;
+  animation: none;
 }
 
 .pp-detail__section {
@@ -2412,7 +2445,8 @@ main:has(> .pp-compare) {
 }
 
 /* The photo placeholder leaves the loaded dish information and controls available. */
-.pp-detail__image-wrap[aria-busy="true"] {
+.pp-detail__image-wrap[aria-busy="true"],
+.pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--cutout-pending {
   background:
     linear-gradient(#3a3d46, #3a3d46) center / min(320px, 100%) min(320px, 100%) no-repeat;
   animation: pp-skeleton-pulse 1.2s ease-in-out infinite;
@@ -2429,7 +2463,8 @@ main:has(> .pp-compare) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pp-detail__image-wrap[aria-busy="true"] {
+  .pp-detail__image-wrap[aria-busy="true"],
+  .pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--cutout-pending {
     animation: none;
   }
 }
