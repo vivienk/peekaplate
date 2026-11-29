@@ -207,6 +207,50 @@ class ModelPipelineTests(unittest.TestCase):
         other = prepare(self.review, self.root / 'other', 'presentation')
         self.assertEqual(other['source']['variant'], 'presentation')
 
+    def test_approved_angle_input_generates_from_exact_reviewed_bytes(self):
+        original_hash = 'c' * 64
+        angle = (self.review / 'presentation.png').read_bytes()
+        (self.review / 'angle.png').write_bytes(angle)
+        self.record['provenance']['source_photo_sha256'] = original_hash
+        self.record['files']['angle.png'] = {'bytes': len(angle), 'sha256': digest(angle)}
+        self.record['angle_approval'] = {
+            'status': 'approved',
+            'sha256': digest(angle),
+            'source_photo_sha256': original_hash,
+            'approved_by': '33333333-3333-4333-8333-333333333333',
+            'approved_at': '2026-11-29T00:00:00Z',
+        }
+        (self.review / 'review-manifest.json').write_text(json.dumps(self.record))
+        job = prepare(self.review, self.jobdir, 'approved_angle')
+        self.assertEqual(job['source']['variant'], 'approved_angle')
+        self.assertEqual(job['source']['source_photo_sha256'], original_hash)
+        self.assertEqual(job['source']['approved_angle_sha256'], digest(angle))
+        self.assertEqual((self.jobdir / 'source.png').read_bytes(), angle)
+        provider = FakeClient()
+        self.assertEqual(run(self.jobdir, provider)['status'], 'ready')
+        self.assertEqual(provider.uploaded, angle)
+        self.assertFalse(self.saved()['publication']['eligible'])
+
+    def test_unapproved_or_mismatched_angle_never_reaches_provider(self):
+        angle = (self.review / 'presentation.png').read_bytes()
+        (self.review / 'angle.png').write_bytes(angle)
+        self.record['provenance']['source_photo_sha256'] = 'c' * 64
+        self.record['files']['angle.png'] = {'bytes': len(angle), 'sha256': digest(angle)}
+        approval = {
+            'status': 'approved',
+            'sha256': digest(angle),
+            'source_photo_sha256': 'c' * 64,
+            'approved_by': '33333333-3333-4333-8333-333333333333',
+            'approved_at': '2026-11-29T00:00:00Z',
+        }
+        for invalid in ({}, {'status': 'needs_review'}, {'sha256': 'f' * 64},
+                        {'source_photo_sha256': 'e' * 64}, {'approved_by': 'invalid'}):
+            self.record['angle_approval'] = {**approval, **invalid} if invalid else {}
+            (self.review / 'review-manifest.json').write_text(json.dumps(self.record))
+            with self.subTest(invalid=invalid), self.assertRaises(ExtractionError):
+                prepare(self.review, self.jobdir, 'approved_angle')
+            self.assertFalse(self.jobdir.exists())
+
     def test_lock_prevents_concurrent_generation(self):
         self.prepare()
         with (self.jobdir / '.run.lock').open('a') as lock:
