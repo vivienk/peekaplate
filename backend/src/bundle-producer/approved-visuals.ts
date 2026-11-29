@@ -38,7 +38,12 @@ export type ApprovedVisualEvidence = {
 };
 
 type VisualInput = {
-  angle?: { bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'; width: number; height: number };
+  angle?: {
+    bytes: Uint8Array;
+    mimeType: 'image/png' | 'image/webp';
+    width: number;
+    height: number;
+  };
   model?: {
     bytes: Uint8Array;
     provider: 'tripo' | 'meshy';
@@ -65,11 +70,7 @@ const reviewed = new WeakMap<
 function verifyImage(bytes: Uint8Array, mime: string): void {
   if (!bytes.length || bytes.length > 4_000_000) throw new Error('Invalid reviewed angle size');
   const png =
-    bytes.length > 24 &&
-    bytes[0] === 137 &&
-    bytes[1] === 80 &&
-    bytes[2] === 78 &&
-    bytes[3] === 71;
+    bytes.length > 24 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71;
   const webp =
     bytes.length > 30 &&
     Buffer.from(bytes.subarray(0, 4)).toString() === 'RIFF' &&
@@ -123,7 +124,10 @@ function verifyGlb(bytes: Uint8Array): void {
  * supply current authorization and approval from canonical database records.
  * The returned object is not publication-eligible until hosted bytes verify.
  */
-export function prepareReviewedVisuals(input: VisualInput, expected: Expected): PreparedReviewedVisuals {
+export function prepareReviewedVisuals(
+  input: VisualInput,
+  expected: Expected,
+): PreparedReviewedVisuals {
   const approval = expected.approval;
   if (
     !uuid.test(expected.venueId) ||
@@ -137,15 +141,14 @@ export function prepareReviewedVisuals(input: VisualInput, expected: Expected): 
     approval.sourcePhotoSha256 !== expected.photoSha256 ||
     !/^[a-f0-9]{64}$/.test(expected.photoSha256) ||
     !expected.assetBaseUrl.startsWith('https://') ||
-    !input.angle && !input.model
+    (!input.angle && !input.model)
   ) {
     throw new Error('Missing current, independently approved visual evidence');
   }
   const files: ReviewedVisualFile[] = [];
   const makeFile = (kind: 'angle' | 'model', bytes: Uint8Array, extension: string) => {
     const hash = sha(bytes);
-    const relativePath =
-      `portion-visuals/${expected.venueId}/${expected.dishId}/${expected.dishRevisionId}/${hash}/${kind}.${extension}`;
+    const relativePath = `portion-visuals/${expected.venueId}/${expected.dishId}/${expected.dishRevisionId}/${hash}/${kind}.${extension}`;
     const file = {
       kind,
       relativePath,
@@ -213,7 +216,11 @@ export function prepareReviewedVisuals(input: VisualInput, expected: Expected): 
       geometry_is_estimated: true,
     });
   }
-  const prepared: PreparedReviewedVisuals = { ...(angle ? { angle } : {}), ...(model ? { model } : {}), files };
+  const prepared: PreparedReviewedVisuals = {
+    ...(angle ? { angle } : {}),
+    ...(model ? { model } : {}),
+    files,
+  };
   reviewed.set(prepared, {
     photoId: expected.photoId,
     photoHash: expected.photoSha256,
