@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import {
   OwnerDishFieldsSchema,
@@ -124,14 +126,14 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
     return row.rows[0]!.draft_version;
   }
 
-  async function addPhoto(venue: string, draft: string, bytes = png()) {
+  async function addPhoto(venue: string, draft: string, bytes = png(), contentType = 'image/png') {
     const photo = await storeDraftPhoto(
       runtime,
       owner,
       venue,
       draft,
       { bytes, sourceHash: sha(bytes), idempotencyKey: crypto.randomUUID() },
-      'image/png',
+      contentType,
       storage.put,
     );
     await promoteDraftPhoto(runtime, owner, venue, draft, photo.id, crypto.randomUUID(), storage);
@@ -711,8 +713,16 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
         [venue, draft],
       )
     ).rows[0]!;
-    const oblique = png(9, 6);
-    const alternatePhotoId = await addPhoto(venue, draft, oblique);
+    const oblique = new Uint8Array(
+      Buffer.from(
+        readFileSync(
+          new NodeURL('../../tests/fixtures/portion/captured-camera-jpeg.base64', import.meta.url),
+          'utf8',
+        ),
+        'base64',
+      ),
+    );
+    const alternatePhotoId = await addPhoto(venue, draft, oblique, 'image/jpeg');
     const alternateHash = sha(oblique);
     const unusedBytes = png(10, 7);
     const unused = await addPhoto(venue, draft, unusedBytes);
@@ -737,8 +747,8 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
         source_photo_id: primary.id,
         source_photo_sha256: primary.source_hash,
         sha256: alternateHash,
-        width: 9,
-        height: 6,
+        width: 80,
+        height: 40,
       },
     });
     expect(

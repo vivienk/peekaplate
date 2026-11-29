@@ -249,10 +249,6 @@ async function readOwnerPhotos(
   origin: string,
   storage: PreparedStorage,
   sources: ReadonlyMap<string, ApprovedDishSource>,
-  dimensions: (
-    bytes: Uint8Array,
-    contentType: string,
-  ) => Pick<PreparedOwnerPhoto, 'width' | 'height'> | null = imageDimensions,
 ): Promise<Map<string, PreparedOwnerPhoto>> {
   const wanted = [...sources.values()].filter((source) => source.approvedPhotoId);
   if (wanted.length === 0) return new Map();
@@ -282,7 +278,7 @@ async function readOwnerPhotos(
     // Only the photo the owner selected on this exact revision (tenant- and draft-bound above).
     if (!source || source.approvedPhotoId !== row.id) continue;
     const bytes = await readHashedObject(storage, row.storage_key, row.source_hash);
-    const size = bytes ? dimensions(bytes, row.content_type) : null;
+    const size = bytes ? imageDimensions(bytes, row.content_type) : null;
     // Missing or changed bytes fall back to the agreed text-only dish, never another photo.
     if (!bytes || !size) continue;
     photos.set(source.dishId, {
@@ -317,20 +313,7 @@ async function readOwnerCapturedAngles(
         approvedPhotoId: source.approvedAlternatePhoto.photoId,
       });
   }
-  const alternatePhotos = await readOwnerPhotos(
-    client,
-    venueId,
-    origin,
-    storage,
-    alternateSources,
-    (bytes, contentType) => {
-      try {
-        return calibratedPhotoDimensions(bytes, contentType);
-      } catch {
-        return null;
-      }
-    },
-  );
+  const alternatePhotos = await readOwnerPhotos(client, venueId, origin, storage, alternateSources);
   const angles = new Map<string, PreparedReviewedVisuals>();
   for (const [id, source] of alternateSources) {
     const primary = primaryPhotos.get(id);

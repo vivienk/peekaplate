@@ -61,8 +61,13 @@ export async function mountApprovedAngle(
     image.src = url;
     await image.decode();
     signal.throwIfAborted();
-    if (image.naturalWidth !== angled.width || image.naturalHeight !== angled.height)
-      throw new Error('Angled preview dimensions mismatch');
+    const exact = image.naturalWidth === angled.width && image.naturalHeight === angled.height;
+    // Captures sign the original frame dimensions. EXIF may rotate it after decoding.
+    const rotatedCapture =
+      !angled.geometry_is_estimated &&
+      image.naturalWidth === angled.height &&
+      image.naturalHeight === angled.width;
+    if (!exact && !rotatedCapture) throw new Error('Angled preview dimensions mismatch');
     stage.append(image);
     return dispose;
   } catch (error) {

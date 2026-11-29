@@ -5731,10 +5731,12 @@ required field receives focus. The [workspace browser regression](tests/e2e/owne
 checks focus and confirms the alternate is neither uploaded nor approved before
 the owner confirms it.
 
-The oriented dimension reader returns width and height. The shared photo
-reader now accepts exactly those fields, which avoids requiring a logo filename
-extension from the EXIF reader. The [owner prepare integration](backend/src/owner-prepare.integration.ts)
-checks the resulting signed dimensions and both stored photo hashes.
+Readable camera JPEGs can carry XMP that the physical-calibration parser
+rejects. Publish the capture with its exact frame dimensions and let the viewer
+accept the swapped axes from EXIF rotation after checking its hash. The
+[owner prepare integration](backend/src/owner-prepare.integration.ts) and
+[diner browser regression](tests/e2e/portion.spec.ts) use the same synthetic
+JPEG with XMP and rotated EXIF.
 
 The local database suite's browser transport briefly collided with a parallel
 workspace test on port 5174. Run the database suite with the workspace test
@@ -5754,4 +5756,9 @@ role in both environments.
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-29T19:50:22.026Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:56:06.717Z","exitCode":2}
 ```

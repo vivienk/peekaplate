@@ -9,6 +9,10 @@ const images = ['background', 'foreground'].map((name) =>
   readFileSync(`tests/fixtures/portion/${name}.png`),
 );
 const blue = readFileSync('tests/fixtures/portion/foreground-blue.png');
+const cameraJpeg = Buffer.from(
+  readFileSync('tests/fixtures/portion/captured-camera-jpeg.base64', 'utf8'),
+  'base64',
+);
 type Mode =
   | 'valid'
   | 'missing'
@@ -66,12 +70,12 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           source_photo_sha256: hash(images[0]!),
           owner_approval_id: capturedPhotoId,
           captured_photo_id: capturedPhotoId,
-          url: `${photoBase}/${capturedPhotoId}/${hash(blue)}`,
-          sha256: hash(blue),
-          size_bytes: blue.length,
-          mime_type: 'image/png',
-          width: 64,
-          height: 64,
+          url: `${photoBase}/${capturedPhotoId}/${hash(cameraJpeg)}`,
+          sha256: hash(cameraJpeg),
+          size_bytes: cameraJpeg.length,
+          mime_type: 'image/jpeg',
+          width: 80,
+          height: 40,
           angle: 'three_quarter',
           geometry_is_estimated: false,
         };
@@ -192,12 +196,14 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     route.fulfill({ contentType: 'application/json', body: bytes }),
   );
   await page.route('https://assets.example.test/**', async (route) => {
-    if (mode === 'captured-angle' && route.request().url().includes('/capture-angle/'))
+    if (mode === 'captured-angle' && route.request().url().includes('/capture-angle/')) {
+      const capture = route.request().url().endsWith(hash(cameraJpeg));
       return route.fulfill({
-        contentType: 'image/png',
-        body: route.request().url().endsWith(hash(blue)) ? blue : images[0]!,
+        contentType: capture ? 'image/jpeg' : 'image/png',
+        body: capture ? cameraJpeg : images[0]!,
         headers: { 'Access-Control-Allow-Origin': '*' },
       });
+    }
     if (model && route.request().url().endsWith('/review-model.glb')) {
       return route.fulfill({
         contentType: 'model/gltf-binary',
@@ -316,7 +322,10 @@ test('a published model context loss returns to the verified cutout', async ({ p
 test('a captured three-quarter photo leaves its interactive cutout available', async ({ page }) => {
   await openMenu(page, 'captured-angle');
   await openPortion(page);
-  await expect(page.getByRole('img', { name: /Owner-approved three-quarter/ })).toBeVisible();
+  const photo = page.getByRole('img', { name: /Owner-approved three-quarter/ });
+  await expect(photo).toBeVisible();
+  await expect(photo).toHaveJSProperty('naturalWidth', 40);
+  await expect(photo).toHaveJSProperty('naturalHeight', 80);
   await expect(page.locator('.pp-portion__status')).toContainText('three-quarter photograph');
   await page.getByText('Preview controls', { exact: true }).click();
   await page.getByRole('button', { name: 'Show interactive 2.5D' }).click();
