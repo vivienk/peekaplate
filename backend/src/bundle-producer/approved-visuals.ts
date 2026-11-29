@@ -64,7 +64,13 @@ type Expected = {
 
 const reviewed = new WeakMap<
   PreparedReviewedVisuals,
-  { photoId: string; photoHash: string; angle: string | undefined; model: string | undefined; verified: boolean }
+  {
+    photoId: string;
+    photoHash: string;
+    angle: string | undefined;
+    model: string | undefined;
+    verified: boolean;
+  }
 >();
 
 function verifyImage(bytes: Uint8Array, mime: string): void {
