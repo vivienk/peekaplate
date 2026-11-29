@@ -29,10 +29,21 @@ if (window.location.search || window.location.hash)
   );
 const config = readOwnerAuthConfig(import.meta.env, window.location.origin);
 const runtime = config ? connectOwnerAuth(config) : null;
-// The workspace (dashboard, menu, onboarding, publish) is its own download. It starts now, in
-// parallel with the session check, so a signed-in refresh never waits for one after the other and
-// the sign-in screen never waits for dashboard code.
-const workspaceModule = runtime && !isCallback ? import('../owner/OwnerWorkspace') : null;
+// The workspace (dashboard, menu, onboarding, publish) is its own download, so the sign-in screen
+// never waits for dashboard code. When this browser already holds a saved session (a signed-in
+// refresh), the download starts now, in parallel with the session check; signed-out visitors and
+// callback pages only fetch it after signing in.
+function hasSavedSession(url: string): boolean {
+  try {
+    return Boolean(localStorage.getItem(`sb-${new URL(url).hostname.split('.')[0]}-auth-token`));
+  } catch {
+    return false;
+  }
+}
+const workspaceModule =
+  config && runtime && !isCallback && hasSavedSession(config.url)
+    ? import('../owner/OwnerWorkspace')
+    : null;
 const OwnerWorkspace = lazy(() =>
   (workspaceModule ?? import('../owner/OwnerWorkspace')).then((module) => ({
     default: module.OwnerWorkspace,

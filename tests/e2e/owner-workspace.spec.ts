@@ -3008,6 +3008,8 @@ test('authored S10 verifies actual saved drafts without publication and preserve
       () => state.drafts[venue.venueId]?.find((draft) => draft.id === second.id)?.removal_version,
     )
     .toBe(3);
+  // The fixture records the removal just before it answers; wait for the page to apply the answer.
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
   await expect(page.getByText('9.50 CAD', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Saved data changed');
