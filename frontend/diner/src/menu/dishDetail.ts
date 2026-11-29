@@ -1,5 +1,6 @@
 import sadIcon from '../assets/icons/ui/sad-01.svg';
 import { saveHeartMarkup, toastAreaMarkup } from '../save/screens';
+import { selectDishImage } from './dishImage';
 import { allergenIcon, dietaryIcon, ingredientIcon } from './icons';
 import { navButtonMarkup } from './navButton';
 import { bindPortionPreview } from './portionPreview';
@@ -111,6 +112,13 @@ export function renderDishDetail(
   const imageMarkup = image
     ? `<img class="pp-detail__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" />`
     : `<div class="pp-detail__image pp-detail__image--missing" aria-hidden="true"></div>`;
+  // The hero shows an approved cutout beside the unchanged photo, which View Portion keeps using
+  // for loading, Show original photo and fallback. CSS hides the photo only outside the preview.
+  const hero = selectDishImage(dish, 'detail');
+  const cutout = hero?.kind === 'cutout' ? hero : null;
+  const cutoutMarkup = cutout
+    ? `<img class="pp-detail__cutout pp-dish-image--cutout" src="${escapeHtml(cutout.src)}" alt="${escapeHtml(cutout.alt)}" width="${cutout.width}" height="${cutout.height}" />`
+    : '';
 
   const hasAllergens = dish.allergens.length > 0;
   const hasDietary = dish.dietary.length > 0;
@@ -126,8 +134,8 @@ export function renderDishDetail(
       ${toastAreaMarkup()}
       ${notice ? `<p class="pp-notice">${escapeHtml(notice)}</p>` : ''}
 
-      <div class="pp-detail__image-wrap">
-        ${imageMarkup}
+      <div class="pp-detail__image-wrap${cutout ? ' pp-detail__image-wrap--cutout pp-detail__image-wrap--cutout-pending' : ''}">
+        ${cutoutMarkup}${imageMarkup}
       </div>
 
       <p class="pp-portion__status pp-notice" role="status" hidden></p>
@@ -232,6 +240,26 @@ export function renderDishDetail(
     } else if (detailImg.naturalWidth === 0) {
       handleFailure();
     }
+  }
+  const cutoutImg = imageWrap?.querySelector<HTMLImageElement>('img.pp-detail__cutout');
+  if (imageWrap && cutoutImg) {
+    // The skeleton stays until the visible cutout loads; the hidden photo then no longer keeps the
+    // hero busy. View Portion owns aria-busy while it is open.
+    const cutoutLoaded = () => {
+      imageWrap.classList.remove('pp-detail__image-wrap--cutout-pending');
+      if (!imageWrap.closest('.pp-detail--preview')) imageWrap.removeAttribute('aria-busy');
+    };
+    // A cutout that cannot load reveals the photo (or its missing placeholder) as before.
+    const dropCutout = () => {
+      imageWrap.classList.remove(
+        'pp-detail__image-wrap--cutout',
+        'pp-detail__image-wrap--cutout-pending',
+      );
+      cutoutImg.remove();
+    };
+    cutoutImg.addEventListener('load', cutoutLoaded, { once: true });
+    cutoutImg.addEventListener('error', dropCutout, { once: true });
+    if (cutoutImg.complete) (cutoutImg.naturalWidth === 0 ? dropCutout : cutoutLoaded)();
   }
   return bindPortionPreview(container, dish, onPortionShown);
 }
