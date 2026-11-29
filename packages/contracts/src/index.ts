@@ -1,5 +1,6 @@
 import { PublicPortionSchema, ServingCountSchema } from './portion';
 
+export * from './portion-model';
 export * from './owner-actions';
 export * from './owner-ai';
 export * from './owner-workspace';
