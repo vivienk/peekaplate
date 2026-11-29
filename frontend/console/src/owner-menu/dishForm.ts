@@ -147,9 +147,11 @@ export function ingredientsFromDescription(
   const overlaps = (a: string, b: string) =>
     a === b || ` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `);
   const found: string[] = [];
-  for (const sentence of description.normalize('NFKC').split(/[.;:!?\n]+/)) {
+  // A colon or line break can connect a qualifier to its list (for example, optional toppings).
+  for (const sentence of description.normalize('NFKC').split(/[.;!?]+/)) {
     if (SKIP.test(sentence)) continue;
-    const parts = sentence.split(JOINS);
+    const ingredients = sentence.replace(/^\s*(?:ingredients?|contains)\s*:\s*/i, '');
+    const parts = ingredients.split(JOINS);
     if (parts.length < 2) continue;
     for (const raw of parts) {
       let part = raw.trim();
