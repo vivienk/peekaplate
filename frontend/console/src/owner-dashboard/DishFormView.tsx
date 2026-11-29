@@ -103,6 +103,7 @@ export function DishFormView({
   const [ingText, setIngText] = useState('');
   const [algText, setAlgText] = useState('');
   const [algError, setAlgError] = useState('');
+  const [ingError, setIngError] = useState('');
   const [suggestionError, setSuggestionError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (p: Partial<MenuItem>) => setEd({ ...ed, draft: { ...dr, ...p } });
@@ -165,9 +166,26 @@ export function DishFormView({
         {err(id)}
       </p>
     );
-  const addTo = (key: 'ing' | 'alg', text: string, clear: () => void) => {
+  // A repeat is not added again, and the owner is told why instead of nothing happening.
+  const addTo = (
+    key: 'ing' | 'alg',
+    text: string,
+    clear: () => void,
+    warn: (message: string) => void,
+    typed = text,
+  ) => {
     const t = text.trim();
-    if (!t || dr[key].some((x) => x.toLowerCase() === t.toLowerCase())) return;
+    if (!t) return;
+    const existing = dr[key].find((x) => x.toLowerCase() === t.toLowerCase());
+    if (existing) {
+      const asTyped = typed.trim();
+      warn(
+        asTyped.toLowerCase() === existing.toLowerCase()
+          ? `“${existing}” is already in the list.`
+          : `“${asTyped}” is already in the list as ${existing}.`,
+      );
+      return;
+    }
     set({ [key]: [...dr[key], t] });
     clear();
   };
@@ -199,7 +217,7 @@ export function DishFormView({
         })}
       </ul>
     );
-  const addIng = () => addTo('ing', ingText, () => setIngText(''));
+  const addIng = () => addTo('ing', ingText, () => setIngText(''), setIngError);
   const addAlg = () => {
     if (!algText.trim()) return;
     const mapped = allergenLabel?.(algText);
@@ -208,7 +226,7 @@ export function DishFormView({
       return;
     }
     setAlgError('');
-    addTo('alg', mapped?.value ?? algText, () => setAlgText(''));
+    addTo('alg', mapped?.value ?? algText, () => setAlgText(''), setAlgError, algText);
   };
   return (
     <form className="s09" onSubmit={submit} noValidate aria-busy={busy}>
@@ -500,8 +518,11 @@ export function DishFormView({
                 placeholder="Add an ingredient"
                 hint="Ingredients are hidden from diners until you approve them"
                 value={ingText}
-                {...errOf('f-ing')}
-                onChange={(e) => setIngText(e.target.value)}
+                {...(ingError ? { error: ingError } : errOf('f-ing'))}
+                onChange={(e) => {
+                  setIngText(e.target.value);
+                  setIngError('');
+                }}
                 onKeyDown={onEnter(addIng)}
               />
               <Btn
