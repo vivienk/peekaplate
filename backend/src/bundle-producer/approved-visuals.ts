@@ -28,6 +28,7 @@ export type PreparedReviewedVisuals = {
 // This trusted record must be loaded from the authorized current dish/photo
 // revision; provider/client-provided JSON cannot confer owner approval.
 export type ApprovedVisualEvidence = {
+  approvalId: string;
   approvedBy: string;
   approvedAt: string;
   photoId: string;
@@ -129,6 +130,7 @@ export function prepareReviewedVisuals(input: VisualInput, expected: Expected): 
     !uuid.test(expected.dishId) ||
     !uuid.test(expected.dishRevisionId) ||
     !uuid.test(expected.photoId) ||
+    !uuid.test(approval.approvalId) ||
     !uuid.test(approval.approvedBy) ||
     !Number.isFinite(Date.parse(approval.approvedAt)) ||
     approval.photoId !== expected.photoId ||
@@ -170,7 +172,7 @@ export function prepareReviewedVisuals(input: VisualInput, expected: Expected): 
       dish_id: expected.dishId,
       dish_revision_id: expected.dishRevisionId,
       source_photo_sha256: expected.photoSha256,
-      owner_approval_id: approval.approvedBy,
+      owner_approval_id: approval.approvalId,
       url: file.url,
       sha256: file.sha256,
       size_bytes: file.sizeBytes,
@@ -202,7 +204,7 @@ export function prepareReviewedVisuals(input: VisualInput, expected: Expected): 
         ? { source_angle_sha256: input.model.sourceAngleSha256 }
         : {}),
       generation_input: input.model.generationInput,
-      owner_approval_id: approval.approvedBy,
+      owner_approval_id: approval.approvalId,
       provider: input.model.provider,
       url: file.url,
       sha256: file.sha256,
