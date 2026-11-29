@@ -135,6 +135,8 @@ describe('ingredientsFromDescription', () => {
       'Contains no peanuts, almonds, or sesame.',
       'Rice with optional peanuts and almonds.',
       'Rice with sauce (without milk and eggs).',
+      'Optional toppings: peanuts and almonds',
+      'Can be made without:\npeanuts and almonds',
       'Perfect for sharing.',
     ]) {
       expect(ingredientsFromDescription(description)).toEqual([]);
@@ -146,6 +148,7 @@ describe('ingredientsFromDescription', () => {
       ingredientsFromDescription('Smashed avocado on sourdough, Lime', ['avocado', 'lime']),
     ).toEqual(['sourdough']);
     expect(ingredientsFromDescription('Tofu, tofu, TOFU')).toEqual(['Tofu']);
+    expect(ingredientsFromDescription('Ingredients:\nTofu and lime')).toEqual(['Tofu', 'lime']);
     expect(ingredientsFromDescription('')).toEqual([]);
   });
 });
