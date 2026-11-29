@@ -116,6 +116,9 @@ describe('ingredientsFromDescription', () => {
         'Grilled chicken, basil pesto and cherry tomatoes with parmesan. Served on sourdough.',
       ),
     ).toEqual(['Grilled chicken', 'basil pesto', 'cherry tomatoes', 'parmesan', 'sourdough']);
+    expect(
+      ingredientsFromDescription('Sourdough loaf served with whipped butter and sea salt'),
+    ).toEqual(['Sourdough loaf', 'whipped butter', 'sea salt']);
   });
 
   it('skips negations, choices, prices and sentence-like parts', () => {

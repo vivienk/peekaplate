@@ -120,7 +120,10 @@ export function ingredientsFromDescription(
         previous = part;
         part = part.replace(LEADING, '').trim();
       }
-      part = part.replace(/^[-–—*•'"\s]+|[-–—*•'"\s]+$/g, '');
+      // "Sourdough loaf served with butter" leaves "Sourdough loaf served": drop the serving word.
+      part = part
+        .replace(/\s+(?:served|topped|tossed|finished|drizzled|garnished|sprinkled|glazed)$/i, '')
+        .replace(/^[-–—*•'"\s]+|[-–—*•'"\s]+$/g, '');
       const key = part.toLowerCase();
       if (
         part.length < 2 ||
