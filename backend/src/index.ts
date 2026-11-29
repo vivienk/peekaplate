@@ -1157,6 +1157,7 @@ export async function approveDishDraftAtomic(
           priceCurrency: manual.priceCurrency,
           ingredients: manual.ingredients.status === 'confirmed' ? manual.ingredients.items : null,
           allergens: manual.allergens.status === 'confirmed' ? manual.allergens.items : null,
+          ...(manual.dietary !== undefined ? { dietary: manual.dietary } : {}),
           photoId: manual.photoId,
         }
       : reviewed
@@ -1174,6 +1175,7 @@ export async function approveDishDraftAtomic(
             ingredients: resolved.ingredients,
             allergens:
               corrected.allergens?.status === 'confirmed' ? corrected.allergens.items : null,
+            ...(corrected.dietary !== undefined ? { dietary: corrected.dietary } : {}),
             photoId: approvedPhotoId,
           }
         : undefined;
@@ -1249,12 +1251,44 @@ export async function approveDishDraftAtomic(
   }
 }
 
+const HSTS_HEADER_VALUE = 'max-age=2592000';
+
+function isHttpsRequest(request: Request): boolean {
+  return new URL(request.url).protocol === 'https:';
+}
+
 export function createApp(services: Dependencies = dependencies) {
   const app = new Hono<{ Bindings: Bindings }>();
   app.use('*', async (c, next) => {
-    c.header('Cache-Control', 'no-store');
-    c.header('X-Request-ID', crypto.randomUUID());
+    const requestId = crypto.randomUUID();
+    const isProduction = c.env?.APP_ENV === 'production';
+    const https = isHttpsRequest(c.req.raw);
+
+    if (isProduction && !https) {
+      const target = new URL(c.req.url);
+      target.protocol = 'https:';
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: target.toString(),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Request-ID': requestId,
+        },
+      });
+    }
+
+    c.header('X-Request-ID', requestId);
     await next();
+
+    if (!c.res.headers.has('Cache-Control')) {
+      c.header('Cache-Control', 'no-store');
+    }
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Request-ID', requestId);
+    if (isProduction && https) {
+      c.header('Strict-Transport-Security', HSTS_HEADER_VALUE);
+    }
   });
   registerOwnerAnalysisRoutes(app, {
     verify: services.verify,
@@ -1551,12 +1585,12 @@ export function createApp(services: Dependencies = dependencies) {
     const venueId = scope.data.venueId.toLowerCase();
     const report = await services.readOwnerReport(actorId, venueId, now, env, source);
     c.header('Cache-Control', 'no-store');
+    const showDisplayActions =
+      source !== 'production' ||
+      (env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true' &&
+        c.req.query('displayActions') === 'true');
     let responseReport = report;
-    if (
-      source === 'production' &&
-      (env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED !== 'true' ||
-        c.req.query('displayActions') !== 'true')
-    ) {
+    if (!showDisplayActions) {
       const legacy = OwnerDishReportSchema.parse(report);
       const missing = { value: null, status: 'MISSING' } as const;
       responseReport = {
@@ -1581,6 +1615,7 @@ export function createApp(services: Dependencies = dependencies) {
           { actorId, venueId },
           env.OWNER_AI_REPORT_REFERENCE_SECRET,
           now,
+          showDisplayActions,
         );
         c.header(OWNER_REPORT_REFERENCE_HEADER, reference);
       } catch {

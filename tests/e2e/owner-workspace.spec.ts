@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import type { OwnerDishFields, RestaurantProfile } from '@peekaplate/contracts';
-import { type BrowserContext, expect, type Page, test } from '@playwright/test';
+import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { UNEEZA_REPORT } from '../../frontend/console/src/owner-dashboard/uneeza-report';
 import type { DishDraft, MenuJob } from '../../frontend/console/src/owner-menu/api';
 import { JOB, reviewSession } from '../../frontend/console/src/owner-menu/fixtures.test-helpers';
@@ -62,13 +62,28 @@ function claims(authorization: string | undefined): { sub?: string; version?: nu
   }
 }
 
-const reportReference = (actor: string, venueId: string) =>
-  `synthetic-report-reference.${actor}.${venueId}`;
+const reportReference = (actor: string, venueId: string, revision = 0) =>
+  `synthetic-report-reference.${actor}.${venueId}.${revision}`;
+
+const soupQuestion = 'What was the open rate for Soup?';
+const chartQuestion = 'Show me a chart of open rates by dish';
+async function askReportQuestion(panel: Locator, question = soupQuestion) {
+  await panel.getByRole('textbox', { name: 'Ask a report question' }).fill(question);
+  await panel.getByRole('button', { name: 'Send question' }).click();
+}
 
 async function fixture(context: BrowserContext, reportReady = false) {
   const state = {
     venues: [venue],
     reportStatus: 200,
+    reportRevision: 0,
+    reportHasReference: true,
+    reportFirstDishName: UNEEZA_REPORT.dishes[0]!.name,
+    reportWindow: {
+      start_time: UNEEZA_REPORT.report_metadata.date_window.start_time as string,
+      end_time: UNEEZA_REPORT.report_metadata.date_window.end_time as string,
+      duration_hours: 24,
+    },
     denyIdentity: false,
     delayIdentity: false,
     releaseIdentity: () => {},
@@ -83,6 +98,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
     profileSaveStarted: false,
     releaseProfileSave: () => {},
     setupStatus: 200,
+    published: () => false,
     delaySetup: false,
     releaseSetup: () => {},
     delayProfilePhoto: false,
@@ -213,7 +229,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
       actor,
       version: claims(request.headers().authorization).version ?? 0,
     });
-    const analysis = url.pathname.match(/^\/api\/v1\/venues\/([0-9a-f-]{36})\/ai\/analysis$/);
+    const analysis = url.pathname.match(/^\/api\/v1\/venues\/([0-9a-f-]{36})\/ai\/questions$/);
     if (analysis && request.method() === 'POST') {
       const body = request.postDataJSON();
       state.analyses.push({
@@ -222,31 +238,42 @@ async function fixture(context: BrowserContext, reportReady = false) {
         body,
         reference: request.headers()['x-owner-report-ref'],
       });
-      if (state.analysisStatus !== 200)
-        return route.fulfill({
-          status: state.analysisStatus,
-          json: { error: 'denied' },
-          headers: { 'Access-Control-Allow-Origin': origin },
-        });
+      const analysisStatus = state.analysisStatus;
       if (state.delayAnalysis)
         await new Promise<void>((resolve) => {
           state.releaseAnalysis = resolve;
         });
+      if (analysisStatus !== 200)
+        return route.fulfill({
+          status: analysisStatus,
+          json: { error: analysisStatus === 409 ? 'report_reference_unavailable' : 'denied' },
+          headers: { 'Access-Control-Allow-Origin': origin },
+        });
+      const selectedDishes = UNEEZA_REPORT.dishes.filter((dish) =>
+        body.question === chartQuestion ? true : dish.name === 'Soup',
+      );
+      const evidence =
+        body.question === 'What was the engagement rate for Bowl?'
+          ? { status: 'abstained', reason: 'unusable_evidence' }
+          : body.question === 'How much revenue did we earn?'
+            ? { status: 'abstained', reason: 'unsupported_question' }
+            : {
+                status: 'answered',
+                metric: 'open_rate',
+                points: selectedDishes.map((dish) => ({
+                  label: dish.name,
+                  value: dish.metrics.open_rate.value,
+                })),
+                chart: body.question === chartQuestion,
+              };
       return route.fulfill({
         json: {
-          schemaVersion: 'owner-analysis.v1',
+          schemaVersion: 'owner-report-question.v1',
           venueId: analysis[1],
-          dishId: body.dishId,
-          goal: body.goal,
           source: 'synthetic',
           reportSnapshot: 'a'.repeat(64),
           timeWindow: state.analysisWindow,
-          status: 'review',
-          metric: 'open_rate',
-          value: 0.5,
-          reason: 'review_evidence',
-          approvalRequired: true,
-          allowedEffects: [],
+          ...evidence,
         },
         headers: { 'Access-Control-Allow-Origin': origin },
       });
@@ -319,7 +346,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
             menuVerified:
               active.length > 0 &&
               active.every((draft) => draft.verification_status === 'verified'),
-            published: false,
+            published: state.published(),
           },
           headers,
         });
@@ -585,6 +612,8 @@ async function fixture(context: BrowserContext, reportReady = false) {
           headers,
         });
       }
+      if (request.method() === 'GET' && /^drafts\/[^/]+\/photos\/[^/]+\/portion$/.test(path))
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
       return route.fulfill({ status: 404, json: { error: 'synthetic_not_found' }, headers });
     } else {
       if (state.delayReport)
@@ -595,12 +624,28 @@ async function fixture(context: BrowserContext, reportReady = false) {
         status: state.reportStatus,
         json:
           state.reportStatus === 200
-            ? { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] }
+            ? {
+                ...UNEEZA_REPORT,
+                venue_id: url.pathname.split('/')[4],
+                dishes: UNEEZA_REPORT.dishes.map((dish, index) =>
+                  index === 0 ? { ...dish, name: state.reportFirstDishName } : dish,
+                ),
+                report_metadata: {
+                  ...UNEEZA_REPORT.report_metadata,
+                  date_window: state.reportWindow,
+                },
+              }
             : { error: 'synthetic_denial' },
         headers: {
           'Access-Control-Allow-Origin': origin,
           'Access-Control-Expose-Headers': 'X-Owner-Report-Ref',
-          'X-Owner-Report-Ref': reportReference(actor, url.pathname.split('/')[4]!),
+          ...(state.reportHasReference && {
+            'X-Owner-Report-Ref': reportReference(
+              actor,
+              url.pathname.split('/')[4]!,
+              state.reportRevision,
+            ),
+          }),
         },
       });
     }
@@ -978,9 +1023,12 @@ for (const width of [1440, 390]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 1052 });
-    await fixture(context);
+    const workspace = await fixture(context);
     const state = await preparedPublication(context);
+    workspace.published = () => state.publicationVersion > 0;
     await signIn(page);
+    const question = page.getByRole('textbox', { name: 'Ask a report question' });
+    await expect(question).toHaveCount(0);
     await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Preview your menu', exact: true }),
@@ -1029,7 +1077,9 @@ for (const width of [1440, 390]) {
     // Figma S13: after publishing, the only action is Go to dashboard.
     await page.getByRole('button', { name: 'Go to dashboard' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toHaveCount(0);
+    await expect(question).toBeEnabled();
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await expect(question).toBeEnabled();
     await page.getByRole('button', { name: 'Review and publish' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toBeVisible();
     expect(state.publishes).toHaveLength(1);
@@ -1524,8 +1574,8 @@ for (const width of [1440, 390]) {
     await capture('owner-report');
     if (process.env.PEEKAPLATE_TEST_OWNER_AI !== 'false') {
       const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-      await panel.getByRole('button', { name: 'Review report' }).click();
-      await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
+      await askReportQuestion(panel);
+      await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
       await capture('ai-report-synthetic-http');
     }
     state.reportStatus = 403;
@@ -1748,6 +1798,28 @@ test('live Screen 9 opened from S06 goes Back to S06 and focus follows each scre
   await expect(s06).toBeFocused();
 });
 
+test('editing a legacy manual dish preserves an absent dietary field', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  expect(state.drafts[venue.venueId]![0]!.manual_fields).not.toHaveProperty('dietary');
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: /^Dietary Info/ })).toHaveText(
+    'Select dietary info',
+  );
+  await page.getByRole('textbox', { name: /^Price/ }).fill('12.50');
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByText('Draft saved. This has not approved or published your menu.'),
+  ).toBeVisible();
+  const saved = state.drafts[venue.venueId]![0]!.manual_fields;
+  expect(saved).toMatchObject({ priceAmount: '12.50' });
+  expect(saved).not.toHaveProperty('dietary');
+});
+
 test('manual dish and original private photo survive save and reload', async ({
   context,
   page,
@@ -1759,6 +1831,22 @@ test('manual dish and original private photo survive save and reload', async ({
   await addCategory(page, 'Soup');
   await page.getByRole('textbox', { name: /^Price/ }).fill('9.50');
   await expect(page.getByRole('textbox', { name: /^Price \(USD\)/ })).toBeVisible();
+  const dietary = page.getByRole('combobox', { name: /^Dietary Info/ });
+  await page.mouse.move(0, 0);
+  await dietary.press('Enter');
+  await dietary.press('Enter');
+  await expect(page.getByRole('option', { name: 'Vegan', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await dietary.press('End');
+  await dietary.press('Enter');
+  await expect(page.getByRole('option', { name: 'Vegetarian', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await dietary.press('Escape');
+  await expect(dietary).toHaveText('Vegan, Gluten-free');
   const original = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
     'base64',
@@ -1775,6 +1863,7 @@ test('manual dish and original private photo survive save and reload', async ({
   expect([...state.photos.values()][0]).toEqual(original);
   expect(state.drafts[venue.venueId]?.[0]?.manual_fields).toMatchObject({
     allergens: { status: 'unknown', items: [] },
+    dietary: ['vegan', 'gluten-free'],
     servingSize: '1',
     servingCount: 1,
   });
@@ -1782,6 +1871,11 @@ test('manual dish and original private photo survive save and reload', async ({
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
   await expect(page.getByRole('textbox', { name: /^Price/ })).toHaveValue('9.50');
+  await expect(dietary).toHaveText('Vegan, Gluten-free');
+  await dietary.click();
+  await page.getByRole('option', { name: 'Vegan', exact: true }).click();
+  await page.getByRole('option', { name: 'Gluten-free', exact: true }).click();
+  await dietary.press('Escape');
   await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('2');
   await acknowledgeDish(page);
   await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
@@ -1791,10 +1885,12 @@ test('manual dish and original private photo survive save and reload', async ({
   expect(state.drafts[venue.venueId]?.[0]?.manual_fields).toMatchObject({
     servingSize: '2',
     servingCount: 2,
+    dietary: [],
   });
   await page.reload();
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  await expect(dietary).toHaveText('Select dietary info');
   await expect(
     page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }),
   ).toHaveValue('2');
@@ -2219,6 +2315,45 @@ test('report revocation refreshes membership and clears private state', async ({
   await expect(page.getByRole('table')).toHaveCount(0);
 });
 
+for (const permission of ['editor', 'revoked'] as const) {
+  test(`a delayed background report denial rechecks menu access after an owner becomes ${permission}`, async ({
+    context,
+    page,
+  }) => {
+    const state = await fixture(context, true);
+    state.published = () => true;
+    state.delayReport = true;
+    await signIn(page);
+    await expect
+      .poll(() => state.apiCalls.some((call) => call.path.endsWith('/analytics/dishes')))
+      .toBe(true);
+    await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+    const draftName = page.getByRole('textbox', { name: /^Dish name/ });
+    await draftName.fill('Unsaved soup rename');
+
+    state.venues = permission === 'editor' ? [{ ...venue, permission }] : [];
+    state.reportStatus = 403;
+    state.releaseReport();
+    await expect(page.getByRole('complementary', { name: 'PeekaPlate AI' })).toHaveCount(0);
+    if (permission === 'revoked') {
+      await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
+      await expect(draftName).toHaveCount(0);
+      return;
+    }
+
+    await expect(
+      page.getByRole('button', { name: 'Dish performance', exact: true }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    await expect(draftName).toHaveValue('Unsaved soup rename');
+    await acknowledgeDish(page);
+    await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+    await expect(
+      page.getByText('Draft saved. This has not approved or published your menu.'),
+    ).toBeVisible();
+    expect(state.drafts[venue.venueId]?.[0]?.name).toBe('Unsaved soup rename');
+  });
+}
+
 test('an expired identity removes the shell before an API request can use it', async ({
   context,
   page,
@@ -2227,6 +2362,10 @@ test('an expired identity removes the shell before an API request can use it', a
   await signIn(page);
   await expect(page.locator('.owner-shell')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reload saved work', exact: true })).toBeVisible();
+  const draft = state.drafts[venue.venueId]![0]!;
+  const thumbnailPath = `/venues/${venue.venueId}/drafts/${draft.id}/photos/${draft.manual_fields!.photoId}`;
+  // The saved dish's lazy thumbnail is part of the valid session's initial reads.
+  await expect.poll(() => state.apiCalls.some(({ path }) => path === thumbnailPath)).toBe(true);
   const beforeExpiry = [...state.apiCalls];
   state.denyIdentity = true;
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
@@ -2377,17 +2516,17 @@ test('the AI panel opens beside the live report and uses only the signed-in owne
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
   await expect(panel).toBeVisible();
-  const dish = panel.getByLabel('Dish', { exact: true });
-  await expect(dish.locator('option')).toHaveText(UNEEZA_REPORT.dishes.map((d) => d.name));
-  await dish.selectOption({ label: 'Soup' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
-  const soup = UNEEZA_REPORT.dishes.find((d) => d.name === 'Soup');
+  await expect(panel.getByRole('combobox')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Send question' })).toBeDisabled();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(panel.getByText('50%', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('figure')).toHaveCount(0);
   expect(state.analyses).toEqual([
     {
       venueId: venue.venueId,
       actor: ownerId,
-      body: { dishId: soup?.dish_id, goal: 'menu' },
+      body: { question: soupQuestion },
       reference: reportReference(ownerId, venue.venueId),
     },
   ]);
@@ -2409,15 +2548,15 @@ test('switching restaurant clears the AI result and asks only for the new restau
   await page.getByLabel('Restaurant', { exact: true }).selectOption(venue.venueId);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
   await openAccount(page);
   await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
-  await expect(page.getByRole('heading', { name: 'Suggested review' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   await expect(panel.getByText(otherVenue.name)).toBeVisible();
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
   expect(state.analyses.map((call) => call.venueId)).toEqual([venue.venueId, otherVenue.venueId]);
 });
 
@@ -2430,7 +2569,7 @@ test('editor access shows no AI panel', async ({ context, page }) => {
   expect(state.analyses).toEqual([]);
 });
 
-test('the typed AI question displays its matching focus and rejects a different time window', async ({
+test('the AI answer and requested chart use the displayed report values, including valid zero', async ({
   context,
   page,
 }) => {
@@ -2438,23 +2577,34 @@ test('the typed AI question displays its matching focus and rejects a different 
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  const question = panel.getByRole('textbox', { name: 'Ask a report question' });
-  await expect(panel.getByLabel('Review focus')).toHaveValue('menu');
-  await question.fill('How is engagement for this dish?');
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: 'Suggested review' })).toBeVisible();
-  expect(state.analyses[0]?.body).toMatchObject({ goal: 'engagement' });
-  for (const unsupported of [
-    'How was engagement yesterday?',
-    'Show engagement on Monday',
-    'Show menu engagement on November 18',
+  await page.getByRole('button', { name: 'View as table', exact: true }).click();
+  await askReportQuestion(panel, chartQuestion);
+  const chart = panel.getByRole('figure', { name: 'Open rate chart', exact: true });
+  await expect(chart).toBeVisible();
+  for (const [dish, value] of [
+    ['Bowl', '0%'],
+    ['Soup', '50%'],
+    ['Salad', '50%'],
   ]) {
-    await question.fill(unsupported);
-    await panel.getByRole('button', { name: 'Review report' }).click();
-    await expect(panel.getByRole('alert')).toContainText('The review uses the displayed dish');
-    await expect(panel.getByRole('heading', { name: 'Suggested review' })).toHaveCount(0);
+    await expect(page.getByRole('row', { name: `${dish} ${value}`, exact: true })).toBeVisible();
+    const item = chart.getByRole('listitem').filter({ hasText: dish });
+    await expect(item.getByText(dish, { exact: true })).toBeVisible();
+    await expect(item.getByText(value, { exact: true })).toBeVisible();
   }
-  expect(state.analyses).toHaveLength(1);
+  await expect(panel.getByText(/Answer period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+  expect(state.analyses[0]).toMatchObject({
+    venueId: venue.venueId,
+    reference: reportReference(ownerId, venue.venueId),
+    body: { question: chartQuestion },
+  });
+
+  await askReportQuestion(panel, 'What was the engagement rate for Bowl?');
+  await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
+  await expect(chart).toHaveCount(0);
+  await expect(panel.getByText('0%', { exact: true })).toHaveCount(0);
+
+  await askReportQuestion(panel, 'How much revenue did we earn?');
+  await expect(panel.getByText(/This report cannot answer that question/)).toBeVisible();
 });
 
 test('the AI panel shows the report period and an honest error when the review fails', async ({
@@ -2465,23 +2615,23 @@ test('the AI panel shows the report period and an honest error when the review f
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await expect(panel.getByText('No questions yet')).toBeVisible();
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
   await expect(panel.getByText(/Oct 19\s*–\s*20, 2026/)).toBeVisible();
-  await context.route(`${api}/api/v1/venues/*/ai/analysis`, (route) =>
+  await context.route(`${api}/api/v1/venues/*/ai/questions`, (route) =>
     route.fulfill({
       status: 503,
       json: { error: 'unavailable' },
       headers: { 'Access-Control-Allow-Origin': origin },
     }),
   );
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(panel.getByRole('alert')).toHaveText(
-    'The report could not be reviewed. Check your session or try again later.',
+    'The report question could not be answered. Check your session or try again later.',
   );
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 });
 
-test('an analysis for a different period than the report on screen shows no suggestion', async ({
+test('an answer for a different period than the report on screen shows no answer or chart', async ({
   context,
   page,
 }) => {
@@ -2491,38 +2641,33 @@ test('an analysis for a different period than the report on screen shows no sugg
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel, chartQuestion);
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
   await expect(panel.getByText(/Nov 11\s*–\s*12, 2026/)).toBeVisible();
-  // Honest guidance: no promise that refreshing and asking again will match.
-  await expect(panel.getByText(/refresh/i)).toHaveCount(0);
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   await expect(panel.getByText(/open rate/i)).toHaveCount(0);
-  await expect(panel.getByText('Review the approved dish card', { exact: false })).toHaveCount(0);
+  await expect(panel.getByRole('figure')).toHaveCount(0);
 
   // Only the start differs: still no suggestion.
   state.analysisWindow = { start: '2026-10-19T06:00:00Z', end: '2026-10-20T07:00:00Z' };
-  await panel.getByLabel('Review focus').selectOption('engagement');
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 
   // The real path: report and analysis each compute a rolling window from their own request time,
   // so an analysis requested 25 seconds later covers a shifted window. Still no suggestion, and
   // the message names both periods with exact times because their dates read the same.
   state.analysisWindow = { start: '2026-10-19T07:00:25Z', end: '2026-10-20T07:00:25Z' };
-  await panel.getByLabel('Review focus').selectOption('crm');
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   await expect(panel.getByText(/Oct 19, 7:00:25\s*AM UTC/)).toBeVisible();
   await expect(panel.getByText(/Oct 19, 7:00:00\s*AM UTC/)).toBeVisible();
 
   // The same instants written differently (".000Z") count as the same period.
   state.analysisWindow = { start: '2026-10-19T07:00:00.000Z', end: '2026-10-20T07:00:00.000Z' };
-  await panel.getByLabel('Review focus').selectOption('menu');
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
 });
 
 test('analysis denial clears the private report and refreshes restaurant access', async ({
@@ -2536,30 +2681,185 @@ test('analysis denial clears the private report and refreshes restaurant access'
   await expect(panel).toBeVisible();
   state.analysisStatus = 403;
   state.venues = [];
-  await panel.getByRole('button', { name: 'Review report' }).click();
+  await askReportQuestion(panel);
   await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
   await expect(panel).toHaveCount(0);
   await expect(page.getByRole('table')).toHaveCount(0);
 });
 
-test('the panel distinguishes its server-read analysis period from the displayed report', async ({
-  context,
-  page,
-}) => {
+test('the panel identifies its matching signed report period', async ({ context, page }) => {
   await fixture(context, true);
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toBeVisible();
-  await expect(panel.getByText(/Displayed report period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
-  // A suggestion is shown only when the analysis covers the period on screen (see the next test
-  // for a different period).
-  await expect(panel.getByText(/Analysis evidence period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(panel.getByText(/Dish Performance period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+  await expect(panel.getByText(/Answer period:.*Oct 19\s*–\s*20, 2026/)).toBeVisible();
+});
+
+test('renewing the same report reference preserves the draft, chart, and pending question', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const chart = panel.getByRole('figure', { name: 'Open rate chart' });
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+  await askReportQuestion(panel, chartQuestion);
+  await expect(chart).toBeVisible();
+
+  state.reportRevision++;
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(chart).toBeVisible();
+  await expect(draft).toHaveValue(chartQuestion);
+
+  state.delayAnalysis = true;
+  await askReportQuestion(panel);
+  await expect.poll(() => state.analyses.length).toBe(2);
+  expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
+  state.reportRevision++;
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
+  await expect(draft).toHaveValue(soupQuestion);
+  state.releaseAnalysis();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+
+  state.delayAnalysis = false;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(chart).toBeVisible();
+  expect(state.analyses[2]?.reference).toBe(reportReference(ownerId, venue.venueId, 2));
+
+  state.reportHasReference = false;
+  await refresh.click();
   await expect(
-    panel.getByText('Synthetic analysis from a separate server-read snapshot.'),
+    panel.getByText('Reload the report to ask a question about this period.'),
   ).toBeVisible();
-  await expect(panel.getByText(/Answers use only the records shown/)).toHaveCount(0);
+  await expect(chart).toHaveCount(0);
+  await expect(page.getByRole('table')).toBeVisible();
+  await expect(draft).toHaveValue(chartQuestion);
+  await expect(draft).toBeDisabled();
+});
+
+test('renewing the same report reference clears a previous 409 warning', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+
+  state.analysisStatus = 409;
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('alert')).toContainText('The report reference expired or changed');
+  expect(state.analyses[0]?.reference).toBe(reportReference(ownerId, venue.venueId));
+
+  state.reportRevision++;
+  await refresh.click();
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(draft).toHaveValue(soupQuestion);
+
+  state.analysisStatus = 200;
+  await panel.getByRole('button', { name: 'Send question' }).click();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
+});
+
+test('a late 409 cannot restore the warning after the same report reference renews', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
+
+  state.analysisStatus = 409;
+  state.delayAnalysis = true;
+  await askReportQuestion(panel);
+  await expect.poll(() => state.analyses.length).toBe(1);
+  expect(state.analyses[0]?.reference).toBe(reportReference(ownerId, venue.venueId));
+
+  state.reportRevision++;
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
+  state.releaseAnalysis();
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(draft).toHaveValue(soupQuestion);
+
+  state.delayAnalysis = false;
+  state.analysisStatus = 200;
+  await panel.getByRole('button', { name: 'Send question' }).click();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
+});
+
+test('refreshing a changed report clears its old chart and sends the replacement reference', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await askReportQuestion(panel, chartQuestion);
+  const chart = panel.getByRole('figure', { name: 'Open rate chart' });
+  await expect(chart).toBeVisible();
+
+  state.reportRevision++;
+  state.analysisWindow = { start: '2026-10-20T07:00:00Z', end: '2026-10-21T07:00:00Z' };
+  state.reportWindow = {
+    start_time: state.analysisWindow.start,
+    end_time: state.analysisWindow.end,
+    duration_hours: 24,
+  };
+  await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+  await expect(panel.getByText(/Dish Performance period:.*Oct 20\s*–\s*21, 2026/)).toBeVisible();
+  await expect(chart).toHaveCount(0);
+  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
+    chartQuestion,
+  );
+  state.analysisStatus = 409;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByRole('alert')).toContainText('The report reference expired or changed');
+  await panel.getByRole('button', { name: 'Reload report' }).click();
+
+  state.analysisStatus = 200;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(chart).toBeVisible();
+  expect(state.analyses.map(({ reference }) => reference)).toEqual([
+    reportReference(ownerId, venue.venueId),
+    reportReference(ownerId, venue.venueId, 1),
+    reportReference(ownerId, venue.venueId, 1),
+  ]);
+
+  state.delayAnalysis = true;
+  await askReportQuestion(panel);
+  await expect.poll(() => state.analyses.length).toBe(4);
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
+  state.reportRevision++;
+  state.reportFirstDishName = 'Updated report dish';
+  await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+  await expect(page.getByRole('table').getByText(state.reportFirstDishName)).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
+    soupQuestion,
+  );
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  state.releaseAnalysis();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 });
 
 test('a pending analysis cannot restore private output after sign-out and another account signs in', async ({
@@ -2571,8 +2871,8 @@ test('a pending analysis cannot restore private output after sign-out and anothe
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('status')).toHaveText('Reviewing the report…');
+  await askReportQuestion(panel);
+  await expect(panel.getByRole('status')).toHaveText('Checking the report…');
   await expect.poll(() => state.analyses.length).toBe(1);
   await openAccount(page);
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -2581,8 +2881,8 @@ test('a pending analysis cannot restore private output after sign-out and anothe
   await expect(page.locator('.owner-identity__name')).toHaveText(otherVenue.name);
   state.releaseAnalysis();
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
-  await expect(panel.getByText('No questions yet')).toBeVisible();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toHaveCount(0);
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   expect(state.analyses.map((call) => call.actor)).toEqual([ownerId]);
 });
 
@@ -2595,8 +2895,9 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await panel.getByRole('button', { name: 'Review report' }).click();
-  await expect(panel.getByRole('heading', { name: /Suggested review/ })).toBeVisible();
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(panel.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
   const overflow = await page.evaluate(() => ({
     width: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
@@ -3125,6 +3426,9 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
     },
   ];
   let generations = 0;
+  let reads = 0;
+  let approved = false;
+  let finishFirstGeneration: (() => void) | undefined;
   const headers = {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Headers': '*',
@@ -3133,17 +3437,33 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   await context.route(
     `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
     async (route) => {
-      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-      if (new URL(route.request().url()).pathname.endsWith('/image'))
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
         return route.fulfill({ body: image, contentType: 'image/webp', headers });
-      generations++;
+      if (path.endsWith('/approve')) {
+        approved = true;
+        return route.fulfill({ json: { approved }, headers });
+      }
+      if (method === 'GET') {
+        reads++;
+        if (generations === 0)
+          return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      } else {
+        generations++;
+        if (generations === 1)
+          await new Promise<void>((resolve) => {
+            finishFirstGeneration = resolve;
+          });
+      }
       return route.fulfill({
         json: {
           portionReview: {
             status: generations === 1 ? 'failed' : 'needs_review',
             dish_id: id,
             draft_revision_id: photoId,
-            approved: false,
+            approved,
           },
         },
         headers,
@@ -3151,7 +3471,27 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
     },
   );
   await signIn(page);
-  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  const edit = page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true });
+  await edit.click();
+  const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
+  const generateBtn = page.getByRole('button', {
+    name: 'Save photo and generate 2.5D',
+    exact: true,
+  });
+  await expect.poll(() => reads + generations).toBe(1);
+  await expect(rights).not.toBeChecked();
+  await expect(generateBtn).toBeDisabled();
+  expect(generations).toBe(0);
+  expect(reads).toBe(1);
+  await rights.check();
+  await expect(generateBtn).toBeEnabled();
+  expect(generations).toBe(0);
+  await generateBtn.click();
+  await expect.poll(() => Boolean(finishFirstGeneration)).toBe(true);
+  await expect(page.getByLabel('Dish photo', { exact: true })).toBeEnabled();
+  await expect(generateBtn).toBeDisabled();
+  expect(generations).toBe(1);
+  finishFirstGeneration!();
   await expect(
     page.getByText(
       '2.5D processing failed. Please try another photo. The original photo is retained.',
@@ -3159,7 +3499,7 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   ).toBeVisible();
   await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
   expect(generations).toBe(1);
-  await page.getByRole('button', { name: 'Save photo and generate 2.5D', exact: true }).click();
+  await generateBtn.click();
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup' }),
   ).toBeVisible();
@@ -3172,11 +3512,124 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   expect(imageBounds?.height).toBeGreaterThan(0);
   expect(imageBounds?.height).toBeLessThanOrEqual(120);
   expect(generations).toBe(2);
+  await page.getByRole('button', { name: 'Approve 2.5D preview', exact: true }).click();
+  await expect(portionCard.getByText('Approved for publication review')).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await edit.click();
+  await expect(rights).not.toBeChecked();
+  await expect(portionImage).toBeVisible();
+  await expect(portionCard.getByText('Approved for publication review')).toBeVisible();
+  expect(reads).toBe(2);
+  expect(generations).toBe(2);
   await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Lentil Soup updated');
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup updated' }),
   ).toBeVisible();
   expect(generations).toBe(2);
+});
+
+test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmation (S7-VIS-06)', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  let generations = 0;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/*/photos/*/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const parts = new URL(route.request().url()).pathname.split('/');
+      if (parts.at(-1) === 'image') {
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      }
+      if (method === 'GET')
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      const draftIdx = parts.indexOf('drafts');
+      const draftId = draftIdx >= 0 ? parts[draftIdx + 1] : '';
+      const photoId = draftIdx >= 0 ? parts[draftIdx + 3] : '';
+      generations++;
+      return route.fulfill({
+        json: {
+          portionReview: {
+            status: 'needs_review',
+            dish_id: draftId,
+            draft_revision_id: photoId,
+            approved: false,
+          },
+        },
+        headers,
+      });
+    },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
+  await addCategory(page, 'Breakfast');
+  await page.getByRole('textbox', { name: /^Price/ }).fill('11.50');
+  await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('1');
+  await page.getByRole('textbox', { name: /^Ingredients/ }).fill('Eggs');
+  await page.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await page
+    .getByLabel('Dish photo', { exact: true })
+    .setInputFiles({ name: 'omelette.png', mimeType: 'image/png', buffer: image });
+
+  const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
+  await expect(rights).toBeVisible();
+  await expect(rights).not.toBeChecked();
+  const generateBtn = page.getByRole('button', {
+    name: 'Save photo and generate 2.5D',
+    exact: true,
+  });
+  await expect(generateBtn).toBeDisabled();
+  await page
+    .getByRole('checkbox', { name: /I reviewed the AI-drafted text and ingredients/ })
+    .check();
+  const continueButton = page.getByRole('button', { name: 'Continue to review', exact: true });
+  await expect(continueButton).toBeDisabled();
+  expect(state.photos.size).toBe(0);
+  expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(false);
+  expect(generations).toBe(0);
+
+  await rights.check();
+  await expect(generateBtn).toBeEnabled();
+  expect(state.photos.size).toBe(0);
+  expect(generations).toBe(0);
+  await generateBtn.click();
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
+  ).toBeVisible();
+  expect(state.photos.size).toBe(1);
+  expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(true);
+  expect(generations).toBe(1);
+
+  await page
+    .getByLabel('Dish photo', { exact: true })
+    .setInputFiles({ name: 'omelette-replacement.png', mimeType: 'image/png', buffer: image });
+  await expect(rights).not.toBeChecked();
+  await expect(generateBtn).toBeDisabled();
+  await expect(continueButton).toBeDisabled();
+  expect(state.photos.size).toBe(1);
+  expect(generations).toBe(1);
+
+  await rights.check();
+  await continueButton.click();
+  await expect(
+    page.getByText('Draft saved. This has not approved or published your menu.'),
+  ).toBeVisible();
+  await expect(continueButton).toHaveCount(0);
+  expect(state.photos.size).toBe(2);
+  expect(generations).toBe(1);
 });
 
 test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({
