@@ -482,16 +482,20 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
             .sign(keys.privateKey);
         const token = await issueToken(venue.actorId);
         const otherToken = await issueToken(otherVenue.actorId);
+        let corruptEvidence = true;
         const postHog = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
           const target = JSON.parse(String(init?.body)).query.values.venue_id;
           const events = target === otherVenue.venueId ? otherEvents : postHogEvents;
+          const results: (string | null)[][] = events.map(
+            ({ eventId, publicationId, eventType }) => [eventId, publicationId, eventType],
+          );
+          if (target === venue.venueId) {
+            if (corruptEvidence) results[0]![1] = null;
+            else results.unshift([...results[0]!, 'unexpected-column']);
+          }
           return Response.json({
             columns: ['event_id', 'publication_id', 'event_type'],
-            results: events.map(({ eventId, publicationId, eventType }) => [
-              eventId,
-              publicationId,
-              eventType,
-            ]),
+            results,
           });
         });
         vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -533,6 +537,15 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           expect((await request(suffix, token, otherVenue.venueId)).status).toBe(403);
         }
         expect(postHog).not.toHaveBeenCalled();
+
+        const unavailable = await request('', token);
+        expect(unavailable.status).toBe(503);
+        expect(bundles.has(`owner-report-batches/v1/${venue.venueId}/${latestEnd}.json`)).toBe(
+          false,
+        );
+        expect(postHog).toHaveBeenCalledOnce();
+        postHog.mockClear();
+        corruptEvidence = false;
 
         const response = await request('', token);
         expect(response.status).toBe(200);
@@ -602,7 +615,9 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           { start_time: reportStart, end_time: today, opens: { value: 10, status: 'NORMAL' } },
         ]);
         postHogEvents.push(...(await visit(venue, today)));
+        corruptEvidence = true;
         expect(await (await request('', token)).json()).toEqual(report);
+        corruptEvidence = false;
 
         const csv = await request('/export', token);
         expect(csv.status).toBe(200);

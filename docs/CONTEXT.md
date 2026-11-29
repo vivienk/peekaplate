@@ -492,7 +492,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker serves authenticated owner and restaurant-scoped menu, publication, observations and report routes. Owner dietary selections and clears pass through the existing review and approval commands to the public bundle from approved dish revisions. Production San Francisco day dish aggregates use the first eligible event for the completed day. Production batch reports enforce a fail-closed batch freshness evaluator, keeping is_stale unknown until queue-drain watermark infra is deployed. Owner AI uses checked report references and gates provider use on verified freshness. Production owner-workflow and extraction entry are opt-in with distinct origin, storage, Queue and capability audience. The separate production portion-only deployment requires matching source origin; menu OCR transport is separate.",
+      "summary": "Worker serves authenticated owner and restaurant-scoped menu, publication, observations and report routes. Owner dietary selections and clears pass through the existing review and approval commands to the public bundle from approved dish revisions. Production San Francisco day dish aggregates use the first eligible event for the completed day. Production batch reports enforce a fail-closed batch freshness evaluator, keeping is_stale unknown until queue-drain watermark infra is deployed. Same-UTC-day PostHog evidence can discard malformed copies only when a valid row corroborates the exact event identity. Ambiguous evidence keeps the affected cutoff unavailable. Owner AI uses checked report references and gates provider use on verified freshness. Production owner-workflow and extraction entry are opt-in with distinct origin, storage, Queue and capability audience. The separate production portion-only deployment requires matching source origin; menu OCR transport is separate.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -774,7 +774,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "43e218a73b434ef12295fc0170c0ca51aeb9d37738f046f0ae6ecc11c6dc54ca"
+      "sourceFingerprint": "960959b9b54f3ec22cef22f1c5f304392e2557170e408bcd26f711dcf8f64ac6"
     },
     {
       "id": "database",
@@ -1181,6 +1181,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
+        "backend"
+      ],
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. Provider and PostgreSQL fixtures exercise retries, cached reports and historical evidence.",
+      "files": [
+        "backend/src/owner-report-posthog.ts",
+        "backend/src/owner-report-posthog.test.ts",
+        "backend/src/owner-production-report.integration.ts"
+      ],
+      "next": "Use the redacted failure category to diagnose unavailable cutoffs. Hosted provider responses remain a separate verification step."
+    },
+    {
+      "date": "2026-11-29",
+      "modules": [
         "processing"
       ],
       "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
@@ -1209,21 +1222,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/portion.spec.ts"
       ],
       "next": "Roll out the compatible diner before the API and console. Publish a same-plate real capture pair on the production QA menu and check both the capture and 2.5D."
-    },
-    {
-      "date": "2026-11-23",
-      "modules": [
-        "backend",
-        "console",
-        "contracts"
-      ],
-      "summary": "Production Overview accumulates from San Francisco midnight and recovers after transient refresh failures. Dish Performance and CSV expose supported aggregates from the first eligible session in the previous complete local day under ADR 0019. The signed AI period stays aligned and unknown freshness still prevents provider use. The cutover withholds overlapping legacy dish reports.",
-      "files": [
-        "docs/adr/0019-production-single-session-reporting.md",
-        "backend/src/owner-production-report.integration.ts",
-        "packages/contracts/src/owner-report.ts"
-      ],
-      "next": "Review single-session disclosure and verify private snapshot retention and the approved Pacific midnight before activating the compatible production console and Worker."
     },
     {
       "date": "2026-11-25",
