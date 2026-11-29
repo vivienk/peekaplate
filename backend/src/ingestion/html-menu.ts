@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ReviewCandidateResult } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import { withOwnerMenuTransaction } from '../owner-menu';
-import { safeFetch } from '../retrieval/fetcher';
+import { isHtmlContentType, type SafeFetchResult } from '../retrieval/fetcher';
 import { parseHtmlSource } from '../retrieval/parser';
+import { followMenuPage, MENU_URL_FETCH_BUDGET_MS, safeFetchMenuSource } from './intake';
 import {
   createIngestionJob,
   type DishDraftRow,
@@ -14,17 +15,9 @@ import {
 const MAX_HTML_DISHES = 150;
 const SOURCE_KIND = 'jsonld_menu';
 
-/**
- * Only source-grounded Schema.org MenuItem entries are eligible. Arbitrary page
- * paragraphs cannot become a dish merely because they contain a price.
- */
-export async function retrieveStructuredHtmlMenu(url: string) {
-  const source = await safeFetch(url);
-  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(source.contentType)) {
-    return { source, items: [] };
-  }
+function extractMenuItemsFromHtml(source: SafeFetchResult) {
   const parsed = parseHtmlSource(source.content, 'url-jsonld', source.finalUrl);
-  const items = parsed.segments
+  return parsed.segments
     .filter((segment) => segment.metadata?.schema_type === 'MenuItem')
     .slice(0, MAX_HTML_DISHES)
     .map((segment) => {
@@ -51,7 +44,28 @@ export async function retrieveStructuredHtmlMenu(url: string) {
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
-  return { source, items };
+}
+
+/**
+ * Only source-grounded Schema.org MenuItem entries are eligible. Arbitrary page
+ * paragraphs cannot become a dish merely because they contain a price.
+ */
+export async function retrieveStructuredHtmlMenu(
+  url: string,
+  signal = AbortSignal.timeout(MENU_URL_FETCH_BUDGET_MS),
+) {
+  const source = await safeFetchMenuSource(url, signal);
+  if (!isHtmlContentType(source.contentType)) return { source, items: [], fileUrls: null };
+  const items = extractMenuItemsFromHtml(source);
+  if (items.length > 0) return { source, items, fileUrls: [] };
+  const reached = await followMenuPage(source, signal);
+  return {
+    ...reached,
+    items:
+      reached.source !== source && reached.fileUrls !== null
+        ? extractMenuItemsFromHtml(reached.source)
+        : [],
+  };
 }
 
 export async function persistStructuredHtmlMenu(

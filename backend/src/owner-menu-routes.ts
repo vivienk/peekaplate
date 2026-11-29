@@ -27,6 +27,7 @@ import {
   changeMenuJob,
   createUploadGroup,
   dispatchReadyUploadGroup,
+  MENU_URL_FETCH_BUDGET_MS,
   materializeMenuUrl,
   readUploadGroup,
   validateMenuPdf,
@@ -551,7 +552,8 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     // HTML MenuItem metadata is already grounded in the fetched source. Persist
     // it directly as review-required drafts; do not submit HTML to the PDF OCR
     // service or allow it to be published without owner confirmation.
-    const structured = await retrieveStructuredHtmlMenu(input.data.url);
+    const deadline = AbortSignal.timeout(MENU_URL_FETCH_BUDGET_MS);
+    const structured = await retrieveStructuredHtmlMenu(input.data.url, deadline);
     if (structured.items.length) {
       const job = await services.database(c.env, (client) =>
         persistStructuredHtmlMenu(
@@ -568,7 +570,8 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const upload = await materializeMenuUrl(
       input.data.url,
       input.data.idempotencyKey,
-      structured.source,
+      structured,
+      deadline,
     );
     const group = await services.database(c.env, (client) =>
       createUploadGroup(client, actor, venue, [upload]),

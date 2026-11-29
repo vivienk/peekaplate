@@ -9,7 +9,10 @@ import {
 } from './html-menu';
 import type { DishDraftRow, MenuIngestionJobRow } from './repository';
 
-vi.mock('../retrieval/fetcher', () => ({ safeFetch: vi.fn() }));
+vi.mock('../retrieval/fetcher', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../retrieval/fetcher')>()),
+  safeFetch: vi.fn(),
+}));
 vi.mock('../owner-menu', () => ({
   withOwnerMenuTransaction: async (
     _client: unknown,
@@ -168,5 +171,32 @@ describe('HTML MenuItem URL ingestion', () => {
     expect(checked.candidates[0]?.missing_fields).toEqual(['category', 'ingredients']);
     expect(checked.candidates[0]?.original.status).toBe('needs_review');
     expect(() => structuredHtmlReviewResult(job, [])).toThrow('review_draft_mismatch');
+  });
+
+  it('does not create structured evidence from inline JavaScript', async () => {
+    const embeddedHtml = `<!doctype html><html><body>
+      <script>
+        const MENU = [{
+          sec: "tacos",
+          items: [
+            { id: "taco", name: { en: "Tacos", es: "Tacos" }, price: 4, d: { en: "Corn tortillas." } },
+            { id: "soda", name: { en: "Canned Soda" }, price: 2 }
+          ]
+        }];
+      </script>
+    </body></html>`;
+    const bytes = new TextEncoder().encode(embeddedHtml);
+    vi.mocked(safeFetch).mockResolvedValueOnce({
+      bytes,
+      content: embeddedHtml,
+      contentType: 'text/html; charset=utf-8',
+      finalUrl: 'https://restaurant.example/',
+      retrievedAt: '2026-11-29T18:00:00.000Z',
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      redirectCount: 0,
+      sizeBytes: bytes.length,
+    });
+    const found = await retrieveStructuredHtmlMenu('https://restaurant.example/');
+    expect(found.items).toEqual([]);
   });
 });

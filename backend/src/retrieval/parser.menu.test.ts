@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractStructuredMenuItems, parseHtmlSource } from './parser';
+import { discoverMenuAssets, extractStructuredMenuItems, parseHtmlSource } from './parser';
 
 describe('restaurant URL structured menu parsing', () => {
   it('leaves competing offers unpriced instead of selecting the first price', () => {
@@ -80,5 +80,30 @@ describe('restaurant URL structured menu parsing', () => {
         })),
       ),
     ).toHaveLength(150);
+  });
+
+  it('discovers menu PDFs, embeds, and menu-labeled images while ignoring logos and script templates', () => {
+    const html = `
+      <html><body>
+        <nav>
+          <a href="/about">About</a>
+          <a href="/hours">Hours</a>
+          <a href="/catering">Catering</a>
+          <a href="/gift-cards">Gift Cards</a>
+          <a href="/contact">Contact</a>
+          <a href="/menu">Menu</a>
+        </nav>
+        <img src="/assets/logo.png" alt="Restaurant Logo" />
+        <img src="/assets/hero.jpg" alt="Dining room" />
+        <img src="/uploads/dinner-page.jpg" alt="Dinner Menu" />
+        <iframe src="/docs/wine-list.pdf"></iframe>
+        <script>const tpl = '<img src="/menu-template.jpg"><a href="/fake-menu.pdf">Fake</a>';</script>
+      </body></html>`;
+    const assets = discoverMenuAssets(html, 'https://restaurant.example/');
+    expect(assets.fileUrls).toEqual([
+      'https://restaurant.example/docs/wine-list.pdf',
+      'https://restaurant.example/uploads/dinner-page.jpg',
+    ]);
+    expect(assets.pageUrls).toEqual(['https://restaurant.example/menu']);
   });
 });

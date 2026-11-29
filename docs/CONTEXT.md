@@ -487,7 +487,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8353bbe783deba6c6fe72eac5b4be69c262716f36cd7d4fb9c76c61d5e15060a"
+      "sourceFingerprint": "7bc9fd9a7765506161c01b2748cb314bf4d93dd8067125840230933edee8d053"
     },
     {
       "id": "backend",
@@ -774,7 +774,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "0c8d021d666a1f0459cd9fa1709b087f64de5e6270cbbe977f775545e5a8dcdc"
+      "sourceFingerprint": "960959b9b54f3ec22cef22f1c5f304392e2557170e408bcd26f711dcf8f64ac6"
     },
     {
       "id": "database",
@@ -1254,16 +1254,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Complete review of the processing patch. S6-VIS-04 live URL/PDF/staging checks and QA-02 holdout scoring remain separate."
     },
     {
-      "date": "2026-11-25",
+      "date": "2026-11-29",
       "modules": [
-        "console"
+        "console",
+        "backend"
       ],
-      "summary": "The signed-in menu URL form reserves space for both icons even when the shared auth stylesheet is loaded after the onboarding stylesheet.",
+      "summary": "The signed-in menu URL form reserves space for both icons. Screen 6 URL intake fetches direct files or follows one unambiguous menu subpage with one shared fetch deadline. It preserves genuine JSON-LD MenuItem evidence, guarded linked-file intake and separate network, access and size errors. JavaScript arrays do not become JSON-LD evidence.",
       "files": [
         "frontend/console/src/onboarding/onboarding.css",
-        "tests/e2e/owner-workspace.spec.ts"
+        "frontend/console/src/owner-menu/jobs.ts",
+        "backend/src/ingestion/intake.ts",
+        "backend/src/ingestion/html-menu.ts",
+        "backend/src/ingestion/intake.source.test.ts",
+        "backend/src/retrieval/fetcher.ts",
+        "backend/src/retrieval/security.test.ts"
       ],
-      "next": "Verify a long pasted URL on the published owner build without submitting an import."
+      "next": "During a separate release QA, verify a linked PDF and a genuine JSON-LD menu through signed-in Screen 6."
     },
     {
       "date": "2026-11-25",

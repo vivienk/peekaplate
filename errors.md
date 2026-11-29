@@ -5743,6 +5743,15 @@ workspace test on port 5174. Run the database suite with the workspace test
 server stopped. The database migration and publication cases use the runtime
 role in both environments.
 
+## 2026-11-29 Screen 6 URL intake
+
+The structured website lookup and linked-file fallback each spent a menu-page
+hop, so an owner could import a file found two subpages away. Reuse the one
+reached source and candidate list. The [intake regression](backend/src/ingestion/intake.source.test.ts)
+failed before the fix and now proves only the original and first menu page are
+requested. The [fetcher regressions](backend/src/retrieval/security.test.ts)
+exercise the shared deadline during lookup and interrupted response bodies.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:49:23.133Z","exitCode":2}
