@@ -169,7 +169,12 @@ export function DishEditor({
             onLicenseConfirmedChange?.(dish.rights);
             return;
           }
-          const aiIng = dish.aiIng.filter((item) => dish.ing.includes(item));
+          const descriptionChanged = dish.desc !== value.description;
+          const discarded = descriptionChanged
+            ? (value.descriptionIngredients ?? []).filter((item) => dish.aiIng.includes(item))
+            : [];
+          const ingredients = dish.ing.filter((item) => !discarded.includes(item));
+          const aiIng = dish.aiIng.filter((item) => ingredients.includes(item));
           const aiAlg = dish.aiAlg.filter((item) => dish.alg.includes(item));
           change({
             ...value,
@@ -181,16 +186,17 @@ export function DishEditor({
             // Unrelated edits keep any old descriptive serving text unchanged.
             ...(dish.size !== countText ? { servingSize: dish.size, servingCount: dish.size } : {}),
             aiIng,
+            ...(descriptionChanged && { descriptionIngredients: [] }),
             aiAlg,
             aiUsed: dish.aiUsed,
             ...((dietary.data.length > 0 || value.dietary !== undefined) && {
               dietary: dietary.data,
             }),
             ingredients: aiIng.length
-              ? { status: 'proposed', items: dish.ing }
-              : JSON.stringify(dish.ing) === JSON.stringify(value.ingredients.items)
+              ? { status: 'proposed', items: ingredients }
+              : JSON.stringify(ingredients) === JSON.stringify(value.ingredients.items)
                 ? value.ingredients
-                : { status: dish.ing.length ? 'confirmed' : 'unknown', items: dish.ing },
+                : { status: ingredients.length ? 'confirmed' : 'unknown', items: ingredients },
             allergens: aiAlg.length
               ? { status: 'proposed', items: parsed.data }
               : JSON.stringify(dish.alg) === JSON.stringify(value.allergens.items)

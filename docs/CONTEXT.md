@@ -289,7 +289,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated summaries and gaps. The date picker stays in preview until signed-in reports support ranges. Visible San Francisco day reports retry transient failed refreshes without stale data. S09 has a canonical serving count, optional plate size and up to two saved owner-selected dietary labels. Measurements bind to the authenticated saved photo and clear on count, measurement or photo edits. Production confirms signup back at sign-in and creates the first restaurant through Screen 5. S13 verifies the share-link host for the configured API. Staging and local keep their test-restaurant entry and explicit confirmation step.",
+      "summary": "The console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated summaries and gaps. The date picker stays in preview until signed-in reports support ranges. Visible San Francisco day reports retry transient failed refreshes without stale data. S09 has a canonical serving count, optional plate size and up to two saved owner-selected dietary labels. Description ingredients are proposals for explicit review, and owner dismissals persist through the existing correction command. Typed allergen aliases must match the stored allergen. Measurements bind to the authenticated saved photo and clear on count, measurement or photo edits. Production confirms signup back at sign-in and creates the first restaurant through Screen 5. S13 verifies the share-link host for the configured API. Staging and local keep their test-restaurant entry and explicit confirmation step.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -480,7 +480,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "b747c5f441717828777c8d4abacf90943f56dbd84d418a617f8656240982802b"
+      "sourceFingerprint": "b484a894f8f0f9d9e94099182d17b1b21559d9d15b8d0d15bec9a6d09d57d46e"
     },
     {
       "id": "backend",

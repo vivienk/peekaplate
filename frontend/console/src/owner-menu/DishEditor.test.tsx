@@ -238,6 +238,26 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     expect(after).toContain('Contains: milk');
   });
 
+  it('drops pending description ingredients when the source description changes', () => {
+    const onChange = vi.fn();
+    const value = {
+      ...emptyManualDish(),
+      description: 'Rice with peanuts',
+      ingredients: { status: 'proposed' as const, items: ['Rice', 'peanuts', 'Ginger'] },
+      aiIng: ['peanuts', 'Ginger'],
+      descriptionIngredients: ['peanuts'],
+    };
+    render({ value, onChange });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, desc: 'Rice with peas' } });
+    expect(onChange.mock.lastCall![0]).toMatchObject({
+      description: 'Rice with peas',
+      ingredients: { status: 'proposed', items: ['Rice', 'Ginger'] },
+      aiIng: ['Ginger'],
+      descriptionIngredients: [],
+    });
+  });
+
   it('keeps unreviewed AI allergens unconfirmed and the original review wording without them', () => {
     const value = emptyManualDish();
     const plain = render({ value, onReviewConfirmedChange: noop });
