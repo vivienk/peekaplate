@@ -2,9 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ReviewCandidateResult } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import { withOwnerMenuTransaction } from '../owner-menu';
-import { type SafeFetchResult } from '../retrieval/fetcher';
-import { discoverMenuAssets, extractEmbeddedMenuItems, parseHtmlSource } from '../retrieval/parser';
-import { safeFetchMenuSource } from './intake';
+import { isHtmlContentType, type SafeFetchResult } from '../retrieval/fetcher';
+import { parseHtmlSource } from '../retrieval/parser';
+import { followMenuPage, MENU_URL_FETCH_BUDGET_MS, safeFetchMenuSource } from './intake';
 import {
   createIngestionJob,
   type DishDraftRow,
@@ -17,7 +17,7 @@ const SOURCE_KIND = 'jsonld_menu';
 
 function extractMenuItemsFromHtml(source: SafeFetchResult) {
   const parsed = parseHtmlSource(source.content, 'url-jsonld', source.finalUrl);
-  const jsonLdItems = parsed.segments
+  return parsed.segments
     .filter((segment) => segment.metadata?.schema_type === 'MenuItem')
     .slice(0, MAX_HTML_DISHES)
     .map((segment) => {
@@ -44,42 +44,28 @@ function extractMenuItemsFromHtml(source: SafeFetchResult) {
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
-  if (jsonLdItems.length > 0) return jsonLdItems;
-
-  return extractEmbeddedMenuItems(source.content)
-    .slice(0, MAX_HTML_DISHES)
-    .map((item) => {
-      const sourceText = [item.name, item.description, item.price_text].filter(Boolean).join(' — ');
-      return {
-        name: item.name,
-        description: item.description ?? null,
-        price: item.price_text ?? null,
-        currency: item.price_currency ?? null,
-        sourceText,
-      };
-    });
 }
 
 /**
  * Only source-grounded Schema.org MenuItem entries are eligible. Arbitrary page
  * paragraphs cannot become a dish merely because they contain a price.
  */
-export async function retrieveStructuredHtmlMenu(url: string) {
-  let source = await safeFetchMenuSource(url);
-  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(source.contentType)) {
-    return { source, items: [] };
-  }
-  let items = extractMenuItemsFromHtml(source);
-  if (items.length === 0) {
-    const assets = discoverMenuAssets(source.content, source.finalUrl);
-    if (assets.fileUrls.length === 0 && assets.pageUrls.length === 1) {
-      source = await safeFetchMenuSource(assets.pageUrls[0]!);
-      if (/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(source.contentType)) {
-        items = extractMenuItemsFromHtml(source);
-      }
-    }
-  }
-  return { source, items };
+export async function retrieveStructuredHtmlMenu(
+  url: string,
+  signal = AbortSignal.timeout(MENU_URL_FETCH_BUDGET_MS),
+) {
+  const source = await safeFetchMenuSource(url, signal);
+  if (!isHtmlContentType(source.contentType)) return { source, items: [], fileUrls: null };
+  const items = extractMenuItemsFromHtml(source);
+  if (items.length > 0) return { source, items, fileUrls: [] };
+  const reached = await followMenuPage(source, signal);
+  return {
+    ...reached,
+    items:
+      reached.source !== source && reached.fileUrls !== null
+        ? extractMenuItemsFromHtml(reached.source)
+        : [],
+  };
 }
 
 export async function persistStructuredHtmlMenu(

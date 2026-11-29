@@ -77,7 +77,11 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/src/restaurant-profile.test.ts",
         "packages/contracts/src/dish-assistance.ts",
         "packages/contracts/src/owner-report-daily.test.ts",
-        "packages/contracts/src/serving-size.test.ts"
+        "packages/contracts/src/serving-size.test.ts",
+        "packages/contracts/src/portion-angle.ts",
+        "packages/contracts/src/portion-angle.test.ts",
+        "packages/contracts/src/portion-model.ts",
+        "packages/contracts/src/portion-model.test.ts"
       ],
       "adrs": [
         "docs/adr/0003-intent-evidence.md",
@@ -86,7 +90,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "ef71d691c4b18ae04db713dbaacabee5f7eb22ffb64580eecb98f7e7f8de4990"
+      "sourceFingerprint": "3ccefe4987910e9718533cd24c8bb832d58690144cfb58bed71165629fcd4f00"
     },
     {
       "id": "tokens",
@@ -275,7 +279,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/merged-diner-staging.md",
         "playwright.portion-published.config.ts",
         "tests/e2e/portion-published.spec.ts",
-        "frontend/diner/src/menu/portionScale.test.ts"
+        "frontend/diner/src/menu/portionScale.test.ts",
+        "frontend/diner/src/menu/approvedAngle.ts",
+        "frontend/diner/src/menu/publishedModel3d.ts"
       ],
       "adrs": [
         "docs/adr/0004-visual-tiers.md"
@@ -284,7 +290,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "c478ded46962cb36e3d42561d4606859581c7fe041a5dcdc4a4ad979fabab6ba"
+      "sourceFingerprint": "dc27df51856a02f649fd3fc3b762767cf8492f84c4246820da1bd626c03a0c29"
     },
     {
       "id": "console",
@@ -481,7 +487,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "d7918bb4fa3b83a068223dabdc548be7f97e413297af7888e654a8b2b6660b60"
+      "sourceFingerprint": "7bc9fd9a7765506161c01b2748cb314bf4d93dd8067125840230933edee8d053"
     },
     {
       "id": "backend",
@@ -752,7 +758,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/extraction-capability.test.ts",
         "backend/src/owner-workflow-environment.ts",
         "backend/wrangler.production.jsonc",
-        "backend/wrangler.extraction.production.jsonc"
+        "backend/wrangler.extraction.production.jsonc",
+        "backend/src/bundle-producer/approved-visuals.ts",
+        "backend/src/bundle-producer/approved-visuals.test.ts"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -766,7 +774,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "47691021981985fa60e2179110dab0319592f45425f2bd959eb0de669d2f7cbe"
+      "sourceFingerprint": "43e218a73b434ef12295fc0170c0ca51aeb9d37738f046f0ae6ecc11c6dc54ca"
     },
     {
       "id": "database",
@@ -929,7 +937,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "bc9193eeaada4ed1c12908f32db56e7f96779ab08bdd6b846310c8bfa61ba306"
+      "sourceFingerprint": "ea748d62630f70ade74bf87e96194ea7e0630f923647b79295762611795a20df"
     },
     {
       "id": "agents",
@@ -957,7 +965,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0008-agent-context-and-review.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "6de26962de2dbd484415e39cd6bfbd2b73a4eaef589faa60ed34e2c70e4d3ead"
+      "sourceFingerprint": "ed2e1d3162c942177b72b84701b7a8d8c8de4faafd50a21612a0823daa6ea386"
     },
     {
       "id": "analytics",
@@ -1135,7 +1143,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "c24b7b033cd030005b07170ede71566a487418501e666466e21c31bf3a09360f"
+      "sourceFingerprint": "358c32396150d1172a391657a128175d731faf7f2b4700f0a0759ed8dee0df06"
     },
     {
       "id": "assets",
@@ -1184,19 +1192,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Resume the existing private job separately; offline tests do not establish live provider availability."
     },
     {
-      "date": "2026-11-22",
+      "date": "2026-11-29",
       "modules": [
+        "contracts",
         "backend",
         "console",
-        "delivery"
+        "diner"
       ],
-      "summary": "Allow dashboard questions for the exact sealed production report batch. Preserve signed scope, current membership, report privacy and the unknown-freshness abstention. The empty report composer explains why there is no dish to analyse.",
+      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch back to interactive 2.5D or the original photo.",
       "files": [
-        "backend/src/owner-ai/report-reference.ts",
-        "frontend/console/src/owner/OwnerWorkspace.tsx",
-        "docs/production-release.md"
+        "packages/contracts/src/portion-angle.ts",
+        "backend/src/owner-prepare.ts",
+        "backend/src/owner-prepare.integration.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/diner/src/menu/portionPreview.ts",
+        "tests/e2e/portion.spec.ts"
       ],
-      "next": "Release the approved production API and console with their dashboard AI flags enabled. After publication, verify the question box uses the same signed report on dashboard and direct workspace routes, and abstains on unknown freshness."
+      "next": "Roll out the compatible diner before the API and console. Publish a same-plate real capture pair on the production QA menu and check both the capture and 2.5D."
     },
     {
       "date": "2026-11-23",
@@ -1244,16 +1256,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Complete review of the processing patch. S6-VIS-04 live URL/PDF/staging checks and QA-02 holdout scoring remain separate."
     },
     {
-      "date": "2026-11-25",
+      "date": "2026-11-29",
       "modules": [
-        "console"
+        "console",
+        "backend"
       ],
-      "summary": "The signed-in menu URL form reserves space for both icons even when the shared auth stylesheet is loaded after the onboarding stylesheet.",
+      "summary": "The signed-in menu URL form reserves space for both icons. Screen 6 URL intake fetches direct files or follows one unambiguous menu subpage with one shared fetch deadline. It preserves genuine JSON-LD MenuItem evidence, guarded linked-file intake and separate network, access and size errors. JavaScript arrays do not become JSON-LD evidence.",
       "files": [
         "frontend/console/src/onboarding/onboarding.css",
-        "tests/e2e/owner-workspace.spec.ts"
+        "frontend/console/src/owner-menu/jobs.ts",
+        "backend/src/ingestion/intake.ts",
+        "backend/src/ingestion/html-menu.ts",
+        "backend/src/ingestion/intake.source.test.ts",
+        "backend/src/retrieval/fetcher.ts",
+        "backend/src/retrieval/security.test.ts"
       ],
-      "next": "Verify a long pasted URL on the published owner build without submitting an import."
+      "next": "During a separate release QA, verify a linked PDF and a genuine JSON-LD menu through signed-in Screen 6."
     },
     {
       "date": "2026-11-25",

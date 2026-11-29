@@ -9,7 +9,10 @@ import {
 } from './html-menu';
 import type { DishDraftRow, MenuIngestionJobRow } from './repository';
 
-vi.mock('../retrieval/fetcher', () => ({ safeFetch: vi.fn() }));
+vi.mock('../retrieval/fetcher', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../retrieval/fetcher')>()),
+  safeFetch: vi.fn(),
+}));
 vi.mock('../owner-menu', () => ({
   withOwnerMenuTransaction: async (
     _client: unknown,
@@ -170,7 +173,7 @@ describe('HTML MenuItem URL ingestion', () => {
     expect(() => structuredHtmlReviewResult(job, [])).toThrow('review_draft_mismatch');
   });
 
-  it('retrieves embedded static MENU literals safely when JSON-LD is absent', async () => {
+  it('does not create structured evidence from inline JavaScript', async () => {
     const embeddedHtml = `<!doctype html><html><body>
       <script>
         const MENU = [{
@@ -187,28 +190,13 @@ describe('HTML MenuItem URL ingestion', () => {
       bytes,
       content: embeddedHtml,
       contentType: 'text/html; charset=utf-8',
-      finalUrl: 'https://ricos-tacos-zapopan.vercel.app/',
+      finalUrl: 'https://restaurant.example/',
       retrievedAt: '2026-11-29T18:00:00.000Z',
       sha256: createHash('sha256').update(bytes).digest('hex'),
       redirectCount: 0,
       sizeBytes: bytes.length,
     });
-    const found = await retrieveStructuredHtmlMenu('https://ricos-tacos-zapopan.vercel.app/');
-    expect(found.items).toEqual([
-      {
-        name: 'Tacos',
-        description: 'Corn tortillas.',
-        price: '4',
-        currency: null,
-        sourceText: 'Tacos — Corn tortillas. — 4',
-      },
-      {
-        name: 'Canned Soda',
-        description: null,
-        price: '2',
-        currency: null,
-        sourceText: 'Canned Soda — 2',
-      },
-    ]);
+    const found = await retrieveStructuredHtmlMenu('https://restaurant.example/');
+    expect(found.items).toEqual([]);
   });
 });

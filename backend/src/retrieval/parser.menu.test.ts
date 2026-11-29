@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  discoverMenuAssets,
-  extractEmbeddedMenuItems,
-  extractStructuredMenuItems,
-  parseHtmlSource,
-} from './parser';
+import { discoverMenuAssets, extractStructuredMenuItems, parseHtmlSource } from './parser';
 
 describe('restaurant URL structured menu parsing', () => {
   it('leaves competing offers unpriced instead of selecting the first price', () => {
@@ -110,35 +105,5 @@ describe('restaurant URL structured menu parsing', () => {
       'https://restaurant.example/uploads/dinner-page.jpg',
     ]);
     expect(assets.pageUrls).toEqual(['https://restaurant.example/menu']);
-  });
-
-  it('safely extracts static embedded MENU literals without executing arbitrary JS', () => {
-    const html = `
-      <script>
-        const MENU = [
-          {
-            sec: "tacos",
-            items: [
-              { id: "taco", name: { en: "Tacos", es: "Tacos" }, price: 4, d: { en: "Corn tortillas.<br><b>Fresh salsa.</b>" } },
-              { id: "soda", name: { en: "Canned Soda" }, price: 2 }
-            ]
-          }
-        ];
-      </script>
-      <script>const MENU = [{ name: computeName(), price: 10 }];</script>
-      <script>const MENU = [{ name: "Concat", price: 10 }] + extra;</script>
-      <script src="/app.js">const MENU = [{ name: "Ignored External", price: 9 }];</script>
-    `;
-    expect(extractEmbeddedMenuItems(html)).toEqual([
-      {
-        name: 'Tacos',
-        description: 'Corn tortillas. Fresh salsa.',
-        price_text: '4',
-      },
-      {
-        name: 'Canned Soda',
-        price_text: '2',
-      },
-    ]);
   });
 });

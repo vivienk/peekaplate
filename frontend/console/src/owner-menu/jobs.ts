@@ -94,7 +94,8 @@ const ERROR_COPY: Record<string, string> = {
     'The website took too long to respond. Try again, or upload a PDF or photos instead.',
   url_fetch_failed:
     'We could not load that web address. Check the link and try again, or upload a PDF or photos instead.',
-  invalid_upload_format: 'The file at that link could not be read as a valid PDF, JPEG, or PNG.',
+  url_source_too_large: 'That page or file is too large. Try a smaller menu file or upload photos.',
+  invalid_upload_format: 'The file could not be read as a valid PDF, JPEG, or PNG.',
   body_too_large: 'Each file must be 12 MB or smaller.',
   pdf_page_limit: 'This PDF has more than 10 pages. Upload a shorter PDF or a few photos.',
   invalid_pdf: 'This PDF could not be read. Try another file or add the dishes by hand.',

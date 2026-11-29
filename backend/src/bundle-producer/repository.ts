@@ -138,6 +138,7 @@ export async function loadApprovedDishSources(
             ...(facts.dietary !== undefined ? { approvedDietary: facts.dietary } : {}),
             approvedCategory: facts.category,
             approvedPhotoId: facts.photoId,
+            ...(facts.alternatePhoto ? { approvedAlternatePhoto: facts.alternatePhoto } : {}),
             ...(facts.portionCalibration !== undefined
               ? { portionCalibration: facts.portionCalibration }
               : {}),

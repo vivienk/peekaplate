@@ -11,6 +11,10 @@ export const MAX_REDIRECTS = 3;
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const MAX_RETRIES = 2;
 
+export function isHtmlContentType(contentType: string): boolean {
+  return /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(contentType.trim());
+}
+
 export class FetchError extends Error {
   constructor(
     message: string,
@@ -29,6 +33,7 @@ export type SafeFetchOptions = {
   allowLocalTestDestinations?: boolean | undefined;
   customFetch?: typeof fetch | undefined;
   dnsLookup?: DestinationValidationOptions['dnsLookup'];
+  signal?: AbortSignal | undefined;
 };
 
 export type SafeFetchResult = {
@@ -42,12 +47,36 @@ export type SafeFetchResult = {
   sizeBytes: number;
 };
 
+function requestTimedOut(error: unknown): boolean {
+  return (
+    (error instanceof FetchError && error.code === 'REQUEST_TIMEOUT') ||
+    (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+  );
+}
+
+async function beforeDeadline<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work();
+  const timeout = new FetchError('The menu source did not respond in time', 'REQUEST_TIMEOUT');
+  if (signal.aborted) throw timeout;
+  let onAbort: () => void = () => {};
+  const deadline = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(timeout);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([work(), deadline]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /**
  * Reads a response body safely while enforcing an exact byte size limit.
  */
 async function readBoundedBody(
   response: Response,
   maxBytes: number,
+  signal: AbortSignal,
 ): Promise<{
   text: string;
   bytes: Uint8Array;
@@ -59,6 +88,7 @@ async function readBoundedBody(
   if (contentLengthHeader) {
     const contentLength = Number.parseInt(contentLengthHeader, 10);
     if (!Number.isNaN(contentLength) && contentLength > maxBytes) {
+      void response.body?.cancel().catch(() => {});
       throw new FetchError(
         `Response size (${contentLength} bytes) exceeds limit of ${maxBytes} bytes`,
         'RESPONSE_TOO_LARGE',
@@ -79,6 +109,8 @@ async function readBoundedBody(
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener('abort', cancel, { once: true });
 
   try {
     while (true) {
@@ -95,7 +127,11 @@ async function readBoundedBody(
         chunks.push(value);
       }
     }
+  } catch (error) {
+    cancel();
+    throw error;
   } finally {
+    signal.removeEventListener('abort', cancel);
     reader.releaseLock();
   }
 
@@ -135,35 +171,47 @@ export async function safeFetch(
 
   for (let redirect = 0; redirect <= maxRedirects; redirect++) {
     // 1. SSRF and destination validation
-    const { url: validatedUrl } = await validateDestination(currentUrl, {
-      allowLocalTestDestinations: options.allowLocalTestDestinations,
-      dnsLookup: options.dnsLookup,
-    });
+    const { url: validatedUrl } = await beforeDeadline(
+      () =>
+        validateDestination(currentUrl, {
+          allowLocalTestDestinations: options.allowLocalTestDestinations,
+          dnsLookup: options.dnsLookup,
+        }),
+      options.signal,
+    );
 
     let attempt = 0;
     while (attempt <= maxRetries) {
       attempt++;
       let response: Response;
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
       try {
-        response = await fetchImpl(validatedUrl.toString(), {
-          method: 'GET',
-          redirect: 'manual', // Manual redirect control to validate each hop
-          signal: AbortSignal.timeout(timeoutMs),
-          headers: {
-            'User-Agent': 'PeekaPlateMenuDiscovery/1.0',
-            Accept:
-              'text/html,application/xhtml+xml,text/plain,application/pdf,image/jpeg,image/png',
-          },
-        });
+        response = await beforeDeadline(
+          () =>
+            fetchImpl(validatedUrl.toString(), {
+              method: 'GET',
+              redirect: 'manual', // Manual redirect control to validate each hop
+              signal,
+              headers: {
+                'User-Agent': 'PeekaPlateMenuDiscovery/1.0',
+                Accept:
+                  'text/html,application/xhtml+xml,text/plain,application/pdf,image/jpeg,image/png',
+              },
+            }),
+          signal,
+        );
       } catch (err: unknown) {
         if (err instanceof SecurityValidationError) {
           throw err;
         }
-        const isAbort =
-          err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-        if (attempt <= maxRetries && isAbort) {
+        const isAbort = signal.aborted || requestTimedOut(err);
+        if (attempt <= maxRetries && isAbort && !options.signal?.aborted) {
           // Bounded exponential backoff
-          await new Promise((r) => setTimeout(r, 50 * 2 ** (attempt - 1)));
+          await beforeDeadline(
+            () => new Promise((r) => setTimeout(r, 50 * 2 ** (attempt - 1))),
+            options.signal,
+          );
           continue;
         }
         throw new FetchError(
@@ -174,6 +222,7 @@ export async function safeFetch(
 
       // 2. Handle HTTP Redirects
       if ([301, 302, 303, 307, 308].includes(response.status)) {
+        void response.body?.cancel().catch(() => {});
         if (redirect >= maxRedirects) {
           throw new FetchError(
             `Exceeded maximum redirect limit of ${maxRedirects}`,
@@ -208,8 +257,12 @@ export async function safeFetch(
 
       // 3. Transient error retries (5xx)
       if (response.status >= 500 && response.status <= 599) {
+        void response.body?.cancel().catch(() => {});
         if (attempt <= maxRetries) {
-          await new Promise((r) => setTimeout(r, 50 * 2 ** (attempt - 1)));
+          await beforeDeadline(
+            () => new Promise((r) => setTimeout(r, 50 * 2 ** (attempt - 1))),
+            options.signal,
+          );
           continue;
         }
         throw new FetchError(
@@ -221,6 +274,7 @@ export async function safeFetch(
 
       // 4. Non-200 responses
       if (response.status !== 200) {
+        void response.body?.cancel().catch(() => {});
         throw new FetchError(
           `Server returned HTTP ${response.status}`,
           'HTTP_ERROR',
@@ -230,11 +284,22 @@ export async function safeFetch(
 
       // 5. Successful 200 response: check content type & enforce size limit
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      const isHtml =
-        contentType.includes('text/html') || contentType.includes('application/xhtml+xml');
-      const maxAllowedBytes = isHtml ? MAX_HTML_BYTES : MAX_SOURCE_BYTES;
+      const maxAllowedBytes = isHtmlContentType(contentType) ? MAX_HTML_BYTES : MAX_SOURCE_BYTES;
 
-      const { text, bytes, size, sha256 } = await readBoundedBody(response, maxAllowedBytes);
+      let result: Awaited<ReturnType<typeof readBoundedBody>>;
+      try {
+        result = await beforeDeadline(
+          () => readBoundedBody(response, maxAllowedBytes, signal),
+          signal,
+        );
+      } catch (error) {
+        if (error instanceof FetchError) throw error;
+        throw new FetchError(
+          'Could not read the menu source body',
+          signal.aborted || requestTimedOut(error) ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR',
+        );
+      }
+      const { text, bytes, size, sha256 } = result;
 
       return {
         content: text,
