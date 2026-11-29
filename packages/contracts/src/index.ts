@@ -1,5 +1,4 @@
 import { PublicPortionSchema, ServingCountSchema } from './portion';
-export * from './portion-model';
 import { PublicPortionModelV1Schema } from './portion-model';
 
 export * from './owner-actions';
@@ -16,6 +15,7 @@ export {
   resolveServingCount,
   ServingCountSchema,
 } from './portion';
+export * from './portion-model';
 
 import { z } from 'zod';
 import {
