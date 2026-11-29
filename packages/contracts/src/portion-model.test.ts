@@ -36,21 +36,21 @@ const publicModel = {
   mime_type: 'model/gltf-binary',
   geometry_is_estimated: true,
 };
+const privateValid = (candidate: unknown) => PrivatePortionModelV1Schema.safeParse(candidate).success;
+const publicValid = (candidate: unknown) => PublicPortionModelV1Schema.safeParse(candidate).success;
 
 describe('PortionModel v1 trust boundary', () => {
-  const privateValid = (candidate: unknown) => PrivatePortionModelV1Schema.safeParse(candidate).success;
-  const publicValid = (candidate: unknown) => PublicPortionModelV1Schema.safeParse(candidate).success;
   it('accepts only a revision-bound private candidate', () => {
-    expect(PrivatePortionModelV1Schema.safeParse(privateCandidate).success).toBe(true);
-    expect(PrivatePortionModelV1Schema.safeParse({ ...privateCandidate, dish_revision_id: undefined }).success).toBe(false);
-    expect(PrivatePortionModelV1Schema.safeParse({ ...privateCandidate, source_photo_sha256: 'bad' }).success).toBe(false);
-    expect(PrivatePortionModelV1Schema.safeParse({ ...privateCandidate, storage_key: 'menu-assets/public.glb' }).success).toBe(false);
+    expect(privateValid(privateCandidate)).toBe(true);
+    expect(privateValid({ ...privateCandidate, dish_revision_id: undefined })).toBe(false);
+    expect(privateValid({ ...privateCandidate, source_photo_sha256: 'bad' })).toBe(false);
+    expect(privateValid({ ...privateCandidate, storage_key: 'menu-assets/public.glb' })).toBe(false);
   });
   it('requires explicit review evidence for public model metadata', () => {
-    expect(PublicPortionModelV1Schema.safeParse(publicModel).success).toBe(true);
-    expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, owner_approval_id: undefined }).success).toBe(false);
-    expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, geometry_is_estimated: false }).success).toBe(false);
-    expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, validation_status: 'needs_review' }).success).toBe(false);
+    expect(publicValid(publicModel)).toBe(true);
+    expect(publicValid({ ...publicModel, owner_approval_id: undefined })).toBe(false);
+    expect(publicValid({ ...publicModel, geometry_is_estimated: false })).toBe(false);
+    expect(publicValid({ ...publicModel, validation_status: 'needs_review' })).toBe(false);
   });
   it('rejects insecure or oversized public models', () => {
     for (const url of [
@@ -58,9 +58,9 @@ describe('PortionModel v1 trust boundary', () => {
       'https://user:pass@assets.example.com/model.glb',
       'https://assets.example.com/model.glb#fragment',
     ]) {
-      expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, url }).success).toBe(false);
+      expect(publicValid({ ...publicModel, url })).toBe(false);
     }
-    expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, size_bytes: 20_000_001 }).success).toBe(false);
-    expect(PublicPortionModelV1Schema.safeParse({ ...publicModel, mime_type: 'text/html' }).success).toBe(false);
+    expect(publicValid({ ...publicModel, size_bytes: 20_000_001 })).toBe(false);
+    expect(publicValid({ ...publicModel, mime_type: 'text/html' })).toBe(false);
   });
 });
