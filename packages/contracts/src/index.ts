@@ -306,9 +306,10 @@ export const PublicMenuContentBundleSchema = z
           // those exact approved bytes, not an unrelated camera image.
           if (
             dish.portion_model &&
-            dish.portion_angle &&
-            (dish.portion_model.source_photo_sha256 !== dish.portion_angle.source_photo_sha256 ||
-              dish.portion_model.source_angle_sha256 !== dish.portion_angle.sha256)
+            ((dish.portion_model.generation_input === 'approved_angle' && !dish.portion_angle) ||
+              (dish.portion_angle &&
+                (dish.portion_model.source_photo_sha256 !== dish.portion_angle.source_photo_sha256 ||
+                  dish.portion_model.source_angle_sha256 !== dish.portion_angle.sha256)))
           ) {
             ctx.addIssue({
               code: 'custom',
