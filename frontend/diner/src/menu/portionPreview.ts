@@ -325,6 +325,9 @@ export function bindPortionPreview(
             if (!disposed && !job.signal.aborted) button.disabled = false;
           }
         });
+        // A signed, approved GLB is the preferred multi-angle view. Keep the
+        // already mounted cutout visible while the model loads and on failure.
+        button.click();
       }
       const demoPortal =
         (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
