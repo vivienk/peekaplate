@@ -38,6 +38,8 @@ const publicModel = {
 };
 
 describe('PortionModel v1 trust boundary', () => {
+  const privateValid = (candidate: unknown) => PrivatePortionModelV1Schema.safeParse(candidate).success;
+  const publicValid = (candidate: unknown) => PublicPortionModelV1Schema.safeParse(candidate).success;
   it('accepts only a revision-bound private candidate', () => {
     expect(PrivatePortionModelV1Schema.safeParse(privateCandidate).success).toBe(true);
     expect(PrivatePortionModelV1Schema.safeParse({ ...privateCandidate, dish_revision_id: undefined }).success).toBe(false);
