@@ -142,18 +142,45 @@ describe('production owner report PostHog query', () => {
     ['invalid event id', ['invalid-event-id', publicationId, 'menu_viewed']],
     ['invalid publication id', [eventId, 'invalid-publication-id', 'menu_viewed']],
     ['unsupported event type', [eventId, publicationId, 'dish_unsaved']],
-    ['extra tuple column', [...row, 'unexpected-column']],
+    ['extra tuple column with different publication', [eventId, scope.venueId, 'menu_viewed', 1]],
+    [
+      'extra tuple column with different event ID',
+      [scope.venueId, publicationId, 'menu_viewed', 1],
+    ],
     ['missing required field', [eventId, publicationId]],
     ['null event id', [null, publicationId, 'menu_viewed']],
     ['null publication id', [eventId, null, 'menu_viewed']],
     ['null event type', [eventId, publicationId, null]],
     ['unexpected field type', [123, publicationId, 'menu_viewed']],
     ['non-tuple object row', { event_id: eventId, publication_id: publicationId }],
-  ])('isolates malformed row (%s) without invalidating valid events', async (_label, badRow) => {
+  ])(
+    'rejects an ambiguous malformed row (%s) even alongside a valid row',
+    async (_label, badRow) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await expect(
+          readLivePostHogOwnerEvents(scope, provider(Response.json({ results: [row, badRow] }))),
+        ).rejects.toThrow(OwnerReportPostHogUnavailableError);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(String(warn.mock.calls[0]?.[0]))).toMatchObject({
+          event: 'owner_report_posthog_unavailable',
+          venueId: scope.venueId,
+          category: 'unmatched_malformed_record',
+          malformedCount: 1,
+          outcome: 'unavailable',
+        });
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
+
+  it('isolates a malformed row only when its exact identity also has a valid row', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
+      const duplicate = [eventId.toUpperCase(), publicationId.toUpperCase(), 'menu_viewed', null];
       await expect(
-        readLivePostHogOwnerEvents(scope, provider(Response.json({ results: [row, badRow] }))),
+        readLivePostHogOwnerEvents(scope, provider(Response.json({ results: [duplicate, row] }))),
       ).resolves.toEqual([{ eventId, publicationId, eventType: 'menu_viewed' }]);
       expect(warn).toHaveBeenCalledTimes(1);
       const logged = JSON.parse(String(warn.mock.calls[0]?.[0]));
@@ -164,36 +191,6 @@ describe('production owner report PostHog query', () => {
         validCount: 1,
         totalCount: 2,
         outcome: 'degraded',
-      });
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it('rejects a non-empty response when every record is malformed instead of returning []', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      await expect(
-        readLivePostHogOwnerEvents(
-          scope,
-          provider(
-            Response.json({
-              results: [
-                [null, publicationId, 'menu_viewed'],
-                ['invalid-event-id', publicationId, 'dish_viewed'],
-              ],
-            }),
-          ),
-        ),
-      ).rejects.toThrow(new OwnerReportPostHogUnavailableError());
-      expect(warn).toHaveBeenCalledTimes(1);
-      const logged = JSON.parse(String(warn.mock.calls[0]?.[0]));
-      expect(logged).toMatchObject({
-        event: 'owner_report_posthog_unavailable',
-        venueId: scope.venueId,
-        category: 'all_records_malformed',
-        malformedCount: 2,
-        outcome: 'unavailable',
       });
     } finally {
       warn.mockRestore();
@@ -340,6 +337,33 @@ describe('production owner report PostHog query', () => {
       );
       expect(timeout).toHaveBeenCalledWith(5_000);
     } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('classifies a timeout while reading the response stream', async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const response = new Response(
+        new ReadableStream<Uint8Array>({
+          pull(stream) {
+            controller.abort(new DOMException('private timeout details', 'TimeoutError'));
+            stream.error(controller.signal.reason);
+          },
+        }),
+      );
+      await expect(readLivePostHogOwnerEvents(scope, provider(response))).rejects.toThrow(
+        OwnerReportPostHogUnavailableError,
+      );
+      expect(timeout).toHaveBeenCalledWith(5_000);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const log = String(warn.mock.calls[0]?.[0]);
+      expect(JSON.parse(log)).toMatchObject({ category: 'timeout', outcome: 'unavailable' });
+      expect(log).not.toContain('private timeout details');
+    } finally {
+      warn.mockRestore();
       timeout.mockRestore();
     }
   });

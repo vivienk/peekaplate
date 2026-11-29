@@ -3528,7 +3528,7 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   expect(generations).toBe(2);
 });
 
-test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmation (S7-VIS-06)', async ({
+test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmation and saves a reviewed angle (S7-VIS-06)', async ({
   context,
   page,
 }) => {
@@ -3583,8 +3583,60 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
   await page
     .getByLabel('Dish photo', { exact: true })
     .setInputFiles({ name: 'omelette.png', mimeType: 'image/png', buffer: image });
-
+  const pngWithDimensions = async (width: number, height: number) => {
+    const png = await page.evaluate(
+      ({ width, height }) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        return canvas.toDataURL('image/png').split(',')[1]!;
+      },
+      { width, height },
+    );
+    return Buffer.from(png, 'base64');
+  };
+  const anglePicker = page.getByLabel('Three-quarter photo', { exact: true });
+  await anglePicker.setInputFiles({
+    name: 'oversized-angle.png',
+    mimeType: 'image/png',
+    buffer: Buffer.alloc(4_000_001),
+  });
+  await expect(page.getByText('Choose a JPEG or PNG up to 4 MB.')).toBeVisible();
+  for (const [width, height] of [
+    [2049, 1],
+    [1, 2049],
+  ] as const) {
+    await anglePicker.setInputFiles({
+      name: 'out-of-range-angle.png',
+      mimeType: 'image/png',
+      buffer: await pngWithDimensions(width, height),
+    });
+    await expect(
+      page.getByText('Use a photo that is at most 2048 pixels wide and tall.'),
+    ).toBeVisible();
+  }
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  const chooseAngle = page.getByRole('button', { name: 'Add three-quarter photo', exact: true });
+  await expect(chooseAngle).toBeFocused();
+  await expect(chooseAngle).toHaveAccessibleDescription(
+    'Use a photo that is at most 2048 pixels wide and tall.',
+  );
+  expect(state.photos.size).toBe(0);
   const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
+  await rights.uncheck();
+  const alternateImage = await pngWithDimensions(2048, 2048);
+  await anglePicker.setInputFiles({
+    name: 'omelette-angle.png',
+    mimeType: 'image/png',
+    buffer: alternateImage,
+  });
+  const angleRights = page.getByRole('checkbox', {
+    name: /I have the right to use this three-quarter photo/,
+  });
+  await expect(angleRights).toBeVisible();
+  await expect(angleRights).not.toBeChecked();
+
   await expect(rights).toBeVisible();
   await expect(rights).not.toBeChecked();
   const generateBtn = page.getByRole('button', {
@@ -3613,22 +3665,57 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
   expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(true);
   expect(generations).toBe(1);
 
+  const photoApprovals = () =>
+    state.apiCalls.filter((call) => /\/photos\/[^/]+\/approve$/.test(call.path));
+  await expect(angleRights).not.toBeChecked();
+  await continueButton.click();
+  await expect(page.getByText('Confirm the three-quarter photo before saving.')).toBeVisible();
+  await expect(angleRights).toBeFocused();
+  expect(state.photos.size).toBe(1);
+  expect(photoApprovals()).toHaveLength(0);
+  await angleRights.check();
+  await continueButton.click();
+  await expect(
+    page.getByText('Draft saved. This has not approved or published your menu.'),
+  ).toBeVisible();
+  const savedFields = state.drafts[venue.venueId]?.[0]?.manual_fields;
+  expect(savedFields?.alternatePhoto).toMatchObject({ sourcePhotoId: savedFields?.photoId });
+  const angleId = savedFields?.alternatePhoto?.photoId;
+  expect(state.photos.get(angleId!)).toEqual(alternateImage);
+  expect(state.photos.get(savedFields?.photoId!)).toEqual(image);
+  expect(photoApprovals().map((call) => call.path.split('/').at(-2))).toEqual([angleId]);
+  expect(state.verificationCommands).toHaveLength(0);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Fictional Herb Omelette', exact: true }).click();
+  await expect(
+    page.getByRole('img', { name: 'Three-quarter dish photo', exact: true }),
+  ).toBeVisible();
   await page
     .getByLabel('Dish photo', { exact: true })
     .setInputFiles({ name: 'omelette-replacement.png', mimeType: 'image/png', buffer: image });
+  await expect(
+    page.getByRole('img', { name: 'Three-quarter dish photo', exact: true }),
+  ).toHaveCount(0);
   await expect(rights).not.toBeChecked();
   await expect(generateBtn).toBeDisabled();
   await expect(continueButton).toBeDisabled();
-  expect(state.photos.size).toBe(1);
+  expect(state.photos.size).toBe(2);
   expect(generations).toBe(1);
 
   await rights.check();
+  await page
+    .getByRole('checkbox', { name: /I reviewed the AI-drafted text and ingredients/ })
+    .check();
   await continueButton.click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
   ).toBeVisible();
   await expect(continueButton).toHaveCount(0);
-  expect(state.photos.size).toBe(2);
+  expect(state.photos.size).toBe(3);
+  expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
+  expect(photoApprovals()).toHaveLength(1);
   expect(generations).toBe(1);
 });
 

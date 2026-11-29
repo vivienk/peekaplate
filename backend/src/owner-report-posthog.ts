@@ -65,6 +65,7 @@ type PostHogFailureCategory =
   | 'timeout'
   | 'invalid_envelope'
   | 'all_records_malformed'
+  | 'unmatched_malformed_record'
   | 'conflicting_event_id'
   | 'fetch_error';
 
@@ -93,8 +94,9 @@ function logPostHogUnavailable(params: {
       category: params.category,
       ...(params.status !== undefined ? { status: params.status } : {}),
       ...(params.malformedCount ? { malformedCount: params.malformedCount } : {}),
-      windowStart: params.windowStart,
-      windowEnd: params.windowEnd,
+      ...(params.category === 'invalid_scope'
+        ? {}
+        : { windowStart: params.windowStart, windowEnd: params.windowEnd }),
       outcome: 'unavailable',
     }),
   );
@@ -147,8 +149,7 @@ async function readBoundedJson(response: Response): Promise<unknown> {
     }
   } catch (error) {
     void reader.cancel().catch(() => {});
-    if (error instanceof PostHogFailureError) throw error;
-    throw new PostHogFailureError('fetch_error');
+    throw error;
   } finally {
     reader.releaseLock();
   }
@@ -158,7 +159,7 @@ export async function readLivePostHogOwnerEvents(
   { projectId, readKey, venueId, windowStart, windowEnd }: LiveOwnerEventScope,
   fetcher: typeof fetch = fetch,
 ): Promise<LivePostHogOwnerEvent[]> {
-  let malformedCount = 0;
+  const malformedRows: unknown[] = [];
   let signal: AbortSignal | undefined;
   try {
     const projectNumber = Number(projectId);
@@ -206,7 +207,7 @@ export async function readLivePostHogOwnerEvents(
     for (const row of envelope.data.results) {
       const parsedRow = eventTuple.safeParse(row);
       if (!parsedRow.success) {
-        malformedCount += 1;
+        malformedRows.push(row);
         continue;
       }
       const [eventId, publicationId, eventType] = parsedRow.data;
@@ -219,15 +220,25 @@ export async function readLivePostHogOwnerEvents(
         events.set(eventId, { eventId, publicationId, eventType });
       }
     }
-    if (malformedCount > 0) {
+    if (malformedRows.length > 0) {
       if (events.size === 0) {
         throw new PostHogFailureError('all_records_malformed');
+      }
+      // Discard only copies whose complete identity is corroborated by a valid row.
+      for (const row of malformedRows) {
+        const identity = eventTuple.safeParse(Array.isArray(row) ? row.slice(0, 3) : row);
+        if (!identity.success) throw new PostHogFailureError('unmatched_malformed_record');
+        const [eventId, publicationId, eventType] = identity.data;
+        const existing = events.get(eventId);
+        if (existing?.publicationId !== publicationId || existing.eventType !== eventType) {
+          throw new PostHogFailureError('unmatched_malformed_record');
+        }
       }
       console.warn(
         JSON.stringify({
           event: 'owner_report_posthog_malformed_records',
           venueId: venueId.toLowerCase(),
-          malformedCount,
+          malformedCount: malformedRows.length,
           validCount: events.size,
           totalCount: envelope.data.results.length,
           windowStart,
@@ -249,7 +260,7 @@ export async function readLivePostHogOwnerEvents(
       venueId,
       category,
       ...(status !== undefined ? { status } : {}),
-      ...(malformedCount > 0 ? { malformedCount } : {}),
+      ...(malformedRows.length > 0 ? { malformedCount: malformedRows.length } : {}),
       windowStart,
       windowEnd,
     });

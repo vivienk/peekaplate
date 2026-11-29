@@ -2103,7 +2103,8 @@ main:has(> .pp-compare) {
 .pp-local3d button[hidden] {
   display: none;
 }
-.pp-detail__image-wrap[data-model3d="true"] .pp-portion__css {
+.pp-detail__image-wrap[data-model3d="true"] .pp-portion__css,
+.pp-detail__image-wrap[data-angled-portion="true"] .pp-portion__css {
   visibility: hidden;
 }
 
