@@ -199,14 +199,15 @@ async function openPortion(page: Page, keepPortal = false) {
   }
 }
 
-
 test('approved angle renders without requiring a cutout manifest', async ({ page }) => {
   await openMenu(page, 'angle-only');
   await openPortion(page);
   await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
   await expect(page.locator('.pp-portion__css')).toHaveCount(0);
   await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
-  await expect(page.locator('.pp-portion__status')).toContainText('AI-estimated three-quarter view');
+  await expect(page.locator('.pp-portion__status')).toContainText(
+    'AI-estimated three-quarter view',
+  );
   await page.getByText('Preview controls', { exact: true }).click();
   await page.getByRole('button', { name: 'Show original photo' }).click();
   await expect(page.locator('.pp-portion__approved-angle')).toBeHidden();
