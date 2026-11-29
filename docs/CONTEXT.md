@@ -90,7 +90,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "2e9a5ef239a1f7894cf2ea81ae980208a3e1178505caabd85b4fb553ba0473db"
+      "sourceFingerprint": "0000000000000000000000000000000071c6fb35736b8bb21ed8b2d91aa9c465"
     },
     {
       "id": "tokens",
