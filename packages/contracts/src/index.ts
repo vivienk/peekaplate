@@ -1,3 +1,4 @@
+import { PublicAngledPortionV1Schema } from './portion-angle';
 import { PublicPortionSchema, ServingCountSchema } from './portion';
 import { PublicPortionModelV1Schema } from './portion-model';
 
@@ -15,6 +16,7 @@ export {
   resolveServingCount,
   ServingCountSchema,
 } from './portion';
+export * from './portion-angle';
 export * from './portion-model';
 
 import { z } from 'zod';
@@ -225,6 +227,7 @@ export const PublicMenuIncompleteDishSchema = z.strictObject({
 export const PublicMenuCompleteDishSchema = z.strictObject({
   portion: PublicPortionSchema.optional(),
   portion_model: PublicPortionModelV1Schema.optional(),
+  portion_angle: PublicAngledPortionV1Schema.optional(),
   serving_count: ServingCountSchema.optional(),
   ...publicMenuDishIdentity,
   complete: z.literal(true),
