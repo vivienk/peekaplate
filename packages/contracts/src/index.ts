@@ -302,6 +302,20 @@ export const PublicMenuContentBundleSchema = z
         }
         dishIds.add(dish.dish_id);
         if (dish.complete) {
+          // A 3D model generated from a reviewed angled fallback must cite
+          // those exact approved bytes, not an unrelated camera image.
+          if (
+            dish.portion_model &&
+            dish.portion_angle &&
+            (dish.portion_model.source_photo_sha256 !== dish.portion_angle.source_photo_sha256 ||
+              dish.portion_model.source_angle_sha256 !== dish.portion_angle.sha256)
+          ) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['categories', categoryIndex, 'dishes', dishIndex, 'portion_model'],
+              message: '3D model must match the approved three-quarter reference and source photo',
+            });
+          }
           const ingredientIds = new Set<string>();
           for (const [ingredientIndex, ingredient] of dish.ingredients.entries()) {
             if (ingredientIds.has(ingredient.ingredient_id)) {
