@@ -585,7 +585,9 @@ export function bindPortionPreview(
     if (angled) angled.hidden = showOriginal;
     compare.setAttribute('aria-pressed', String(showOriginal));
     compare.textContent = showOriginal
-      ? angledDispose ? 'Show portion preview' : 'Show review candidate'
+      ? angledDispose
+        ? 'Show portion preview'
+        : 'Show review candidate'
       : 'Show original photo';
     reset();
     status.textContent = showOriginal
