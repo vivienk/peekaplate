@@ -38,6 +38,7 @@ import type { MenuToken } from '../tracking/delivery';
 import { completeDishes, FIXTURE_NOTICE } from './adapter';
 import { menuMode } from './config';
 import { renderDishDetail, renderDishOpenFailed } from './dishDetail';
+import { selectDishImage } from './dishImage';
 import { createMenuViewedTrigger, type DetailOpening, trackDishDetailOpened } from './events';
 import type { FixtureScenario } from './fixtures';
 import { createFixtureMenuSource, demoBundle } from './fixtures';
@@ -170,15 +171,16 @@ function renderFailure(
   }
 }
 
-function renderCard(dish: CompleteDish): string {
-  const image = dish.images?.card;
+export function renderCard(dish: CompleteDish): string {
+  const image = selectDishImage(dish, 'card');
+  const cutout = image?.kind === 'cutout';
   const imageMarkup = image
-    ? `<img class="pp-card__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" loading="lazy" />`
+    ? `<img class="pp-card__image${cutout ? ' pp-dish-image--cutout' : ''}" src="${escapeHtml(image.src)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" loading="lazy" />`
     : `<div class="pp-card__image pp-card__image--missing" aria-hidden="true"></div>`;
 
   return `
     <article class="pp-card pp-card--dim" data-dish-id="${escapeHtml(dish.dishId)}">
-      <div class="pp-card__media">${imageMarkup}</div>
+      <div class="pp-card__media${cutout ? ' pp-card__media--cutout' : ''}">${imageMarkup}</div>
       <div class="pp-card__body">
         <p class="pp-card__category">${escapeHtml(dish.categoryName)}</p>
         <h2 class="pp-card__name"><button type="button" class="pp-card__open" data-open-dish-id="${escapeHtml(dish.dishId)}" aria-label="Open ${escapeHtml(dish.name)}"><span class="pp-card__name-text">${escapeHtml(dish.name)}</span></button></h2>
@@ -369,6 +371,19 @@ function renderMenu(
 
   container.querySelectorAll<HTMLImageElement>('img.pp-card__image').forEach((img) => {
     const handleFailure = () => {
+      // A cutout that cannot load falls back to the card photo before the placeholder.
+      const photo = img.classList.contains('pp-dish-image--cutout')
+        ? dishMap.get(img.closest<HTMLElement>('.pp-card')?.dataset.dishId ?? '')?.images?.card
+        : undefined;
+      if (photo) {
+        img.classList.remove('pp-dish-image--cutout');
+        img.parentElement?.classList.remove('pp-card__media--cutout');
+        img.width = photo.width;
+        img.height = photo.height;
+        img.alt = photo.alt;
+        img.src = photo.url;
+        return;
+      }
       const missing = document.createElement('div');
       missing.className = 'pp-card__image pp-card__image--missing';
       missing.setAttribute('aria-hidden', 'true');
