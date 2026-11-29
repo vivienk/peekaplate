@@ -52,6 +52,32 @@ class ModelServiceTests(unittest.TestCase):
         self.assertNotIn('task_id', result.json())
         self.assertNotIn(str(self.root), result.text)
 
+    def test_authenticated_approved_angle_source_is_uploaded_as_model_input(self):
+        angle = (self.source / 'presentation.png').read_bytes()
+        (self.source / 'angle.png').write_bytes(angle)
+        record = json.loads((self.source / 'review-manifest.json').read_text())
+        record['provenance']['source_photo_sha256'] = 'c' * 64
+        record['files']['angle.png'] = {'sha256': fixtures.digest(angle), 'bytes': len(angle)}
+        record['angle_approval'] = {
+            'status': 'approved',
+            'sha256': fixtures.digest(angle),
+            'source_photo_sha256': 'c' * 64,
+            'approved_by': '33333333-3333-4333-8333-333333333333',
+            'approved_at': '2026-11-29T00:00:00Z',
+        }
+        (self.source / 'review-manifest.json').write_text(json.dumps(record))
+        response = self.post(source='approved_angle')
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(self.client.get(self.path, headers=self.headers).json()['status'], 'ready')
+        self.assertEqual(self.provider.uploaded, angle)
+        self.assertFalse(response.json()['publication_eligible'])
+        self.assertEqual(self.post(source='cutout').status_code, 409)
+
+    def test_unreviewed_angle_is_blocked_before_paid_upload(self):
+        self.assertEqual(self.post(source='approved_angle').status_code, 422)
+        self.assertEqual(self.provider.uploads, 0)
+        self.assertFalse(self.jobdir.exists())
+
     def test_credit_rejection_is_safe_and_resume_reuses_job(self):
         self.provider.balance = lambda: 0
         self.post()
