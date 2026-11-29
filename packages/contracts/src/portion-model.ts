@@ -65,6 +65,14 @@ export const PublicPortionModelV1Schema = z.strictObject({
   size_bytes: z.number().int().positive().max(20_000_000),
   mime_type: z.literal('model/gltf-binary'),
   geometry_is_estimated: z.literal(true),
+}).superRefine((value, ctx) => {
+  if (value.generation_input === 'approved_angle' && !value.source_angle_sha256) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['source_angle_sha256'],
+      message: 'Angled-image generation requires approved source image hash',
+    });
+  }
 });
 
 export type PublicPortionModelV1 = z.infer<typeof PublicPortionModelV1Schema>;
