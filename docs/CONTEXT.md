@@ -928,7 +928,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "217745ca2b97f0269d2ee0a1f4b050bbe8cb082e12d68b1af88bbef2c4b667de"
+      "sourceFingerprint": "255998d62dde475347d0ef283d662add22b933c0d36e9bb65da454d2e0f31349"
     },
     {
       "id": "agents",
@@ -1298,7 +1298,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-27",
       "modules": [
-        "diner"
+        "diner",
+        "delivery"
       ],
       "summary": "Keep dish facts and Back usable while the photo loads. Retain fixture labels and three-dish Compare with pair evidence under one comparison ID. Search and Saved share the plate illustration, and Clear search remains clickable at mobile width.",
       "files": [
@@ -1307,9 +1308,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/diner/src/style.css",
         "tests/e2e/menu-triggers-live.spec.ts",
         "tests/e2e/compare-result.spec.ts",
-        "tests/e2e/search.spec.ts"
+        "tests/e2e/search.spec.ts",
+        "docs/observation-infrastructure.md"
       ],
-      "next": "Review and verify the pinned PR in hosted CI."
+      "next": "Review and verify the pinned PR in hosted CI. The DATA-01 runbook records twelve dual-destination cases and partial November 16 staging evidence. Reconcile each case under shared REL-02 run REL02-DATA01-20261116-055223Z and obtain independent review."
     },
     {
       "date": "2026-11-27",
