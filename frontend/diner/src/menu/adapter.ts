@@ -1,4 +1,4 @@
-import { PublicPortionSchema } from '@peekaplate/contracts';
+import { PublicPortionSchema, PublicPortionModelV1Schema } from '@peekaplate/contracts';
 import {
   ALLERGENS,
   type CompleteDish,
@@ -64,7 +64,13 @@ function toDish(dish: WireDish, categoryId: string, categoryName: string): Dish 
       !(glutenFreeExcluded && value === 'Gluten-free'),
   );
   const portion = PublicPortionSchema.safeParse(dish.portion);
+  const portionModel = PublicPortionModelV1Schema.safeParse(dish.portion_model);
   return {
+    ...(portionModel.success &&
+    portionModel.data.dish_id === dish.dish_id &&
+    portionModel.data.dish_revision_id === dish.dish_revision_id
+      ? { portionModel: portionModel.data }
+      : {}),
     ...(portion.success &&
     portion.data.dish_id === dish.dish_id &&
     portion.data.dish_revision_id === dish.dish_revision_id
