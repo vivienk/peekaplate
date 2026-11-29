@@ -210,19 +210,29 @@ it('publishes only hosted, independently approved owner visual bytes and binds a
   const request = requestInput();
   request.categories[0]!.dishes[0]!.t0_asset_id = null;
   const options = {
-    ownerPhotos: new Map([[LEEKS, {
-      dishId: LEEKS,
-      dishRevisionId: id(120),
-      photoId,
-      url: 'https://assets.example.test/approved.jpg',
-      sha256: photoHash,
-      width: 800,
-      height: 800,
-    }]]),
+    ownerPhotos: new Map([
+      [
+        LEEKS,
+        {
+          dishId: LEEKS,
+          dishRevisionId: id(120),
+          photoId,
+          url: 'https://assets.example.test/approved.jpg',
+          sha256: photoHash,
+          width: 800,
+          height: 800,
+        },
+      ],
+    ]),
     ownerVisuals: new Map([[LEEKS, prepared]]),
   };
   await expect(
-    produceMenuBundle(parseRequest(request), sources({ [LEEKS]: { approvedPhotoId: photoId } }), assets(), options),
+    produceMenuBundle(
+      parseRequest(request),
+      sources({ [LEEKS]: { approvedPhotoId: photoId } }),
+      assets(),
+      options,
+    ),
   ).rejects.toMatchObject({ code: 'asset_revision_mismatch' });
   await verifyHostedReviewedVisuals(prepared, (async () => new Response(image)) as typeof fetch);
   const good = await produceMenuBundle(
