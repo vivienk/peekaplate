@@ -77,7 +77,11 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/src/restaurant-profile.test.ts",
         "packages/contracts/src/dish-assistance.ts",
         "packages/contracts/src/owner-report-daily.test.ts",
-        "packages/contracts/src/serving-size.test.ts"
+        "packages/contracts/src/serving-size.test.ts",
+        "packages/contracts/src/portion-angle.ts",
+        "packages/contracts/src/portion-angle.test.ts",
+        "packages/contracts/src/portion-model.ts",
+        "packages/contracts/src/portion-model.test.ts"
       ],
       "adrs": [
         "docs/adr/0003-intent-evidence.md",
@@ -86,7 +90,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "ef71d691c4b18ae04db713dbaacabee5f7eb22ffb64580eecb98f7e7f8de4990"
+      "sourceFingerprint": "2e9a5ef239a1f7894cf2ea81ae980208a3e1178505caabd85b4fb553ba0473db"
     },
     {
       "id": "tokens",
