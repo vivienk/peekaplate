@@ -5711,3 +5711,14 @@ The mixed manual and extracted dietary publication regression runs in the CI dat
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-28T05:18:16.694Z","exitCode":1}
 ```
+
+## 2026-11-29 Tripo regression environment
+
+The system Python could not import Pillow when running the Tripo regression. The project environment provides its dependencies; `cd processing && uv run python -m unittest tests.test_generate_model.TripoTransportTests` passes.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T01:32:01.742Z","exitCode":1}
+```
+
+The context check initially rejected an eleventh handoff. Removing the oldest bounded handoff allowed context refresh and `pnpm verify context:check docs:check` to pass.
