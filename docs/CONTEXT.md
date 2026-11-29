@@ -492,7 +492,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker serves authenticated owner and restaurant-scoped menu, publication, observations and report routes. Owner dietary selections and clears pass through the existing review and approval commands to the public bundle from approved dish revisions. Production San Francisco day dish aggregates use the first eligible event for the completed day. Production batch reports enforce a fail-closed batch freshness evaluator, keeping is_stale unknown until queue-drain watermark infra is deployed. Owner AI uses checked report references and gates provider use on verified freshness. Production owner-workflow and extraction entry are opt-in with distinct origin, storage, Queue and capability audience. The separate production portion-only deployment requires matching source origin; menu OCR transport is separate.",
+      "summary": "Worker serves authenticated owner and restaurant-scoped menu, publication, observations and report routes. Owner dietary selections and clears pass through the existing review and approval commands to the public bundle from approved dish revisions. Production San Francisco day dish aggregates use the first eligible event for the completed day. Production batch reports enforce a fail-closed batch freshness evaluator, keeping is_stale unknown until queue-drain watermark infra is deployed. Owner AI uses checked report references and gates provider use on verified freshness. Production owner-workflow and extraction entry are opt-in with distinct origin, storage, Queue and capability audience. The separate production portion-only deployment requires matching source origin; menu OCR transport is separate. Optional angled and GLB assets require trusted approval evidence, hosted SHA-256 checks and exact current photo/revision binding before Bundle v1 output.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -758,7 +758,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/extraction-capability.test.ts",
         "backend/src/owner-workflow-environment.ts",
         "backend/wrangler.production.jsonc",
-        "backend/wrangler.extraction.production.jsonc"
+        "backend/wrangler.extraction.production.jsonc",
+        "backend/src/bundle-producer/approved-visuals.ts",
+        "backend/src/bundle-producer/approved-visuals.test.ts"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -1002,7 +1004,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision-first needs_review drafts preserve source links and private attempts. V4 retries one transient 429 on the active page in the same loop, with a fresh budget reservation. It grounds ingredient proposals in printed descriptions, excludes priced add-ons, requires matching printed text for scalar prices, and leaves currency for owner review. Google AI Studio and OpenRouter receive strict V4Batch without format downgrade. Vision never upgrades AI-02 allergen/diet confidence. Ingredient sidecars/artwork retain provenance; FE-06.4 is read-only and upstream usage separately gated. QA-02 strict scoring binds frozen reference/export bytes and occurrence mappings. Private portion/cutout/model helpers validate hashes with request-scoped temp files; Tripo allows two exact download hosts; ambiguous submissions cannot auto-resubmit and generated assets stay publication-ineligible. Offline checks do not establish human reference truth, real-menu accuracy, physical scale or hosted acceptance.",
+      "summary": "Vision-first needs_review drafts preserve source links and private attempts. V4 retries one transient 429 on the active page in the same loop, with a fresh budget reservation. It grounds ingredient proposals in printed descriptions, excludes priced add-ons, requires matching printed text for scalar prices, and leaves currency for owner review. Google AI Studio and OpenRouter receive strict V4Batch without format downgrade. Vision never upgrades AI-02 allergen/diet confidence. Ingredient sidecars/artwork retain provenance; FE-06.4 is read-only and upstream usage separately gated. QA-02 strict scoring binds frozen reference/export bytes and occurrence mappings. Private portion/cutout/model helpers validate hashes with request-scoped temp files; Tripo allows two exact download hosts; ambiguous submissions cannot auto-resubmit and generated assets stay publication-ineligible. Offline checks do not establish human reference truth, real-menu accuracy, physical scale or hosted acceptance. A private, authenticated Tripo review job can now accept an independently approved three-quarter source image, binding its hash and source-photo hash; it does not publish models.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1141,7 +1143,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "c24b7b033cd030005b07170ede71566a487418501e666466e21c31bf3a09360f"
+      "sourceFingerprint": "222883a0d91646d46776b9db4baa5dfc26c528de345ab5a73a8566a48425f123"
     },
     {
       "id": "assets",
