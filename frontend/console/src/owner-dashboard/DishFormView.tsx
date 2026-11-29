@@ -36,6 +36,7 @@ export function DishFormView({
   suggestAllergens,
   draftDescription,
   descriptionActionLabel = 'Draft with AI',
+  allergenLabel,
   currency = 'USD',
   allowZeroPrice = false,
   busy = false,
@@ -64,6 +65,8 @@ export function DishFormView({
   suggestAllergens?: (name: string, ingredients: string[]) => Promise<string[]>;
   draftDescription?: (name: string, ingredients: string[]) => Promise<string>;
   descriptionActionLabel?: string;
+  /** Maps a typed allergen to the value to store, or explains why it cannot be added. */
+  allergenLabel?: (text: string) => { value: string } | { error: string };
   currency?: string;
   allowZeroPrice?: boolean;
   busy?: boolean;
@@ -99,6 +102,8 @@ export function DishFormView({
   const [aiDraft, setAiDraft] = useState<string | null>(null);
   const [ingText, setIngText] = useState('');
   const [algText, setAlgText] = useState('');
+  const [algError, setAlgError] = useState('');
+  const [ingError, setIngError] = useState('');
   const [suggestionError, setSuggestionError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (p: Partial<MenuItem>) => setEd({ ...ed, draft: { ...dr, ...p } });
@@ -161,9 +166,26 @@ export function DishFormView({
         {err(id)}
       </p>
     );
-  const addTo = (key: 'ing' | 'alg', text: string, clear: () => void) => {
+  // A repeat is not added again, and the owner is told why instead of nothing happening.
+  const addTo = (
+    key: 'ing' | 'alg',
+    text: string,
+    clear: () => void,
+    warn: (message: string) => void,
+    typed = text,
+  ) => {
     const t = text.trim();
-    if (!t || dr[key].some((x) => x.toLowerCase() === t.toLowerCase())) return;
+    if (!t) return;
+    const existing = dr[key].find((x) => x.toLowerCase() === t.toLowerCase());
+    if (existing) {
+      const asTyped = typed.trim();
+      warn(
+        asTyped.toLowerCase() === existing.toLowerCase()
+          ? `“${existing}” is already in the list.`
+          : `“${asTyped}” is already in the list as ${existing}.`,
+      );
+      return;
+    }
     set({ [key]: [...dr[key], t] });
     clear();
   };
@@ -195,8 +217,17 @@ export function DishFormView({
         })}
       </ul>
     );
-  const addIng = () => addTo('ing', ingText, () => setIngText(''));
-  const addAlg = () => addTo('alg', algText, () => setAlgText(''));
+  const addIng = () => addTo('ing', ingText, () => setIngText(''), setIngError);
+  const addAlg = () => {
+    if (!algText.trim()) return;
+    const mapped = allergenLabel?.(algText);
+    if (mapped && 'error' in mapped) {
+      setAlgError(mapped.error);
+      return;
+    }
+    setAlgError('');
+    addTo('alg', mapped?.value ?? algText, () => setAlgText(''), setAlgError, algText);
+  };
   return (
     <form className="s09" onSubmit={submit} noValidate aria-busy={busy}>
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
@@ -487,8 +518,11 @@ export function DishFormView({
                 placeholder="Add an ingredient"
                 hint="Ingredients are hidden from diners until you approve them"
                 value={ingText}
-                {...errOf('f-ing')}
-                onChange={(e) => setIngText(e.target.value)}
+                {...(ingError ? { error: ingError } : errOf('f-ing'))}
+                onChange={(e) => {
+                  setIngText(e.target.value);
+                  setIngError('');
+                }}
                 onKeyDown={onEnter(addIng)}
               />
               <Btn
@@ -506,6 +540,7 @@ export function DishFormView({
                 size="md"
                 type="button"
                 disabled={busy || !suggestIngredients}
+                aria-label="Suggest ingredients"
                 onClick={() => {
                   setSuggestionError('');
                   void suggestIngredients?.(dr.name)
@@ -529,7 +564,7 @@ export function DishFormView({
                     );
                 }}
               >
-                Suggest with AI
+                Suggest
               </Btn>
             </div>
             {tags('Ingredients', dr.ing, dr.aiIng, (t) =>
@@ -544,7 +579,11 @@ export function DishFormView({
                 placeholder="Add an allergen"
                 hint="Allergens are hidden from diners until you approve them"
                 value={algText}
-                onChange={(e) => setAlgText(e.target.value)}
+                {...(algError && { error: algError })}
+                onChange={(e) => {
+                  setAlgText(e.target.value);
+                  setAlgError('');
+                }}
                 onKeyDown={onEnter(addAlg)}
               />
               <Btn
@@ -562,6 +601,7 @@ export function DishFormView({
                 size="md"
                 type="button"
                 disabled={busy || !suggestAllergens}
+                aria-label="Suggest allergens"
                 onClick={() => {
                   setSuggestionError('');
                   void suggestAllergens?.(dr.name, dr.ing)
@@ -588,7 +628,7 @@ export function DishFormView({
                     );
                 }}
               >
-                Suggest with AI
+                Suggest
               </Btn>
             </div>
             {tags('Allergens', dr.alg, dr.aiAlg, (t) =>

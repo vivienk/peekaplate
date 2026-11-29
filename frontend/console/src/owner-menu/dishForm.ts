@@ -38,6 +38,7 @@ export type DishForm = {
   photoId: string | null;
   // Editor-only AI markers; save commands persist review status, never these display tags.
   aiIng?: string[];
+  descriptionIngredients?: string[];
   aiAlg?: string[];
   aiUsed?: boolean;
   // Extracted dishes only: where the values came from, kept visible next to the form.
@@ -89,13 +90,112 @@ export function emptyManualDish(): DishForm {
 const text = (value: string | null | undefined) => value ?? '';
 const orNull = (value: string) => (value.trim() === '' ? null : value.trim());
 
+// Typed aliases must identify the same allergen as the canonical code. Gluten can come from
+// other grains, and generic shellfish can include molluscs, so neither identifies a supported code.
+const ALLERGEN_ALIASES: Readonly<Record<string, AllergenCode>> = {
+  milk: 'milk',
+  dairy: 'milk',
+  egg: 'egg',
+  eggs: 'egg',
+  fish: 'fish',
+  crustacean: 'crustacean shellfish',
+  crustaceans: 'crustacean shellfish',
+  'crustacean shellfish': 'crustacean shellfish',
+  nuts: 'nuts',
+  nut: 'nuts',
+  'tree nut': 'nuts',
+  'tree nuts': 'nuts',
+  peanut: 'peanut',
+  peanuts: 'peanut',
+  wheat: 'wheat',
+  soy: 'soy',
+  soya: 'soy',
+  soybean: 'soy',
+  soybeans: 'soy',
+  sesame: 'sesame',
+};
+
+/** The supported allergen code for what the owner typed, or null when there is none. */
+export function allergenFromLabel(text: string): AllergenCode | null {
+  const key = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  return Object.hasOwn(ALLERGEN_ALIASES, key) ? (ALLERGEN_ALIASES[key] ?? null) : null;
+}
+
+export const SUPPORTED_ALLERGENS_HINT =
+  'Use milk, egg, fish, crustacean shellfish, nuts, peanut, wheat, soy or sesame.';
+
+// Ingredients named in a dish's own description (Jeffin, Nov 29): the menu scan sometimes lists
+// only some of them. A plain text split, no AI. Ignore a whole clause if it contains a negation,
+// a choice, or a priced add-on, since the qualifier can apply to multiple joined ingredients.
+// Results are proposals the owner reviews; they never confirm or rule out an ingredient.
+const JOINS = /,|\/|\s+(?:and|&|with|w\/|on|over|in|into|plus|atop|alongside)\s+/i;
+const LEADING =
+  /^(?:and|with|a|an|the|some|our|fresh(?:ly)? made|served|topped|tossed|finished|drizzled|garnished|sprinkled|glazed|choice of|your choice of)\s+/i;
+const SKIP =
+  /\b(?:no|not|without|free|optional|optionally|or|add|added|extra|sub|substitute|ask|available|request|choice|side|sides)\b|[\d$€£¥₹+%]/i;
+// A part that is only a serving word ("Served on sourdough" leaves "Served").
+const FILLER_ONLY =
+  /^(?:served|topped|tossed|finished|drizzled|garnished|sprinkled|glazed|made|cooked|baked)$/i;
+const MAX_WORDS = 4;
+const MAX_FROM_DESCRIPTION = 20;
+
+export function ingredientsFromDescription(
+  description: string,
+  existing: readonly string[] = [],
+): string[] {
+  const known = existing.map((item) => item.trim().toLowerCase()).filter(Boolean);
+  const overlaps = (a: string, b: string) =>
+    a === b || ` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `);
+  const found: string[] = [];
+  for (const sentence of description.normalize('NFKC').split(/[.;:!?\n]+/)) {
+    if (SKIP.test(sentence)) continue;
+    const parts = sentence.split(JOINS);
+    if (parts.length < 2) continue;
+    for (const raw of parts) {
+      let part = raw.trim();
+      for (let previous = ''; previous !== part; ) {
+        previous = part;
+        part = part.replace(LEADING, '').trim();
+      }
+      // "Sourdough loaf served with butter" leaves "Sourdough loaf served": drop the serving word.
+      part = part
+        .replace(/\s+(?:served|topped|tossed|finished|drizzled|garnished|sprinkled|glazed)$/i, '')
+        .replace(/^[-–—*•'"\s]+|[-–—*•'"\s]+$/g, '');
+      const key = part.toLowerCase();
+      if (
+        part.length < 2 ||
+        part.length > 40 ||
+        part.split(/\s+/).length > MAX_WORDS ||
+        FILLER_ONLY.test(part) ||
+        [...known, ...found.map((item) => item.toLowerCase())].some((item) => overlaps(item, key))
+      )
+        continue;
+      found.push(part);
+      if (found.length >= MAX_FROM_DESCRIPTION) return found;
+    }
+  }
+  return found;
+}
+
+function descriptionProposals(item: ReviewCandidateItemResponse): string[] {
+  if (item.review.editedFields.includes('ingredients')) return [];
+  const scanned = item.effective.ingredients ?? [];
+  return ingredientsFromDescription(item.effective.description ?? '', scanned).slice(
+    0,
+    Math.max(0, 80 - scanned.length),
+  );
+}
+
 // Screen 9 prefilled from one OCR candidate in the review session.
 export function dishFromReviewItem(
   extractionId: string,
   item: ReviewCandidateItemResponse,
 ): DishForm {
   const { effective, review } = item;
-  const ingredients = effective.ingredients ?? null;
+  const scanned = effective.ingredients ?? [];
+  const fromDescription = descriptionProposals(item);
+  const ingredients =
+    scanned.length || fromDescription.length ? [...scanned, ...fromDescription] : null;
   const uncertain = new Set<string>(review.incompleteFields);
   if (!effective.category) uncertain.add('category');
   if (!effective.description) uncertain.add('description');
@@ -121,6 +221,11 @@ export function dishFromReviewItem(
       ingredients && ingredients.length > 0
         ? { status: 'proposed', items: [...ingredients] }
         : { status: 'unknown', items: [] },
+    // Tagged like other suggestions so the owner sees which ones came from the description.
+    ...(fromDescription.length > 0 && {
+      aiIng: fromDescription,
+      descriptionIngredients: fromDescription,
+    }),
     // Only an explicit owner correction can add these; extraction never supplies them.
     allergens: effective.allergens ?? { status: 'unknown', items: [] },
     ...(effective.dietary !== undefined && { dietary: [...effective.dietary] }),
@@ -235,7 +340,14 @@ export function reviewCorrection(
   const ingredients =
     form.ingredients.status === 'unknown' ? null : [...new Set(form.ingredients.items)];
   const before = effective.ingredients ?? null;
-  if (JSON.stringify(ingredients) !== JSON.stringify(before)) corrected.ingredients = ingredients;
+  // An explicit review can reject every proposal while retaining the original scanned list.
+  // Write that decision so a later edit does not regenerate the discarded proposals.
+  if (
+    JSON.stringify(ingredients) !== JSON.stringify(before) ||
+    (!form.aiIng?.length && descriptionProposals(item).length > 0)
+  ) {
+    corrected.ingredients = ingredients;
+  }
   if (orNull(form.servingSize) !== (effective.serving_size ?? null))
     corrected.serving_size = orNull(form.servingSize);
   const allergens = list(form.allergens);

@@ -10,11 +10,13 @@ import { DIETARY_LABELS } from '../owner-dashboard/category-field';
 import { DishFormView } from '../owner-dashboard/DishFormView';
 import type { MenuItem } from '../owner-dashboard/data';
 import {
+  allergenFromLabel,
   allergenOutcome,
   type DishForm,
   invalidateChangedCalibration,
   pilotPriceCurrency,
   STAFF_ALLERGY_LINE,
+  SUPPORTED_ALLERGENS_HINT,
 } from './dishForm';
 import type { EvidenceExcerpt } from './evidence';
 import { PortionCalibrationEditor } from './PortionCalibrationEditor';
@@ -118,6 +120,12 @@ export function DishEditor({
     <div className="owner-menu-design">
       <DishFormView
         descriptionActionLabel="Shorten description with AI"
+        allergenLabel={(text) => {
+          const code = allergenFromLabel(text);
+          return code
+            ? { value: code }
+            : { error: `“${text.trim()}” isn’t a supported allergen. ${SUPPORTED_ALLERGENS_HINT}` };
+        }}
         ed={{ step: 'form', draft: menu, origId: menu.id }}
         orig={menu.id ? menu : null}
         setEd={(next) => {
@@ -161,7 +169,12 @@ export function DishEditor({
             onLicenseConfirmedChange?.(dish.rights);
             return;
           }
-          const aiIng = dish.aiIng.filter((item) => dish.ing.includes(item));
+          const descriptionChanged = dish.desc !== value.description;
+          const discarded = descriptionChanged
+            ? (value.descriptionIngredients ?? []).filter((item) => dish.aiIng.includes(item))
+            : [];
+          const ingredients = dish.ing.filter((item) => !discarded.includes(item));
+          const aiIng = dish.aiIng.filter((item) => ingredients.includes(item));
           const aiAlg = dish.aiAlg.filter((item) => dish.alg.includes(item));
           change({
             ...value,
@@ -173,16 +186,17 @@ export function DishEditor({
             // Unrelated edits keep any old descriptive serving text unchanged.
             ...(dish.size !== countText ? { servingSize: dish.size, servingCount: dish.size } : {}),
             aiIng,
+            ...(descriptionChanged && { descriptionIngredients: [] }),
             aiAlg,
             aiUsed: dish.aiUsed,
             ...((dietary.data.length > 0 || value.dietary !== undefined) && {
               dietary: dietary.data,
             }),
             ingredients: aiIng.length
-              ? { status: 'proposed', items: dish.ing }
-              : JSON.stringify(dish.ing) === JSON.stringify(value.ingredients.items)
+              ? { status: 'proposed', items: ingredients }
+              : JSON.stringify(ingredients) === JSON.stringify(value.ingredients.items)
                 ? value.ingredients
-                : { status: dish.ing.length ? 'confirmed' : 'unknown', items: dish.ing },
+                : { status: ingredients.length ? 'confirmed' : 'unknown', items: ingredients },
             allergens: aiAlg.length
               ? { status: 'proposed', items: parsed.data }
               : JSON.stringify(dish.alg) === JSON.stringify(value.allergens.items)

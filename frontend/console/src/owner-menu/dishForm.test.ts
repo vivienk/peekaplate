@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allergenFromLabel,
   allergenOutcome,
   approvalIssues,
   approveCommand,
@@ -7,6 +8,7 @@ import {
   dishFromManualDraft,
   dishFromReviewItem,
   emptyManualDish,
+  ingredientsFromDescription,
   invalidateChangedCalibration,
   manualSaveCommand,
   reviewCorrection,
@@ -67,9 +69,101 @@ describe('dishFromReviewItem', () => {
     expect(form.ingredients).toEqual({ status: 'proposed', items: ['Carrot', 'Leek'] });
     expect(form.allergens).toEqual({ status: 'unknown', items: [] });
   });
+
+  it('adds the description ingredients the scan missed, as proposals for review', () => {
+    const item = firstItem();
+    const form = dishFromReviewItem(EXTRACTION_ID, {
+      ...item,
+      effective: {
+        ...item.effective,
+        description: 'Roasted carrot, leek and potato with fresh thyme.',
+        ingredients: ['Carrot'],
+      },
+    });
+    expect(form.ingredients).toEqual({
+      status: 'proposed',
+      // "Roasted carrot" repeats the scanned Carrot, so it is not added again.
+      items: ['Carrot', 'leek', 'potato', 'fresh thyme'],
+    });
+    expect(form.aiIng).toEqual(['leek', 'potato', 'fresh thyme']);
+    expect(form.allergens).toEqual({ status: 'unknown', items: [] });
+  });
+
+  it('fills unknown ingredients from the description, and stops once the owner edited them', () => {
+    const item = firstItem();
+    const described = {
+      ...item,
+      effective: { ...item.effective, description: 'Basil pesto with cherry tomatoes' },
+    };
+    expect(dishFromReviewItem(EXTRACTION_ID, described).ingredients).toEqual({
+      status: 'proposed',
+      items: ['Basil pesto', 'cherry tomatoes'],
+    });
+    const edited = {
+      ...described,
+      review: { ...described.review, editedFields: ['ingredients' as const] },
+      effective: { ...described.effective, ingredients: ['Basil pesto'] },
+    };
+    const form = dishFromReviewItem(EXTRACTION_ID, edited);
+    expect(form.ingredients.items).toEqual(['Basil pesto']);
+    expect(form.aiIng).toBeUndefined();
+  });
+});
+
+describe('ingredientsFromDescription', () => {
+  it('splits on commas and joining words and drops leading filler', () => {
+    expect(
+      ingredientsFromDescription(
+        'Grilled chicken, basil pesto and cherry tomatoes with parmesan. Served on sourdough.',
+      ),
+    ).toEqual(['Grilled chicken', 'basil pesto', 'cherry tomatoes', 'parmesan', 'sourdough']);
+    expect(
+      ingredientsFromDescription('Sourdough loaf served with whipped butter and sea salt'),
+    ).toEqual(['Sourdough loaf', 'whipped butter', 'sea salt']);
+  });
+
+  it('skips negations, choices, prices and sentence-like parts', () => {
+    expect(
+      ingredientsFromDescription(
+        'Noodles with spring onions. No peanuts, optional chili oil, add egg +$2, rice or fries. A family recipe loved by everyone since 1990.',
+      ),
+    ).toEqual(['Noodles', 'spring onions']);
+  });
+
+  it('does not turn scoped negations, choices or standalone descriptions into ingredients', () => {
+    for (const description of [
+      'Contains no peanuts, almonds, or sesame.',
+      'Rice with optional peanuts and almonds.',
+      'Rice with sauce (without milk and eggs).',
+      'Perfect for sharing.',
+    ]) {
+      expect(ingredientsFromDescription(description)).toEqual([]);
+    }
+  });
+
+  it('never repeats an ingredient already listed, in any case or as part of a phrase', () => {
+    expect(
+      ingredientsFromDescription('Smashed avocado on sourdough, Lime', ['avocado', 'lime']),
+    ).toEqual(['sourdough']);
+    expect(ingredientsFromDescription('Tofu, tofu, TOFU')).toEqual(['Tofu']);
+    expect(ingredientsFromDescription('')).toEqual([]);
+  });
 });
 
 describe('reviewCorrection', () => {
+  it('records rejection of every description proposal even when scanned items remain unchanged', () => {
+    const item = firstItem();
+    const described = {
+      ...item,
+      effective: { ...item.effective, description: 'Rice with almonds', ingredients: ['Rice'] },
+    };
+    const form = dishFromReviewItem(EXTRACTION_ID, described);
+    expect(form.aiIng).toEqual(['almonds']);
+    form.ingredients = { status: 'confirmed', items: ['Rice'] };
+    form.aiIng = [];
+    expect(reviewCorrection(described, form)?.ingredients).toEqual(['Rice']);
+  });
+
   it('saves proposed facts without leaking editor AI display markers into the command', () => {
     const form = {
       ...emptyManualDish(),
@@ -382,5 +476,32 @@ describe('optional photo-bound plate size from Screen 9', () => {
     );
     expect(command.fields).not.toHaveProperty('portionCalibration');
     expect(command.fields.servingSize).toBe(size);
+  });
+});
+
+describe('allergenFromLabel', () => {
+  it('maps typed names and the Figma icon names to the supported codes', () => {
+    expect(allergenFromLabel('Gluten')).toBeNull();
+    expect(allergenFromLabel(' wheat ')).toBe('wheat');
+    expect(allergenFromLabel('Soya')).toBe('soy');
+    expect(allergenFromLabel('Peanuts')).toBe('peanut');
+    expect(allergenFromLabel('Crustacean')).toBe('crustacean shellfish');
+    expect(allergenFromLabel('Tree  nuts')).toBe('nuts');
+    expect(allergenFromLabel('Dairy')).toBe('milk');
+    expect(allergenFromLabel('Eggs')).toBe('egg');
+  });
+
+  it('has no code for allergens outside the supported list', () => {
+    for (const name of [
+      'Celery',
+      'Mustard',
+      'Lupins',
+      'Shellfish',
+      'Sulphites',
+      'constructor',
+      '__proto__',
+      '',
+    ])
+      expect(allergenFromLabel(name)).toBeNull();
   });
 });

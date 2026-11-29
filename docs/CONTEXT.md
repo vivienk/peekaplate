@@ -289,7 +289,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated summaries and gaps. Dish Performance shows saved dishes with unavailable metric cells when the report has no dish rows. The date picker stays in preview until signed-in reports support ranges. Visible San Francisco day reports retry transient failed refreshes without stale data. S09 has a canonical serving count, optional plate size and up to two saved owner-selected dietary labels. Measurements bind to the authenticated saved photo and clear on count, measurement or photo edits. Production confirms signup back at sign-in and creates the first restaurant through Screen 5. S13 verifies the share-link host for the configured API and renders the published URL as a QR code. Staging and local keep their test-restaurant entry and explicit confirmation step.",
+      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Date ranges stay in preview until signed reports support them. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. Owners review description ingredient proposals, and the correction command retains dismissals. Typed allergen aliases must identify the stored allergen. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -481,7 +481,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "e2c33683f5b51a08edd5081e1164c5c9a7bf34008a866092233975fa6b3e6808"
+      "sourceFingerprint": "7d79fbb2fca83203663b05ead794358b260c4e173c246a768530de1aedf3c097"
     },
     {
       "id": "backend",
@@ -766,7 +766,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "49149f7aa1c2ec25bb3358827047613e93200ee0532aa3a60c429a9ba88edda2"
+      "sourceFingerprint": "c1694f65b7d235322508a98892a1a88b19447ff06a095cd58aa96658df5f3df4"
     },
     {
       "id": "database",
@@ -929,7 +929,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "217745ca2b97f0269d2ee0a1f4b050bbe8cb082e12d68b1af88bbef2c4b667de"
+      "sourceFingerprint": "bc9193eeaada4ed1c12908f32db56e7f96779ab08bdd6b846310c8bfa61ba306"
     },
     {
       "id": "agents",

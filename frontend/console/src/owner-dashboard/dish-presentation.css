@@ -134,7 +134,7 @@
 .s09-chip.good {
   border-color: var(--pp-color-success-500);
 }
-/* Input, Add and Suggest with AI on one row, buttons level with the input box. */
+/* Input, Add and Suggest on one row, buttons level with the input box. */
 .s09-inrow {
   display: flex;
   flex-wrap: wrap;
