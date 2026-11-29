@@ -104,6 +104,8 @@ export function bindPortionPreview(
   let model3dDispose: (() => void) | undefined;
   let model3dButton: HTMLButtonElement | undefined;
   let model3dAbort: AbortController | undefined;
+  let angledAbort: AbortController | undefined;
+  let angledDispose: (() => void) | undefined;
   let local3d: ReturnType<typeof import('./portion3d').bindLocal3d> | undefined;
   let ar: ReturnType<typeof import('./portionAR').bindPortionAR> | undefined;
   let arEntry: HTMLButtonElement | undefined;
@@ -124,11 +126,16 @@ export function bindPortionPreview(
     attempt?.abort();
     model3dAbort?.abort();
     model3dAbort = undefined;
+    angledAbort?.abort();
+    angledAbort = undefined;
+    angledDispose?.();
+    angledDispose = undefined;
     model3dDispose?.();
     model3dDispose = undefined;
     model3dButton?.remove();
     model3dButton = undefined;
     delete stage.dataset.model3d;
+    delete stage.dataset.angledPortion;
     renderer?.dispose();
     renderer = undefined;
     stage.classList.remove('pp-portion--ready', 'pp-portion--original');
@@ -278,6 +285,27 @@ export function bindPortionPreview(
       status.textContent =
         sampleNotice ??
         `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`;
+      // A reviewed estimated three-quarter view is the preferred 2.5D fallback
+      // once delivered in the signed published menu. It never authorizes itself.
+      if (dish.angledPortion && uploadedPortion === undefined && !fixtureCamera && !cameraSample) {
+        const angleController = new AbortController();
+        angledAbort = angleController;
+        try {
+          const { mountApprovedAngle } = await import('./approvedAngle');
+          if (controller.signal.aborted || disposed) return;
+          const disposeAngle = await mountApprovedAngle(stage, dish.angledPortion, angleController.signal);
+          if (controller.signal.aborted || disposed || angleController.signal.aborted) {
+            disposeAngle();
+            return;
+          }
+          angledDispose = disposeAngle;
+          stage.dataset.angledPortion = 'true';
+          status.textContent = 'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.';
+        } catch {
+          // Failed or missing approved angle retains the current verified 2.5D.
+          if (controller.signal.aborted || disposed) return;
+        }
+      }
       if (dish.portionModel && uploadedPortion === undefined && !fixtureCamera && !cameraSample) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -508,6 +536,8 @@ export function bindPortionPreview(
     }
     showOriginal = !showOriginal;
     stage.classList.toggle('pp-portion--original', showOriginal);
+    const angled = stage.querySelector<HTMLImageElement>('.pp-portion__approved-angle');
+    if (angled) angled.hidden = showOriginal;
     compare.setAttribute('aria-pressed', String(showOriginal));
     compare.textContent = showOriginal ? 'Show review candidate' : 'Show original photo';
     reset();
