@@ -88,7 +88,7 @@ export async function checkGraph(root, graph) {
     if (node.sourceFingerprint !== actual) stale.push(`${node.id}: ${actual}`);
   }
   if (stale.length) {
-    throw new Error(`Stale source fingerprints: ${stale.join(', ')}`);
+    throw new Error(`stale source fingerprints: ${stale.join(', ')}`);
   }
 }
 
