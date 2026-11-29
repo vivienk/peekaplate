@@ -22,7 +22,9 @@ const json = {
   nodes: [{ mesh: 0 }],
   meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
 };
-const jsonBytes = Buffer.from(JSON.stringify(json).padEnd(Math.ceil(JSON.stringify(json).length / 4) * 4, ' '));
+const jsonBytes = Buffer.from(
+  JSON.stringify(json).padEnd(Math.ceil(JSON.stringify(json).length / 4) * 4, ' '),
+);
 const glbHeader = Buffer.alloc(20);
 glbHeader.write('glTF', 0);
 glbHeader.writeUInt32LE(2, 4);
