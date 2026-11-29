@@ -82,11 +82,14 @@ export async function fingerprint(root, node) {
 
 export async function checkGraph(root, graph) {
   validateGraph(graph);
+  const stale = [];
   for (const node of graph.nodes) {
     const actualFingerprint = await fingerprint(root, node);
     if (node.sourceFingerprint !== actualFingerprint)
-      throw new Error(`${node.id}: stale context (expected ${actualFingerprint}); review its summary, then pnpm context:refresh`);
+      stale.push(`${node.id}: expected ${actualFingerprint}`);
   }
+  if (stale.length)
+    throw new Error(`Stale context; review summaries then pnpm context:refresh:\n${stale.join('\n')}`);
 }
 
 async function main() {
