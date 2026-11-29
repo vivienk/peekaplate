@@ -7,7 +7,7 @@ export async function mountPublished3d(
   model: PublicPortionModelV1,
   signal: AbortSignal,
 ): Promise<() => void> {
-  const { default: THREE } = await import('three');
+  const THREE = await import('three');
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
   signal.throwIfAborted();
@@ -51,14 +51,14 @@ export async function mountPublished3d(
   }
   const jsonLength = view.getUint32(12, true);
   if (jsonLength < 2 || 20 + jsonLength > bytes.byteLength) throw new Error('Invalid GLB JSON chunk');
-  const document = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength))) as {
+  const glbDocument = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength))) as {
     buffers?: { uri?: string }[];
     images?: { uri?: string }[];
     extensionsUsed?: string[];
   };
-  if (document.buffers?.some((buffer) => !!buffer.uri) ||
-      document.images?.some((image) => !!image.uri) ||
-      document.extensionsUsed?.some((ext) => ['KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(ext))) {
+  if (glbDocument.buffers?.some((buffer) => !!buffer.uri) ||
+      glbDocument.images?.some((image) => !!image.uri) ||
+      glbDocument.extensionsUsed?.some((ext) => ['KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(ext))) {
     // Only self-contained GLB assets; no hidden fetches or decoder downloads.
     throw new Error('External GLB resources are not permitted');
   }
