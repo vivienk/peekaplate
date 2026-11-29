@@ -16,6 +16,7 @@
     "@peekaplate/tokens": "workspace:*",
     "@peekaplate/ui": "workspace:*",
     "@supabase/supabase-js": "2.119.0",
+    "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

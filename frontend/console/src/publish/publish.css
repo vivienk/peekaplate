@@ -201,6 +201,38 @@
   font-weight: var(--pp-font-weight-semibold);
 }
 
+/* Right-hand column: the QR card above the link card, 24 apart, in the panel's former width. */
+.pp-menu-preview__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pp-space-24);
+  flex: 1 1 20rem;
+  max-inline-size: 462px;
+}
+.pp-menu-preview__side > .pp-menu-preview__panel {
+  flex: none;
+  max-inline-size: none;
+}
+/* QR card: same panel surface; the code sits beside its helper text and wraps on narrow screens. */
+.pp-menu-preview__qr-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pp-space-24);
+}
+.pp-menu-preview__qr-code {
+  flex: none;
+  inline-size: 128px;
+  block-size: 128px;
+  border-radius: var(--pp-radius-12);
+}
+/* Dark modules on white: scanners need high contrast, so the code keeps these in every theme. */
+.pp-menu-preview__qr-bg {
+  fill: var(--pp-color-white);
+}
+.pp-menu-preview__qr-fg {
+  fill: var(--pp-color-gray-900);
+}
+
 /* Publish Confirmation: 600 wide, padding 80 × 48, radius 24, title then buttons 48 apart. */
 .pp-menu-preview__dialog {
   inline-size: calc(100% - 2 * var(--pp-space-16));
@@ -257,7 +289,8 @@
   .pp-menu-preview {
     padding-inline: var(--pp-space-16);
   }
-  .pp-menu-preview__url-row {
+  .pp-menu-preview__url-row,
+  .pp-menu-preview__qr-row {
     flex-wrap: wrap;
   }
 }
