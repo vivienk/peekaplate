@@ -13,8 +13,11 @@ excluded from production builds.
 Introduce strict **private candidate** and **public metadata** schemas for an
 estimated GLB model with source-photo SHA-256, dish/revision binding, provider,
 size/hash, and mandatory approval evidence fields. Neither schema grants
-publication authority. No provider call, deploy, public upload or GLB load
-occurs in this PR.
+publication authority. The diner now accepts an optional signed-bundle GLB reference and supports true
+Three.js orbit interaction after verifying the model's exact byte length and
+SHA-256. The existing 2.5D cutout stays mounted as fallback. This renderer is
+only exercised when a genuine approved and published GLB reference exists.
+No provider call, deploy, public upload or GLB generation occurs in this PR.
 
 ## Required implementation before merging as a complete user-facing fix
 
@@ -33,10 +36,11 @@ occurs in this PR.
    backward-compatible way. Upload approved GLB to an immutable HTTPS origin,
    independently verify served bytes/hash, enforce approved source/venue/dish
    revision and reject stale/cross-tenant records.
-5. **Diner viewer:** load only a validated published model; provide drag/touch
-   orbit with genuinely different perspectives. On missing, invalid, revoked or
-   failed GLB, fall back to existing 2.5D/photo. Avoid claims of exact geometry
-   or measured portion size without independent physical calibration.
+5. **Diner viewer:** a first production-compatible GLB orbit renderer now exists,
+   activated for validated published model metadata. It must be independently
+   browser/device tested with a real generated GLB. On missing, invalid, revoked
+   or failed GLB, retain existing 2.5D/photo fallback. Do not claim measured
+   portion size without independent physical calibration.
 6. **QA:** one permitted real dish photo → job → validated GLB → owner approval →
    publication → physically tested diner rotation showing clearly different
    visible perspectives, plus negative security, withdrawal and rollback tests.
@@ -48,7 +52,8 @@ occurs in this PR.
 - [ ] GLB parsed/validated, hash-checked and privately stored.
 - [ ] Explicit approval of an estimated model tied to exact photo/revision.
 - [ ] Immutable publication rejects stale, cross-dish and cross-tenant models.
-- [ ] Production diner loads model and genuinely orbits, not CSS tilt.
+- [x] Source wiring for published GLB to orbit-capable production diner renderer.
+- [ ] Browser/device evidence that a real published model genuinely orbits.
 - [ ] Failure falls back to original 2.5D/photo without blocking menus.
 - [ ] Mobile performance, CORS, safety and accessible controls verified.
 - [ ] Signed hosted acceptance for one dish and compatible deployment manifest.
