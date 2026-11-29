@@ -1,4 +1,8 @@
-import { PublicAngledPortionV1Schema, PublicPortionModelV1Schema, PublicPortionSchema } from '@peekaplate/contracts';
+import {
+  PublicAngledPortionV1Schema,
+  PublicPortionModelV1Schema,
+  PublicPortionSchema,
+} from '@peekaplate/contracts';
 import {
   ALLERGENS,
   type CompleteDish,
