@@ -5762,3 +5762,8 @@ role in both environments.
 ```json
 {"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:56:06.717Z","exitCode":2}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T19:58:10.898Z","exitCode":1}
+```
