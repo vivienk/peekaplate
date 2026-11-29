@@ -220,10 +220,10 @@ export function bindPortionPreview(
       (cameraSample ||
         (parsed.data.dish_id === dish.dishId &&
           parsed.data.dish_revision_id === dish.dishRevisionId));
-    const approvedAngle = uploadedPortion === undefined && !fixtureCamera && !cameraSample &&
-      dish.angledPortion;
-    const approvedModel = uploadedPortion === undefined && !fixtureCamera && !cameraSample &&
-      dish.portionModel;
+    const approvedAngle =
+      uploadedPortion === undefined && !fixtureCamera && !cameraSample && dish.angledPortion;
+    const approvedModel =
+      uploadedPortion === undefined && !fixtureCamera && !cameraSample && dish.portionModel;
     if (!hasValidCutout && !approvedAngle && !approvedModel) {
       fallback();
       return;
@@ -385,7 +385,8 @@ export function bindPortionPreview(
         return;
       }
       const demoPortal =
-        Boolean(renderManifest) && (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
+        Boolean(renderManifest) &&
+        (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
         !!(visualSelect || fixtureCamera || uploadedPortion);
       if (demoPortal) {
         if (import.meta.env.DEV && visualSelect && uploadedPortion === undefined) {
@@ -483,8 +484,15 @@ export function bindPortionPreview(
     scroll = window.scrollY;
     history.pushState({ ...history.state, ppPortion: key }, '');
     void show();
-    if (dish.portion || dish.angledPortion || dish.portionModel ||
-      fixtureCamera || cameraSample || uploadedPortion) orientation.request();
+    if (
+      dish.portion ||
+      dish.angledPortion ||
+      dish.portionModel ||
+      fixtureCamera ||
+      cameraSample ||
+      uploadedPortion
+    )
+      orientation.request();
   };
   const backClick = (event: Event) => {
     if (!active) return;
