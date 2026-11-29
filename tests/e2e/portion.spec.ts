@@ -25,6 +25,7 @@ type Mode =
   | 'measured-without-count'
   | 'mismatched-serving'
   | 'angle-only'
+  | 'angle-broken-cutout'
   | 'angle-broken';
 async function openMenu(page: Page, mode: Mode = 'valid') {
   const content = JSON.parse(
@@ -33,7 +34,7 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
   for (const category of content.categories)
     for (const dish of category.dishes) {
       if (!dish.complete || mode === 'missing' || mode === 'no-photo') continue;
-      if (mode === 'angle-only' || mode === 'angle-broken') {
+      if (mode === 'angle-only' || mode === 'angle-broken' || mode === 'angle-broken-cutout') {
         dish.portion_angle = {
           schema_version: 1,
           dish_id: dish.dish_id,
@@ -49,8 +50,10 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           angle: 'three_quarter',
           geometry_is_estimated: true,
         };
-        delete dish.portion;
-        continue;
+        if (mode !== 'angle-broken-cutout') {
+          delete dish.portion;
+          continue;
+        }
       }
       const dishImages = dish.name === 'Roast Chicken' ? [images[0]!, blue] : images;
       if (mode === 'measured-serving' || mode === 'mismatched-serving')
@@ -163,7 +166,7 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     const layer = /\/([01])\.png$/.exec(route.request().url());
     if (layer && mode === 'slow') await new Promise((resolve) => setTimeout(resolve, 9000));
     if (
-      (layer && mode === 'broken') ||
+      (layer && (mode === 'broken' || mode === 'angle-broken-cutout')) ||
       mode === 'no-photo' ||
       (!layer && mode === 'original-missing')
     )
@@ -222,6 +225,35 @@ test('invalid approved angle keeps the original photograph without cutout', asyn
   await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
   await expect(page.locator('.pp-portion__css')).toHaveCount(0);
   await expect(page.locator('.pp-portion__status')).toContainText('Showing photo instead');
+});
+
+test('a failed cutout leaves the independently approved angle available', async ({ page }) => {
+  await openMenu(page, 'angle-broken-cutout');
+  await openPortion(page);
+  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
+  await expect(page.locator('.pp-portion__status')).toContainText(
+    'AI-estimated three-quarter view',
+  );
+});
+
+test('an angle loading independently does not hide the original photograph', async ({ page }) => {
+  await openMenu(page, 'angle-only');
+  let releaseAngle!: () => void;
+  const angleReady = new Promise<void>((resolve) => {
+    releaseAngle = resolve;
+  });
+  await page.route('**/review-angle.png', async (route) => {
+    await angleReady;
+    await route.fallback();
+  });
+  try {
+    await openPortion(page);
+    await expect(page.locator('.pp-detail__image')).toHaveCSS('visibility', 'visible');
+    await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
+  } finally {
+    releaseAngle();
+  }
+  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
 });
 
 test('closing a portion preview preserves the Saved return label and destination', async ({

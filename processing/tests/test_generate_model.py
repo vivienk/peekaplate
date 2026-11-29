@@ -244,11 +244,19 @@ class ModelPipelineTests(unittest.TestCase):
             'approved_at': '2026-11-29T00:00:00Z',
         }
         for invalid in ({}, {'status': 'needs_review'}, {'sha256': 'f' * 64},
-                        {'source_photo_sha256': 'e' * 64}, {'approved_by': 'invalid'}):
+                        {'source_photo_sha256': 'e' * 64}, {'approved_by': 'invalid'},
+                        {'approved_at': 'invalid approval timestamp'},
+                        {'approved_at': '2026-11-29T00:00:00.000'}):
             self.record['angle_approval'] = {**approval, **invalid} if invalid else {}
             (self.review / 'review-manifest.json').write_text(json.dumps(self.record))
             with self.subTest(invalid=invalid), self.assertRaises(ExtractionError):
                 prepare(self.review, self.jobdir, 'approved_angle')
+        invalid_digest = 'z' * 64
+        self.record['provenance']['source_photo_sha256'] = invalid_digest
+        self.record['angle_approval'] = {**approval, 'source_photo_sha256': invalid_digest}
+        (self.review / 'review-manifest.json').write_text(json.dumps(self.record))
+        with self.assertRaises(ExtractionError):
+            prepare(self.review, self.jobdir, 'approved_angle')
             self.assertFalse(self.jobdir.exists())
 
     def test_lock_prevents_concurrent_generation(self):

@@ -5,9 +5,11 @@ import hashlib
 import io
 import json
 import os
+import re
 import struct
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -160,14 +162,17 @@ def prepare(review_dir, output_dir, source='cutout'):
         image = read(review_dir / filename, MAX_IMAGE_BYTES)
         if source == 'approved_angle':
             approval = review['angle_approval']
+            if not isinstance(approval, dict) or not isinstance(review['provenance'], dict):
+                raise ValueError()
+            photo_hash = approval.get('source_photo_sha256')
+            approved_at = datetime.fromisoformat(approval['approved_at'])
             if (approval.get('status') != 'approved'
                     or approval.get('sha256') != digest(image)
-                    or approval.get('source_photo_sha256') != review['provenance'].get('source_photo_sha256')
-                    or not isinstance(approval.get('source_photo_sha256'), str)
-                    or len(approval['source_photo_sha256']) != 64
+                    or photo_hash != review['provenance'].get('source_photo_sha256')
+                    or not isinstance(photo_hash, str)
+                    or not re.fullmatch(r'[a-f0-9]{64}', photo_hash)
                     or str(UUID(approval['approved_by'])) != approval['approved_by']
-                    or not isinstance(approval.get('approved_at'), str)
-                    or len(approval['approved_at']) < 20):
+                    or approved_at.utcoffset() is None):
                 raise ValueError()
         fallback = read(review_dir / 'fallback.jpg', MAX_IMAGE_BYTES)
         for name, data in [(filename, image), ('fallback.jpg', fallback)]:
@@ -327,7 +332,7 @@ def main(argv=None):
     prep = commands.add_parser('prepare', help='Verify/copy a PR25 review input; no network or credits.')
     prep.add_argument('--review-dir', type=Path, required=True)
     prep.add_argument('--output-dir', type=Path, required=True)
-    prep.add_argument('--source', choices=['cutout', 'presentation'], default='cutout')
+    prep.add_argument('--source', choices=['cutout', 'presentation', 'approved_angle'], default='cutout')
     execute = commands.add_parser('run', help='Submit once or resume an existing Tripo task.')
     execute.add_argument('--job-dir', type=Path, required=True)
     execute.add_argument('--wait-seconds', type=int, default=600)

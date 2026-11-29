@@ -138,7 +138,7 @@ export function bindPortionPreview(
     delete stage.dataset.angledPortion;
     renderer?.dispose();
     renderer = undefined;
-    stage.classList.remove('pp-portion--ready', 'pp-portion--original');
+    stage.classList.remove('pp-portion--ready', 'pp-portion--original', 'pp-portion--model3d');
     showOriginal = false;
     compare.textContent = 'Show original photo';
     compare.setAttribute('aria-pressed', 'false');
@@ -172,6 +172,40 @@ export function bindPortionPreview(
     } else {
       status.textContent = 'Couldn’t load preview.\nPlease try again.';
     }
+  };
+  const refreshVisual = () => {
+    const model = !showOriginal && Boolean(model3dDispose);
+    const angle = !showOriginal && !model && Boolean(angledDispose);
+    const cutout = !showOriginal && !model && !angle && Boolean(renderer);
+    const visible = model || angle || cutout;
+    stage.classList.toggle('pp-portion--ready', visible);
+    stage.classList.toggle('pp-portion--original', showOriginal);
+    stage.classList.toggle('pp-portion--model3d', model);
+    if (model) stage.dataset.model3d = 'true';
+    else delete stage.dataset.model3d;
+    if (angle) stage.dataset.angledPortion = 'true';
+    else delete stage.dataset.angledPortion;
+    const image = stage.querySelector<HTMLImageElement>('.pp-portion__approved-angle');
+    if (image) image.hidden = !angle;
+    if (
+      !shown &&
+      visible &&
+      !sampleNotice &&
+      (dish.portion || dish.angledPortion || dish.portionModel)
+    ) {
+      shown = true;
+      onPortionShown?.();
+    }
+    status.textContent = showOriginal
+      ? 'Original photo.'
+      : model
+        ? 'Estimated 3D geometry · drag to view different angles.'
+        : angle
+          ? 'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.'
+          : cutout
+            ? (sampleNotice ??
+              `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`)
+            : 'Original dish photograph.';
   };
   const photoObserver = new MutationObserver(() => {
     if (
@@ -234,6 +268,8 @@ export function bindPortionPreview(
       if (!photo) throw new Error('Original photo unavailable');
       await photo.decode();
       if (controller.signal.aborted) return;
+      const hasAlternative = Boolean(approvedAngle || approvedModel);
+      if (hasAlternative) clearTimeout(timer);
       let renderManifest = hasValidCutout && parsed.success ? parsed.data : undefined;
       if (
         (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
@@ -266,17 +302,30 @@ export function bindPortionPreview(
         }
       }
       if (renderManifest) {
-        const { mount } = await import('./portionRenderer');
-        if (controller.signal.aborted || disposed) return;
-        const mounted = await mount(stage, renderManifest, controller.signal);
-        if (controller.signal.aborted || disposed) {
-          mounted.dispose();
-          return;
+        const cutout = new AbortController();
+        const cutoutTimeout = hasAlternative ? setTimeout(() => cutout.abort(), 5000) : undefined;
+        try {
+          const { mount } = await import('./portionRenderer');
+          if (controller.signal.aborted || disposed) return;
+          const mounted = await mount(
+            stage,
+            renderManifest,
+            AbortSignal.any([controller.signal, cutout.signal]),
+          );
+          if (controller.signal.aborted || disposed) {
+            mounted.dispose();
+            return;
+          }
+          renderer = mounted;
+        } catch (error) {
+          if (!hasAlternative) throw error;
+          renderManifest = undefined;
+        } finally {
+          clearTimeout(cutoutTimeout);
         }
-        renderer = mounted;
       }
+      if (controller.signal.aborted || disposed) return;
       clearTimeout(timer);
-      stage.classList.add('pp-portion--ready');
       stage.tabIndex = 0;
       stage.setAttribute('role', 'group');
       stage.setAttribute('aria-label', `${dish.name} portion preview`);
@@ -286,18 +335,13 @@ export function bindPortionPreview(
       );
       stage.setAttribute('aria-describedby', instructions.id);
       setState('ready');
-      if (!shown && !sampleNotice && (dish.portion || approvedAngle || approvedModel)) {
-        shown = true;
-        onPortionShown?.();
-      }
-      status.textContent =
-        sampleNotice ??
-        `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`;
+      refreshVisual();
       // A reviewed estimated three-quarter view is the preferred 2.5D fallback
       // once delivered in the signed published menu. It never authorizes itself.
       if (approvedAngle) {
         const angleController = new AbortController();
         angledAbort = angleController;
+        const angleTimeout = setTimeout(() => angleController.abort(), 6000);
         try {
           const { mountApprovedAngle } = await import('./approvedAngle');
           if (controller.signal.aborted || disposed) return;
@@ -311,12 +355,12 @@ export function bindPortionPreview(
             return;
           }
           angledDispose = disposeAngle;
-          stage.dataset.angledPortion = 'true';
-          status.textContent =
-            'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.';
+          refreshVisual();
         } catch {
           // Failed or missing approved angle retains the current verified 2.5D.
           if (controller.signal.aborted || disposed) return;
+        } finally {
+          clearTimeout(angleTimeout);
         }
       }
       if (approvedModel) {
@@ -333,18 +377,19 @@ export function bindPortionPreview(
             model3dDispose = undefined;
             model3dAbort?.abort();
             model3dAbort = undefined;
-            delete stage.dataset.model3d;
-            stage.classList.remove('pp-portion--model3d');
             button.textContent = 'View in 3D';
             button.setAttribute('aria-pressed', 'false');
-            status.textContent = angledDispose
-              ? 'Reviewed AI-estimated three-quarter view.'
-              : renderer
-                ? '2.5D photo cutout. Drag for a slight tilt.'
-                : 'Original dish photograph.';
+            refreshVisual();
             return;
           }
+          if (showOriginal) {
+            showOriginal = false;
+            compare.setAttribute('aria-pressed', 'false');
+            compare.textContent = 'Show original photo';
+            refreshVisual();
+          }
           const job = new AbortController();
+          const modelTimeout = setTimeout(() => job.abort(), 8000);
           model3dAbort = job;
           button.disabled = true;
           status.textContent = 'Loading verified 3D dish…';
@@ -357,13 +402,11 @@ export function bindPortionPreview(
               return;
             }
             model3dDispose = dispose;
-            stage.dataset.model3d = 'true';
-            stage.classList.add('pp-portion--model3d');
             button.textContent = 'Show 2.5D fallback';
             button.setAttribute('aria-pressed', 'true');
-            status.textContent = 'Estimated 3D geometry · drag to view genuinely different angles.';
+            refreshVisual();
           } catch {
-            if (!job.signal.aborted && active && !disposed) {
+            if (model3dAbort === job && !controller.signal.aborted && active && !disposed) {
               if (!renderer && !angledDispose) {
                 fallback();
                 return;
@@ -373,12 +416,13 @@ export function bindPortionPreview(
                 : '3D unavailable. The 2.5D/photo preview remains available.';
             }
           } finally {
-            if (!disposed && !job.signal.aborted) button.disabled = false;
+            clearTimeout(modelTimeout);
+            if (!disposed && model3dAbort === job) button.disabled = false;
           }
         });
         // A signed, approved GLB is the preferred multi-angle view. Keep the
         // already mounted cutout visible while the model loads and on failure.
-        button.click();
+        if (!showOriginal && !reduced.matches) button.click();
       }
       if (!renderer && !angledDispose && !model3dButton) {
         fallback();
@@ -580,9 +624,6 @@ export function bindPortionPreview(
       }
     }
     showOriginal = !showOriginal;
-    stage.classList.toggle('pp-portion--original', showOriginal);
-    const angled = stage.querySelector<HTMLImageElement>('.pp-portion__approved-angle');
-    if (angled) angled.hidden = showOriginal;
     compare.setAttribute('aria-pressed', String(showOriginal));
     compare.textContent = showOriginal
       ? angledDispose
@@ -590,12 +631,7 @@ export function bindPortionPreview(
         : 'Show review candidate'
       : 'Show original photo';
     reset();
-    status.textContent = showOriginal
-      ? 'Original photo.'
-      : angledDispose
-        ? 'Reviewed AI-estimated three-quarter view.'
-        : (sampleNotice ??
-          `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`);
+    refreshVisual();
   };
   const motionChanged = () => {
     reset();
@@ -605,9 +641,7 @@ export function bindPortionPreview(
       !showOriginal &&
       root.dataset.portionState === 'ready'
     ) {
-      status.textContent =
-        sampleNotice ??
-        `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`;
+      refreshVisual();
     }
   };
   const pointerup = (event: PointerEvent) => {

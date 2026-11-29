@@ -254,6 +254,14 @@ it('publishes only hosted, independently approved owner visual bytes and binds a
   expect(good.contentHash).not.toBe(without.contentHash);
   await expect(
     produceMenuBundle(
+      parseRequest({ ...request, venue_id: id(99) }),
+      sources({ [LEEKS]: { approvedPhotoId: photoId } }),
+      assets(),
+      options,
+    ),
+  ).rejects.toMatchObject({ code: 'asset_revision_mismatch' });
+  await expect(
+    produceMenuBundle(
       parseRequest(request),
       sources({ [LEEKS]: { approvedPhotoId: id(99) } }),
       assets(),

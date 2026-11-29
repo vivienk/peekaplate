@@ -65,10 +65,12 @@ type Expected = {
 const reviewed = new WeakMap<
   PreparedReviewedVisuals,
   {
+    venueId: string;
     photoId: string;
     photoHash: string;
     angle: string | undefined;
     model: string | undefined;
+    hostedFiles: ReadonlyArray<Readonly<Pick<ReviewedVisualFile, 'url' | 'sha256' | 'sizeBytes'>>>;
     verified: boolean;
   }
 >();
@@ -228,10 +230,12 @@ export function prepareReviewedVisuals(
     files,
   };
   reviewed.set(prepared, {
+    venueId: expected.venueId,
     photoId: expected.photoId,
     photoHash: expected.photoSha256,
     angle: angle && canonicalJson(angle),
     model: model && canonicalJson(model),
+    hostedFiles: files.map(({ url, sha256, sizeBytes }) => ({ url, sha256, sizeBytes })),
     verified: false,
   });
   return prepared;
@@ -240,12 +244,14 @@ export function prepareReviewedVisuals(
 /** Signed bundle producer checks this nonforgeable capability, including hosting verification. */
 export function matchesReviewedVisuals(
   value: PreparedReviewedVisuals | undefined,
+  venueId: string,
   photoId: string,
   photoHash: string,
 ): boolean {
   const evidence = value && reviewed.get(value);
   return Boolean(
     evidence?.verified &&
+      evidence.venueId === venueId &&
       evidence.photoId === photoId &&
       evidence.photoHash === photoHash &&
       evidence.angle === (value?.angle && canonicalJson(value.angle)) &&
@@ -260,7 +266,7 @@ export async function verifyHostedReviewedVisuals(
   const evidence = reviewed.get(value);
   if (!evidence) throw new Error('Visuals not prepared through trusted approval');
   evidence.verified = false;
-  for (const file of value.files) {
+  for (const file of evidence.hostedFiles) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
@@ -269,13 +275,30 @@ export async function verifyHostedReviewedVisuals(
         signal: controller.signal,
         redirect: 'error',
       });
-      if (!response.ok) throw new Error('Reviewed visual is not hosted');
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.length !== file.sizeBytes || sha(bytes) !== file.sha256) {
+      if (!response.ok || !response.body) throw new Error('Reviewed visual is not hosted');
+      const reader = response.body.getReader();
+      const digest = createHash('sha256');
+      let size = 0;
+      try {
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          size += chunk.value.length;
+          if (size > file.sizeBytes) {
+            void reader.cancel().catch(() => {});
+            throw new Error('Hosted visual bytes differ from owner approval');
+          }
+          digest.update(chunk.value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (size !== file.sizeBytes || digest.digest('hex') !== file.sha256) {
         throw new Error('Hosted visual bytes differ from owner approval');
       }
     } finally {
       clearTimeout(timeout);
+      controller.abort();
     }
   }
   evidence.verified = true;

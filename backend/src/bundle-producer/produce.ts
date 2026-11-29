@@ -344,7 +344,12 @@ async function buildDish(
   if (
     preparedVisuals &&
     (!ownerPhoto ||
-      !matchesReviewedVisuals(preparedVisuals, ownerPhoto.photoId, ownerPhoto.sha256) ||
+      !matchesReviewedVisuals(
+        preparedVisuals,
+        request.venue_id,
+        ownerPhoto.photoId,
+        ownerPhoto.sha256,
+      ) ||
       wrongAngle ||
       wrongModel)
   ) {

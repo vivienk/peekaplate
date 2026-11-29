@@ -45,6 +45,20 @@ No provider call, deploy, public upload or GLB generation occurs in this PR.
 
 ## Required implementation before merging as a complete user-facing fix
 
+For the production three-quarter view, use a second photograph of the actual
+dish that shows the alternate angle. Retain the original photograph and its
+reviewed cutout. A captured image can satisfy ADR 0004 without inventing food
+surfaces or claiming calibrated depth. The review-only thumbnail does
+not meet that condition. The canonical owner workflow still needs to admit
+and approve the alternate photo, bind its exact bytes to the current dish
+revision, and publish it through the existing protected bundle producer.
+Any generated geometry involving unseen surfaces requires a separate
+approved change to the visual policy.
+
+Local regressions cover a cutout request that fails with a usable angled
+asset, keeping the photo visible while an angle loads, and hosted bytes and
+venue matching. They use synthetic signed-menu and hosting routes.
+
 1. **Owner generation:** authenticate staff and venue; confirm photo rights and reviewed angled-image rights;
    select current approved source photo/revision and its approved angled render; submit one bounded Tripo/Meshy
    image-to-3D job using server-side secrets only. Enforce attempts, timeout,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   matchesReviewedVisuals,
   prepareReviewedVisuals,
@@ -79,21 +79,52 @@ describe('reviewed 2.5D and GLB publication boundary', () => {
     expect(prepared.files).toHaveLength(2);
     expect(prepared.angle?.owner_approval_id).toBe(evidence.approval.approvalId);
     expect(prepared.model?.source_angle_sha256).toBe(sha(angle));
-    expect(matchesReviewedVisuals(prepared, evidence.photoId, originalHash)).toBe(false);
+    expect(matchesReviewedVisuals(prepared, evidence.venueId, evidence.photoId, originalHash)).toBe(
+      false,
+    );
     await verifyHostedReviewedVisuals(prepared, hosted(prepared));
-    expect(matchesReviewedVisuals(prepared, evidence.photoId, originalHash)).toBe(true);
-    expect(matchesReviewedVisuals({ ...prepared }, evidence.photoId, originalHash)).toBe(false);
-    expect(matchesReviewedVisuals(prepared, evidence.photoId, 'b'.repeat(64))).toBe(false);
+    expect(matchesReviewedVisuals(prepared, evidence.venueId, evidence.photoId, originalHash)).toBe(
+      true,
+    );
+    expect(
+      matchesReviewedVisuals({ ...prepared }, evidence.venueId, evidence.photoId, originalHash),
+    ).toBe(false);
+    expect(
+      matchesReviewedVisuals(prepared, evidence.venueId, evidence.photoId, 'b'.repeat(64)),
+    ).toBe(false);
     if (prepared.angle) prepared.angle.sha256 = 'c'.repeat(64);
-    expect(matchesReviewedVisuals(prepared, evidence.photoId, originalHash)).toBe(false);
+    expect(matchesReviewedVisuals(prepared, evidence.venueId, evidence.photoId, originalHash)).toBe(
+      false,
+    );
   });
 
   it('prevents public admission when hosted bytes mismatch approval', async () => {
     const prepared = prepareReviewedVisuals(input, evidence);
     await expect(
-      verifyHostedReviewedVisuals(prepared, (async () => new Response('tampered')) as typeof fetch),
-    ).rejects.toThrow();
-    expect(matchesReviewedVisuals(prepared, evidence.photoId, originalHash)).toBe(false);
+      verifyHostedReviewedVisuals(prepared, async () => new Response(new Uint8Array(angle.length))),
+    ).rejects.toThrow('Hosted visual bytes differ from owner approval');
+    expect(matchesReviewedVisuals(prepared, evidence.venueId, evidence.photoId, originalHash)).toBe(
+      false,
+    );
+  });
+
+  it('cancels an oversized hosted response as soon as the approved size is exceeded', async () => {
+    const prepared = prepareReviewedVisuals({ angle: input.angle }, evidence);
+    const cancel = vi.fn();
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(angle.length + 1));
+          controller.enqueue(new Uint8Array(1));
+          controller.close();
+        },
+        cancel,
+      }),
+    );
+    await expect(
+      verifyHostedReviewedVisuals(prepared, (async () => response) as typeof fetch),
+    ).rejects.toThrow('Hosted visual bytes differ from owner approval');
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it('rejects unreviewed, stale, mismatched or invalid source inputs', () => {
@@ -120,6 +151,8 @@ describe('reviewed 2.5D and GLB publication boundary', () => {
     const prepared = prepareReviewedVisuals({ angle: input.angle }, evidence);
     expect(prepared.model).toBeUndefined();
     await verifyHostedReviewedVisuals(prepared, hosted(prepared));
-    expect(matchesReviewedVisuals(prepared, evidence.photoId, originalHash)).toBe(true);
+    expect(matchesReviewedVisuals(prepared, evidence.venueId, evidence.photoId, originalHash)).toBe(
+      true,
+    );
   });
 });
