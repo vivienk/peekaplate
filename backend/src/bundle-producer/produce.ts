@@ -333,14 +333,20 @@ async function buildDish(
     );
   }
   const preparedVisuals = options.ownerVisuals?.get(source.dishId);
+  const wrongAngle = preparedVisuals?.angle
+    ? preparedVisuals.angle.dish_id !== source.dishId ||
+      preparedVisuals.angle.dish_revision_id !== source.dishRevisionId
+    : false;
+  const wrongModel = preparedVisuals?.model
+    ? preparedVisuals.model.dish_id !== source.dishId ||
+      preparedVisuals.model.dish_revision_id !== source.dishRevisionId
+    : false;
   if (
     preparedVisuals &&
     (!ownerPhoto ||
       !matchesReviewedVisuals(preparedVisuals, ownerPhoto.photoId, ownerPhoto.sha256) ||
-      preparedVisuals.angle?.dish_id !== source.dishId && !!preparedVisuals.angle ||
-      preparedVisuals.model?.dish_id !== source.dishId && !!preparedVisuals.model ||
-      preparedVisuals.angle?.dish_revision_id !== source.dishRevisionId && !!preparedVisuals.angle ||
-      preparedVisuals.model?.dish_revision_id !== source.dishRevisionId && !!preparedVisuals.model)
+      wrongAngle ||
+      wrongModel)
   ) {
     throw new BundleProducerError(
       'asset_revision_mismatch',
