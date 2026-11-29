@@ -295,7 +295,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Date ranges stay in preview until signed reports support them. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. Owners review description ingredient proposals, and the correction command retains dismissals. Typed allergen aliases must identify the stored allergen. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps.",
+      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Date ranges stay in preview until signed reports support them. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. Owners review description ingredient proposals, and the correction command retains dismissals. Typed allergen aliases must identify the stored allergen. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps. A provider-confirmed owner token is reused until any auth event or five minutes; the live workspace loads as its own chunk in parallel with the session check.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -487,7 +487,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8353bbe783deba6c6fe72eac5b4be69c262716f36cd7d4fb9c76c61d5e15060a"
+      "sourceFingerprint": "0b984d28b879df0938c1abe8063c627e1f2887a561911f21e7af54266b2a78e1"
     },
     {
       "id": "backend",

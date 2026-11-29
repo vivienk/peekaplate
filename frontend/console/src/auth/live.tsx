@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../style.css';
 import { PRODUCTION_OWNER_API_ORIGIN, readWorkspaceApiBase } from '../owner/api-origin';
-import { OwnerWorkspace } from '../owner/OwnerWorkspace';
 import { OWNER_AUTH_PATH, OWNER_PAGE_PATHS, ownerPageForPath } from '../owner/routes';
 import { isAuthCallbackPath, readConfirmationCode } from './callback';
 import { OwnerAuth } from './OwnerAuth';
@@ -30,6 +29,15 @@ if (window.location.search || window.location.hash)
   );
 const config = readOwnerAuthConfig(import.meta.env, window.location.origin);
 const runtime = config ? connectOwnerAuth(config) : null;
+// The workspace (dashboard, menu, onboarding, publish) is its own download. It starts now, in
+// parallel with the session check, so a signed-in refresh never waits for one after the other and
+// the sign-in screen never waits for dashboard code.
+const workspaceModule = runtime && !isCallback ? import('../owner/OwnerWorkspace') : null;
+const OwnerWorkspace = lazy(() =>
+  (workspaceModule ?? import('../owner/OwnerWorkspace')).then((module) => ({
+    default: module.OwnerWorkspace,
+  })),
+);
 const configuredApi = readWorkspaceApiBase(import.meta.env.VITE_PUBLIC_API_URL);
 const productionApi = configuredApi === PRODUCTION_OWNER_API_ORIGIN;
 const apiBase = production === productionApi ? configuredApi : null;
@@ -250,7 +258,13 @@ function LiveOwnerAuth({ auth }: { auth: OwnerAuthRuntime }) {
 
   if (owner)
     return (
-      <>
+      <Suspense
+        fallback={
+          <main>
+            <p role="status">Loading your workspace…</p>
+          </main>
+        }
+      >
         <OwnerWorkspace
           key={owner.id}
           auth={auth}
@@ -266,7 +280,7 @@ function LiveOwnerAuth({ auth }: { auth: OwnerAuthRuntime }) {
           signingOut={busy}
         />
         {message && <p role="alert">{message}</p>}
-      </>
+      </Suspense>
     );
 
   return (

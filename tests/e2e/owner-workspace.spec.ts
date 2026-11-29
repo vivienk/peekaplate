@@ -2354,11 +2354,29 @@ for (const permission of ['editor', 'revoked'] as const) {
   });
 }
 
-test('an expired identity removes the shell before an API request can use it', async ({
+test('a dashboard refresh asks the provider about the owner once, then reuses that token', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  await signIn(page);
+  await expect(page.locator('.owner-shell')).toBeVisible();
+  const identityBefore = state.identityRequests;
+  const apiBefore = state.apiCalls.length;
+  await page.reload();
+  await expect(page.locator('.owner-identity__name')).toHaveText(venue.name);
+  await expect.poll(() => state.apiCalls.length).toBeGreaterThan(apiBefore + 1);
+  await page.waitForLoadState('networkidle');
+  // One check that the session is still valid; every API request after it reuses that token.
+  expect(state.identityRequests - identityBefore).toBe(1);
+});
+
+test('once the token reuse window has passed, an expired identity removes the shell before an API request can use it', async ({
   context,
   page,
 }) => {
   const state = await fixture(context, true);
+  await page.clock.install();
   await signIn(page);
   await expect(page.locator('.owner-shell')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reload saved work', exact: true })).toBeVisible();
@@ -2368,6 +2386,9 @@ test('an expired identity removes the shell before an API request can use it', a
   await expect.poll(() => state.apiCalls.some(({ path }) => path === thumbnailPath)).toBe(true);
   const beforeExpiry = [...state.apiCalls];
   state.denyIdentity = true;
+  // A token the provider confirmed is reused for five minutes (Sai, 28 Nov); after that the next
+  // request asks the provider again and a denial still stops it.
+  await page.clock.setSystemTime(Date.now() + 5 * 60_000 + 1_000);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
   await expect(page.locator('.owner-shell')).toHaveCount(0);

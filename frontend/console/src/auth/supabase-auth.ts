@@ -56,6 +56,12 @@ function confirmed(user: User | null): user is User {
 
 export type SignedInOwner = { id: string; email: string };
 
+// A token the provider has just confirmed is reused for later API calls instead of asking the
+// provider again before every request (agreed with Sai, 28 Nov). Any auth event (sign-in, sign-out,
+// token refresh, another owner) bumps sessionVersion and drops it, and it is rechecked after this
+// long at most. The API still verifies the token on every request.
+export const VERIFIED_TOKEN_REUSE_MS = 5 * 60_000;
+
 export function connectOwnerAuth(config: OwnerAuthConfig, fetcher: typeof fetch = fetch) {
   let recovery: {
     client: SupabaseClient;
@@ -64,8 +70,13 @@ export function connectOwnerAuth(config: OwnerAuthConfig, fetcher: typeof fetch 
     abort: AbortController;
   } | null = null;
   let sessionVersion = 0;
+  let verified: { token: string; actorId: string; version: number; at: number } | null = null;
+  function rememberVerified(token: string, actorId: string, version: number) {
+    if (version === sessionVersion) verified = { token, actorId, version, at: Date.now() };
+  }
   function clearRecovery() {
     sessionVersion++;
+    verified = null;
     recovery?.abort.abort();
     recovery = null;
   }
@@ -133,8 +144,14 @@ export function connectOwnerAuth(config: OwnerAuthConfig, fetcher: typeof fetch 
   });
 
   async function signedInOwner(): Promise<SignedInOwner | null> {
-    const { data, error } = await client.auth.getUser();
-    return !error && confirmed(data.user) ? { id: data.user.id, email: data.user.email! } : null;
+    const version = sessionVersion;
+    const { data: current } = await client.auth.getSession();
+    const token = current.session?.access_token;
+    if (!token) return null;
+    const { data, error } = await client.auth.getUser(token);
+    if (error || !confirmed(data.user)) return null;
+    rememberVerified(token, data.user.id, version);
+    return { id: data.user.id, email: data.user.email! };
   }
 
   async function accessTokenFor(actorId: string): Promise<string | null> {
@@ -148,14 +165,22 @@ export function connectOwnerAuth(config: OwnerAuthConfig, fetcher: typeof fetch 
           if (lastActorId === actorId) continue;
           return null;
         }
+        if (
+          verified?.token === session.access_token &&
+          verified.actorId === actorId &&
+          verified.version === version &&
+          Date.now() - verified.at < VERIFIED_TOKEN_REUSE_MS
+        )
+          return session.access_token;
         const checked = await client.auth.getUser(session.access_token);
         if (sessionVersion !== version && lastActorId === actorId) continue;
-        return !checked.error &&
+        const ok =
+          !checked.error &&
           confirmed(checked.data.user) &&
           checked.data.user.id === actorId &&
-          sessionVersion === version
-          ? session.access_token
-          : null;
+          sessionVersion === version;
+        if (ok) rememberVerified(session.access_token, actorId, version);
+        return ok ? session.access_token : null;
       }
       return null;
     } catch {
