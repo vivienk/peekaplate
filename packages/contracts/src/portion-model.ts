@@ -26,6 +26,7 @@ export const PrivatePortionModelV1Schema = z.strictObject({
   source_photo_id: z.uuid(),
   source_photo_sha256: sha256,
   source_angle_sha256: sha256.optional(),
+  generation_input: z.enum(['source_photo', 'approved_angle']).optional(),
   provider: z.enum(['tripo', 'meshy']),
   storage_key: modelKey,
   sha256,
@@ -33,6 +34,13 @@ export const PrivatePortionModelV1Schema = z.strictObject({
   mime_type: z.literal('model/gltf-binary'),
   validation_status: z.enum(['needs_review', 'validated', 'rejected']),
   geometry_is_estimated: z.literal(true),
+}).superRefine((value, ctx) => {
+  if (value.generation_input === 'approved_angle' && !value.source_angle_sha256)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['source_angle_sha256'],
+      message: 'Models based on an angled image require that approved source hash',
+    });
 });
 
 export type PrivatePortionModelV1 = z.infer<typeof PrivatePortionModelV1Schema>;
@@ -47,6 +55,7 @@ export const PublicPortionModelV1Schema = z.strictObject({
   dish_revision_id: z.uuid(),
   source_photo_sha256: sha256,
   source_angle_sha256: sha256.optional(),
+  generation_input: z.enum(['source_photo', 'approved_angle']).optional(),
   owner_approval_id: z.uuid(),
   provider: z.enum(['tripo', 'meshy']),
   url: httpsModelUrl,
