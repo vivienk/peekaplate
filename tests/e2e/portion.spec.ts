@@ -26,14 +26,32 @@ type Mode =
   | 'mismatched-serving'
   | 'angle-only'
   | 'angle-broken-cutout'
-  | 'angle-broken';
+  | 'angle-broken'
+  | 'model-cutout';
 async function openMenu(page: Page, mode: Mode = 'valid') {
+  const model = mode === 'model-cutout' ? portalTestGLB(true) : undefined;
   const content = JSON.parse(
     readFileSync('packages/contracts/fixtures/public-menu-bundle.v1/bundle.json', 'utf8'),
   );
   for (const category of content.categories)
     for (const dish of category.dishes) {
       if (!dish.complete || mode === 'missing' || mode === 'no-photo') continue;
+      if (model) {
+        dish.portion_model = {
+          schema_version: 1,
+          dish_id: dish.dish_id,
+          dish_revision_id: dish.dish_revision_id,
+          source_photo_sha256: 'a'.repeat(64),
+          generation_input: 'source_photo',
+          owner_approval_id: '55555555-5555-4555-8555-555555555555',
+          provider: 'tripo',
+          url: 'https://assets.example.test/review-model.glb',
+          sha256: hash(model),
+          size_bytes: model.length,
+          mime_type: 'model/gltf-binary',
+          geometry_is_estimated: true,
+        };
+      }
       if (mode === 'angle-only' || mode === 'angle-broken' || mode === 'angle-broken-cutout') {
         dish.portion_angle = {
           schema_version: 1,
@@ -150,6 +168,13 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     route.fulfill({ contentType: 'application/json', body: bytes }),
   );
   await page.route('https://assets.example.test/**', async (route) => {
+    if (model && route.request().url().endsWith('/review-model.glb')) {
+      return route.fulfill({
+        contentType: 'model/gltf-binary',
+        body: model,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      });
+    }
     if (route.request().url().endsWith('/review-angle.png')) {
       if (mode === 'angle-broken') return route.fulfill({ status: 404 });
       return route.fulfill({
@@ -234,6 +259,28 @@ test('a failed cutout leaves the independently approved angle available', async 
   await expect(page.locator('.pp-portion__status')).toContainText(
     'AI-estimated three-quarter view',
   );
+});
+
+test('a legacy approved cutout works without AbortSignal.any', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
+  });
+  await openMenu(page);
+  await openPortion(page);
+  await expect(page.locator('.pp-portion__css')).toBeVisible();
+  await expect(page.locator('.pp-portion__status')).toContainText('Drag to tilt the plate');
+});
+
+test('a published model context loss returns to the verified cutout', async ({ page }) => {
+  await openMenu(page, 'model-cutout');
+  await openPortion(page);
+  const canvas = page.locator('.pp-portion__model3d canvas');
+  await expect(canvas).toBeVisible();
+  await expect(page.locator('.pp-portion__css')).toBeHidden();
+  await canvas.dispatchEvent('webglcontextlost');
+  await expect(canvas).toHaveCount(0);
+  await expect(page.locator('.pp-portion__css')).toBeVisible();
+  await expect(page.locator('.pp-portion__status')).toContainText('3D unavailable');
 });
 
 test('an angle loading independently does not hide the original photograph', async ({ page }) => {

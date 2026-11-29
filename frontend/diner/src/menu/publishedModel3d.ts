@@ -6,6 +6,7 @@ export async function mountPublished3d(
   stage: HTMLElement,
   model: PublicPortionModelV1,
   signal: AbortSignal,
+  onUnavailable: () => void,
 ): Promise<() => void> {
   const THREE = await import('three');
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
@@ -73,17 +74,49 @@ export async function mountPublished3d(
   }
   signal.throwIfAborted();
   const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
-  signal.throwIfAborted();
+  const releaseModel = () => {
+    const geometry = new Set<import('three').BufferGeometry>();
+    const materials = new Set<import('three').Material>();
+    const textures = new Set<import('three').Texture>();
+    const bitmaps = new Set<ImageBitmap>();
+    for (const scene of gltf.scenes) {
+      scene.traverse((node) => {
+        if (!(node instanceof THREE.Mesh)) return;
+        geometry.add(node.geometry);
+        for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+          materials.add(material);
+          for (const value of Object.values(material)) {
+            if (!(value instanceof THREE.Texture)) continue;
+            textures.add(value);
+            if (typeof ImageBitmap !== 'undefined' && value.source.data instanceof ImageBitmap)
+              bitmaps.add(value.source.data);
+          }
+        }
+      });
+    }
+    for (const resource of [...geometry, ...materials, ...textures]) resource.dispose();
+    for (const bitmap of bitmaps) bitmap.close();
+  };
+  if (signal.aborted) {
+    releaseModel();
+    signal.throwIfAborted();
+  }
 
   const root = document.createElement('div');
   root.className = 'pp-portion__model3d';
   root.setAttribute('aria-label', 'Rotatable estimated 3D dish');
   root.style.cssText = 'position:absolute;inset:0;z-index:3;touch-action:none;';
-  const renderer = new THREE.WebGLRenderer({
-    antialias: true,
-    alpha: true,
-    powerPreference: 'low-power',
-  });
+  let renderer: import('three').WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'low-power',
+    });
+  } catch (error) {
+    releaseModel();
+    throw error;
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -99,6 +132,7 @@ export async function mountPublished3d(
   const largest = Math.max(extent.x, extent.y, extent.z);
   if (!Number.isFinite(largest) || largest <= 0 || largest > 1e6) {
     renderer.dispose();
+    releaseModel();
     root.remove();
     throw new Error('Invalid 3D geometry bounds');
   }
@@ -120,7 +154,12 @@ export async function mountPublished3d(
   let frame = 0;
   let disposed = false;
   const render = () => {
-    if (!disposed) renderer.render(scene, camera);
+    if (disposed) return;
+    try {
+      renderer.render(scene, camera);
+    } catch {
+      unavailable();
+    }
   };
   const schedule = () => {
     cancelAnimationFrame(frame);
@@ -143,19 +182,18 @@ export async function mountPublished3d(
     resize.disconnect();
     controls.removeEventListener('change', schedule);
     controls.dispose();
-    object.traverse((node) => {
-      if (!(node instanceof THREE.Mesh)) return;
-      node.geometry.dispose();
-      for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
-        for (const value of Object.values(material))
-          if (value instanceof THREE.Texture) value.dispose();
-        material.dispose();
-      }
-    });
+    renderer.domElement.removeEventListener('webglcontextlost', unavailable);
+    releaseModel();
     renderer.dispose();
     root.remove();
     signal.removeEventListener('abort', dispose);
   };
+  const unavailable = () => {
+    if (disposed) return;
+    dispose();
+    onUnavailable();
+  };
+  renderer.domElement.addEventListener('webglcontextlost', unavailable, { once: true });
   signal.addEventListener('abort', dispose, { once: true });
   if (signal.aborted) {
     dispose();

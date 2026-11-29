@@ -303,14 +303,17 @@ export function bindPortionPreview(
       }
       if (renderManifest) {
         const cutout = new AbortController();
-        const cutoutTimeout = hasAlternative ? setTimeout(() => cutout.abort(), 5000) : undefined;
+        const abortCutout = () => cutout.abort();
+        const cutoutTimeout = hasAlternative ? setTimeout(abortCutout, 5000) : undefined;
+        if (hasAlternative)
+          controller.signal.addEventListener('abort', abortCutout, { once: true });
         try {
           const { mount } = await import('./portionRenderer');
           if (controller.signal.aborted || disposed) return;
           const mounted = await mount(
             stage,
             renderManifest,
-            AbortSignal.any([controller.signal, cutout.signal]),
+            hasAlternative ? cutout.signal : controller.signal,
           );
           if (controller.signal.aborted || disposed) {
             mounted.dispose();
@@ -322,6 +325,7 @@ export function bindPortionPreview(
           renderManifest = undefined;
         } finally {
           clearTimeout(cutoutTimeout);
+          controller.signal.removeEventListener('abort', abortCutout);
         }
       }
       if (controller.signal.aborted || disposed) return;
@@ -393,10 +397,27 @@ export function bindPortionPreview(
           model3dAbort = job;
           button.disabled = true;
           status.textContent = 'Loading verified 3D dish…';
+          const unavailable = () => {
+            if (model3dAbort !== job || controller.signal.aborted || !active || disposed) return;
+            model3dDispose = undefined;
+            model3dAbort = undefined;
+            job.abort();
+            if (!renderer && !angledDispose) {
+              fallback();
+              return;
+            }
+            button.disabled = false;
+            button.textContent = 'View in 3D';
+            button.setAttribute('aria-pressed', 'false');
+            refreshVisual();
+            status.textContent = angledDispose
+              ? '3D unavailable. Showing reviewed three-quarter view.'
+              : '3D unavailable. The 2.5D/photo preview remains available.';
+          };
           try {
             const { mountPublished3d } = await import('./publishedModel3d');
             if (job.signal.aborted || controller.signal.aborted) return;
-            const dispose = await mountPublished3d(stage, approvedModel, job.signal);
+            const dispose = await mountPublished3d(stage, approvedModel, job.signal, unavailable);
             if (job.signal.aborted || controller.signal.aborted || disposed) {
               dispose();
               return;
@@ -406,15 +427,7 @@ export function bindPortionPreview(
             button.setAttribute('aria-pressed', 'true');
             refreshVisual();
           } catch {
-            if (model3dAbort === job && !controller.signal.aborted && active && !disposed) {
-              if (!renderer && !angledDispose) {
-                fallback();
-                return;
-              }
-              status.textContent = angledDispose
-                ? '3D unavailable. Showing reviewed three-quarter view.'
-                : '3D unavailable. The 2.5D/photo preview remains available.';
-            }
+            unavailable();
           } finally {
             clearTimeout(modelTimeout);
             if (!disposed && model3dAbort === job) button.disabled = false;
