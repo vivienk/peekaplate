@@ -48,11 +48,27 @@ describe('PortionModel v1 trust boundary', () => {
     expect(privateValid({ ...privateCandidate, storage_key: 'menu-assets/public.glb' })).toBe(
       false,
     );
+    expect(privateValid({ ...privateCandidate, generation_input: 'approved_angle' })).toBe(false);
+    expect(
+      privateValid({
+        ...privateCandidate,
+        generation_input: 'approved_angle',
+        source_angle_sha256: 'c'.repeat(64),
+      }),
+    ).toBe(true);
   });
   it('requires explicit review evidence for public model metadata', () => {
     expect(publicValid(publicModel)).toBe(true);
     expect(publicValid({ ...publicModel, owner_approval_id: undefined })).toBe(false);
     expect(publicValid({ ...publicModel, geometry_is_estimated: false })).toBe(false);
+    expect(publicValid({ ...publicModel, generation_input: 'approved_angle' })).toBe(false);
+    expect(
+      publicValid({
+        ...publicModel,
+        generation_input: 'approved_angle',
+        source_angle_sha256: 'c'.repeat(64),
+      }),
+    ).toBe(true);
     expect(publicValid({ ...publicModel, validation_status: 'needs_review' })).toBe(false);
   });
   it('rejects insecure or oversized public models', () => {
