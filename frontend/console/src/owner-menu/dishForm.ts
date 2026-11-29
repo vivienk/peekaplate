@@ -89,13 +89,72 @@ export function emptyManualDish(): DishForm {
 const text = (value: string | null | undefined) => value ?? '';
 const orNull = (value: string) => (value.trim() === '' ? null : value.trim());
 
+// Ingredients named in a dish's own description (Jeffin, Nov 29): the menu scan sometimes lists
+// only some of them. A plain text split, no AI: commas, "and", "with", "on", "in" and similar join
+// words separate the parts. A part is skipped when it negates or offers a choice ("no nuts",
+// "optional", "or"), mentions a price or quantity, or reads like a sentence (more than 4 words).
+// Results are proposals the owner reviews; they never confirm or rule out an ingredient.
+const JOINS = /,|\/|\s+(?:and|&|with|w\/|on|over|in|into|plus|atop|alongside)\s+/i;
+const LEADING =
+  /^(?:and|with|a|an|the|some|our|fresh(?:ly)? made|served|topped|tossed|finished|drizzled|garnished|sprinkled|glazed|choice of|your choice of)\s+/i;
+const SKIP =
+  /\b(?:no|not|without|free|optional|optionally|or|add|added|extra|sub|substitute|ask|available|request|choice|side|sides)\b|[\d$€£¥₹+%]/i;
+// A part that is only a serving word ("Served on sourdough" leaves "Served").
+const FILLER_ONLY =
+  /^(?:served|topped|tossed|finished|drizzled|garnished|sprinkled|glazed|made|cooked|baked)$/i;
+const MAX_WORDS = 4;
+const MAX_FROM_DESCRIPTION = 20;
+
+export function ingredientsFromDescription(
+  description: string,
+  existing: readonly string[] = [],
+): string[] {
+  const known = existing.map((item) => item.trim().toLowerCase()).filter(Boolean);
+  const overlaps = (a: string, b: string) =>
+    a === b || ` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `);
+  const found: string[] = [];
+  for (const sentence of description.normalize('NFKC').split(/[.;:!?\n()]+/)) {
+    for (const raw of sentence.split(JOINS)) {
+      let part = raw.trim();
+      for (let previous = ''; previous !== part; ) {
+        previous = part;
+        part = part.replace(LEADING, '').trim();
+      }
+      part = part.replace(/^[-–—*•'"\s]+|[-–—*•'"\s]+$/g, '');
+      const key = part.toLowerCase();
+      if (
+        part.length < 2 ||
+        part.length > 40 ||
+        part.split(/\s+/).length > MAX_WORDS ||
+        SKIP.test(part) ||
+        FILLER_ONLY.test(part) ||
+        [...known, ...found.map((item) => item.toLowerCase())].some((item) => overlaps(item, key))
+      )
+        continue;
+      found.push(part);
+      if (found.length >= MAX_FROM_DESCRIPTION) return found;
+    }
+  }
+  return found;
+}
+
 // Screen 9 prefilled from one OCR candidate in the review session.
 export function dishFromReviewItem(
   extractionId: string,
   item: ReviewCandidateItemResponse,
 ): DishForm {
   const { effective, review } = item;
-  const ingredients = effective.ingredients ?? null;
+  const scanned = effective.ingredients ?? [];
+  // Add the description's other ingredients until the owner has edited this dish's ingredients,
+  // so anything they removed never comes back.
+  const fromDescription = review.editedFields.includes('ingredients')
+    ? []
+    : ingredientsFromDescription(effective.description ?? '', scanned).slice(
+        0,
+        Math.max(0, 80 - scanned.length),
+      );
+  const ingredients =
+    scanned.length || fromDescription.length ? [...scanned, ...fromDescription] : null;
   const uncertain = new Set<string>(review.incompleteFields);
   if (!effective.category) uncertain.add('category');
   if (!effective.description) uncertain.add('description');
@@ -121,6 +180,8 @@ export function dishFromReviewItem(
       ingredients && ingredients.length > 0
         ? { status: 'proposed', items: [...ingredients] }
         : { status: 'unknown', items: [] },
+    // Tagged like other suggestions so the owner sees which ones came from the description.
+    ...(fromDescription.length > 0 && { aiIng: fromDescription }),
     // Only an explicit owner correction can add these; extraction never supplies them.
     allergens: effective.allergens ?? { status: 'unknown', items: [] },
     ...(effective.dietary !== undefined && { dietary: [...effective.dietary] }),

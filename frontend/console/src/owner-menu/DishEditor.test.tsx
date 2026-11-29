@@ -152,9 +152,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
         onChange,
         suggestIngredients,
       });
-      captured.buttons
-        .find((button) => button.children === 'Suggest with AI')!
-        .onClick?.({} as never);
+      captured.buttons.find((button) => button.children === 'Suggest')!.onClick?.({} as never);
       await Promise.resolve();
       await Promise.resolve();
       expect(suggestIngredients).toHaveBeenCalledTimes(1);
@@ -172,9 +170,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       onReviewConfirmedChange,
       suggestIngredients: async () => ['Carrot', 'Peas'],
     });
-    captured.buttons
-      .find((button) => button.children === 'Suggest with AI')!
-      .onClick?.({} as never);
+    captured.buttons.find((button) => button.children === 'Suggest')!.onClick?.({} as never);
     await Promise.resolve();
     await Promise.resolve();
     expect(onChange).toHaveBeenCalledWith(
@@ -256,7 +252,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     const html = () => render({ value: emptyManualDish(), onChange, suggestAllergens });
     html();
     captured.buttons
-      .filter((button) => button.children === 'Suggest with AI')
+      .filter((button) => button.children === 'Suggest')
       .at(-1)!
       .onClick?.({} as never);
     await Promise.resolve();

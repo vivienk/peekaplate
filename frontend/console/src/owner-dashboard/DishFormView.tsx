@@ -506,6 +506,7 @@ export function DishFormView({
                 size="md"
                 type="button"
                 disabled={busy || !suggestIngredients}
+                aria-label="Suggest ingredients"
                 onClick={() => {
                   setSuggestionError('');
                   void suggestIngredients?.(dr.name)
@@ -529,7 +530,7 @@ export function DishFormView({
                     );
                 }}
               >
-                Suggest with AI
+                Suggest
               </Btn>
             </div>
             {tags('Ingredients', dr.ing, dr.aiIng, (t) =>
@@ -562,6 +563,7 @@ export function DishFormView({
                 size="md"
                 type="button"
                 disabled={busy || !suggestAllergens}
+                aria-label="Suggest allergens"
                 onClick={() => {
                   setSuggestionError('');
                   void suggestAllergens?.(dr.name, dr.ing)
@@ -588,7 +590,7 @@ export function DishFormView({
                     );
                 }}
               >
-                Suggest with AI
+                Suggest
               </Btn>
             </div>
             {tags('Allergens', dr.alg, dr.aiAlg, (t) =>

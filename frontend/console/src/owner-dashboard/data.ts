@@ -784,7 +784,7 @@ export function suggestIng(name: string): string[] {
   return out.length ? [...new Set(out)] : ['Seasonal vegetables', 'Fresh herbs'];
 }
 
-// Demo stand-in for "Suggest with AI" on allergens: keyword rules over the name and ingredients.
+// Demo stand-in for "Suggest" on allergens: keyword rules over the name and ingredients.
 // Suggestions are proposals only; the owner must review them before diners can see anything.
 export function suggestAlg(name: string, ing: string[]): string[] {
   const s = [name, ...ing].join(' ').toLowerCase();
