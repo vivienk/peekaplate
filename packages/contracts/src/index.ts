@@ -1,4 +1,5 @@
 import { PublicPortionSchema, ServingCountSchema } from './portion';
+import { PublicPortionModelV1Schema } from './portion-model';
 
 export * from './portion-model';
 export * from './owner-actions';
@@ -223,6 +224,7 @@ export const PublicMenuIncompleteDishSchema = z.strictObject({
 
 export const PublicMenuCompleteDishSchema = z.strictObject({
   portion: PublicPortionSchema.optional(),
+  portion_model: PublicPortionModelV1Schema.optional(),
   serving_count: ServingCountSchema.optional(),
   ...publicMenuDishIdentity,
   complete: z.literal(true),
