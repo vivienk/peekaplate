@@ -23,7 +23,9 @@ type Mode =
   | 'branding'
   | 'measured-serving'
   | 'measured-without-count'
-  | 'mismatched-serving';
+  | 'mismatched-serving'
+  | 'angle-only'
+  | 'angle-broken';
 async function openMenu(page: Page, mode: Mode = 'valid') {
   const content = JSON.parse(
     readFileSync('packages/contracts/fixtures/public-menu-bundle.v1/bundle.json', 'utf8'),
@@ -31,6 +33,25 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
   for (const category of content.categories)
     for (const dish of category.dishes) {
       if (!dish.complete || mode === 'missing' || mode === 'no-photo') continue;
+      if (mode === 'angle-only' || mode === 'angle-broken') {
+        dish.portion_angle = {
+          schema_version: 1,
+          dish_id: dish.dish_id,
+          dish_revision_id: dish.dish_revision_id,
+          source_photo_sha256: 'a'.repeat(64),
+          owner_approval_id: '55555555-5555-4555-8555-555555555555',
+          url: 'https://assets.example.test/review-angle.png',
+          sha256: hash(images[1]!),
+          size_bytes: images[1]!.length,
+          mime_type: 'image/png',
+          width: 64,
+          height: 64,
+          angle: 'three_quarter',
+          geometry_is_estimated: true,
+        };
+        delete dish.portion;
+        continue;
+      }
       const dishImages = dish.name === 'Roast Chicken' ? [images[0]!, blue] : images;
       if (mode === 'measured-serving' || mode === 'mismatched-serving')
         dish.serving_count = dish.name === 'Roast Chicken' ? 2 : 1;
@@ -126,6 +147,14 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     route.fulfill({ contentType: 'application/json', body: bytes }),
   );
   await page.route('https://assets.example.test/**', async (route) => {
+    if (route.request().url().endsWith('/review-angle.png')) {
+      if (mode === 'angle-broken') return route.fulfill({ status: 404 });
+      return route.fulfill({
+        contentType: 'image/png',
+        body: images[1]!,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      });
+    }
     if (route.request().url().endsWith('/logo.png'))
       return route.fulfill({
         contentType: 'image/svg+xml',
@@ -169,6 +198,30 @@ async function openPortion(page: Page, keepPortal = false) {
     await page.getByRole('button', { name: 'Back to preview', exact: true }).click();
   }
 }
+
+
+test('approved angle renders without requiring a cutout manifest', async ({ page }) => {
+  await openMenu(page, 'angle-only');
+  await openPortion(page);
+  await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
+  await expect(page.locator('.pp-portion__css')).toHaveCount(0);
+  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
+  await expect(page.locator('.pp-portion__status')).toContainText('AI-estimated three-quarter view');
+  await page.getByText('Preview controls', { exact: true }).click();
+  await page.getByRole('button', { name: 'Show original photo' }).click();
+  await expect(page.locator('.pp-portion__approved-angle')).toBeHidden();
+  await page.getByRole('button', { name: 'Show portion preview' }).click();
+  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
+});
+
+test('invalid approved angle keeps the original photograph without cutout', async ({ page }) => {
+  await openMenu(page, 'angle-broken');
+  await openPortion(page);
+  await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'fallback');
+  await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
+  await expect(page.locator('.pp-portion__css')).toHaveCount(0);
+  await expect(page.locator('.pp-portion__status')).toContainText('Showing photo instead');
+});
 
 test('closing a portion preview preserves the Saved return label and destination', async ({
   page,
