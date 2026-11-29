@@ -207,26 +207,19 @@ describe('materialized URL source provenance', () => {
     ]);
   });
 
-  it('reports menu_file_link_required for client-rendered JS menu pages without linked files', async () => {
-    const ricosLikeHtml = `<!doctype html><html><body>
+  it('reports menu_file_link_required for client-rendered JS pages without static menu data or linked files', async () => {
+    const spaHtml = `<!doctype html><html><body>
       <a href="tel:+15105716259">Call</a>
       <a href="https://maps.app.goo.gl/example">Maps</a>
-      <script>
-        const MENU=[{sec:"tacos",items:[{id:"taco",name:{en:"Tacos"},price:4}]}];
-        const IMG={"taco":"data:image/jpeg;base64,/9j/4AAQ"};
-        const tpl='<img src="\${IMG[i.id]}">';
-      </script>
+      <div id="root"></div>
+      <script src="/assets/app.js"></script>
+      <script>const tpl='<img src="\${IMG[i.id]}">';</script>
     </body></html>`;
     vi.mocked(safeFetch).mockResolvedValueOnce(
-      fetched(
-        'https://ricos-tacos-zapopan.vercel.app/',
-        new Uint8Array(),
-        'text/html',
-        ricosLikeHtml,
-      ),
+      fetched('https://spa-restaurant.example/', new Uint8Array(), 'text/html', spaHtml),
     );
     await expect(
-      materializeMenuUrl('https://ricos-tacos-zapopan.vercel.app/', crypto.randomUUID()),
+      materializeMenuUrl('https://spa-restaurant.example/', crypto.randomUUID()),
     ).rejects.toMatchObject({ code: 'menu_file_link_required' });
   });
 

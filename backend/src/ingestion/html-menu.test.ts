@@ -169,4 +169,46 @@ describe('HTML MenuItem URL ingestion', () => {
     expect(checked.candidates[0]?.original.status).toBe('needs_review');
     expect(() => structuredHtmlReviewResult(job, [])).toThrow('review_draft_mismatch');
   });
+
+  it('retrieves embedded static MENU literals safely when JSON-LD is absent', async () => {
+    const embeddedHtml = `<!doctype html><html><body>
+      <script>
+        const MENU = [{
+          sec: "tacos",
+          items: [
+            { id: "taco", name: { en: "Tacos", es: "Tacos" }, price: 4, d: { en: "Corn tortillas." } },
+            { id: "soda", name: { en: "Canned Soda" }, price: 2 }
+          ]
+        }];
+      </script>
+    </body></html>`;
+    const bytes = new TextEncoder().encode(embeddedHtml);
+    vi.mocked(safeFetch).mockResolvedValueOnce({
+      bytes,
+      content: embeddedHtml,
+      contentType: 'text/html; charset=utf-8',
+      finalUrl: 'https://ricos-tacos-zapopan.vercel.app/',
+      retrievedAt: '2026-11-29T18:00:00.000Z',
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      redirectCount: 0,
+      sizeBytes: bytes.length,
+    });
+    const found = await retrieveStructuredHtmlMenu('https://ricos-tacos-zapopan.vercel.app/');
+    expect(found.items).toEqual([
+      {
+        name: 'Tacos',
+        description: 'Corn tortillas.',
+        price: '4',
+        currency: null,
+        sourceText: 'Tacos — Corn tortillas. — 4',
+      },
+      {
+        name: 'Canned Soda',
+        description: null,
+        price: '2',
+        currency: null,
+        sourceText: 'Canned Soda — 2',
+      },
+    ]);
+  });
 });

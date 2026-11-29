@@ -3,7 +3,7 @@ import type { ReviewCandidateResult } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import { withOwnerMenuTransaction } from '../owner-menu';
 import { type SafeFetchResult } from '../retrieval/fetcher';
-import { discoverMenuAssets, parseHtmlSource } from '../retrieval/parser';
+import { discoverMenuAssets, extractEmbeddedMenuItems, parseHtmlSource } from '../retrieval/parser';
 import { safeFetchMenuSource } from './intake';
 import {
   createIngestionJob,
@@ -17,7 +17,7 @@ const SOURCE_KIND = 'jsonld_menu';
 
 function extractMenuItemsFromHtml(source: SafeFetchResult) {
   const parsed = parseHtmlSource(source.content, 'url-jsonld', source.finalUrl);
-  return parsed.segments
+  const jsonLdItems = parsed.segments
     .filter((segment) => segment.metadata?.schema_type === 'MenuItem')
     .slice(0, MAX_HTML_DISHES)
     .map((segment) => {
@@ -44,6 +44,20 @@ function extractMenuItemsFromHtml(source: SafeFetchResult) {
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
+  if (jsonLdItems.length > 0) return jsonLdItems;
+
+  return extractEmbeddedMenuItems(source.content)
+    .slice(0, MAX_HTML_DISHES)
+    .map((item) => {
+      const sourceText = [item.name, item.description, item.price_text].filter(Boolean).join(' — ');
+      return {
+        name: item.name,
+        description: item.description ?? null,
+        price: item.price_text ?? null,
+        currency: item.price_currency ?? null,
+        sourceText,
+      };
+    });
 }
 
 /**
