@@ -1,4 +1,4 @@
-import type { PublicPortion, PublicPortionModelV1 } from '@peekaplate/contracts';
+import type { PublicAngledPortionV1, PublicPortion, PublicPortionModelV1 } from '@peekaplate/contracts';
 // Wire shape mirrors the draft S3-RES-02 PublicMenuContentBundleSchema (PR #43). Only the adapter
 // and fixtures read it; screens use ./types. Replace with @peekaplate/contracts once RES-02 merges.
 export type WireImage = { url: string; width: number; height: number; alt: string };
@@ -10,6 +10,7 @@ export type WireIncompleteDish = { dish_id: string; dish_revision_id: string; co
 export type WireCompleteDish = {
   portion?: PublicPortion;
   portion_model?: PublicPortionModelV1;
+  portion_angle?: PublicAngledPortionV1;
   serving_count?: number;
   dish_id: string;
   dish_revision_id: string;
