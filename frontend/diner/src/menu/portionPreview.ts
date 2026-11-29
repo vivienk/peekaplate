@@ -364,7 +364,13 @@ export function bindPortionPreview(
             status.textContent = 'Estimated 3D geometry · drag to view genuinely different angles.';
           } catch {
             if (!job.signal.aborted && active && !disposed) {
-              status.textContent = '3D unavailable. The 2.5D/photo preview remains available.';
+              if (!renderer && !angledDispose) {
+                fallback();
+                return;
+              }
+              status.textContent = angledDispose
+                ? '3D unavailable. Showing reviewed three-quarter view.'
+                : '3D unavailable. The 2.5D/photo preview remains available.';
             }
           } finally {
             if (!disposed && !job.signal.aborted) button.disabled = false;
@@ -555,6 +561,15 @@ export function bindPortionPreview(
     local3d?.show2d();
     if (model3dDispose) {
       model3dButton?.click();
+    } else if (model3dAbort && !model3dAbort.signal.aborted) {
+      // Original-photo comparison must cancel an in-flight GLB load;
+      // it cannot allow a late model to cover the selected photograph.
+      model3dAbort.abort();
+      model3dAbort = undefined;
+      if (model3dButton) {
+        model3dButton.disabled = false;
+        model3dButton.textContent = 'View in 3D';
+      }
     }
     showOriginal = !showOriginal;
     stage.classList.toggle('pp-portion--original', showOriginal);
