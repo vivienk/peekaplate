@@ -774,7 +774,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c1694f65b7d235322508a98892a1a88b19447ff06a095cd58aa96658df5f3df4"
+      "sourceFingerprint": "443996b3a09cde93b639e54b41ec9c7573b7c8a231861e07b1f0a3e1e9cf93fc"
     },
     {
       "id": "database",
@@ -965,7 +965,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0008-agent-context-and-review.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "6de26962de2dbd484415e39cd6bfbd2b73a4eaef589faa60ed34e2c70e4d3ead"
+      "sourceFingerprint": "ed2e1d3162c942177b72b84701b7a8d8c8de4faafd50a21612a0823daa6ea386"
     },
     {
       "id": "analytics",
