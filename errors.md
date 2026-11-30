@@ -5821,3 +5821,11 @@ observed during the wider eight-worker run.
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T03:38:11.609Z","exitCode":1}
 ```
+
+## 2026-11-29 Published dish description at 320 px
+
+The published Breakfast Plate QA detail measured 333 px wide at a 320 px
+viewport because the unbroken photo-credit URL extended beyond its description.
+The [captured-photo browser case](tests/e2e/portion.spec.ts) reproduces the
+overflow with a synthetic credit URL. Wrap long strings within the published
+description and keep the original text intact.

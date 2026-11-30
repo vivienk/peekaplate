@@ -65,6 +65,8 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
         dish.images &&
         (mode.startsWith('captured-') || (mode === 'mixed-static' && dish.name === 'Charred Leeks'))
       ) {
+        if (mode === 'captured-angle' && dish.name === 'Charred Leeks')
+          dish.description = `Photo credit: https://example.test/${'licence'.repeat(13)}/terms`;
         const sourcePhotoId = '55555555-5555-4555-8555-555555555555';
         const capturedPhotoId = '66666666-6666-4666-8666-666666666666';
         const photoBase = `https://assets.example.test/capture-angle/${dish.dish_id}`;
@@ -337,6 +339,7 @@ test('a published model context loss returns to the verified cutout', async ({ p
 });
 
 test('a captured three-quarter photo leaves its interactive cutout available', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
   await openMenu(page, 'captured-angle');
   const card = page
     .locator('.pp-card')
@@ -351,6 +354,8 @@ test('a captured three-quarter photo leaves its interactive cutout available', a
   await expect(staticPhoto).toBeVisible();
   await expect(staticPhoto).toHaveJSProperty('naturalWidth', 40);
   await expect(page.locator('img.pp-detail__image')).toBeHidden();
+  await expect(page.locator('.pp-detail__description')).toContainText('Photo credit:');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.getByRole('button', { name: 'View Portion', exact: true }).click();
   await expect(staticPhoto).toBeHidden();
   const photo = page.getByRole('img', { name: /Owner-approved three-quarter/ });

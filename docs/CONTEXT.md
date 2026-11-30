@@ -293,7 +293,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "10cb26923527d39709ede61b95ff10fdb4df84dd3e07e9e9ef6d1538a64bfaa0"
+      "sourceFingerprint": "446421b76e98dfde79cc8a427f866691ae48f0aa1599d0921e46a93ca22d277e"
     },
     {
       "id": "console",
@@ -1216,7 +1216,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "diner"
       ],
-      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch to interactive 2.5D or the original photo. Menu, Detail, Compare and Saved prefer the verified published angle, then a verified single foreground from the legacy manifest, then the original photo and placeholder. List work waits for viewport proximity, and leaving a surface aborts verification and releases its images.",
+      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch to interactive 2.5D or the original photo. Menu, Detail, Compare and Saved prefer the verified published angle, then a verified single foreground from the legacy manifest, then the original photo and placeholder. List work waits for viewport proximity, and leaving a surface aborts verification and releases its images. Detail wraps long text such as published photo-credit URLs at narrow widths.",
       "files": [
         "packages/contracts/src/portion-angle.ts",
         "backend/src/owner-prepare.ts",

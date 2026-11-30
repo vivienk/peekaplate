@@ -949,6 +949,7 @@ img.pp-dish-image--cutout {
   line-height: 24px;
   color: #a8a59e;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .pp-allergen-section {
