@@ -162,8 +162,15 @@ export async function processPrivateDishPhoto(input: {
     busyRetryDelaysMs = [2_000, 4_000, 6_000, 6_000, 6_000, 6_000],
   } = input;
   const key = previewKey(venueId, draftId, photoId, sourceHash, composition);
-  const existing = await readPrivatePortion(bucket, key);
-  if (existing?.status === 'needs_review') return existing;
+  const readReady = async () => {
+    const record = await readPrivatePortion(bucket, key);
+    if (record?.status !== 'needs_review') return null;
+    if (composition?.useOriginalAngle && record.portion?.composition?.normalization !== 'original')
+      throw new Error('another_angle_already_processed');
+    return record;
+  };
+  const existing = await readReady();
+  if (existing) return existing;
   const dedicated =
     env.PORTION_SERVICE_URL !== undefined || env.PORTION_SERVICE_SECRET !== undefined;
   const serviceUrl = dedicated ? env.PORTION_SERVICE_URL : env.EXTRACTION_SERVICE_URL;
@@ -214,8 +221,8 @@ export async function processPrivateDishPhoto(input: {
     for (let attempt = 0; ; attempt += 1) {
       if (attempt > 0) {
         // Another caller's disconnect-surviving write or in-flight run may have finished during backoff.
-        const cached = await readPrivatePortion(bucket, key);
-        if (cached?.status === 'needs_review') return cached;
+        const cached = await readReady();
+        if (cached) return cached;
       }
       const response = await fetch(endpointUrl, {
         method: 'POST',
@@ -318,6 +325,8 @@ export async function processPrivateDishPhoto(input: {
             : 'Cutout unavailable; original photo retained.',
         }),
   };
+  const completed = await readReady();
+  if (completed) return completed;
   for (const layer of privateLayers) {
     await bucket.put(`${key}/${layer.filename}`, layer.bytes.buffer as ArrayBuffer, {
       httpMetadata: {

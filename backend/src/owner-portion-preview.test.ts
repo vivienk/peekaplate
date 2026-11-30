@@ -480,6 +480,17 @@ describe('composed portion review', () => {
   });
 });
 
+it('keeps an existing generated review separate from an explicit original-angle request', async () => {
+  const input = fixture();
+  const processor = vi.fn(async () => Response.json(readyPayload()));
+  vi.stubGlobal('fetch', processor);
+  await processPrivateDishPhoto({ ...input, composition: {} });
+  await expect(
+    processPrivateDishPhoto({ ...input, composition: { useOriginalAngle: true } }),
+  ).rejects.toThrow('another_angle_already_processed');
+  expect(processor).toHaveBeenCalledOnce();
+});
+
 it('rejects approval of a composition the owner did not preview', async () => {
   const input = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
   input.env.INGESTION_REPORTS_BUCKET = input.bucket;
