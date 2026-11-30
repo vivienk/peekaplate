@@ -40,7 +40,7 @@ function readyPayload() {
       composition: {
         schema_version: 1 as const,
         source_sha256: sourceHash,
-        reference_sha256: sourceHash,
+        reference_sha256: sha(new TextEncoder().encode('synthetic-normalized-reference')),
         normalization: 'generated' as const,
         geometry_is_estimated: true as const,
       },

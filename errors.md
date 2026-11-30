@@ -5953,3 +5953,14 @@ Exact-head CI fb42c779 failed the published-menu desktop/mobile tests because th
 After correcting the label, the full published-flow test exposed another outdated assumption: it waited for a foreground 404 although sorted composition loading stops at the first failed background. The response waiter now recognizes any manifest layer failure and retains all original-photo fallback assertions. Both original failures were observed locally before their respective test corrections.
 
 PASS (Node 24.16.0): pnpm exec playwright test --config playwright.workspace.config.ts --workers=2 --reporter=line: 97 tests before the synchronization change. PASS after that change: the same command with --grep "records every connected owner page" --repeat-each=3: six tests. PASS: pnpm exec playwright test --config playwright.portion-published.config.ts --reporter=line: two tests, including analytics, camera, GPC and card/detail fallback.
+
+## 2026-11-30 Single-photo 2.5D review path
+
+Both #304 review lanes found that an already suitable original required a second
+upload or a configured angle provider, and the processor accepted the original
+bytes back as successful generation. A confirmed original now reuses the same
+source, records matching reference provenance and requires the same manifest
+approval. Byte-identical generated responses fall back. The workspace browser
+fixture verifies explicit recovery without another upload, alongside the photo
+rights and suggestion gates. Python model-import tests run on Linux because
+the existing model job lock uses fcntl.

@@ -29,7 +29,8 @@ def digest(data):
 def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                       capture_evidence, mask_path=None, expected_sha256=None,
                       budget_bytes=MAX_BUDGET, serving_width_mm=None, plate_calibration=None,
-                      normalize_angle=False, reference_path=None, reference_photo_id=None, angle_provider=None):
+                      normalize_angle=False, reference_path=None, reference_photo_id=None,
+                      angle_provider=None, use_original_angle=False):
     """Create/reuse an immutable review artifact from one ingested photo.
 
     Mask dimensions refer to the EXIF-oriented source, not a resized T0 variant.
@@ -51,17 +52,29 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
     composition = None
     normalization_failed = False
     if normalize_angle:
-        reference = read_source(Path(reference_path)) if reference_path else None
         try:
-            if reference is None:
+            if use_original_angle and reference_path:
+                raise ExtractionError('Conflicting angle references')
+            if use_original_angle:
+                reference = data
+                normalization = 'original'
+            elif reference_path:
+                reference = read_source(Path(reference_path))
+                normalization = 'manual'
+            else:
                 if angle_provider is None:
                     raise ExtractionError('Angle normalization unavailable')
                 reference = angle_provider.normalize(data, digest(f'{dish_id}/{revision_id}/{source_hash}'.encode()))
+                normalization = 'generated'
+                if digest(reference) == source_hash:
+                    raise ExtractionError('Angle provider returned the original unchanged')
             if not reference or len(reference) > 12_000_000:
                 raise ExtractionError('Invalid angle reference')
+            _, _, validated_angle = open_layer_image(reference)
+            validated_angle.close()
             composition = {'schema_version': 1, 'source_sha256': source_hash,
                 'reference_sha256': digest(reference),
-                'normalization': 'manual' if reference_path else 'generated',
+                'normalization': normalization,
                 'geometry_is_estimated': True}
             if reference_photo_id:
                 composition['reference_photo_id'] = str(UUID(str(reference_photo_id)))

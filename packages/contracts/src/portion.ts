@@ -90,7 +90,7 @@ export const PublicPortionSchema = z
         source_sha256: z.string().regex(/^[a-f0-9]{64}$/),
         reference_sha256: z.string().regex(/^[a-f0-9]{64}$/),
         reference_photo_id: z.uuid().optional(),
-        normalization: z.enum(['manual', 'generated']),
+        normalization: z.enum(['manual', 'generated', 'original']),
         geometry_is_estimated: z.literal(true),
       })
       .optional(),
@@ -137,7 +137,11 @@ export const PublicPortionSchema = z
       value.composition &&
       (measured ||
         (value.composition.normalization === 'manual') !==
-          Boolean(value.composition.reference_photo_id))
+          Boolean(value.composition.reference_photo_id) ||
+        (value.composition.normalization === 'original' &&
+          value.composition.source_sha256 !== value.composition.reference_sha256) ||
+        (value.composition.normalization === 'generated' &&
+          value.composition.source_sha256 === value.composition.reference_sha256))
     ) {
       ctx.addIssue({
         code: 'custom',

@@ -346,6 +346,9 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
 
   app.post('/venues/:venueId/drafts/:draftId/photos/:photoId/portion', async (c) => {
     const scope = await portionScope(c);
+    const useOriginalAngle = c.req.query('angle') === 'original';
+    if (useOriginalAngle && scope.composition.reference_photo_id)
+      return c.json({ error: 'alternate_photo_mismatch' }, 409);
     try {
       const pending = processPrivateDishPhoto({
         env: c.env,
@@ -356,7 +359,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         sourceKey: scope.photo.storage_key,
         sourceHash: scope.photo.source_hash,
         sourceSize: scope.photo.size_bytes,
-        composition: scope.composition,
+        composition: { ...scope.composition, useOriginalAngle },
       });
       // Cloudflare waitUntil allows up to 30s for processing and R2 writes after disconnect.
       try {

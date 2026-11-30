@@ -557,11 +557,16 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       );
     },
     // Generated 2.5D artifacts remain private and needs-review; these methods never publish.
-    async generateDraftPortion(venueId: string, draftId: string, photoId: string) {
+    async generateDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      useOriginalAngle = false,
+    ) {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${useOriginalAngle ? '?angle=original' : ''}`,
         ),
         { method: 'POST', timeoutMs: PORTION_TIMEOUT_MS },
         (body) => portionReview(body, draftId, photoId),

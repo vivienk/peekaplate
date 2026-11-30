@@ -25,7 +25,10 @@ class ApprovedCompositionTests(unittest.TestCase):
             image.paste((180, 60, 20, 255), (50, 50, 200, 190))
             image.save(self.photo)
         provider = Mock()
-        provider.normalize.return_value = self.photo.read_bytes()
+        with Image.open(self.photo) as source, io.BytesIO() as output:
+            with source.rotate(12, Image.Resampling.BICUBIC) as normalized:
+                normalized.save(output, format='PNG')
+            provider.normalize.return_value = output.getvalue()
         directory, record = ingest_dish_photo(input_path=self.photo, dish_id=DISH,
             revision_id=REVISION, output_root=self.root / 'assets', capture_evidence='Synthetic fixture',
             normalize_angle=True, angle_provider=provider)
@@ -82,6 +85,26 @@ class ApprovedCompositionTests(unittest.TestCase):
         key = 'a' * 64
         self.assertEqual(cached.normalize(b'photo', key), cached.normalize(b'photo', key))
         provider.normalize.assert_called_once()
+
+    def test_owner_confirmed_original_composes_without_provider(self):
+        provider = Mock()
+        _, record = ingest_dish_photo(input_path=self.photo, dish_id=DISH, revision_id=REVISION,
+            output_root=self.root / 'owner-original', capture_evidence='Original camera angle confirmed',
+            normalize_angle=True, angle_provider=provider, use_original_angle=True)
+        manifest = record['portion']
+        self.assertEqual(manifest['composition']['normalization'], 'original')
+        self.assertEqual(manifest['composition']['reference_sha256'], digest(self.photo.read_bytes()))
+        self.assertEqual(len(manifest['layers']), 2)
+        provider.normalize.assert_not_called()
+
+    def test_unchanged_provider_result_explicitly_falls_back(self):
+        provider = Mock()
+        provider.normalize.return_value = self.photo.read_bytes()
+        _, record = ingest_dish_photo(input_path=self.photo, dish_id=DISH, revision_id=REVISION,
+            output_root=self.root / 'unchanged', capture_evidence='Unchanged provider output',
+            normalize_angle=True, angle_provider=provider)
+        self.assertIsNone(record['portion'])
+        self.assertEqual(record['status'], 'fallback_retained')
 
     def test_ambiguous_submission_is_not_automatically_retried(self):
         provider = Mock()

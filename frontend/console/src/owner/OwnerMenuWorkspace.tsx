@@ -266,6 +266,7 @@ export function OwnerMenuWorkspace({
   const latestEditing = useRef(editing);
   latestEditing.current = editing;
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
+  const [confirmedOriginalAngle, setConfirmedOriginalAngle] = useState<File | null>(null);
   const [pendingAlternatePhoto, setPendingAlternatePhoto] = useState<PendingAlternatePhoto | null>(
     null,
   );
@@ -293,6 +294,7 @@ export function OwnerMenuWorkspace({
     draftId: string;
     photoId: string;
     editorGeneration: number;
+    useOriginalAngle?: boolean;
   } | null>(null);
   // The dish form (S09) returns to where it was opened: S10 review or S06 source choice
   // (Rania, #213 review). null = opened from the Menu list, which it returns to.
@@ -659,7 +661,12 @@ export function OwnerMenuWorkspace({
     let previewUrl: string | null = null;
     setPortionReview(generate ? { status: 'processing' } : undefined);
     const request = generate
-      ? active.client.generateDraftPortion(venueId, draftId, photoId)
+      ? active.client.generateDraftPortion(
+          venueId,
+          draftId,
+          photoId,
+          portionRequest.useOriginalAngle,
+        )
       : active.client.readDraftPortion(venueId, draftId, photoId);
     void request
       .then(async (result) => {
@@ -668,7 +675,7 @@ export function OwnerMenuWorkspace({
           setPortionReview({
             status: 'failed',
             message:
-              'Perspective normalization or composition unavailable. The original photo is retained. You can supply a same-serving three-quarter photo and retry.',
+              'Perspective normalization or composition unavailable. Your original photo is retained. If it already shows a three-quarter angle, confirm that here, or supply a same-serving reference photo.',
           });
           return;
         }
@@ -953,7 +960,7 @@ export function OwnerMenuWorkspace({
     setUploads([]);
     if (files.length) uploadFiles(files);
   };
-  const saveDish = (stayOnEditor = false) => {
+  const saveDish = (stayOnEditor = false, useOriginalAngle = false) => {
     if (!editing || running.current) return;
     if ((pendingPhoto || editing.form.photoId) && !licenseChecked) {
       setError('Confirm you have the right to use this photo.');
@@ -1078,7 +1085,7 @@ export function OwnerMenuWorkspace({
       }
       if (alternate) setPendingAlternatePhoto(null);
       if (stayOnEditor && photoId)
-        setPortionRequest({ draftId: editing.id, photoId, editorGeneration });
+        setPortionRequest({ draftId: editing.id, photoId, editorGeneration, useOriginalAngle });
       await load(active);
       if (!stillEditing()) return;
       // An extracted dish counts as reviewed once it is saved with both boxes ticked.
@@ -1114,11 +1121,17 @@ export function OwnerMenuWorkspace({
     )
       return;
     autoProcessedPhoto.current = pendingPhoto;
-    saveDish(true);
+    saveDish(
+      true,
+      confirmedOriginalAngle === pendingPhoto &&
+        !pendingAlternatePhoto &&
+        !editing.form.alternatePhoto,
+    );
   }, [
     view,
     pendingPhoto,
     pendingAlternatePhoto,
+    confirmedOriginalAngle,
     licenseChecked,
     busy,
     editing?.form.name,
@@ -1502,15 +1515,26 @@ export function OwnerMenuWorkspace({
           photoPending={Boolean(pendingPhoto)}
           calibrationPhotoUnavailable={calibrationPhotoUnavailable}
           {...(portionReview ? { portionReview } : {})}
-          onGeneratePortion={() => {
+          onGeneratePortion={(useOriginalAngle = false) => {
             if (
               !licenseChecked ||
               (!pendingPhoto && !editing.form.photoId) ||
               portionReview?.status === 'processing'
             )
               return;
-            saveDish(true);
+            if (useOriginalAngle && (editing.form.alternatePhoto || pendingAlternatePhoto)) return;
+            saveDish(
+              true,
+              useOriginalAngle ||
+                Boolean(
+                  pendingPhoto &&
+                    pendingPhoto === confirmedOriginalAngle &&
+                    !pendingAlternatePhoto &&
+                    !editing.form.alternatePhoto,
+                ),
+            );
           }}
+          allowOriginalAngle={!editing.form.alternatePhoto && !pendingAlternatePhoto}
           onApprovePortion={() => {
             const id = editing.id;
             const photoId = editing.form.photoId;
@@ -1601,6 +1625,18 @@ export function OwnerMenuWorkspace({
                   Add a real photo of the same serving from a three-quarter angle. JPEG or PNG, up
                   to 4 MB and 2048 pixels per side.
                 </p>
+                {pendingPhoto && !alternatePhotoSource && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={confirmedOriginalAngle === pendingPhoto}
+                      onChange={(event) =>
+                        setConfirmedOriginalAngle(event.target.checked ? pendingPhoto : null)
+                      }
+                    />{' '}
+                    My original photo already shows a three-quarter angle.
+                  </label>
+                )}
                 {shownAlternate?.url ? (
                   <div className="s09-photo has">
                     <img src={shownAlternate.url} alt="Three-quarter dish photo" />
