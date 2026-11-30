@@ -1,0 +1,94 @@
+import { type ReactNode, useState } from 'react';
+import { Icon } from '../owner-dashboard/controls';
+import './owner-chat.css';
+
+// Shared presentation only. Callers supply authorized answers and their evidence state.
+export function OwnerChatQuestion({ children }: { children: ReactNode }) {
+  return (
+    <div className="owner-chat__question" aria-label="Your question">
+      {children}
+    </div>
+  );
+}
+
+export function OwnerChatAnswer({
+  children,
+  status,
+  evidence,
+}: {
+  children: ReactNode;
+  status?: 'verified' | 'unknown' | 'suggested';
+  evidence?: ReactNode;
+}) {
+  return (
+    <div className="owner-ai__answer owner-chat__answer">
+      <div className="owner-chat__answer-head">
+        <span className="owner-chat__avatar" aria-hidden="true">
+          AI
+        </span>
+        <span>PeekaPlate AI</span>
+        {status && (
+          <span className="owner-chat__status" data-status={status}>
+            {status === 'verified'
+              ? 'Matches report'
+              : status === 'suggested'
+                ? 'Suggested action'
+                : 'Unknown'}
+          </span>
+        )}
+      </div>
+      {children}
+      {evidence && (
+        <details className="owner-chat__evidence">
+          <summary>
+            <Icon n="info" s={16} />
+            Show evidence
+          </summary>
+          <div>{evidence}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function OwnerChatSuggestions({
+  overview,
+  disabled,
+  onAsk,
+}: {
+  overview: boolean;
+  disabled: boolean;
+  onAsk: (question: string) => void;
+}) {
+  const [more, setMore] = useState(false);
+  const questions = overview
+    ? [
+        'How many openings?',
+        'Which dish had the most visits?',
+        'Show me a chart of open rates by dish',
+        'What is the suggested action?',
+      ]
+    : [
+        'Show me a chart of open rates by dish',
+        'Which dish had the most visits?',
+        'How many openings?',
+        'What is the suggested action?',
+      ];
+  return (
+    <div className="owner-chat__suggestions">
+      <div className="owner-chat__suggestions-head">
+        <span>Suggested questions</span>
+        <button type="button" onClick={() => setMore(!more)} aria-expanded={more}>
+          {more ? 'Show fewer questions' : 'Show more questions'}
+        </button>
+      </div>
+      <div className="owner-chat__question-list">
+        {questions.slice(0, more ? questions.length : 2).map((question) => (
+          <button key={question} type="button" disabled={disabled} onClick={() => onAsk(question)}>
+            {question}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

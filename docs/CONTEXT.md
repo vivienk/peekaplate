@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. Upload review can generate private ingredient art, and S13 shares the diner renderer.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. Upload review can generate private ingredient art, and S13 shares the diner renderer. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -492,6 +492,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-menu/portionCalibration.test-helpers.ts",
         "frontend/console/src/owner-menu/servingSize.test.tsx",
         "frontend/console/src/owner-menu/servingCount.ts",
+        "frontend/console/src/owner/OwnerChat.tsx",
+        "frontend/console/src/owner/owner-chat.css",
         "frontend/console/diner-draft.html",
         "frontend/console/src/publish/draft-frame.ts",
         "frontend/console/src/owner/IngredientArtwork.tsx",
@@ -508,7 +510,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "ede41cf45322cf124a5b34e0231b7e20ecdae9027f7762f544ffe99c14b89b5d"
+      "sourceFingerprint": "2ecf59ad8b8f1e3cac689c8699b13e246036210b3f29c9d8731c88162438e509"
     },
     {
       "id": "backend",
@@ -1218,23 +1220,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
-        "backend",
-        "console",
-        "contracts"
-      ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Updated consoles receive measured current-day timing and verified range 2.5D totals for complete eligible periods. Possessive weekly dish summaries use their own signed UTC reports. Suggested action can use validated previous-period counts with an explicit label, and published Dish Performance never substitutes drafts for measured rows. Unknown freshness stays visible.",
-      "files": [
-        "backend/src/owner-report-posthog.ts",
-        "backend/src/owner-report-posthog.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "backend/src/owner-report-range.ts",
-        "frontend/console/src/owner-dashboard/report-api.ts"
-      ],
-      "next": "Use the redacted failure category to diagnose unavailable cutoffs. Historical range activation needs date-range disclosure review and hosted evidence. Numeric AI needs a trusted checkpoint for the signed range."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
         "processing"
       ],
       "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
@@ -1390,6 +1375,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/owner-diner-preview.md"
       ],
       "next": "Verify S09 composition and S13 private preview on the merged candidate. Ingredient art requires its own migration and OCR service readiness. Real-image and provider evidence remain separate."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "PR #307 aligns the live owner dashboard and chat with PR172. The compact desktop rail retains accessible navigation and the report stays beside the AI panel. Mobile uses the existing accessible Ask AI drawer. Chat presents scoped questions, validated replies, evidence and suggestions using shared #306 state. Report values and publication gates stay authoritative.",
+      "files": [
+        "frontend/console/src/owner/workspace.css",
+        "frontend/console/src/owner-dashboard/pages.tsx",
+        "tests/e2e/owner-workspace.spec.ts",
+        "frontend/console/src/owner/OwnerChat.tsx",
+        "frontend/console/src/owner/owner-chat.css",
+        "frontend/console/src/owner/OwnerWorkspace.tsx"
+      ],
+      "next": "Verify chat, scope invalidation and responsive accessibility before review and production promotion."
     }
   ]
 }

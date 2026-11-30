@@ -6092,3 +6092,83 @@ provider response retains the original image and produces no approved layers.
 The same run found a Screen 13 test still expecting the removed static angle on
 legacy menus. It now checks the original image, logo, private asset access and
 absence of a separate angle image.
+
+## 2026-11-29 — Owner dashboard design parity
+
+The 1171px workspace regression reproduced the AI panel wrapping below the
+main content at the old 1200px breakpoint. The wider test initially used the
+report-only input label against an onboarding fixture; its common input locator
+now checks the composer in either state. The live workspace keeps independent
+columns from 1100px and scrolls the AI body while retaining the composer.
+The focused desktop and long-name cases passed after the correction.
+The first dependency install used Node 24.14 and was rejected by the engine
+constraint; the frozen install passed under Node 24.16.0 without dependency edits.
+
+Context refresh rejected an overlong console summary; it was condensed to the
+existing 1000-character bound before refresh and verification.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:44:11.273Z","exitCode":1}
+```
+
+The broad check passed lint, types and 2,815 unit tests, then the packaging
+script assertion hit macOS /var versus /private/var aliases. Its source uses
+realpath for the source and resolve for the destination. With canonical
+TMPDIR=/private/tmp, `pnpm verify test context:check docs:check` passed all
+2,815 unit tests (five skipped), 122 script tests, context and documentation
+checks. Seven focused workspace browser cases and the normal console build
+also passed. No packaging source or runtime behavior was changed.
+
+## 2026-11-30 — Live chat presentation validation
+
+The first type check found an unsupported info icon in the owner icon map; the
+chat now uses the existing dashboard info icon with scoped mask styling. The new
+browser fixture initially waited for Menu before selecting one of two restaurants;
+it now selects the restaurant first. A concurrent task owns port 5174, so local
+workspace browser verification routes that origin to this checkout on port 5184
+using a temporary test-only upstream adapter. Production auth origins are unchanged.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T08:28:08.303Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T08:30:54.934Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T08:31:32.514Z","exitCode":1}
+```
+
+Review found an abstained unusable-evidence response could receive a positive
+chat badge. The new browser assertions failed before the fix; all abstentions
+now remain unverified, and both targeted browser cases pass. The expanded
+13-case browser run also passed before this final correction.
+The full check passed lint/types but had two runtime test failures (security
+header timeout and workerd SQLite lock/timeout); both files passed independently
+with one worker (14 tests). The other 2,867 tests passed, five skipped. All 122
+script tests passed. A context check detected the final source change before
+refresh, and lint detected temporary test-adapter formatting; adapters were
+removed from the checkout before final static verification.
+
+Reconciliation reproduced the PR172 layout mismatch at 1171px and the
+missing mobile Ask AI entry. The live shell uses the reference rail, panel
+width and existing drawer. A mobile browser run also found Escape could miss
+the drawer after the focused Send button became disabled. The shared drawer
+now handles Escape while open, and the regression checks focus return, reply
+retention and a visible composer.
+A second review found that widening the viewport removes the drawer's
+opener. The drawer now returns focus to the main content when the opener
+has left the DOM. The same browser test reproduces focus loss before the fix
+and checks that the answer persists in the desktop panel.
+
+GitHub CI run 46467684111 found the FirstDashboard navigation-order test was
+still extracting bare text from the old label markup. The assertion now reads
+the labeled spans used by the responsive rail and still checks the full order.
+The same run found two mobile workspace scenarios still using the inline
+composer. They now open the Ask AI drawer on mobile and close it before
+continuing to another owner screen.
