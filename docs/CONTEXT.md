@@ -300,7 +300,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses merged auth, owner shell, onboarding and dashboard components. KPI and dish views show validated values or gaps. Analytics pages share one date selection per owner and restaurant. The question panel keeps drafts, replies and pending requests across navigation and uses the same signed report. Suggested action offers a description review based on recorded activity and saves only on explicit approval. San Francisco day reports retry transient failures. S09 keeps serving count, photo measurements and two dietary labels, reviews suggestions before 2.5D saves, rechecks allergen support on ingredient edits, and preserves dismissals. Typed allergen aliases match stored codes. Production confirmation returns to sign-in. S05 creates the first restaurant. S13 verifies its diner URL and shows its QR code. Staging and local retain their entry and confirmation steps.",
+      "summary": "Console reuses merged auth, owner shell, onboarding and dashboard components. KPI and dish views show validated values or gaps. Analytics pages share one date selection per owner and restaurant. The question panel keeps drafts, replies and pending requests across navigation and uses the same signed report. Suggested action offers a description review based on recorded activity and saves only on explicit approval. San Francisco day reports retry transient failures. S09 keeps serving count, photo measurements and two dietary labels, reviews suggestions before 2.5D saves, rechecks allergen support on ingredient edits, and preserves dismissals. Typed allergen aliases match stored codes. Production confirmation returns to sign-in. S05 creates the first restaurant. S13 verifies its diner URL and shows its QR code. Staging and local retain their entry and confirmation steps. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -488,7 +488,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-menu/portionCalibration.test.ts",
         "frontend/console/src/owner-menu/portionCalibration.test-helpers.ts",
         "frontend/console/src/owner-menu/servingSize.test.tsx",
-        "frontend/console/src/owner-menu/servingCount.ts"
+        "frontend/console/src/owner-menu/servingCount.ts",
+        "frontend/console/src/owner/OwnerChat.tsx",
+        "frontend/console/src/owner/owner-chat.css"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -499,7 +501,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a1943d3f2c35f976d6ff1c6e5a4e927a0f9a50999172f56a2a3c8af2f194318d"
+      "sourceFingerprint": "ae85d5532d9222fe2279dcce083dece75be9a285e59970a43e3a453a6e762cd9"
     },
     {
       "id": "backend",
@@ -1196,19 +1198,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
-        "processing"
-      ],
-      "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
-      "files": [
-        "processing/src/peekaplate_processing/tripo.py",
-        "processing/tests/test_generate_model.py",
-        "docs/tripo-cutout-to-3d.md"
-      ],
-      "next": "Resume the existing private job separately; offline tests do not establish live provider availability."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
         "contracts",
         "backend",
         "console",
@@ -1365,6 +1354,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the desktop/mobile browser cases and review the pinned change before production promotion."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "PR172 chat presentation wraps live report answers: submitted question bubbles, answer cards, matched-report labels only after existing validation, collapsible source evidence and supported suggested questions. Restaurant identity comes from selected workspace membership. Preserve the shared report/question state from #306.",
+      "files": [
+        "frontend/console/src/owner/OwnerChat.tsx",
+        "frontend/console/src/owner/owner-chat.css",
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Verify chat, scope invalidation and responsive accessibility before review and production promotion."
     }
   ]
 }

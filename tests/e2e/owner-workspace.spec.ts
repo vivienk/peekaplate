@@ -2564,6 +2564,46 @@ test('the AI panel opens beside the live report and uses only the signed-in owne
   await expect(page.getByRole('complementary', { name: 'PeekaPlate AI' })).toHaveCount(0);
 });
 
+test('live chat uses reference question bubbles, answer cards and evidence for the selected restaurant', async ({
+  context,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1171, height: 800 });
+  const state = await fixture(context, true);
+  state.venues = [venue, otherVenue];
+  await signIn(page, undefined, false);
+  await page.getByRole('combobox', { name: 'Restaurant', exact: true }).selectOption(venue.venueId);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await expect(panel.locator('.owner-chips')).toContainText(venue.name);
+  await expect(panel).not.toContainText('Simple & Quick');
+  await expect(panel.getByRole('button', { name: chartQuestion, exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: chartQuestion, exact: true }).click();
+  const log = panel.getByRole('log', { name: 'Conversation with PeekaPlate AI' });
+  await expect(log.locator('.owner-chat__question')).toHaveText(chartQuestion);
+  await expect(log.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
+  await expect(log.getByText('Matches report', { exact: true })).toBeVisible();
+  await expect(log.getByText('Source: Synthetic test report')).toBeHidden();
+  await log.getByText('Show evidence', { exact: true }).click();
+  await expect(log.getByText('Source: Synthetic test report')).toBeVisible();
+  await expect(
+    log.getByText(`Values checked against the authorized report for ${venue.name}.`),
+  ).toBeVisible();
+  expect(state.analyses).toHaveLength(1);
+  expect(state.analyses[0]?.body).toEqual({ question: chartQuestion });
+  await panel.getByRole('button', { name: 'Show more questions' }).click();
+  await expect(
+    panel.getByRole('button', { name: 'What is the suggested action?', exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('reference-live-chat.png'), fullPage: true });
+  await openAccount(page);
+  await page
+    .getByRole('combobox', { name: 'Restaurant', exact: true })
+    .selectOption(otherVenue.venueId);
+  await expect(page.locator('.owner-chat__question')).toHaveCount(0);
+  await expect(page.locator('.owner-chat__answer')).toHaveCount(0);
+});
+
 test('switching restaurant clears the AI result and asks only for the new restaurant', async ({
   context,
   page,
@@ -2709,7 +2749,8 @@ test('an answer for a different period than the report on screen shows no answer
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
   await expect(panel.getByText(/Nov 11\s*–\s*12, 2026/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
-  await expect(panel.getByText(/open rate/i)).toHaveCount(0);
+  await expect(panel.locator('.owner-chat__answer').getByText(/open rate/i)).toHaveCount(0);
+  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
   await expect(panel.getByRole('figure')).toHaveCount(0);
 
   // Only the start differs: still no suggestion.

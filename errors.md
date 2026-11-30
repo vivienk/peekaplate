@@ -5902,3 +5902,12 @@ TMPDIR=/private/tmp, `pnpm verify test context:check docs:check` passed all
 2,815 unit tests (five skipped), 122 script tests, context and documentation
 checks. Seven focused workspace browser cases and the normal console build
 also passed. No packaging source or runtime behavior was changed.
+
+## 2026-11-30 — Live chat presentation validation
+
+The first type check found an unsupported info icon in the owner icon map; the
+chat now uses the existing dashboard info icon with scoped mask styling. The new
+browser fixture initially waited for Menu before selecting one of two restaurants;
+it now selects the restaurant first. A concurrent task owns port 5174, so local
+workspace browser verification routes that origin to this checkout on port 5184
+using a temporary test-only upstream adapter. Production auth origins are unchanged.

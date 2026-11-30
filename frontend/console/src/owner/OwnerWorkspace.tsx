@@ -55,6 +55,7 @@ import { Button, Input } from '../ui';
 import { FirstDashboardAside, FirstDashboardTopbar } from './FirstDashboard';
 import { Icon } from './icons';
 import type { MenuSnapshot } from './menu-snapshot';
+import { OwnerChatAnswer, OwnerChatQuestion, OwnerChatSuggestions } from './OwnerChat';
 import { OwnerMenuWorkspace } from './OwnerMenuWorkspace';
 import { type OwnerPage, OwnerShell } from './OwnerShell';
 import { fetchOwnerActions, type OwnerActionsState } from './owner-actions-api';
@@ -1394,16 +1395,25 @@ function useOwnerReportQuestion({
     scope: string;
     key: string | null;
     value: Reply | null;
+    submittedQuestion: string;
   }>({
     scope,
     key: replyKey,
     value: null,
+    submittedQuestion: '',
   });
   const repliesMatch =
     replyState.scope === scope && (replyState.key === null || replyState.key === replyKey);
   const reply = repliesMatch ? replyState.value : null;
-  const setReply = (value: Reply | null, independent = false) =>
-    setReplyState({ scope, key: independent ? null : replyKey, value });
+  const setReply = (value: Reply | null, independent = false, submittedQuestion?: string) =>
+    setReplyState((current) => ({
+      scope,
+      key: independent ? null : replyKey,
+      value,
+      submittedQuestion: value
+        ? (submittedQuestion ?? (current.scope === scope ? current.submittedQuestion : ''))
+        : '',
+    }));
   if (!repliesMatch) setReply(null);
   // The report can renew its signature without replacing its snapshot or the pending question.
   const referenceExpired = reportReference !== undefined && rejectedReference === reportReference;
@@ -1445,18 +1455,18 @@ function useOwnerReportQuestion({
     onReloadReport();
   }
 
-  async function ask(event: FormEvent) {
-    event.preventDefault();
-    const text = question.trim();
+  async function submitQuestion(questionText: string) {
+    const text = questionText.trim();
+    const guidance = reportQuestionGuidance(text, canSelectDates);
     if (!text || pending.current) return;
     if (guidance) {
-      setReply({ kind: 'guidance', message: guidance }, true);
+      setReply({ kind: 'guidance', message: guidance }, true, text);
       return;
     }
     const now = new Date();
     const period = resolveOwnerQuestionPeriod(text, now);
     if (period?.kind === 'invalid') {
-      setReply({ kind: 'period-error', invalid: true }, true);
+      setReply({ kind: 'period-error', invalid: true }, true, text);
       return;
     }
     if (!period && (!reportReference || !report || referenceExpired)) {
@@ -1466,7 +1476,7 @@ function useOwnerReportQuestion({
     const controller = new AbortController();
     const independent = period !== null;
     pending.current = { controller, scope, key: independent ? null : replyKey };
-    setReply({ kind: 'loading' }, independent);
+    setReply({ kind: 'loading' }, independent, text);
     try {
       let prompt = text;
       let selectedReport = report;
@@ -1552,8 +1562,19 @@ function useOwnerReportQuestion({
     setReply(null);
   }
 
+  function ask(event: FormEvent) {
+    event.preventDefault();
+    void submitQuestion(question);
+  }
+  function askSuggested(text: string) {
+    if (pending.current) return;
+    changeQuestion(text);
+    void submitQuestion(text);
+  }
   return {
     question,
+    submittedQuestion: repliesMatch ? replyState.submittedQuestion : '',
+    askSuggested,
     guidance,
     reply,
     independent: reply !== null && reply.kind !== 'guidance' && replyState.key === null,
@@ -1592,6 +1613,8 @@ function LiveAiPanel({
     reloadReference,
     ask,
     changeQuestion,
+    submittedQuestion,
+    askSuggested,
   } = questionState;
   const dishWindow = report?.report_metadata.date_window;
   const summaryWindow = report?.summary?.periods.current;
@@ -1658,6 +1681,8 @@ function LiveAiPanel({
       </div>
       <div
         className="owner-ai__body"
+        role="log"
+        aria-label="Conversation with PeekaPlate AI"
         data-ai-state={referenceExpired ? 'reference_error' : (reply?.kind ?? 'empty')}
         aria-live="polite"
       >
@@ -1698,10 +1723,16 @@ function LiveAiPanel({
         {reportReference && !referenceExpired && !reply && !showOverviewPeriod && periodsDiffer && (
           <p className="owner-muted">Restaurant-wide opening totals use the Overview period.</p>
         )}
+        {reply && submittedQuestion && <OwnerChatQuestion>{submittedQuestion}</OwnerChatQuestion>}
         {busy && (
-          <p className="owner-muted" role="status">
+          <div className="owner-chat__typing" role="status">
+            <span className="owner-chat__dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
             Checking the report…
-          </p>
+          </div>
         )}
         {reply?.kind === 'error' && (
           <p className="owner-ai__error" role="alert">
@@ -1716,26 +1747,51 @@ function LiveAiPanel({
           </p>
         )}
         {reply?.kind === 'guidance' && (
-          <div className="owner-ai__answer">
+          <OwnerChatAnswer>
             <p>{reply.message}</p>
-          </div>
+          </OwnerChatAnswer>
         )}
         {reply?.kind === 'review' && (
-          <div className="owner-ai__answer">
+          <OwnerChatAnswer
+            status={reply.suggestion ? 'suggested' : 'unknown'}
+            evidence={reply.suggestion ? <p>{reply.suggestion.evidence}</p> : undefined}
+          >
             <h3>Suggested action</h3>
             {reply.suggestion ? (
               <>
                 <p>{reply.suggestion.text}</p>
-                <p>{reply.suggestion.evidence}</p>
                 <p className="owner-muted">{reply.suggestion.period}</p>
               </>
             ) : (
               <p>The selected report can’t support a review suggestion right now.</p>
             )}
-          </div>
+          </OwnerChatAnswer>
         )}
         {result && evidence && (
-          <div className="owner-ai__answer">
+          <OwnerChatAnswer
+            status={evidence.kind === 'verified' ? 'verified' : 'unknown'}
+            evidence={
+              evidence.kind === 'verified' ? (
+                <>
+                  <p>
+                    Source:{' '}
+                    {answerReport?.source === 'production'
+                      ? 'Production report'
+                      : 'Synthetic test report'}
+                  </p>
+                  <p>Values checked against the authorized report for {restaurantName}.</p>
+                  <p>
+                    Freshness:{' '}
+                    {answerReport?.report_metadata.freshness.is_stale === null
+                      ? 'Not verified'
+                      : answerReport?.report_metadata.freshness.is_stale
+                        ? 'Out of date'
+                        : 'Current'}
+                  </p>
+                </>
+              ) : undefined
+            }
+          >
             {evidence.kind === 'mismatch' && (
               <>
                 <h3>Different report period</h3>
@@ -1798,38 +1854,45 @@ function LiveAiPanel({
                 )}
               </>
             )}
-          </div>
+          </OwnerChatAnswer>
         )}
       </div>
-      <form className="owner-ai__composer" onSubmit={ask}>
-        <label className="owner-visually-hidden" htmlFor={inputId}>
-          Ask a report question
-        </label>
-        <input
-          id={inputId}
-          className="owner-ai__input"
-          value={question}
-          onChange={(event) => changeQuestion(event.target.value)}
-          placeholder="Ask a report question"
-          required
-          maxLength={OWNER_REPORT_QUESTION_MAX_LENGTH}
+      <div className="owner-ai__composer owner-chat__composer">
+        <OwnerChatSuggestions
+          overview={showOverviewPeriod}
+          disabled={busy || refreshing || !reportReference || referenceExpired}
+          onAsk={askSuggested}
         />
-        <button
-          type="submit"
-          className="owner-ai__send"
-          disabled={
-            busy ||
-            (refreshing &&
-              (!reportReference || referenceExpired) &&
-              !guidance &&
-              !hasExplicitPeriod) ||
-            !question.trim()
-          }
-          aria-label="Send question"
-        >
-          <Icon name="send" size={18} />
-        </button>
-      </form>
+        <form className="owner-chat__ask" onSubmit={ask}>
+          <label className="owner-visually-hidden" htmlFor={inputId}>
+            Ask a report question
+          </label>
+          <input
+            id={inputId}
+            className="owner-ai__input"
+            value={question}
+            onChange={(event) => changeQuestion(event.target.value)}
+            placeholder="Ask about your dishes or report…"
+            required
+            maxLength={OWNER_REPORT_QUESTION_MAX_LENGTH}
+          />
+          <button
+            type="submit"
+            className="owner-ai__send"
+            disabled={
+              busy ||
+              (refreshing &&
+                (!reportReference || referenceExpired) &&
+                !guidance &&
+                !hasExplicitPeriod) ||
+              !question.trim()
+            }
+            aria-label="Send question"
+          >
+            <Icon name="send" size={18} />
+          </button>
+        </form>
+      </div>
     </aside>
   );
 }
