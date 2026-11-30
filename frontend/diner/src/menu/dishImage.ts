@@ -112,7 +112,7 @@ export function createDishImageScope() {
           ? ''
           : visual.kind === 'cutout'
             ? (photo?.alt ?? dish.name)
-              : `${dish.name} — ${visual.asset.geometry_is_estimated ? 'reviewed AI-estimated three-quarter view' : 'three-quarter photograph'}`;
+            : `${dish.name} — ${visual.asset.geometry_is_estimated ? 'reviewed AI-estimated three-quarter view' : 'three-quarter photograph'}`;
         image.width = image.naturalWidth;
         image.height = image.naturalHeight;
         if (cutout) {
