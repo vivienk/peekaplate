@@ -19,34 +19,43 @@ import {
 export function DateRangeFilter({
   value,
   onApply,
+  onClear,
+  maxDays,
   now = new Date(),
 }: {
-  value: DateRange;
+  value: DateRange | null;
   onApply: (range: DateRange) => void;
+  onClear?: (() => void) | undefined;
+  maxDays?: number | undefined;
   /** Injected in tests; defaults to the current time. */
   now?: Date;
 }) {
   const uid = useId();
   const [open, setOpen] = useState(false);
-  const [preset, setPreset] = useState<DateRange['preset']>(value.preset);
-  const [start, setStart] = useState(value.start);
-  const [end, setEnd] = useState(value.end);
+  const [preset, setPreset] = useState<DateRange['preset'] | 'latest'>(value?.preset ?? 'latest');
+  const [start, setStart] = useState(value?.start ?? '');
+  const [end, setEnd] = useState(value?.end ?? '');
   const boxRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const today = now.toISOString().slice(0, 10);
   const draft = customRange(start, end, now);
-  const error = draft
-    ? undefined
-    : !start || !end
-      ? 'Enter a start and end date.'
-      : end > today
-        ? 'The end date cannot be in the future.'
-        : 'The start date must be on or before the end date.';
+  const error =
+    preset === 'latest'
+      ? undefined
+      : draft
+        ? maxDays !== undefined && Date.parse(end) - Date.parse(start) >= maxDays * 86_400_000
+          ? `Choose ${maxDays} days or fewer.`
+          : undefined
+        : !start || !end
+          ? 'Enter a start and end date.'
+          : end > today
+            ? 'The end date cannot be in the future.'
+            : 'The start date must be on or before the end date.';
 
   const reset = () => {
-    setPreset(value.preset);
-    setStart(value.start);
-    setEnd(value.end);
+    setPreset(value?.preset ?? 'latest');
+    setStart(value?.start ?? '');
+    setEnd(value?.end ?? '');
   };
   const close = (refocus = true) => {
     setOpen(false);
@@ -60,8 +69,9 @@ export function DateRangeFilter({
     setEnd(range.end);
   };
   const apply = () => {
-    if (!draft) return;
-    onApply(preset === 'custom' ? draft : { ...draft, preset });
+    if (error) return;
+    if (preset === 'latest') onClear?.();
+    else if (draft) onApply({ ...draft, preset });
     setOpen(false);
     triggerRef.current?.focus();
   };
@@ -77,7 +87,6 @@ export function DateRangeFilter({
 
   return (
     // Escape closes from anywhere in the filter, including the button that opened it.
-    // biome-ignore lint/a11y/noStaticElementInteractions: keyboard handling for the children
     <div
       className="drf"
       ref={boxRef}
@@ -95,10 +104,16 @@ export function DateRangeFilter({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={`${uid}-panel`}
-        onClick={() => (open ? close() : setOpen(true))}
+        onClick={() => {
+          if (open) close();
+          else {
+            reset();
+            setOpen(true);
+          }
+        }}
       >
-        <span className="drf__preset">{presetLabel(value.preset)}</span>
-        <span className="drf__dates">{formatRange(value)}</span>
+        <span className="drf__preset">{value ? presetLabel(value.preset) : 'Latest report'}</span>
+        {value && <span className="drf__dates">{formatRange(value)}</span>}
         <img src={chevron} alt="" width={16} height={16} />
       </button>
       {open && (
@@ -110,6 +125,18 @@ export function DateRangeFilter({
         >
           <fieldset className="drf__presets">
             <legend className="drf__sr">Date range</legend>
+            {onClear && (
+              <label className="drf__option">
+                <input
+                  type="radio"
+                  name={`${uid}-preset`}
+                  value="latest"
+                  checked={preset === 'latest'}
+                  onChange={() => setPreset('latest')}
+                />
+                Latest report
+              </label>
+            )}
             {[...DATE_PRESETS, { id: 'custom', label: 'Custom' } as const].map((option) => (
               <label key={option.id} className="drf__option">
                 <input
@@ -148,13 +175,22 @@ export function DateRangeFilter({
               />
             </div>
             <p className="drf__note" role={error ? 'alert' : undefined}>
-              {error ?? 'Dates are in UTC. Each day runs from midnight to midnight.'}
+              {error ??
+                (onClear
+                  ? 'Dates are in UTC. Today shows settled activity so far.'
+                  : 'Dates are in UTC. Each day runs from midnight to midnight.')}
             </p>
             <div className="drf__foot">
               <Btn kind="text" size="md" type="button" onClick={() => close()}>
                 Cancel
               </Btn>
-              <Btn kind="primary" size="md" type="button" disabled={!draft} onClick={apply}>
+              <Btn
+                kind="primary"
+                size="md"
+                type="button"
+                disabled={Boolean(error) || (preset === 'latest' && !value)}
+                onClick={apply}
+              >
                 Apply
               </Btn>
             </div>

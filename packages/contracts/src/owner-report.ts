@@ -2,6 +2,28 @@ import { z } from 'zod';
 
 // ADR 0015 (D1): suppress behavioral cells below ten eligible sessions.
 export const PRIVACY_FLOOR_SESSIONS = 10;
+export const OWNER_REPORT_RANGE_VERSION = 'owner.utc-range.v1';
+export const OWNER_REPORT_MAX_RANGE_DAYS = 180;
+
+const UTC_DAY_MS = 86_400_000;
+const MAX_RANGE_MS = OWNER_REPORT_MAX_RANGE_DAYS * UTC_DAY_MS;
+const utcMidnight = z.iso
+  .datetime()
+  .refine((value) => /T00:00(?::00(?:\.0+)?)?Z$/.test(value), {
+    message: 'Report range dates must be UTC midnights',
+  })
+  .transform((value) => new Date(value).toISOString());
+
+export const OwnerReportRangeRequestSchema = z
+  .strictObject({ start_time: utcMidnight, end_time: utcMidnight })
+  .refine(
+    ({ start_time, end_time }) => {
+      const duration = Date.parse(end_time) - Date.parse(start_time);
+      return duration > 0 && duration <= MAX_RANGE_MS;
+    },
+    { message: 'Report range must be positive and within the maximum number of days' },
+  );
+export type OwnerReportRangeRequest = z.infer<typeof OwnerReportRangeRequestSchema>;
 
 const MetricStatusSchema = z.enum([
   'NORMAL',
@@ -74,7 +96,11 @@ const summaryMetrics = (allowSmallCounts: boolean, allowSmallPortions: boolean) 
       : unavailableSummaryMetric,
     verified_orders: unavailableSummaryMetric,
   });
-function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false) {
+function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false, maxBuckets = 2) {
+  const buckets = z
+    .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
+    .min(1)
+    .max(maxBuckets);
   return z
     .strictObject({
       periods: z.strictObject({ current: summaryWindow, baseline: summaryWindow }),
@@ -82,14 +108,8 @@ function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false) {
       baseline: summaryMetrics(allowSmallCounts, allowSmallPortions),
       daily_opens: z
         .strictObject({
-          current: z
-            .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
-            .min(1)
-            .max(2),
-          baseline: z
-            .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
-            .min(1)
-            .max(2),
+          current: buckets,
+          baseline: buckets,
         })
         .optional(),
     })
@@ -100,7 +120,7 @@ function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false) {
         let cursor = Date.parse(summary.periods[period].start_time);
         const end = Date.parse(summary.periods[period].end_time);
         for (const bucket of buckets) {
-          const nextMidnight = Math.floor(cursor / 86400000) * 86400000 + 86400000;
+          const nextMidnight = Math.floor(cursor / UTC_DAY_MS) * UTC_DAY_MS + UTC_DAY_MS;
           if (
             Date.parse(bucket.start_time) !== cursor ||
             Date.parse(bucket.end_time) !== Math.min(nextMidnight, end) ||
@@ -134,6 +154,11 @@ function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false) {
     });
 }
 export const OwnerReportSummarySchema = summarySchema(false);
+export const OwnerReportRangeSummarySchema = summarySchema(
+  false,
+  false,
+  OWNER_REPORT_MAX_RANGE_DAYS,
+);
 export const ProductionBatchSummarySchema = summarySchema(true);
 export const ProductionDaySummarySchema = summarySchema(true, true);
 export const OWNER_PRODUCTION_BATCH_VERSION = 'production.batch.v1';
@@ -204,7 +229,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       schema_version: z.literal('owner_report.v1'),
       venue_id: z.uuid(),
       source: z.enum(['synthetic', 'production']),
-      summary: ProductionDaySummarySchema.optional(),
+      summary: z.union([ProductionDaySummarySchema, OwnerReportRangeSummarySchema]).optional(),
       report_metadata: z.strictObject({
         calculation_version: z.string(),
         generated_at: z.iso.datetime(),
@@ -322,6 +347,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
     .superRefine((report, ctx) => {
       const metadata = report.report_metadata;
       const day = isProductionDay(report);
+      const range = metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
       const today = day && metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION;
       const batch =
         day ||
@@ -390,8 +416,19 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
         });
       }
       if (
+        range &&
+        (metadata.freshness.is_stale !== null || metadata.freshness.last_event_ingested_at !== null)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['report_metadata', 'freshness'],
+          message: 'Range report freshness requires separate evidence',
+        });
+      }
+      if (
         metadata.report_status !== 'EMPTY' &&
         metadata.freshness.last_event_ingested_at === null &&
+        !range &&
         (report.source !== 'production' || metadata.freshness.is_stale !== null)
       ) {
         ctx.addIssue({
@@ -402,15 +439,21 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       }
       const summary = report.summary;
       if (!summary) {
-        if (day)
+        if (day || range)
           ctx.addIssue({
             code: 'custom',
             path: ['summary'],
-            message: 'San Francisco day reports require a summary',
+            message: 'Calendar and range reports require a summary',
           });
         return;
       }
-      if (!batch && !OwnerReportSummarySchema.safeParse(summary).success)
+      if (range && !OwnerReportRangeSummarySchema.safeParse(summary).success)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['summary'],
+          message: 'Range totals and buckets must meet the privacy floor',
+        });
+      if (!batch && !range && !OwnerReportSummarySchema.safeParse(summary).success)
         ctx.addIssue({
           code: 'custom',
           path: ['summary'],
@@ -445,11 +488,18 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       const validDishStart = today
         ? dishStart >= start && dishStart <= end
         : at(dishPeriod.start_time) === dishStart;
+      const validRange =
+        !range ||
+        (start % UTC_DAY_MS === 0 &&
+          end - start <= MAX_RANGE_MS &&
+          at(metadata.generated_at) === end &&
+          summary.daily_opens !== undefined);
       if (
         !validDishStart ||
         at(dishPeriod.end_time) !== at(window.end_time) ||
         at(baseline.end_time) !== start ||
-        !validInterval
+        !validInterval ||
+        !validRange
       )
         ctx.addIssue({
           code: 'custom',

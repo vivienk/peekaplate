@@ -72,6 +72,8 @@ export interface LiveDashboardInput {
   summaryBatch?: boolean;
   summaryDay?: boolean;
   summaryToday?: boolean;
+  summaryRange?: boolean;
+  rangeStatus?: string | undefined;
 }
 
 type OverviewSummary = NonNullable<OwnerDishReport['summary']>;
@@ -107,6 +109,11 @@ function overviewMetric(summary: OverviewSummary | undefined, key: OverviewMetri
 }
 const overviewWindow = (period: { start_time: string; end_time: string }) =>
   `${period.start_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')} – ${period.end_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')}`;
+const utcDay = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric',
+});
 const pacificTime = new Intl.DateTimeFormat('en-US', {
   timeZone: OWNER_REPORT_TIME_ZONE,
   month: 'short',
@@ -212,6 +219,9 @@ export function Overview({
   openDish,
   live,
   onDateRangeChange,
+  onDateRangeReset,
+  liveRange,
+  rangeMaxDays,
 }: {
   go: (p: Page) => void;
   sim: { scn: Scenario };
@@ -222,12 +232,17 @@ export function Overview({
   live?: LiveDashboardInput & { menu: readonly LiveMenuRow[] };
   /** Called with the applied range as a half-open UTC window, for the report request. */
   onDateRangeChange?: (window: UtcWindow, range: DateRange) => void;
+  onDateRangeReset?: () => void;
+  liveRange?: DateRange | null;
+  rangeMaxDays?: number | undefined;
 }) {
   const [dateRange, setDateRange] = useState<DateRange>(() => presetRange('last-7', new Date()));
   const empty = !!live || sim.scn === 'empty';
   const daily = live?.summary?.daily_opens;
-  const dailyLabels = daily?.current.map(
-    (bucket) => `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
+  const dailyLabels = daily?.current.map((bucket) =>
+    live?.summaryRange
+      ? utcDay.format(new Date(bucket.start_time))
+      : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
   );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
     bucket.opens.value ??
@@ -261,9 +276,11 @@ export function Overview({
           <h1>{live ? 'How your menu did this period' : 'How your menu did this week'}</h1>
           {(!live || onDateRangeChange) && (
             <DateRangeFilter
-              value={dateRange}
+              value={live ? (liveRange ?? null) : dateRange}
+              onClear={onDateRangeReset}
+              maxDays={rangeMaxDays}
               onApply={(range) => {
-                setDateRange(range);
+                if (!live) setDateRange(range);
                 onDateRangeChange?.(toUtcWindow(range), range);
               }}
             />
@@ -273,14 +290,17 @@ export function Overview({
       </div>
       {empty && (
         <Note icon="info">
-          {live
-            ? live.summary
-              ? `Current period: ${windowLabel(live.summary.periods.current)}. Previous period: ${windowLabel(live.summary.periods.baseline)}. ${live.summaryFreshness === null || live.summaryFreshness === undefined ? 'Freshness not known.' : live.summaryFreshness ? 'Report is out of date.' : 'Report is up to date.'}`
-              : 'Summary unavailable. Your saved dishes are listed below; no measurements are inferred.'
-            : 'No diner data yet. Your dishes are listed below with no numbers. Data appears once diners use the menu.'}
+          <span aria-live={live ? 'polite' : undefined}>
+            {live
+              ? live.summary
+                ? `Current period: ${windowLabel(live.summary.periods.current)}. Previous period: ${windowLabel(live.summary.periods.baseline)}. ${live.summaryFreshness === null || live.summaryFreshness === undefined ? 'Freshness not known.' : live.summaryFreshness ? 'Report is out of date.' : 'Report is up to date.'}`
+                : (live.rangeStatus ??
+                  'Summary unavailable. Your saved dishes are listed below; no measurements are inferred.')
+              : 'No diner data yet. Your dishes are listed below with no numbers. Data appears once diners use the menu.'}
+          </span>
         </Note>
       )}
-      {live?.summary && live.summarySource === 'production' && (
+      {live?.summary && live.summarySource === 'production' && !live.summaryRange && (
         <Note icon="info">
           {live.summaryToday
             ? 'Today’s visits and dish opens update as activity settles. Dish Performance shows verified dish metrics for the range on that page.'
@@ -431,6 +451,7 @@ export function Overview({
             ) : (
               <LineChart
                 labels={batchLabels ?? (live ? (dailyLabels ?? []) : DAYS)}
+                {...(live?.summaryRange && { maxAxisLabels: 6 })}
                 unit=""
                 desc={
                   batches

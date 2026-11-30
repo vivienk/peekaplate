@@ -56,7 +56,12 @@ import {
   VerifyOrderDeletionRequestSchema,
   WithdrawMenuSchema,
 } from '@peekaplate/contracts';
-import { OwnerDishReportSchema } from '@peekaplate/contracts/owner-report';
+import {
+  OWNER_REPORT_MAX_RANGE_DAYS,
+  OWNER_REPORT_RANGE_VERSION,
+  OwnerDishReportSchema,
+  type OwnerReportRangeRequest,
+} from '@peekaplate/contracts/owner-report';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -143,6 +148,11 @@ import {
   OwnerReportPostHogUnavailableError,
   readLivePostHogOwnerEvents,
 } from './owner-report-posthog';
+import {
+  OWNER_REPORT_RANGE_LIMIT_HEADER,
+  requestedOwnerReportRange,
+  resolveOwnerReportRange,
+} from './owner-report-range';
 import { registerOwnerVenueCreation } from './owner-venue-create';
 import {
   ownerWorkflowAvailable,
@@ -201,6 +211,7 @@ export type Bindings = {
   OWNER_PRODUCTION_REPORT_DISH_DAY_START?: string;
   OWNER_PRODUCTION_REPORT_DISH_LIVE_START?: string;
   OWNER_REPORT_DISPLAY_ACTIONS_ENABLED?: string;
+  OWNER_REPORT_DATE_RANGES_ENABLED?: string;
   PRODUCTION_OBSERVATION_PROVENANCE_ENABLED?: string;
   DINER_PUBLIC_ORIGIN?: string;
   SYNTHETIC_REPORT_VENUE_ID?: string;
@@ -341,6 +352,7 @@ type Dependencies = {
     now: Date,
     env: Bindings,
     source: OwnerReportSource,
+    range?: OwnerReportRangeRequest,
   ) => ReturnType<typeof queryOwnerReport>;
   verifyTeam?: (authorization: string, env: Bindings) => Promise<void>;
   verifyMenu?: (authorization: string, env: Bindings) => Promise<MenuAuthority>;
@@ -798,7 +810,11 @@ const dependencies: Dependencies = {
       await client.end();
     }
   },
-  async readOwnerReport(actorId, venueId, now, env, source) {
+  async readOwnerReport(actorId, venueId, now, env, source, range) {
+    const dateRange = range && resolveOwnerReportRange(range, now);
+    if (range && (!dateRange || env.OWNER_REPORT_DATE_RANGES_ENABLED !== 'true')) {
+      throw new AuthUnavailableError();
+    }
     const connectionString =
       env.APP_ENV === 'local' ? env.LOCAL_DATABASE_URL : env.HYPERDRIVE?.connectionString;
     if (!connectionString) throw new AuthUnavailableError();
@@ -812,6 +828,7 @@ const dependencies: Dependencies = {
       if (source === 'production' && productionOwnerReportingEnabled(env)) {
         return await queryOwnerReport(client, actorId, venueId, now, source, {
           includeSummary: true,
+          ...(dateRange ? { dateRange } : {}),
           productionDay: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-day',
           productionToday: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-today',
           productionDishLiveStart: ownerReportDishLiveStart(
@@ -848,6 +865,7 @@ const dependencies: Dependencies = {
       return await queryOwnerReport(client, actorId, venueId, now, source, {
         trafficClass: syntheticReportTrafficClass(venueId),
         includeSummary: true,
+        ...(dateRange ? { dateRange } : {}),
         ...(env.APP_ENV === 'staging' && env.OWNER_AI_SYNTHETIC_COMPLETENESS_SEAL
           ? {
               syntheticSeal: env.OWNER_AI_SYNTHETIC_COMPLETENESS_SEAL,
@@ -1568,7 +1586,7 @@ export function createApp(services: Dependencies = dependencies) {
       origin: (origin, c) => ownerConsoleOrigin(origin, c.env),
       allowMethods: ['GET', 'OPTIONS'],
       allowHeaders: ['Authorization'],
-      exposeHeaders: [OWNER_REPORT_REFERENCE_HEADER],
+      exposeHeaders: [OWNER_REPORT_REFERENCE_HEADER, OWNER_REPORT_RANGE_LIMIT_HEADER],
       maxAge: 86400,
     }),
   );
@@ -1594,12 +1612,37 @@ export function createApp(services: Dependencies = dependencies) {
     if (!services.readOwnerReport) throw new AuthUnavailableError();
     const now = services.now?.() ?? new Date();
     const venueId = scope.data.venueId.toLowerCase();
-    const report = await services.readOwnerReport(actorId, venueId, now, env, source);
+    const requested = requestedOwnerReportRange(new URL(c.req.url).searchParams);
+    const rangeEnabled = env.OWNER_REPORT_DATE_RANGES_ENABLED === 'true';
+    if (requested.kind === 'invalid') return c.json({ error: 'invalid_request' }, 400);
+    const range = requested.kind === 'range' ? requested.range : undefined;
+    if (range && !rangeEnabled) return c.json({ error: 'service_unavailable' }, 503);
+    const resolved = range && resolveOwnerReportRange(range, now);
+    if (range && !resolved) return c.json({ error: 'invalid_request' }, 400);
+    const report = range
+      ? await services.readOwnerReport(actorId, venueId, now, env, source, range)
+      : await services.readOwnerReport(actorId, venueId, now, env, source);
+    if (resolved) {
+      const parsed = OwnerDishReportSchema.parse(report);
+      const { calculation_version: version, date_window: window } = parsed.report_metadata;
+      if (
+        parsed.venue_id !== venueId ||
+        parsed.source !== source ||
+        version !== OWNER_REPORT_RANGE_VERSION ||
+        window.start_time !== resolved.start.toISOString() ||
+        window.end_time !== resolved.end.toISOString()
+      ) {
+        throw new AuthUnavailableError();
+      }
+    }
     c.header('Cache-Control', 'no-store');
+    if (rangeEnabled)
+      c.header(OWNER_REPORT_RANGE_LIMIT_HEADER, String(OWNER_REPORT_MAX_RANGE_DAYS));
     const showDisplayActions =
-      source !== 'production' ||
-      (env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true' &&
-        c.req.query('displayActions') === 'true');
+      !range &&
+      (source !== 'production' ||
+        (env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true' &&
+          c.req.query('displayActions') === 'true'));
     let responseReport = report;
     if (!showDisplayActions) {
       const legacy = OwnerDishReportSchema.parse(report);
@@ -1627,6 +1670,7 @@ export function createApp(services: Dependencies = dependencies) {
           env.OWNER_AI_REPORT_REFERENCE_SECRET,
           now,
           showDisplayActions,
+          range,
         );
         c.header(OWNER_REPORT_REFERENCE_HEADER, reference);
       } catch {

@@ -198,6 +198,18 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
     expect(result.summary?.current.verified_orders).toEqual({ value: null, status: 'MISSING' });
     expect(result.report_metadata.freshness.is_stale).toBeNull();
     expect((await report(fixture.id, 'live')).summary?.current.menu_sessions.value).toBe(10);
+
+    const range = OwnerDishReportSchema.parse(
+      await readOwnerReport(runtime, actor, fixture.id, now, 'synthetic', {
+        trafficClass: 'test',
+        dateRange: { start: new Date(baseline), end: now, asOf: now },
+      }),
+    );
+    expect(range.summary?.current.menu_sessions).toEqual({ value: 30, status: 'NORMAL' });
+    expect(range.summary?.current.dish_opens).toEqual({ value: 40, status: 'NORMAL' });
+    expect(range.summary?.current.avg_interaction_time_seconds.value).toBeCloseTo(500 / 40);
+    expect(range.summary?.daily_opens?.current.map((day) => day.opens.value)).toEqual([10, 30]);
+    expect(range.report_metadata.freshness.is_stale).toBeNull();
   });
   it('suppresses protected constituent dishes, independently withholds empty baseline, and denies outsiders', async () => {
     const fixture = await venue();

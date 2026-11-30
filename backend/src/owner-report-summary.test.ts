@@ -1,4 +1,7 @@
-import { OwnerDishReportSchema } from '@peekaplate/contracts/owner-report';
+import {
+  OWNER_REPORT_RANGE_VERSION,
+  OwnerDishReportSchema,
+} from '@peekaplate/contracts/owner-report';
 import type { Client } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { readOwnerReport } from './owner-report';
@@ -131,6 +134,85 @@ describe('owner report summary', () => {
       expect(report.summary?.current[key]).toEqual({ value: null, status: 'SUPPRESSED' });
       expect(report.summary?.baseline[key]).toEqual({ value: null, status: 'SUPPRESSED' });
     }
+  });
+  it('bounds a production range and its comparison, with freshness and small buckets withheld', async () => {
+    const start = new Date('2026-11-10T00:00:00Z');
+    const end = new Date('2026-11-12T12:00:00Z');
+    const asOf = new Date('2026-11-17T12:00:00Z');
+    const bucket = (start_time: string, end_time: string, sessions = 10) => ({
+      start_time,
+      end_time,
+      opens: 12,
+      sessions,
+    });
+    const query = vi.fn(async (sql: string, _parameters?: unknown[]) => ({
+      rows: sql.includes('staff_membership')
+        ? [{ permission: 'owner' }]
+        : sql.includes('owner_summary.v1')
+          ? [
+              row('current', {
+                daily_buckets: [
+                  bucket('2026-11-10T00:00:00Z', '2026-11-11T00:00:00Z'),
+                  bucket('2026-11-11T00:00:00Z', '2026-11-12T00:00:00Z', 1),
+                  bucket('2026-11-12T00:00:00Z', '2026-11-12T12:00:00Z'),
+                ],
+              }),
+              row('baseline', {
+                daily_buckets: [
+                  bucket('2026-11-07T12:00:00Z', '2026-11-08T00:00:00Z'),
+                  bucket('2026-11-08T00:00:00Z', '2026-11-09T00:00:00Z'),
+                  bucket('2026-11-09T00:00:00Z', '2026-11-10T00:00:00Z'),
+                ],
+              }),
+            ]
+          : [],
+    }));
+    const readTodayEvents = vi.fn(async () => []);
+    const runRange = async (asOf: Date, productionDishDayStart?: Date) =>
+      OwnerDishReportSchema.parse(
+        await readOwnerReport({ query } as unknown as Client, 'actor', venue, asOf, 'production', {
+          dateRange: { start, end, asOf },
+          productionDishDayStart,
+          productionPublications: {
+            storage: { get: vi.fn(), put: vi.fn() },
+            origin: 'https://api.peekaplate.app',
+          },
+          readTodayEvents,
+        }),
+      );
+    const report = await runRange(asOf);
+    expect(readTodayEvents).not.toHaveBeenCalled();
+    expect(report.report_metadata.calculation_version).toBe(OWNER_REPORT_RANGE_VERSION);
+    expect(report.report_metadata.freshness).toEqual({
+      last_event_ingested_at: null,
+      is_stale: null,
+    });
+    expect(report.summary?.periods).toEqual({
+      current: { start_time: start.toISOString(), end_time: end.toISOString() },
+      baseline: { start_time: '2026-11-07T12:00:00.000Z', end_time: start.toISOString() },
+    });
+    expect(report.summary?.current.dish_opens).toEqual({ value: null, status: 'SUPPRESSED' });
+    expect(report.summary?.daily_opens?.current.map((entry) => entry.opens)).toEqual(
+      Array(3).fill({ value: null, status: 'SUPPRESSED' }),
+    );
+    expect(report.summary?.daily_opens?.baseline.map((entry) => entry.opens.value)).toEqual([
+      12, 12, 12,
+    ]);
+    expect(report.summary?.baseline.avg_interaction_time_seconds.status).toBe('MISSING');
+    const afterCutover = await runRange(asOf, new Date('2026-11-07T08:00:00Z'));
+    expect(afterCutover.summary?.baseline.avg_interaction_time_seconds.value).toBe(12);
+    const spanningCutover = await runRange(asOf, new Date('2026-11-08T08:00:00Z'));
+    expect(spanningCutover.summary?.baseline.avg_interaction_time_seconds.status).toBe('MISSING');
+    const [sql, parameters] = query.mock.calls.find(([sql]) => sql.includes('owner_summary.v1'))!;
+    expect(sql).toContain("canonical.source_environment='production'");
+    expect(parameters).toEqual([venue, start, end, new Date('2026-11-17T00:00:00Z'), '[]', '[]']);
+
+    await runRange(new Date('2026-11-12T12:06:00Z'));
+    expect(readTodayEvents).toHaveBeenCalledExactlyOnceWith(
+      venue,
+      new Date('2026-11-12T00:00:00Z'),
+      end,
+    );
   });
   it('checks owner membership before summary access', async () => {
     await expect(run(undefined, 'viewer')).rejects.toMatchObject({ code: 'forbidden' });

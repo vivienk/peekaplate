@@ -21,8 +21,15 @@ function report() {
   return snapshot;
 }
 
-const ask = (question: string, snapshot = report()) =>
-  answerOwnerReportQuestion(snapshot, question, now, ownerReportSnapshot(snapshot));
+const ask = (question: string, snapshot = report(), includeReported = false) =>
+  answerOwnerReportQuestion(
+    snapshot,
+    question,
+    now,
+    ownerReportSnapshot(snapshot),
+    false,
+    includeReported,
+  );
 
 it('answers a named metric and treats a measured zero as evidence', () => {
   expect(ask('What was the open rate for Avocado Toast?')).toMatchObject({
@@ -41,6 +48,72 @@ it('answers a named metric and treats a measured zero as evidence', () => {
     status: 'answered',
     metric: 'active_sessions',
     points: [{ label: 'Garden Salad', value: 20 }],
+  });
+});
+
+it('lets owners greet the assistant before asking a report question', () => {
+  expect(ask('Hi, what was the open rate for Avocado Toast?')).toMatchObject({
+    status: 'answered',
+    metric: 'open_rate',
+    points: [{ label: 'Avocado Toast', value: 0.714 }],
+  });
+  expect(ask('Hello! How many openings last week?')).toMatchObject({
+    status: 'abstained',
+    reason: 'unsupported_question',
+  });
+});
+
+it.each([
+  'what is popular dish in this week',
+  'whats this week best food',
+  'Which dish had the most visits this week?',
+])('describes the displayed visit leader for the available dates: %s', (question) => {
+  const snapshot = report();
+  snapshot.report_metadata.date_window = {
+    start_time: '2026-11-23T00:00:00.000Z',
+    end_time: '2026-11-25T00:00:00.000Z',
+    duration_hours: 48,
+  };
+  snapshot.report_metadata.freshness.is_stale = null;
+  snapshot.dishes[1]!.metrics.active_sessions = { status: 'NORMAL', value: 25 };
+  expect(ask(question, snapshot, true)).toMatchObject({
+    status: 'reported',
+    metric: 'active_sessions',
+    requested_period: 'this_week',
+    timeWindow: {
+      start: '2026-11-23T00:00:00.000Z',
+      end: '2026-11-25T00:00:00.000Z',
+    },
+    points: [{ label: 'Garden Salad', value: 25 }],
+  });
+  expect(ask(question, snapshot)).toMatchObject({ status: 'abstained' });
+});
+
+it('preserves recorded ties without counting hidden dishes or blending out-of-week activity', () => {
+  const snapshot = report();
+  snapshot.report_metadata.freshness.is_stale = null;
+  expect(ask('Best dish this week', snapshot, true)).toMatchObject({
+    status: 'reported',
+    points: [
+      { label: 'Avocado Toast', value: 20 },
+      { label: 'Garden Salad', value: 20 },
+    ],
+  });
+  snapshot.dishes[1]!.metrics.active_sessions = { status: 'SUPPRESSED', value: null };
+  expect(ask('Best dish this week', snapshot, true)).toMatchObject({
+    status: 'reported',
+    points: [{ label: 'Avocado Toast', value: 20 }],
+  });
+  snapshot.report_metadata.freshness.is_stale = true;
+  expect(ask('Best dish this week', snapshot, true)).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+  snapshot.report_metadata.freshness.is_stale = null;
+  snapshot.report_metadata.date_window.start_time = '2026-11-21T00:00:00.000Z';
+  expect(ask('Best dish this week', snapshot, true)).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
   });
 });
 

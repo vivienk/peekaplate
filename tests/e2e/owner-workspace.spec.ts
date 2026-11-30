@@ -6,7 +6,10 @@ import { type BrowserContext, expect, type Locator, type Page, test } from '@pla
 import { UNEEZA_REPORT } from '../../frontend/console/src/owner-dashboard/uneeza-report';
 import type { DishDraft, MenuJob } from '../../frontend/console/src/owner-menu/api';
 import { JOB, reviewSession } from '../../frontend/console/src/owner-menu/fixtures.test-helpers';
-import { OwnerDishReportSchema } from '../../packages/contracts/src/owner-report';
+import {
+  OWNER_REPORT_RANGE_VERSION,
+  OwnerDishReportSchema,
+} from '../../packages/contracts/src/owner-report';
 
 const origin = 'http://127.0.0.1:5174';
 // Narrow main releases omit preview-only demo entries; runtime journeys still always run.
@@ -67,6 +70,7 @@ const reportReference = (actor: string, venueId: string, revision = 0) =>
 
 const soupQuestion = 'What was the open rate for Soup?';
 const chartQuestion = 'Show me a chart of open rates by dish';
+const weeklyQuestion = 'Which dish had the most visits this week?';
 async function askReportQuestion(panel: Locator, question = soupQuestion) {
   await panel.getByRole('textbox', { name: 'Ask a report question' }).fill(question);
   await panel.getByRole('button', { name: 'Send question' }).click();
@@ -131,6 +135,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
     apiCalls: [] as Array<{ path: string; actor: string; version: number }>,
     analyses: [] as Array<{ venueId: string; actor: string; body: unknown; reference?: string }>,
     analysisStatus: 200,
+    weeklyPoints: null as Array<{ label: string; value: number }> | null,
     delayAnalysis: false,
     releaseAnalysis: () => {},
     // The analysis snapshot period; by default the same as the report on screen (UNEEZA_REPORT).
@@ -253,19 +258,27 @@ async function fixture(context: BrowserContext, reportReady = false) {
         body.question === chartQuestion ? true : dish.name === 'Soup',
       );
       const evidence =
-        body.question === 'What was the engagement rate for Bowl?'
-          ? { status: 'abstained', reason: 'unusable_evidence' }
-          : body.question === 'How much revenue did we earn?'
-            ? { status: 'abstained', reason: 'unsupported_question' }
-            : {
-                status: 'answered',
-                metric: 'open_rate',
-                points: selectedDishes.map((dish) => ({
-                  label: dish.name,
-                  value: dish.metrics.open_rate.value,
-                })),
-                chart: body.question === chartQuestion,
-              };
+        body.question === weeklyQuestion && state.weeklyPoints
+          ? {
+              status: 'reported',
+              requested_period: 'this_week',
+              metric: 'active_sessions',
+              points: state.weeklyPoints,
+              chart: false,
+            }
+          : body.question === 'What was the engagement rate for Bowl?'
+            ? { status: 'abstained', reason: 'unusable_evidence' }
+            : body.question === 'How much revenue did we earn?'
+              ? { status: 'abstained', reason: 'unsupported_question' }
+              : {
+                  status: 'answered',
+                  metric: 'open_rate',
+                  points: selectedDishes.map((dish) => ({
+                    label: dish.name,
+                    value: dish.metrics.open_rate.value,
+                  })),
+                  chart: body.question === chartQuestion,
+                };
       return route.fulfill({
         json: {
           schemaVersion: 'owner-report-question.v1',
@@ -2743,7 +2756,49 @@ test('renewing the same report reference preserves the draft, chart, and pending
   await expect(chart).toHaveCount(0);
   await expect(page.getByRole('table')).toBeVisible();
   await expect(draft).toHaveValue(chartQuestion);
-  await expect(draft).toBeDisabled();
+  await expect(draft).toBeEditable();
+});
+
+test('the AI composer answers greetings and keeps a draft while acquiring a signed report', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  state.reportHasReference = false;
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const send = panel.getByRole('button', { name: 'Send question' });
+  await expect(
+    panel.getByText('Reload the report to ask a question about this period.'),
+  ).toBeVisible();
+  await expect(draft).toBeEditable();
+  await askReportQuestion(panel, 'Hi, PeekaPlate!');
+  await expect(panel.getByText(/^Hi! Ask about this report/)).toBeVisible();
+  expect(state.analyses).toEqual([]);
+
+  const reads = state.apiCalls.filter(({ path }) => path.endsWith('/analytics/dishes')).length;
+  state.reportHasReference = true;
+  state.reportRevision++;
+  state.delayReport = true;
+  const question = `Hi, ${soupQuestion}`;
+  await askReportQuestion(panel, question);
+  await expect
+    .poll(() => state.apiCalls.filter(({ path }) => path.endsWith('/analytics/dishes')).length)
+    .toBe(reads + 1);
+  await expect(draft).toBeEditable();
+  await expect(draft).toHaveValue(question);
+  await expect(send).toBeDisabled();
+  expect(state.analyses).toEqual([]);
+  state.delayReport = false;
+  state.releaseReport();
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  expect(state.analyses.map(({ reference }) => reference)).toEqual([
+    reportReference(ownerId, venue.venueId, 1),
+  ]);
 });
 
 test('renewing the same report reference clears a previous 409 warning', async ({
@@ -2772,6 +2827,39 @@ test('renewing the same report reference clears a previous 409 warning', async (
   await panel.getByRole('button', { name: 'Send question' }).click();
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
   expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
+});
+
+test('weekly dish visits show the signed period and reject a count missing from the displayed report', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  const topDish = [...UNEEZA_REPORT.dishes].sort(
+    (a, b) => (b.metrics.active_sessions.value ?? 0) - (a.metrics.active_sessions.value ?? 0),
+  )[0]!;
+  const topCount = topDish.metrics.active_sessions.value!;
+  state.weeklyPoints = [{ label: topDish.name, value: topCount }];
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await expect(panel.getByText(/Ask about this report/)).toBeVisible();
+  await askReportQuestion(panel, weeklyQuestion);
+  await expect(panel.getByRole('listitem')).toContainText(topDish.name);
+  await expect(panel.getByText(/This may cover only part of this week/)).toBeVisible();
+  await expect(
+    panel.getByText(/Answer period:.*Oct 19, 7:00 AM UTC.*Oct 20, 7:00 AM UTC/),
+  ).toBeVisible();
+  expect(state.analyses[0]?.reference).toBe(reportReference(ownerId, venue.venueId));
+  expect(state.analyses[0]?.body).toEqual({ question: weeklyQuestion });
+
+  state.weeklyPoints = [{ label: topDish.name, value: topCount + 1 }];
+  await panel.getByRole('button', { name: 'Send question' }).click();
+  await expect(
+    panel.getByText(
+      'There is not enough verified evidence in this report to answer that question.',
+    ),
+  ).toBeVisible();
+  await expect(panel.getByRole('listitem')).toHaveCount(0);
 });
 
 test('a late 409 cannot restore the warning after the same report reference renews', async ({
@@ -4051,6 +4139,145 @@ test('Refresh report recovers an unavailable report and clears values when it be
   await expect(page.getByRole('table')).toHaveCount(0);
   await expect(refresh).toBeEnabled();
   await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 390);
+});
+
+test('Overview applies only confirmed UTC ranges and drops a delayed result from a superseded range', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  state.venues = [venue, otherVenue];
+  const requests: Array<{ start: string | null; end: string | null }> = [];
+  const delayed = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Expose-Headers': 'X-Owner-Report-Range-Max-Days',
+    'X-Owner-Report-Range-Max-Days': '180',
+  };
+  const date = (day: number) => `2026-10-${day}T00:00:00.000Z`;
+  const window = (first: number, last: number) => ({
+    start_time: date(first),
+    end_time: date(last),
+  });
+  const normal = (value: number) => ({ value, status: 'NORMAL' as const });
+  const missing = { value: null, status: 'MISSING' as const };
+  const metrics = (sessions: number) => ({
+    menu_sessions: normal(sessions),
+    dish_opens: normal(32),
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  });
+  await context.route(`${api}/api/v1/venues/*/analytics/dishes*`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const url = new URL(route.request().url());
+    const start = url.searchParams.get('start_time');
+    const end = url.searchParams.get('end_time');
+    requests.push({ start, end });
+    const report = { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] };
+    if (!start) return route.fulfill({ headers, json: report });
+    const first = Number(start.slice(8, 10));
+    const wait = first === 24;
+    if (wait) await delayed.promise;
+    try {
+      await route.fulfill({
+        headers,
+        json: OwnerDishReportSchema.parse({
+          ...report,
+          report_metadata: {
+            ...report.report_metadata,
+            calculation_version: OWNER_REPORT_RANGE_VERSION,
+            generated_at: date(first + 2),
+            date_window: { ...window(first, first + 2), duration_hours: 48 },
+            freshness: { last_event_ingested_at: null, is_stale: null },
+          },
+          summary: {
+            periods: { current: window(first, first + 2), baseline: window(first - 2, first) },
+            current: metrics(wait ? 41 : 63),
+            baseline: metrics(27),
+            daily_opens: {
+              current: [first, first + 1].map((day) => ({
+                ...window(day, day + 1),
+                opens: normal(16),
+              })),
+              baseline: [first - 2, first - 1].map((day) => ({
+                ...window(day, day + 1),
+                opens: normal(16),
+              })),
+            },
+          },
+        }),
+      });
+    } finally {
+      if (wait) finished.resolve();
+    }
+  });
+  await signIn(page, undefined, false);
+  await openAccount(page);
+  await page.getByLabel('Restaurant', { exact: true }).selectOption(venue.venueId);
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  const latest = page.getByRole('button', { name: 'Latest report', exact: true });
+  await expect(latest).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'Choose a date range' });
+  const card = page.locator('.owner-dashboard-content .kpis > .kpi').first();
+  async function choose(first: number) {
+    await dialog.getByLabel('Start date').fill(date(first).slice(0, 10));
+    await dialog.getByLabel('End date').fill(date(first + 1).slice(0, 10));
+  }
+  const before = requests.length;
+  try {
+    await latest.click();
+    await choose(24);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(latest).toBeFocused();
+    expect(requests).toHaveLength(before);
+
+    await latest.click();
+    await choose(24);
+    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect.poll(() => requests.at(-1)).toEqual({ start: date(24), end: date(26) });
+    await expect(card.locator('.v')).toHaveText('Unavailable');
+    const firstRange = page.getByRole('button', { name: /Custom.*Oct 24/ });
+    await expect(firstRange).toBeFocused();
+    await firstRange.click();
+    await choose(26);
+    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect.poll(() => requests.at(-1)).toEqual({ start: date(26), end: date(28) });
+    await expect(card.locator('.v')).toHaveText('63');
+    await expect(card.locator('.d')).toHaveText('Previous period: 27');
+    await expect(page.getByText(/Previous period: 2026-10-24.*2026-10-26.*UTC/)).toBeVisible();
+    await expect(page.getByText('Oct 26', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Oct 27', { exact: true }).first()).toBeVisible();
+    delayed.resolve();
+    await finished.promise;
+    await expect(card.locator('.v')).toHaveText('63');
+
+    await page.getByRole('button', { name: 'Dish performance', exact: true }).first().click();
+    await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(card.locator('.v')).toHaveText('63');
+
+    await openAccount(page);
+    await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(latest).toBeVisible();
+    await expect(card.locator('.v')).toHaveText('Unavailable');
+    expect(requests.at(-1)).toEqual({ start: null, end: null });
+
+    await openAccount(page);
+    await page.getByLabel('Restaurant', { exact: true }).selectOption(venue.venueId);
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(card.locator('.v')).toHaveText('63');
+    await page.getByRole('button', { name: /Custom.*Oct 26/ }).click();
+    await dialog.getByText('Latest report', { exact: true }).click();
+    await expect(dialog.getByRole('radio', { name: 'Latest report', exact: true })).toBeChecked();
+    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(latest).toBeFocused();
+    await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
+  } finally {
+    delayed.resolve();
+  }
 });
 
 test('Refresh report rejects a wrong-venue response and recovers with the correct venue', async ({

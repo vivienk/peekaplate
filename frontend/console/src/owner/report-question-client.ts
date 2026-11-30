@@ -1,4 +1,5 @@
 import {
+  OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
   OwnerReportQuestionRequestSchema,
   OwnerReportQuestionResultSchema,
 } from '@peekaplate/contracts/owner-analysis';
@@ -31,6 +32,7 @@ export function createOwnerReportQuestionClient(options: {
       credentials: 'omit',
       cache: 'no-store',
       headers: {
+        Accept: `application/json, ${OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE}`,
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
         'X-Owner-Report-Ref': reportReference,

@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
-import { OwnerReportSummarySchema } from './owner-report';
+import {
+  OWNER_REPORT_MAX_RANGE_DAYS,
+  OwnerReportRangeRequestSchema,
+  OwnerReportSummarySchema,
+} from './owner-report';
 
 const missing = { value: null, status: 'MISSING' };
 const metrics = {
@@ -49,4 +53,24 @@ it('rejects published totals or another visible bucket alongside a protected buc
   protectedSummary.current = structuredClone(metrics);
   Object.assign(protectedSummary.daily_opens.current[1]!.opens, { value: 15, status: 'NORMAL' });
   expect(OwnerReportSummarySchema.safeParse(protectedSummary).success).toBe(false);
+});
+
+it('normalizes UTC midnights and rejects invalid or oversized date ranges', () => {
+  const start_time = '2026-01-01T00:00:00Z';
+  const startMs = Date.parse(start_time);
+  const end_time = new Date(startMs + OWNER_REPORT_MAX_RANGE_DAYS * 86_400_000).toISOString();
+  expect(OwnerReportRangeRequestSchema.parse({ start_time, end_time })).toEqual({
+    start_time: '2026-01-01T00:00:00.000Z',
+    end_time,
+  });
+  for (const range of [
+    { start_time, end_time: new Date(Date.parse(end_time) + 86_400_000).toISOString() },
+    { start_time, end_time: start_time },
+    { start_time: end_time, end_time: start_time },
+    { start_time, end_time: '2026-02-30T00:00:00Z' },
+    { start_time, end_time: '2026-02-01T00:00:00.00001Z' },
+    { start_time, end_time: '2026-02-01T00:00:00-07:00' },
+  ]) {
+    expect(OwnerReportRangeRequestSchema.safeParse(range).success).toBe(false);
+  }
 });

@@ -8,6 +8,7 @@ import {
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   OwnerDishReportSchema,
+  type OwnerReportRangeRequest,
 } from '@peekaplate/contracts/owner-report';
 import { type ReactNode, useEffect, useState } from 'react';
 import { type LiveMenuRow, LivePerf } from './pages';
@@ -88,6 +89,7 @@ export type ReportSource =
       apiBase: string;
       venueId: string;
       getAccessToken: () => Promise<string | null>;
+      range?: OwnerReportRangeRequest | undefined;
     };
 
 // Live when both API settings are present; static previews have neither.
@@ -109,6 +111,7 @@ export function reportSourceFromEnv(
 // under another.
 export function useOwnerReport(source: ReportSource | null): {
   state: ReportState;
+  rangeMaxDays: number | undefined;
   refreshing: boolean;
   retry: () => void;
   reload: () => void;
@@ -117,28 +120,32 @@ export function useOwnerReport(source: ReportSource | null): {
   const apiBase = live?.apiBase;
   const venueId = live?.venueId;
   const getAccessToken = live?.getAccessToken;
+  const startTime = live?.range?.start_time;
+  const endTime = live?.range?.end_time;
   const [load, setLoad] = useState(() => ({
-    request: { apiBase, venueId, getAccessToken },
+    request: { apiBase, venueId, getAccessToken, startTime, endTime },
     state: { kind: 'loading' } as ReportState,
     refreshing: false,
     daily: false,
+    rangeMaxDays: undefined as number | undefined,
   }));
-  const { request, state, refreshing, daily } = load;
-  if (
+  const { request, state, refreshing, daily, rangeMaxDays } = load;
+  const differentScope =
     request.apiBase !== apiBase ||
     request.venueId !== venueId ||
-    request.getAccessToken !== getAccessToken
-  ) {
+    request.getAccessToken !== getAccessToken;
+  if (differentScope || request.startTime !== startTime || request.endTime !== endTime) {
     // Reset during render so the previous source's values cannot reach the next commit.
     setLoad({
-      request: { apiBase, venueId, getAccessToken },
+      request: { apiBase, venueId, getAccessToken, startTime, endTime },
       state: { kind: 'loading' },
       refreshing: false,
       daily: false,
+      rangeMaxDays: differentScope ? undefined : rangeMaxDays,
     });
   }
   useEffect(() => {
-    const { apiBase, venueId, getAccessToken } = request;
+    const { apiBase, venueId, getAccessToken, startTime, endTime } = request;
     if (!apiBase || !venueId || !getAccessToken) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -147,7 +154,13 @@ export function useOwnerReport(source: ReportSource | null): {
       try {
         const accessToken = await getAccessToken();
         if (signal.aborted) return;
-        next = await fetchOwnerReport({ apiBase, venueId, accessToken, signal });
+        next = await fetchOwnerReport({
+          apiBase,
+          venueId,
+          accessToken,
+          signal,
+          range: startTime && endTime ? { start_time: startTime, end_time: endTime } : undefined,
+        });
       } catch {
         next = { kind: 'error' };
       }
@@ -159,11 +172,20 @@ export function useOwnerReport(source: ReportSource | null): {
               request,
               state: next,
               refreshing: false,
+              rangeMaxDays:
+                next.kind === 'ready'
+                  ? next.rangeMaxDays
+                  : next.kind === 'signed_out' || next.kind === 'denied'
+                    ? undefined
+                    : current.rangeMaxDays,
               daily:
                 next.kind === 'ready'
                   ? isOwnerProductionCalendarVersion(
                       next.report.report_metadata.calculation_version,
-                    )
+                    ) ||
+                    (endTime !== undefined &&
+                      Date.parse(next.report.report_metadata.date_window.end_time) <
+                        Date.parse(endTime))
                   : current.daily && (next.kind === 'error' || next.kind === 'unavailable'),
             }
           : current,
@@ -181,6 +203,8 @@ export function useOwnerReport(source: ReportSource | null): {
           current.request.venueId !== venueId ||
           current.request.apiBase !== apiBase ||
           current.request.getAccessToken !== getAccessToken ||
+          current.request.startTime !== startTime ||
+          current.request.endTime !== endTime ||
           !current.daily
         )
           return current;
@@ -188,7 +212,7 @@ export function useOwnerReport(source: ReportSource | null): {
       });
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [daily, apiBase, venueId, getAccessToken]);
+  }, [daily, apiBase, venueId, getAccessToken, startTime, endTime]);
   function refresh(discard: boolean) {
     setLoad((current) => {
       if (
@@ -207,6 +231,7 @@ export function useOwnerReport(source: ReportSource | null): {
   }
   return {
     state: source?.mode === 'saved' ? { kind: 'ready', report: SAVED_REPORT } : state,
+    rangeMaxDays,
     refreshing,
     retry: () => refresh(false),
     reload: () => refresh(true),

@@ -63,6 +63,25 @@ describe('fetchOwnerReport (S3-RES-03)', () => {
     expect(state.report).toEqual(UNEEZA_REPORT);
   });
 
+  it('reads the date-range capability and rejects a default snapshot for an explicit query', async () => {
+    const fetch = vi.fn(async (_url: RequestInfo | URL) =>
+      Response.json(UNEEZA_REPORT, {
+        headers: {
+          'X-Owner-Report-Range-Max-Days': '180',
+          'X-Owner-Report-Ref': 'signed.default.report.reference',
+        },
+      }),
+    );
+    expect(await request(fetch)).toMatchObject({ kind: 'ready', rangeMaxDays: 180 });
+    const range = {
+      start_time: '2026-11-20T00:00:00.000Z',
+      end_time: '2026-11-22T00:00:00.000Z',
+    };
+    expect(await request(fetch, { range })).toEqual({ kind: 'invalid' });
+    const url = new URL(String(fetch.mock.calls[1]?.[0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({ source: 'synthetic', ...range });
+  });
+
   it('limits the production console to live data for the signed-in restaurant', async () => {
     const apiBase = 'https://api.peekaplate.app/';
     const report = { ...UNEEZA_REPORT, source: 'production' };
