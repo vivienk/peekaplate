@@ -47,12 +47,10 @@ export function DishFormView({
   sourceNote,
   evidence,
   photo,
-  alternatePhoto,
   portionCalibrationControl,
   portionReview,
   onApprovePortion,
   onGeneratePortion,
-  allowOriginalAngle = false,
 }: {
   ed: Extract<EditState, { step: 'form' | 'review' }>;
   setEd: (e: EditState) => void;
@@ -85,7 +83,6 @@ export function DishFormView({
   sourceNote?: ReactNode;
   evidence?: ReactNode;
   photo?: ReactNode;
-  alternatePhoto?: ReactNode;
   portionCalibrationControl?: ReactNode;
   /** Private owner-only preview, never public publication evidence. */
   portionReview?: {
@@ -95,8 +92,7 @@ export function DishFormView({
     approved?: boolean;
   };
   onApprovePortion?: () => void;
-  onGeneratePortion?: (useOriginalAngle?: boolean) => void;
-  allowOriginalAngle?: boolean;
+  onGeneratePortion?: () => void;
 }) {
   const dr = ed.draft;
   const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
@@ -370,10 +366,12 @@ export function DishFormView({
                     {fieldErr('f-rights')}
                   </div>
                 )}
-                {alternatePhoto}
               </section>
               <section className="card s09-sidecard s09-sidecard--25d" aria-labelledby="s09-25d">
                 <h2 id="s09-25d">2.5D preview</h2>
+                {onGeneratePortion && (
+                  <p>We generate a three-quarter view from your photo for you to review.</p>
+                )}
                 {onGeneratePortion && !portionReview?.approved && (
                   <Btn
                     kind="outlined"
@@ -403,17 +401,6 @@ export function DishFormView({
                 )}
                 {onGeneratePortion && !portionReview?.approved && pendingSuggestions && (
                   <p>Review the suggested ingredients and allergens before saving for 2.5D.</p>
-                )}
-                {onGeneratePortion && allowOriginalAngle && portionReview?.status === 'failed' && (
-                  <Btn
-                    kind="outlined"
-                    size="md"
-                    type="button"
-                    disabled={busy || !dr.upload || !dr.rights || pendingSuggestions}
-                    onClick={() => onGeneratePortion(true)}
-                  >
-                    Use original as three-quarter reference
-                  </Btn>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
                   <>
