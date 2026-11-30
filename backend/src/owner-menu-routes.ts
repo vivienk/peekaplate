@@ -325,6 +325,13 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
           referenceSize: photo.reference.size_bytes,
         }
       : {};
+    let key = previewKey(venue, draftId, photoId, photo.source_hash, composition);
+    const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
+    // Preserve historical review/export reads until a new composition exists.
+    // A selected alternate never inherits the original photo's legacy approval.
+    if (!generating && !photo.reference && !(await bucket.get(`${key}/record.json`))) {
+      key = previewKey(venue, draftId, photoId, photo.source_hash);
+    }
     return {
       composition,
       actor,
@@ -333,7 +340,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
       photoId,
       photo,
       bucket,
-      key: previewKey(venue, draftId, photoId, photo.source_hash, composition),
+      key,
     };
   };
 
