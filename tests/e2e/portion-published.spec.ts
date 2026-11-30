@@ -284,7 +284,7 @@ test('production tracks standalone menu views and portions, with phone preview, 
   const detailStatic = page.locator('img.pp-detail__static-image');
   await expect(detailStatic).toHaveCount(1);
   await expect(detailStatic).toBeHidden();
-  await page.getByRole('button', { name: 'Show review candidate', exact: true }).click();
+  await page.getByRole('button', { name: 'Show portion preview', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('img.pp-detail__static-image')).toBeVisible();
   await expect(page.locator('img.pp-detail__image')).toBeHidden();
@@ -307,19 +307,19 @@ test('production tracks standalone menu views and portions, with phone preview, 
   await expect(privacyPage.locator('#consent')).toHaveCount(0);
   expect(blockedRequests).toEqual([]);
 
-  // A cutout that cannot load falls back to the photo on the card and the detail.
+  // Any unavailable composition layer falls back to the photo on card and detail.
   failLayers = true;
-  const foreground = dish.portion.layers[1].url;
-  const failedForeground = () =>
-    page.waitForResponse((response) => response.url() === foreground && response.status() === 404);
-  const failedCard = failedForeground();
+  const layerUrls = new Set<string>(dish.portion.layers.map((layer: { url: string }) => layer.url));
+  const failedLayer = () =>
+    page.waitForResponse((response) => layerUrls.has(response.url()) && response.status() === 404);
+  const failedCard = failedLayer();
   await page.goto(`${dinerOrigin}/diner/portion-qa`);
   const photoCard = page.locator(`.pp-card[data-dish-id="${dish.dish_id}"]`).first();
   await failedCard;
   await expect(photoCard.locator('img.pp-card__image')).toHaveAttribute('src', /t0_.*card-480/);
   await expect(photoCard.locator('img.pp-card__image')).not.toHaveClass(/cutout/);
   await expect(photoCard.locator('.pp-card__media')).not.toHaveClass(/cutout/);
-  const failedDetail = failedForeground();
+  const failedDetail = failedLayer();
   await photoCard.locator('.pp-card__open').click();
   await failedDetail;
   await expect(page.locator('img.pp-detail__static-image')).toHaveCount(0);

@@ -156,3 +156,32 @@ describe('reviewed 2.5D and GLB publication boundary', () => {
     );
   });
 });
+
+it('binds model publication to the approved composition and flattened reference', () => {
+  const sourcePortionSha256 = 'b'.repeat(64);
+  const sourceReferenceSha256 = 'c'.repeat(64);
+  const model = {
+    bytes: glb,
+    provider: 'tripo' as const,
+    generationInput: 'approved_composition' as const,
+    sourcePortionSha256,
+    sourceReferenceSha256,
+  };
+  expect(() => prepareReviewedVisuals({ model }, evidence)).toThrow('approved composition');
+  const prepared = prepareReviewedVisuals(
+    { model },
+    {
+      ...evidence,
+      approval: {
+        ...evidence.approval,
+        portionSha256: sourcePortionSha256,
+        referenceSha256: sourceReferenceSha256,
+      },
+    },
+  );
+  expect(prepared.model).toMatchObject({
+    generation_input: 'approved_composition',
+    source_portion_sha256: sourcePortionSha256,
+    source_reference_sha256: sourceReferenceSha256,
+  });
+});

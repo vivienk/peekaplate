@@ -884,6 +884,7 @@ async function preparedPublication(
     linkFailure: false,
     prepares: 0,
     previewPhotoReads: 0,
+    missingPortionLayer: false,
     previewPhotoAuth: [] as string[],
     publicPhotoReads: 0,
     prepareFailure: false as false | 'unavailable' | 'menu_not_verified' | 'not_found',
@@ -907,6 +908,8 @@ async function preparedPublication(
         });
       state.previewPhotoReads += 1;
       state.previewPhotoAuth.push(route.request().headers().authorization ?? '');
+      if (state.missingPortionLayer && new URL(route.request().url()).pathname.includes(id(14)))
+        return route.fulfill({ headers, status: 404, json: { error: 'not_found' } });
       return route.fulfill({
         headers,
         contentType: 'image/png',
@@ -1104,7 +1107,7 @@ test('private prepared photos use owner-authenticated blobs and are revoked on l
     .toBe(true);
 });
 
-test('private preview loads the restaurant logo and captured angle through authenticated assets', async ({
+test('private preview loads the logo and original for legacy angle-only menus', async ({
   context,
   page,
 }) => {
@@ -1116,7 +1119,8 @@ test('private preview loads the restaurant logo and captured angle through authe
   await expect(
     diner.getByRole('img', { name: 'Synthetic Bridge Cafe', exact: true }),
   ).toBeVisible();
-  await expect(diner.locator('.pp-card:visible img[data-dish-image="angle"]')).toBeVisible();
+  await expect(diner.getByRole('img', { name: 'Labelled synthetic test image' })).toBeVisible();
+  await expect(diner.locator('.pp-card:visible img[data-dish-image="angle"]')).toHaveCount(0);
   expect(state.previewPhotoReads).toBe(3);
   expect(state.previewPhotoAuth.every((value) => value.startsWith('Bearer '))).toBe(true);
   expect(state.publicPhotoReads).toBe(0);
@@ -1139,6 +1143,23 @@ test('private cutout-only preview opens the same interactive renderer without pu
   await expect(diner.locator('.pp-portion__status')).toContainText('Drag to tilt');
   expect(state.previewPhotoReads).toBe(4);
   expect(state.publicPhotoReads).toBe(0);
+});
+
+test('private preview keeps the original when a reviewed portion layer is unavailable', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  const state = await preparedPublication(context, true, 'cutout');
+  state.missingPortionLayer = true;
+  await signIn(page);
+  await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
+  const diner = page.frameLocator('iframe[title="Draft diner menu"]');
+  await expect(diner.getByRole('img', { name: 'Labelled synthetic test image' })).toBeVisible();
+  await expect(page.getByText(/A portion preview could not be verified/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publish Menu', exact: true })).toBeDisabled();
+  expect(state.publicPhotoReads).toBe(0);
+  expect(state.publishes).toHaveLength(0);
 });
 
 for (const width of [1440, 390]) {
@@ -1684,7 +1705,13 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('textbox', { name: /^Price \(USD\)/ })).toBeVisible();
     await acknowledgeDish(page);
     await completeRequiredDish(page);
+    // Rights confirmation starts an automatic save that deliberately keeps S09 open.
+    // Wait for it before exercising the separate Continue-to-review transition.
+    await expect(
+      page.getByText('Draft saved. This has not approved or published your menu.'),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
     await expect(
       page.getByText('Draft saved. This has not approved or published your menu.'),
     ).toBeVisible();
@@ -3747,7 +3774,7 @@ test('Review and publish prepares the menu, shows a failure and retries with Pre
   expect(state.publishes).toEqual([]);
 });
 
-test('retries failed 2.5D generation for an unchanged saved photo without duplicate requests', async ({
+test('uses the confirmed original after failed 2.5D generation without a second upload', async ({
   context,
   page,
 }) => {
@@ -3817,6 +3844,9 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
           return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
       } else {
         generations++;
+        expect(new URL(route.request().url()).searchParams.get('angle')).toBe(
+          generations === 1 ? null : 'original',
+        );
         if (generations === 1)
           await new Promise<void>((resolve) => {
             finishFirstGeneration = resolve;
@@ -3825,6 +3855,7 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
       return route.fulfill({
         json: {
           portionReview: {
+            reviewToken: 'b'.repeat(64),
             status: generations === 1 ? 'failed' : 'needs_review',
             dish_id: id,
             draft_revision_id: photoId,
@@ -3859,12 +3890,12 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   finishFirstGeneration!();
   await expect(
     page.getByText(
-      '2.5D processing failed. Please try another photo. The original photo is retained.',
+      /Perspective normalization or composition unavailable. Your original photo is retained/,
     ),
   ).toBeVisible();
   await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
   expect(generations).toBe(1);
-  await generateBtn.click();
+  await page.getByRole('button', { name: 'Use original as three-quarter reference' }).click();
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup' }),
   ).toBeVisible();
@@ -3926,6 +3957,7 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
       return route.fulfill({
         json: {
           portionReview: {
+            reviewToken: 'b'.repeat(64),
             status: 'needs_review',
             dish_id: draftId,
             draft_revision_id: photoId,
@@ -4017,26 +4049,20 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
   expect(generations).toBe(0);
 
   await rights.check();
-  await expect(generateBtn).toBeEnabled();
+  await generateBtn.click();
+  await expect(page.getByText('Confirm the three-quarter photo before saving.')).toBeVisible();
+  await expect(angleRights).toBeFocused();
   expect(state.photos.size).toBe(0);
   expect(generations).toBe(0);
-  await generateBtn.click();
+  const photoApprovals = () =>
+    state.apiCalls.filter((call) => /\/photos\/[^/]+\/approve$/.test(call.path));
+  await angleRights.check();
+  // Confirming the selected uploads starts one shared composition automatically.
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
   ).toBeVisible();
-  expect(state.photos.size).toBe(1);
-  expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(true);
+  expect(state.photos.size).toBe(2);
   expect(generations).toBe(1);
-
-  const photoApprovals = () =>
-    state.apiCalls.filter((call) => /\/photos\/[^/]+\/approve$/.test(call.path));
-  await expect(angleRights).not.toBeChecked();
-  await continueButton.click();
-  await expect(page.getByText('Confirm the three-quarter photo before saving.')).toBeVisible();
-  await expect(angleRights).toBeFocused();
-  expect(state.photos.size).toBe(1);
-  expect(photoApprovals()).toHaveLength(0);
-  await angleRights.check();
   await continueButton.click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
@@ -4069,6 +4095,9 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
 
   await rights.check();
   await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
+  ).toBeVisible();
   await continueButton.click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
@@ -4077,7 +4106,7 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
   expect(state.photos.size).toBe(3);
   expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
   expect(photoApprovals()).toHaveLength(1);
-  expect(generations).toBe(1);
+  expect(generations).toBe(2);
 });
 
 test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({
@@ -4126,6 +4155,7 @@ test('Screen 9 people count stays separate from a saved 28 cm plate and clears c
         : route.fulfill({
             json: {
               portionReview: {
+                reviewToken: 'b'.repeat(64),
                 status: 'failed',
                 dish_id: draft.id,
                 draft_revision_id: photoId,
@@ -5197,6 +5227,7 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
     return route.fulfill({
       json: {
         portionReview: {
+          reviewToken: 'b'.repeat(64),
           status: 'needs_review',
           dish_id: parts[draftIdx + 1],
           draft_revision_id: parts[draftIdx + 3],

@@ -145,9 +145,9 @@ export type OwnerMenuClientOptions = {
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
 export const MAX_FILE_BYTES = 12_000_000;
-// Covers the server's 220s portion-processing deadline (30s container start + 180s segmentation
+// Covers the server's 320s portion-processing deadline (30s container start + 180s segmentation
 // + delivery) plus a client-side margin so the browser does not abort mid-flight.
-export const PORTION_TIMEOUT_MS = 240_000;
+export const PORTION_TIMEOUT_MS = 340_000;
 
 export function newCommandId(): string {
   return crypto.randomUUID();
@@ -252,7 +252,16 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
     record.draft_revision_id !== photoId
   )
     throw new Error('portion review identity');
-  return { status: record.status, approved: record.approved === true };
+  if (
+    record.status === 'needs_review' &&
+    (typeof record.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(record.reviewToken))
+  )
+    throw new Error('portion review token');
+  return {
+    status: record.status,
+    approved: record.approved === true,
+    reviewToken: typeof record.reviewToken === 'string' ? record.reviewToken : undefined,
+  };
 }
 
 export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
@@ -595,11 +604,16 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       );
     },
     // Generated 2.5D artifacts remain private and needs-review; these methods never publish.
-    async generateDraftPortion(venueId: string, draftId: string, photoId: string) {
+    async generateDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      useOriginalAngle = false,
+    ) {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${useOriginalAngle ? '?angle=original' : ''}`,
         ),
         { method: 'POST', timeoutMs: PORTION_TIMEOUT_MS },
         (body) => portionReview(body, draftId, photoId),
@@ -625,32 +639,46 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         throw error;
       }
     },
-    async approveDraftPortion(venueId: string, draftId: string, photoId: string) {
+    async approveDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+    ) {
       return request(
         venuePath(
           venueId,
           `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/approve`,
         ),
-        { method: 'POST' },
+        {
+          method: 'POST',
+          body: JSON.stringify({ expectedPortionSha256: reviewToken }),
+          headers: { 'Content-Type': 'application/json' },
+        },
         (body) => {
           if (field(body, 'approved') !== true) throw new Error('portion approval');
           return true;
         },
       );
     },
-    async readDraftPortionImage(venueId: string, draftId: string, photoId: string): Promise<Blob> {
+    async readDraftPortionImage(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+    ): Promise<Blob> {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}`,
         ),
         { method: 'GET', blob: true },
         (body) => {
           if (
             !(body instanceof Blob) ||
             body.size === 0 ||
-            body.size > 180_000 ||
-            body.type !== 'image/webp'
+            body.size > 260_000 ||
+            !['image/webp', 'image/svg+xml'].includes(body.type)
           )
             throw new Error('portion image');
           return body;
