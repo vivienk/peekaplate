@@ -5871,6 +5871,15 @@ The first #306 workspace CI run still served the default report fixture for a
 week and rejects a forged count from the dashboard report. The runtime stayed
 the same.
 
+## 2026-11-30 Possessive weekly questions used Today instead
+
+Production accepted “Give me the past week’s report of dishes” but reused the
+selected Today report. The answer parser understood the wording, but the
+shared date resolver missed the possessive in the leading weekly phrase. The
+[range resolver regressions](packages/contracts/src/owner-question-period.test.ts)
+verify straight and curly apostrophes and distinguish the past seven days from
+the previous calendar week.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}

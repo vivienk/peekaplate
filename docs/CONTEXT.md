@@ -92,7 +92,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "26cec6af1f35bafdb4ce73f4508cd1f115c58ccc6969fe16ed53f7d62f3a8347"
+      "sourceFingerprint": "7838dc2dc3524f564fadd633597ee956d3c29448b5f7cd9fd6a43cbacec462da"
     },
     {
       "id": "tokens",
@@ -1200,7 +1200,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Analytics screens and descriptive signed question replies bind the exact selected and effective periods. Avg time questions rank the same measured dish values. Unknown freshness stays visible.",
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Analytics screens and descriptive signed question replies bind the exact selected and effective periods. Possessive last-week and past-week dish summaries use their own UTC reports. Avg time questions rank the same measured dish values. Unknown freshness stays visible.",
       "files": [
         "backend/src/owner-report-posthog.ts",
         "backend/src/owner-report-posthog.test.ts",
