@@ -93,7 +93,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "c885a6f72d291c28c58358486a952e9780c5b47f4934eeb0b2898fc7b4378bf6"
+      "sourceFingerprint": "7e285ced72c11c1918fbaa169d31965dde8a81da28df35aa9c7d108aa99d5932"
     },
     {
       "id": "tokens",
@@ -296,7 +296,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "cc2e00381626d3d65e38bd4578e43ef8eb4484314abf7e20bde08a46e85fd95f"
+      "sourceFingerprint": "eafc1cf17ffdaf41fe1422a0aaa3143a4cc131882e71f4a954e998bb353a3db2"
     },
     {
       "id": "console",
@@ -500,7 +500,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "0119dc9f8e970a216bc1abb8cf98862922609850ccb0ca6bbb19e2211dd6e7a7"
+      "sourceFingerprint": "89f0b53e606ed8a42b3dffa4d659e755198c8f52cdcdaae84ac35588bfc58840"
     },
     {
       "id": "backend",
@@ -790,7 +790,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "176b9d21c3cb7b0b92be7739d0ed1997bf5f0734b775c5fe8cd46deb5b85017f"
+      "sourceFingerprint": "abd0253f683d4240a9f56bea959127467c96ab1b1db90683001aa6a23a94edb6"
     },
     {
       "id": "database",
@@ -1163,7 +1163,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "76c31b7efbf2360348f69ad62a6694fa1521a00fa28508c77b58a67d0b75383b"
+      "sourceFingerprint": "b51452f30897a46822005101a9ab2643e706eea42829d81a35bed919e546b170"
     },
     {
       "id": "assets",
