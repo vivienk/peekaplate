@@ -111,6 +111,5 @@ describe('reporting period timezone consistency', () => {
     expect(periods.report).not.toBe(periods.analysis);
     expect(periods.analysis).toContain('12:00:25');
     expect(periods.analysis).toContain('PST');
-
   });
 });

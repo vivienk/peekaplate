@@ -142,10 +142,10 @@ it.each([
     />,
   );
 
-const ticks = Array.from(
-  html.matchAll(/<text\b[^>]*\bx="30"[^>]*text-anchor="end"[^>]*>([\d.]+)<\/text>/g),
-  (match) => Number(match[1]),
-);
+  const ticks = Array.from(
+    html.matchAll(/<text\b[^>]*\bx="30"[^>]*text-anchor="end"[^>]*>([\d.]+)<\/text>/g),
+    (match) => Number(match[1]),
+  );
 
   expect(ticks).toEqual(expected);
   expect(new Set(ticks).size).toBe(ticks.length);

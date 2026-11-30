@@ -135,24 +135,14 @@ describe('authored dashboard pages with live inputs', () => {
       expect(cards[0]).toContain('Previous period: 15');
       expect(cards[1]).toContain('<div class="v num">42</div>');
       const expectedAverage =
-        average === 54.992
-          ? '54.99'
-          : average === 15.529411764705882
-            ? '15.53'
-            : String(average);
+        average === 54.992 ? '54.99' : average === 15.529411764705882 ? '15.53' : String(average);
 
-      expect(cards[2]).toContain(
-        `<div class="v num">${expectedAverage}<small>s</small></div>`,
-      );
+      expect(cards[2]).toContain(`<div class="v num">${expectedAverage}<small>s</small></div>`);
       expect(cards[2]).toContain('Previous period: Not enough visits yet');
       expect(cards[3]).toContain('Unavailable');
       expect(cards[4]).toContain('Unavailable');
-      expect(html).toContain(
-        'Current period: 2026-11-16 00:00:00 UTC – 2026-11-17 00:00:00 UTC',
-      );
-      expect(html).toContain(
-        'Previous period: 2026-11-15 00:00:00 UTC – 2026-11-16 00:00:00 UTC',
-      );
+      expect(html).toContain('Current period: 2026-11-16 00:00:00 UTC – 2026-11-17 00:00:00 UTC');
+      expect(html).toContain('Previous period: 2026-11-15 00:00:00 UTC – 2026-11-16 00:00:00 UTC');
       expect(html).not.toContain('last week');
       expect(html).not.toContain('did this week');
       noSamples(html);
