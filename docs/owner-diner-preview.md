@@ -14,8 +14,9 @@ unreviewed candidates are visible only in the owner's separate review controls.
 
 Logo, card/detail photos and portion artwork are fetched through the authenticated prepared-asset API,
 deduplicated into blob URLs, and revoked when the owner leaves. Original source
-identities are validated before transport URLs are substituted, preserving captured
-angle bindings and byte/hash validation. After publication,
+identities and manifest URLs remain canonical. Asset loaders use the private blob
+transport map, preserving captured-angle bindings, strict portion schemas and
+byte/hash validation. After publication,
 the same phone switches to the diner URL returned by the publication API.
 The public menu renderer and publication gates remain unchanged.
 

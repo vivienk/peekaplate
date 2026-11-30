@@ -34,7 +34,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
   const objects = new Map<string, ArrayBuffer>();
   const bucket = {
     put: async (key: string, value: string | ArrayBuffer) => {
-      objects.set(key, typeof value === 'string' ? new TextEncoder().encode(value).buffer : value);
+      objects.set(key, typeof value === 'string' ? await new Blob([value]).arrayBuffer() : value);
     },
     get: async (key: string) => {
       const data = objects.get(key);

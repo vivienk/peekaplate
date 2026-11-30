@@ -1,19 +1,22 @@
 import type { MenuLoadResult } from '../../../diner/src/menu/types';
 
-/** Substitute transport URLs only after the diner adapter validated the original identities. */
+/** Direct img elements need blob URLs. Manifests keep HTTPS identities and use the private transport map. */
 export function applyDraftAssetUrls(
   result: MenuLoadResult,
   urls: Record<string, string>,
 ): MenuLoadResult {
   const copy = structuredClone(result);
-  const replace = (value: unknown): void => {
-    if (!value || typeof value !== 'object') return;
-    for (const [key, item] of Object.entries(value)) {
-      if (key === 'url' && typeof item === 'string' && urls[item]?.startsWith('blob:'))
-        (value as Record<string, unknown>)[key] = urls[item];
-      else if (typeof item === 'object') replace(item);
-    }
+  const replace = (image: { url: string } | null | undefined) => {
+    if (image && urls[image.url]?.startsWith('blob:')) image.url = urls[image.url]!;
   };
-  replace(copy);
+  if (copy.status === 'ready') {
+    replace(copy.menu.restaurant.logo);
+    for (const category of copy.menu.categories)
+      for (const dish of category.dishes) {
+        if (dish.kind !== 'complete') continue;
+        replace(dish.images?.card);
+        replace(dish.images?.detail);
+      }
+  }
   return copy;
 }

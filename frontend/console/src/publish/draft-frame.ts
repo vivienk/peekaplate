@@ -7,6 +7,7 @@ import '@fontsource/inter/latin-700.css';
 import '../../../diner/src/style.css';
 import { toMenu, type WireMenuBundle } from '../../../diner/src/menu/adapter';
 import { mountMenuScreen } from '../../../diner/src/menu/menuScreen';
+import { setPrivateAssetUrls } from '../../../diner/src/menu/privateAssetTransport';
 import { applyDraftAssetUrls } from './draft-assets';
 
 window.addEventListener('message', (event: MessageEvent) => {
@@ -60,6 +61,7 @@ window.addEventListener('message', (event: MessageEvent) => {
     })),
   } as WireMenuBundle;
   try {
+    setPrivateAssetUrls(event.data.assetUrls ?? {});
     const result = applyDraftAssetUrls(toMenu(bundle, 'draft', ''), event.data.assetUrls ?? {});
     const app = document.querySelector<HTMLElement>('#app');
     if (app) mountMenuScreen(app, { load: async () => result });

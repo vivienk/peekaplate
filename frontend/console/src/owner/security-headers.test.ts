@@ -63,5 +63,5 @@ describe('Owner Console production Cloudflare Pages _headers and _redirects', ()
       rmSync(prodOut, { recursive: true, force: true });
       rmSync(previewOut, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });

@@ -284,7 +284,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/diner/src/menu/dishImage.ts",
         "frontend/diner/src/menu/dishImage.test.ts",
         "frontend/diner/src/menu/verifiedImage.ts",
-        "frontend/diner/src/menu/publishedModel3d.ts"
+        "frontend/diner/src/menu/publishedModel3d.ts",
+        "frontend/diner/src/menu/privateAssetTransport.ts",
+        "frontend/diner/src/menu/privateAssetTransport.test.ts"
       ],
       "adrs": [
         "docs/adr/0004-visual-tiers.md"
@@ -293,7 +295,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8c30cc8b1366a84040a873e8f838c99bc7a334628232c19801cdc151791fd010"
+      "sourceFingerprint": "85ba9039313854d7f7bc8e522625abad01da5f0da5376b91cee23fb9222befc9"
     },
     {
       "id": "console",
@@ -501,7 +503,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "bb88b7352748396d97bd729bf88f4adf9591a00f9917f235c0eaf0e376c4ae78"
+      "sourceFingerprint": "512284a03b3aa700e6f875b1edad241179da99851f5e66d190c622e71fd5387a"
     },
     {
       "id": "backend",
@@ -794,7 +796,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c8fc99d81eadb58f7b231e1bffe86c673aec63b5bfcfef3c25b684cd118faee6"
+      "sourceFingerprint": "5d5710aa0862bc9cd4712735a3c0d388e48713952f560e3fa7a9e6c936920bd4"
     },
     {
       "id": "database",
@@ -1203,23 +1205,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
-        "backend",
-        "console",
-        "contracts"
-      ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. The opt-in UTC range report reuses authorized evidence and applies the legacy privacy floor. Overview and signed questions bind the selected range and effective cutoff.",
-      "files": [
-        "backend/src/owner-report-posthog.ts",
-        "backend/src/owner-report-posthog.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "backend/src/owner-report-range.ts",
-        "frontend/console/src/owner-dashboard/report-api.ts"
-      ],
-      "next": "Use the redacted failure category to diagnose unavailable cutoffs. Historical range activation needs date-range disclosure review and hosted evidence. Numeric AI needs a trusted checkpoint for the signed range."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
         "processing"
       ],
       "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
@@ -1376,6 +1361,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Deploy updated portion container, API Worker, and console in order, then rerun hosted S09 through Diner View Portion end-to-end QA."
+    },
+    {
+      "date": "2026-11-29",
+      "modules": [
+        "console",
+        "diner",
+        "backend",
+        "processing"
+      ],
+      "summary": "Owner upload review now requests bounded private ingredient candidates for explicit approval. The prepared preview uses the published diner renderer with canonical asset manifests and authenticated blob transport. Focused database, synthetic browser, Python and unit checks cover generation and preview; deployment and live provider acceptance remain pending.",
+      "files": [
+        "docs/ingredient-icon-pipeline.md",
+        "docs/owner-diner-preview.md"
+      ],
+      "next": "Review migration and deploy processing, backend and console together; verify an authorized upload and publication on staging."
     }
   ]
 }

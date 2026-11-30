@@ -5894,3 +5894,34 @@ focused reruns and a bounded-worker full run establish the final results.
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T07:03:26.380Z","exitCode":1}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T07:11:33.042Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:13:34.120Z","exitCode":1}
+```
+
+Owner preview review found that substituting blob URLs inside canonical portion
+manifests breaks strict HTTPS schemas on opening View Portion. Keep manifests
+canonical and map fetch transport instead; the private cutout browser regression
+now passes with zero public asset reads. Test fixtures were corrected to valid PNG
+bytes and the actual View Portion label. A database fixture uses Blob.arrayBuffer
+to satisfy the strict ArrayBuffer contract. The security-header test performs two
+production builds, so its timeout is now 30 seconds rather than five.
+Final bounded-worker Vitest run: 198 files passed, 2,805 tests passed, five skipped.
+Full database runner remains blocked by pre-existing occupied development ports;
+the isolated artwork integration run passed all ten cases.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T07:18:33.338Z","exitCode":1}
+```
+
+Context handoffs are capped at ten; removed the oldest handoff before refreshing.
+The script suite exposed an unrelated macOS /var to /private/var path alias in
+prepare-app-site.test.mjs: nested-copy rejection throws the native EINVAL instead
+of the expected /separate/ message. No app-site code is changed by this fix.

@@ -70,7 +70,7 @@ describe('private diner asset presentation', () => {
     if (mapped.status !== 'ready' || original.status !== 'ready') throw new Error('fixture');
     const dish = mapped.menu.categories[0]!.dishes[0]!;
     if (dish.kind !== 'complete') throw new Error('fixture');
-    expect(dish.angledPortion?.url).toBe('blob:angle');
+    expect(dish.angledPortion?.url).toBe(angleUrl);
     expect(dish.angledPortion?.sha256).toBe('b'.repeat(64));
     expect(dish.images?.detail.url).toBe('blob:source');
     expect(mapped.menu.restaurant.logo?.url).toBe('blob:logo');

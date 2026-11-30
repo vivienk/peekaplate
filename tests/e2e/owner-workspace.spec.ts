@@ -766,7 +766,7 @@ async function openAccount(page: Page) {
 async function preparedPublication(
   context: BrowserContext,
   privatePhotos = false,
-  privateVisuals = false,
+  privateVisuals: boolean | 'cutout' = false,
 ) {
   const id = (n: number) => `55555555-5555-4555-8555-${String(n).padStart(12, '0')}`;
   const menu = {
@@ -827,7 +827,24 @@ async function preparedPublication(
             allergens: null,
             dietary: [],
             images: { card: photo, detail: photo },
-            ...(privateVisuals
+            ...(privateVisuals === 'cutout'
+              ? {
+                  portion: {
+                    schema_version: 1,
+                    dish_id: id(6),
+                    dish_revision_id: id(7),
+                    width: 32,
+                    height: 32,
+                    layers: [0, 1].map((depth) => ({
+                      url: `${api}/public/prepared-assets/${venue.venueId}/${id(14 + depth)}/${visualHash}`,
+                      sha256: visualHash,
+                      size_bytes: visualPng.length,
+                      depth,
+                    })),
+                  },
+                }
+              : {}),
+            ...(privateVisuals === true
               ? {
                   portion_angle: {
                     schema_version: 1,
@@ -1100,6 +1117,24 @@ test('private preview loads the restaurant logo and captured angle through authe
   expect(state.previewPhotoAuth.every((value) => value.startsWith('Bearer '))).toBe(true);
   expect(state.publicPhotoReads).toBe(0);
   expect(state.publishes).toHaveLength(0);
+});
+
+test('private cutout-only preview opens the same interactive renderer without public asset reads', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  const state = await preparedPublication(context, true, 'cutout');
+  await signIn(page);
+  await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
+  const diner = page.frameLocator('iframe[title="Draft diner menu"]');
+  await expect(diner.locator('.pp-card:visible img[data-dish-image="cutout"]')).toBeVisible();
+  await diner.getByRole('button', { name: 'Open Synthetic Garden Soup' }).click();
+  await diner.getByRole('button', { name: 'View Portion', exact: true }).click();
+  await expect(diner.locator('.pp-portion__css')).toBeVisible();
+  await expect(diner.locator('.pp-portion__status')).toContainText('Drag to tilt');
+  expect(state.previewPhotoReads).toBe(4);
+  expect(state.publicPhotoReads).toBe(0);
 });
 
 for (const width of [1440, 390]) {
