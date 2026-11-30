@@ -126,7 +126,7 @@ test('onboarding Back, focus, button and wording fixes from the design review', 
   const addIngredient = page.getByRole('button', { name: 'Add ingredient', exact: true });
   await expect(addIngredient).toBeDisabled();
   await expect(
-    page.getByLabel('I reviewed the AI-drafted text and ingredients. They are accurate.'),
+    page.getByLabel('I reviewed the text and ingredients. They are accurate.'),
   ).toHaveCSS('appearance', 'none');
   await page.getByPlaceholder('Add an ingredient').fill('Basil');
   await expect(addIngredient).toBeEnabled();

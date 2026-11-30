@@ -482,7 +482,7 @@ test('the production day report retries transient failures but stops after acces
   await page.getByLabel('Owner account').click();
   await page.getByRole('button', { name: 'Refresh access', exact: true }).click();
   await expect(panel).toBeVisible();
-  expect(reportReads).toBe(8);
+  await expect.poll(() => reportReads).toBe(8);
 });
 
 test('signed-in mock rehearsal uses Overview counts and the active report reference', async ({

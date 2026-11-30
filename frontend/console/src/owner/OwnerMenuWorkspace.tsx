@@ -31,6 +31,7 @@ import {
   dishFromManualDraft,
   dishFromReviewItem,
   emptyManualDish,
+  keepSuggestionMarkers,
   manualSaveCommand,
   reviewCorrection,
 } from '../owner-menu/dishForm';
@@ -986,14 +987,14 @@ export function OwnerMenuWorkspace({
         if (!saved && pendingPhoto) {
           saved = await saveManual(editing.form, 0);
           if (!stillEditing()) return;
-          const form = dishFromManualDraft(saved);
+          const form = keepSuggestionMarkers(editing.form, dishFromManualDraft(saved));
           setEditing({ ...editing, draft: saved, form, saved: JSON.stringify(form) });
         }
         const savedForm = await withSelectedPhotos(editing.form);
         if (!savedForm) return;
         saved = await saveManual(savedForm, saved?.draft_version ?? 0);
         if (!stillEditing()) return;
-        const form = dishFromManualDraft(saved);
+        const form = keepSuggestionMarkers(editing.form, dishFromManualDraft(saved));
         setPendingPhoto(null);
         setEditing({ ...editing, draft: saved, form, saved: JSON.stringify(form) });
         photoId = form.photoId;
@@ -1027,7 +1028,10 @@ export function OwnerMenuWorkspace({
           );
           if (!stillEditing()) return;
           setPendingPhoto(null);
-          const form = dishFromReviewItem(session.extractionResult.extraction_id, updated);
+          const form = keepSuggestionMarkers(
+            editing.form,
+            dishFromReviewItem(session.extractionResult.extraction_id, updated),
+          );
           photoId = form.photoId;
           setEditing({
             ...editing,

@@ -5840,6 +5840,14 @@ absent because its preview callback was never connected to the API. The
 date selection and safe reference renewal. A separate recorded-visits response
 can describe the available dates without claiming verified weekly coverage.
 
+## 2026-11-29 Refresh access browser assertion
+
+The merged #298 run and the first #299 run could render the restored question
+panel before the report GET reached the test interceptor. The [auth browser
+test](tests/e2e/owner-auth-provider.spec.ts) now waits for the eighth request
+instead of relying on panel visibility as a network barrier. The focused
+check passed three consecutive local runs.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}

@@ -598,6 +598,17 @@ it('suggests only supported allergen codes as unverified proposals after members
   );
   const request = JSON.parse(String(s.fetchImpl.mock.calls[0]?.[1]?.body));
   expect(request).toMatchObject({ store: false, tools: [], max_output_tokens: 256 });
+  // Same word rules as the Edit dish check: look-alikes, plant milks, gluten and molluscs.
+  for (const rule of [
+    'eggplant is not egg',
+    'nutmeg, coconut and butternut squash are not nuts',
+    'coconut, oat and rice milk are not milk',
+    'Gluten alone does not identify wheat',
+    'Gluten-free labeling does not rule out explicitly named wheat',
+    'Lactose-free dairy can still contain milk protein',
+    'clams, mussels, oysters, scallops and squid are not crustacean shellfish',
+  ])
+    expect(request.instructions).toContain(rule);
   expect(request.text.format.schema.properties.allergens.items.enum).toEqual([
     'milk',
     'egg',
