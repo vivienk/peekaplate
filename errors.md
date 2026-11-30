@@ -6250,3 +6250,14 @@ which strict typechecking rejects. It now imports Node URL explicitly, matching
 the existing harness. Focused unit/workerd tests pass; full verification rerun
 records the final outcome. The verification runner accepts check names only;
 focused Vitest arguments must be passed directly to Vitest.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T18:39:32.761Z","exitCode":1}
+```
+
+The full test suite passed with TMPDIR=/private/tmp: 2914 Vitest cases and
+123 script cases. The initial script failure was the pre-existing macOS
+/private/var versus /var temporary-path comparison in prepare-app-site; no
+application code changed for it. Refreshing context after the test import fix
+resolved the stale backend fingerprint. Context and documentation checks passed.
