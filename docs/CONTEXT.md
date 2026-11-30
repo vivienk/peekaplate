@@ -516,7 +516,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Bounded private ingredient artwork generation uses authenticated tenant authority.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Private ingredient generation uses tenant authority and active review corrections, honors explicit clears, and needs no legacy placeholders.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -807,7 +807,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "4bdafa9f9437bc6437512d109dfb91fa1cfc55adc340f3974ab4da07ceb6a7a2"
+      "sourceFingerprint": "e3b08e4a131e4391e1cec8c1e52473a62938cc66058882da1de182e616b353e2"
     },
     {
       "id": "database",
@@ -1185,7 +1185,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "a281d7d29c6a6e13ea52f4ab318bb2e610e309cdc1c6af05505c0e8352cb4e3e"
+      "sourceFingerprint": "8d014a274004d17d97876bca351933fa92192ad8b7ce63f101ef1beda3607e63"
     },
     {
       "id": "assets",
@@ -1220,19 +1220,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-29",
-      "modules": [
-        "processing"
-      ],
-      "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
-      "files": [
-        "processing/src/peekaplate_processing/tripo.py",
-        "processing/tests/test_generate_model.py",
-        "docs/tripo-cutout-to-3d.md"
-      ],
-      "next": "Resume the existing private job separately; offline tests do not establish live provider availability."
-    },
     {
       "date": "2026-11-29",
       "modules": [
@@ -1396,6 +1383,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Deploy the question API before the console so the signed response negotiation and CORS allowlist are in place. Validate dated questions from Latest on a QA restaurant after release."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Live acceptance found that reviewed ingredient corrections were omitted from generation eligibility. Claims now use the active review for the matching tenant/job/candidate and can process older drafts without placeholder rows. Ingredient facts, artwork approvals and published menus remain unchanged.",
+      "files": [
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts"
+      ],
+      "next": "Run database regressions, independent review and live provider acceptance before enabling background generation."
     }
   ]
 }

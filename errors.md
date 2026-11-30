@@ -6245,3 +6245,24 @@ reference expiry on the active report. The reload control remains visible and
 the retry draft and earlier answer are retained. The same browser fixture
 checks that a follow-up reads the earlier completed date window and that a
 changed chart point never replaces a valid result.
+
+## 2026-11-30 — reviewed ingredient generation eligibility
+
+Signed-in production acceptance showed an empty candidate list although reviewed
+ingredients were present in the published menu. Generation read only original
+draft ingredients and required an ingestion-time placeholder. Four database
+regressions reproduced omitted review corrections, ignored empty/null clears,
+and legacy drafts without placeholders. The claim now reads the active
+tenant/job/candidate correction and reserves directly from eligible labels.
+The initial synthetic review fixture required the canonical source hash prefix;
+it was corrected before reproducing all four behavioral failures.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T20:09:48.496Z","exitCode":1}
+```
+
+The first full local script check hit the existing macOS /var versus /private/var
+temporary-directory alias in prepare-app-site overlap validation. Re-running with
+TMPDIR=/private/tmp passed all 123 script tests and 2,888 unit tests; no product
+code change was needed for that environment-specific check.
