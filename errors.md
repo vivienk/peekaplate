@@ -5852,3 +5852,23 @@ check passed three consecutive local runs.
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}
 ```
+
+## 2026-11-29 #301 local install
+
+`pnpm install --frozen-lockfile` refused Node 24.14.0; this checkout requires
+24.16.0. A diagnostic install uses `--config.engine-strict=false`; it does not
+establish validation on the supported runtime. No dependency versions changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:35:37.018Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T06:41:54.558Z","exitCode":1}
+```
+
+## 2026-11-29 #301 verification observations
+
+Initial focused tests exposed outdated assumptions about standalone angles, a single foreground, and the 220-second deadline. Updated tests cover the new composition and retained legacy behavior. The camera's first-image selection became a real background-selection regression; it now receives a flattened composition. Python retained-photo tests caught a filename regression; original photo extensions were restored. The first full unit run passed 2800 tests but timed out in synthetic-staging-activity and console security-header build tests at five seconds under concurrent local load; isolated reruns are required. The initially reused Python environment lacked Pillow; a dedicated local test environment was installed. CairoSVG required an unavailable native library and was not added to project dependencies; the importer uses pinned resvg-py instead.

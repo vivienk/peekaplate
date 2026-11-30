@@ -1,0 +1,47 @@
+# Unified portion composition — issue 301
+
+Follow-up to #292, based on develop. This is implementation evidence, not a production acceptance record.
+
+## Generation and approval
+
+Screen 9 starts processing one selected upload after photo-rights confirmation and review of outstanding AI suggestions. A selected optional same-serving reference must also be confirmed. Opening a saved editor is read-only. Failed generation retains the original and exposes an explicit retry.
+
+The authenticated backend resolves the active original and optional verified reference inside the venue/draft scope. It sends those exact hash-verified bytes to the existing portion service. Both manual and generated references enter `ingest_dish_photo` before segmentation. Normalized output includes source/reference hashes and estimated-geometry provenance, plus a transparent foreground and a composited shadow background. Missing normalization cannot pass as successful cutout-only 2.5D.
+
+New private records use `composition-v1/generated` or `composition-v1/<reference-photo-id>` below the existing photo-hash prefix. Legacy records remain separate. A new reference does not inherit the old approval. Preview, approval and export verify every layer. Screen 9 displays a flattened SVG of the actual sorted layers. Approval binds the complete manifest hash; publication still independently requires current approved dish/photo facts and the existing signed bundle boundary.
+
+Original-photo calibration is not attached to normalized geometry. A serving count never scales estimated geometry. Historic legacy portions retain their original calibration rules.
+
+## Configurable angle provider
+
+Set `PORTION_ANGLE_SERVICE_URL` and `PORTION_ANGLE_SERVICE_TOKEN` only on the private processing service. No default public provider, credentials or cloud generation are assumed. The configured HTTPS service must implement:
+
+- POST raw source image bytes, with Bearer authorization, `Idempotency-Key` and `X-Angle-Instruction` headers.
+- Return HTTP 200 with exactly one PNG, JPEG or WebP image, at most 12 MB. Redirects and unsupported/oversized images fail closed.
+- Enforce durable idempotency and tenant/account spend limits before any upstream model submission. This private adapter does not replace provider spend controls.
+
+The local private `angle-cache` records submission before calling the provider. A successful retry reuses verified bytes. Failed/ambiguous submissions require operator reconciliation and are not automatically resubmitted. Deploy this cache on durable private storage; the upstream idempotency/spend gate remains required across service replacement. HTTP normalization timeout is 90 seconds; processing/backend/client deadlines include segmentation. Cache and source images must remain tenant-private and follow existing retention policy.
+
+No configuration returns an explicit original-photo fallback. Manual references work without an angle provider.
+
+## Diner and model handoff
+
+Cards, details, Search, Saved and Compare flatten all verified layers in depth order. The interactive viewer uses those same layers with bounded depth-dependent motion; the camera receives the flattened composition. The fallback order is approved GLB, approved interactive composition, original photo. There is no separate three-quarter photograph viewing mode. Legacy approved cutouts remain usable; angle-only bundles retain their original photo.
+
+The private model importer verifies the authenticated owner export, source photo, approval manifest hash and every layer before rasterizing the composition. SVG backgrounds reject external resources. [resvg-py API](https://resvg-py.readthedocs.io/en/latest/api.html) supplies the bounded SVG-to-PNG rasterization; foregrounds use Pillow. In the authorized tenant's private review root:
+
+```sh
+python -m peekaplate_processing.approved_composition --export approved-export.json --original original.png --review-root /private/tenant/reviews
+python -m peekaplate_processing.generate_model prepare --help
+```
+
+Select `approved_composition` in the existing model preparation/service request. It feeds the flattened reference into the existing Tripo submission/resume/GLB-validation path, retaining approved manifest/reference hashes. Model publication accepts `approved_composition` only with matching trusted approval evidence. The existing model schema permits Tripo and Meshy; an unattended Meshy generation client is not implemented by this change. No live model generation is claimed.
+
+## Acceptance still required
+
+- Configure and validate the private angle provider's model, privacy, idempotency and spend controls.
+- Supply the intended real dish photograph; no attachment was available in this task or synced project sources.
+- Capture real-image manual and generated output review, not just synthetic test results.
+- Exercise S09 through verification, Screen 13 and a newly published menu on an authorized hosted environment; collect mobile before/after screenshots and deployed SHA.
+- Verify a real provider-produced GLB separately from the synthetic test GLBs. Meshy remains an explicit integration gap.
+- Obtain release authorization and dependency review before production deployment. No merge or deployment is part of this work.

@@ -59,7 +59,6 @@ export function bindPortionPreview(
   const key = crypto.randomUUID();
   instructions.id = `portion-instructions-${key}`;
   let showOriginal = false;
-  let preferCutout = false;
   let shown = false;
   let visual: 'cutout' | 'generated' =
     (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
@@ -105,9 +104,6 @@ export function bindPortionPreview(
   let model3dDispose: (() => void) | undefined;
   let model3dButton: HTMLButtonElement | undefined;
   let model3dAbort: AbortController | undefined;
-  let angledAbort: AbortController | undefined;
-  let angledDispose: (() => void) | undefined;
-  let angleToggle: HTMLButtonElement | undefined;
   let local3d: ReturnType<typeof import('./portion3d').bindLocal3d> | undefined;
   let ar: ReturnType<typeof import('./portionAR').bindPortionAR> | undefined;
   let arEntry: HTMLButtonElement | undefined;
@@ -128,23 +124,15 @@ export function bindPortionPreview(
     attempt?.abort();
     model3dAbort?.abort();
     model3dAbort = undefined;
-    angledAbort?.abort();
-    angledAbort = undefined;
-    angledDispose?.();
-    angledDispose = undefined;
-    angleToggle?.remove();
-    angleToggle = undefined;
     model3dDispose?.();
     model3dDispose = undefined;
     model3dButton?.remove();
     model3dButton = undefined;
     delete stage.dataset.model3d;
-    delete stage.dataset.angledPortion;
     renderer?.dispose();
     renderer = undefined;
     stage.classList.remove('pp-portion--ready', 'pp-portion--original', 'pp-portion--model3d');
     showOriginal = false;
-    preferCutout = false;
     compare.textContent = 'Show original photo';
     compare.setAttribute('aria-pressed', 'false');
     stage.removeAttribute('tabindex');
@@ -180,39 +168,18 @@ export function bindPortionPreview(
   };
   const refreshVisual = () => {
     const model = !showOriginal && Boolean(model3dDispose);
-    const angle = !showOriginal && !model && !preferCutout && Boolean(angledDispose);
-    const cutout = !showOriginal && !model && !angle && Boolean(renderer);
-    const visible = model || angle || cutout;
+    const cutout = !showOriginal && !model && Boolean(renderer);
+    const visible = model || cutout;
     stage.classList.toggle('pp-portion--ready', visible);
     stage.classList.toggle('pp-portion--original', showOriginal);
     stage.classList.toggle('pp-portion--model3d', model);
     if (model) stage.dataset.model3d = 'true';
     else delete stage.dataset.model3d;
-    if (angle) stage.dataset.angledPortion = 'true';
-    else delete stage.dataset.angledPortion;
-    const image = stage.querySelector<HTMLImageElement>('.pp-portion__approved-angle');
-    if (image) image.hidden = !angle;
-    if (angleToggle) {
-      angleToggle.hidden = showOriginal || model;
-      angleToggle.textContent = angle ? 'Show interactive 2.5D' : 'Show three-quarter photo';
-    }
-    if (angle && dish.angledPortion?.geometry_is_estimated === false) {
-      stage.setAttribute(
-        'aria-description',
-        'Captured three-quarter photograph. Escape returns to dish details.',
-      );
-    } else {
-      stage.setAttribute(
-        'aria-description',
-        'Use arrow keys for a slight tilt. Escape returns to dish details.',
-      );
-    }
-    if (
-      !shown &&
-      visible &&
-      !sampleNotice &&
-      (dish.portion || dish.angledPortion || dish.portionModel)
-    ) {
+    stage.setAttribute(
+      'aria-description',
+      'Use arrow keys for a slight tilt. Escape returns to dish details.',
+    );
+    if (!shown && visible && !sampleNotice && (dish.portion || dish.portionModel)) {
       shown = true;
       onPortionShown?.();
     }
@@ -220,14 +187,10 @@ export function bindPortionPreview(
       ? 'Original photo.'
       : model
         ? 'Estimated 3D geometry · drag to view different angles.'
-        : angle
-          ? dish.angledPortion?.geometry_is_estimated === false
-            ? 'Owner-approved three-quarter photograph · visual guidance, approximate scale.'
-            : 'Reviewed AI-estimated three-quarter view · visual guidance, not measured depth.'
-          : cutout
-            ? (sampleNotice ??
-              `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`)
-            : 'Original dish photograph.';
+        : cutout
+          ? (sampleNotice ??
+            `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`)
+          : 'Original dish photograph.';
   };
   const photoObserver = new MutationObserver(() => {
     if (
@@ -276,11 +239,9 @@ export function bindPortionPreview(
       (cameraSample ||
         (parsed.data.dish_id === dish.dishId &&
           parsed.data.dish_revision_id === dish.dishRevisionId));
-    const approvedAngle =
-      uploadedPortion === undefined && !fixtureCamera && !cameraSample && dish.angledPortion;
     const approvedModel =
       uploadedPortion === undefined && !fixtureCamera && !cameraSample && dish.portionModel;
-    if (!hasValidCutout && !approvedAngle && !approvedModel) {
+    if (!hasValidCutout && !approvedModel) {
       fallback();
       return;
     }
@@ -290,7 +251,7 @@ export function bindPortionPreview(
       if (!photo) throw new Error('Original photo unavailable');
       await photo.decode();
       if (controller.signal.aborted) return;
-      const hasAlternative = Boolean(approvedAngle || approvedModel);
+      const hasAlternative = Boolean(approvedModel);
       if (hasAlternative) clearTimeout(timer);
       let renderManifest = hasValidCutout && parsed.success ? parsed.data : undefined;
       if (
@@ -362,42 +323,6 @@ export function bindPortionPreview(
       stage.setAttribute('aria-describedby', instructions.id);
       setState('ready');
       refreshVisual();
-      // A reviewed estimated three-quarter view is the preferred 2.5D fallback
-      // once delivered in the signed published menu. It never authorizes itself.
-      if (approvedAngle) {
-        const angleController = new AbortController();
-        angledAbort = angleController;
-        const angleTimeout = setTimeout(() => angleController.abort(), 6000);
-        try {
-          const { mountApprovedAngle } = await import('./approvedAngle');
-          if (controller.signal.aborted || disposed) return;
-          const disposeAngle = await mountApprovedAngle(
-            stage,
-            approvedAngle,
-            angleController.signal,
-          );
-          if (controller.signal.aborted || disposed || angleController.signal.aborted) {
-            disposeAngle();
-            return;
-          }
-          angledDispose = disposeAngle;
-          if (renderer && approvedAngle.geometry_is_estimated === false) {
-            angleToggle = document.createElement('button');
-            angleToggle.type = 'button';
-            angleToggle.addEventListener('click', () => {
-              preferCutout = !preferCutout;
-              refreshVisual();
-            });
-            controls.append(angleToggle);
-          }
-          refreshVisual();
-        } catch {
-          // Failed or missing approved angle retains the current verified 2.5D.
-          if (controller.signal.aborted || disposed) return;
-        } finally {
-          clearTimeout(angleTimeout);
-        }
-      }
       if (approvedModel) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -433,7 +358,7 @@ export function bindPortionPreview(
             model3dDispose = undefined;
             model3dAbort = undefined;
             job.abort();
-            if (!renderer && !angledDispose) {
+            if (!renderer) {
               fallback();
               return;
             }
@@ -441,9 +366,7 @@ export function bindPortionPreview(
             button.textContent = 'View in 3D';
             button.setAttribute('aria-pressed', 'false');
             refreshVisual();
-            status.textContent = angledDispose
-              ? '3D unavailable. Showing reviewed three-quarter view.'
-              : '3D unavailable. The 2.5D/photo preview remains available.';
+            status.textContent = '3D unavailable. The 2.5D/photo preview remains available.';
           };
           try {
             const { mountPublished3d } = await import('./publishedModel3d');
@@ -468,7 +391,7 @@ export function bindPortionPreview(
         // already mounted cutout visible while the model loads and on failure.
         if (!showOriginal && !reduced.matches) button.click();
       }
-      if (!renderer && !angledDispose && !model3dButton) {
+      if (!renderer && !model3dButton) {
         fallback();
         return;
       }
@@ -500,7 +423,7 @@ export function bindPortionPreview(
         }
         ar = arModule.bindPortionAR(
           controls,
-          () => stage.querySelector<HTMLImageElement>('.pp-portion__css img'),
+          () => renderer?.image() ?? null,
           () => local3d?.getModelUrl(),
           sampleNotice,
           orientation,
@@ -669,11 +592,7 @@ export function bindPortionPreview(
     }
     showOriginal = !showOriginal;
     compare.setAttribute('aria-pressed', String(showOriginal));
-    compare.textContent = showOriginal
-      ? angledDispose
-        ? 'Show portion preview'
-        : 'Show review candidate'
-      : 'Show original photo';
+    compare.textContent = showOriginal ? 'Show portion preview' : 'Show original photo';
     reset();
     refreshVisual();
   };

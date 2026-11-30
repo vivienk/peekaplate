@@ -259,8 +259,19 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const photoId = scope.data.photoId.toLowerCase();
     const photo = await services.database(c.env, (client) =>
       withOwnerMenuTransaction(client, actor, venue, async () => {
-        const row = await client.query<DraftPhoto>(
-          `SELECT p.* FROM app_private.dish_draft_photo p
+        const row = await client.query<
+          DraftPhoto & {
+            reference_selection?: { photoId?: string; sourcePhotoId?: string };
+            reference?: DraftPhoto;
+          }
+        >(
+          `SELECT p.*, CASE WHEN d.origin='manual' THEN d.manual_fields->'alternatePhoto'
+              ELSE (SELECT review.corrected_fields->'alternate_photo'
+                FROM app_private.extraction_review_session s
+                JOIN app_private.candidate_review_current review ON review.tenant_id=s.tenant_id
+                  AND review.extraction_id=s.extraction_id AND review.candidate_id=d.candidate_id
+                WHERE s.tenant_id=d.tenant_id AND s.job_id=d.job_id LIMIT 1)
+              END AS reference_selection FROM app_private.dish_draft_photo p
              JOIN app_private.dish_drafts d ON d.tenant_id=p.tenant_id
                AND d.id=p.draft_id
             WHERE p.tenant_id=$1 AND p.draft_id=$2 AND p.id=$3
@@ -281,20 +292,47 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
               )`,
           [venue, draftId, photoId],
         );
-        return row.rows[0];
+        const primary = row.rows[0];
+        const selected = primary?.reference_selection;
+        if (selected) {
+          if (
+            !selected.photoId ||
+            selected.sourcePhotoId !== photoId ||
+            selected.photoId === photoId
+          )
+            throw new IngestionError('alternate_photo_mismatch', 409);
+          const reference = await client.query<DraftPhoto>(
+            `SELECT * FROM app_private.dish_draft_photo WHERE tenant_id=$1 AND draft_id=$2
+              AND id=$3 AND verification_status='verified'
+              AND storage_key='menu-assets/' || tenant_id || '/' || id || '/' || source_hash`,
+            [venue, draftId, selected.photoId],
+          );
+          if (!reference.rows[0]) throw new IngestionError('alternate_photo_mismatch', 409);
+          primary.reference = reference.rows[0];
+        }
+        return primary;
       }),
     );
     if (!photo) throw new IngestionError('photo_not_found', 404);
     const bucket = c.env.INGESTION_REPORTS_BUCKET;
     if (!bucket?.get) throw new AuthUnavailableError();
+    const composition = photo.reference
+      ? {
+          reference_photo_id: photo.reference.id,
+          referenceHash: photo.reference.source_hash,
+          referenceKey: photo.reference.storage_key,
+          referenceSize: photo.reference.size_bytes,
+        }
+      : {};
     return {
+      composition,
       actor,
       venue,
       draftId,
       photoId,
       photo,
       bucket,
-      key: previewKey(venue, draftId, photoId, photo.source_hash),
+      key: previewKey(venue, draftId, photoId, photo.source_hash, composition),
     };
   };
 
@@ -310,6 +348,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         sourceKey: scope.photo.storage_key,
         sourceHash: scope.photo.source_hash,
         sourceSize: scope.photo.size_bytes,
+        composition: scope.composition,
       });
       // Cloudflare waitUntil allows up to 30s for processing and R2 writes after disconnect.
       try {
@@ -405,7 +444,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     if (!record) return c.json({ error: 'not_found' }, 404);
     const image = await privatePreviewImage(scope.bucket, scope.key, record);
     if (!image) return c.json({ error: 'not_found' }, 404);
-    c.header('Content-Type', 'image/webp');
+    c.header('Content-Type', 'image/svg+xml');
     c.header('Cache-Control', 'private, no-store');
     c.header('X-Content-Type-Options', 'nosniff');
     return c.body(image.buffer as ArrayBuffer);

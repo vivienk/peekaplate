@@ -141,9 +141,9 @@ export type OwnerMenuClientOptions = {
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
 export const MAX_FILE_BYTES = 12_000_000;
-// Covers the server's 220s portion-processing deadline (30s container start + 180s segmentation
+// Covers the server's 320s portion-processing deadline (30s container start + 180s segmentation
 // + delivery) plus a client-side margin so the browser does not abort mid-flight.
-export const PORTION_TIMEOUT_MS = 240_000;
+export const PORTION_TIMEOUT_MS = 340_000;
 
 export function newCommandId(): string {
   return crypto.randomUUID();
@@ -602,8 +602,8 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
           if (
             !(body instanceof Blob) ||
             body.size === 0 ||
-            body.size > 180_000 ||
-            body.type !== 'image/webp'
+            body.size > 260_000 ||
+            !['image/webp', 'image/svg+xml'].includes(body.type)
           )
             throw new Error('portion image');
           return body;

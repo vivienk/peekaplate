@@ -48,6 +48,25 @@ class PortionIngestionTests(unittest.TestCase):
             self.assertEqual(digest(raw), layer['sha256'])
             self.assertEqual(len(raw), layer['size_bytes'])
 
+    def test_normalization_unavailable_is_not_cutout_success(self):
+        _, result = self.ingest(normalize_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'angle_normalization_unavailable')
+        self.assertIsNone(result['portion'])
+
+    def test_manual_and_generated_references_use_same_composition(self):
+        from unittest.mock import Mock
+        provider = Mock()
+        provider.normalize.return_value = self.source.read_bytes()
+        _, generated = self.ingest(normalize_angle=True, angle_provider=provider)
+        _, manual = self.ingest(normalize_angle=True, reference_path=self.source, reference_photo_id=DISH)
+        self.assertEqual(generated['portion']['layers'][0]['sha256'], manual['portion']['layers'][0]['sha256'])
+        self.assertEqual(generated['portion']['layers'][1]['sha256'], manual['portion']['layers'][1]['sha256'])
+        self.assertEqual(generated['portion']['composition']['normalization'], 'generated')
+        self.assertEqual(manual['portion']['composition']['normalization'], 'manual')
+        self.assertNotEqual(generated['asset_id'], manual['asset_id'])
+        self.assertNotIn('physical_size', generated['portion'])
+
     def test_retry_reuses_verified_output_and_tampering_fails(self):
         directory, first = self.ingest()
         self.assertEqual(self.ingest(), (directory, first))

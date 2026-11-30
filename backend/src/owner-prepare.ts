@@ -25,6 +25,7 @@ import {
   sha256,
   verifyPublicMenuContentBytes,
 } from '@peekaplate/contracts';
+import { portionLayerName } from '@peekaplate/contracts/portion';
 import type { Client } from 'pg';
 import {
   type PreparedApprovedPortion,
@@ -114,17 +115,24 @@ type OwnerPortionSource = {
   sourceStorageKey: string;
   sourceContentType: string;
   origin: string;
+  composition?: { reference_photo_id?: string | undefined };
   portionCalibration?: PlateCalibration | null;
   servingCount?: number | null;
 };
 
 async function approvedOwnerPortion(storage: PreparedStorage, expected: OwnerPortionSource) {
-  const key = previewKey(expected.venueId, expected.draftId, expected.photoId, expected.sourceHash);
+  const key = previewKey(
+    expected.venueId,
+    expected.draftId,
+    expected.photoId,
+    expected.sourceHash,
+    expected.composition,
+  );
   const artifact = await exportApprovedPrivatePortion(portionStorage(storage), key);
   // The measurements come from approved facts (or the exact immutable published snapshot).
   // Check the actual selected photo here, never the browser's declared source dimensions.
   let sourceDimensions: { width: number; height: number } | undefined;
-  if (expected.portionCalibration) {
+  if (expected.portionCalibration && !artifact.portion.composition) {
     const source = await readHashedObject(storage, expected.sourceStorageKey, expected.sourceHash);
     if (!source) throw new Error('owner_portion_source_unavailable');
     sourceDimensions = calibratedPhotoDimensions(source, expected.sourceContentType);
@@ -139,6 +147,7 @@ async function approvedOwnerPortion(storage: PreparedStorage, expected: OwnerPor
     },
     {
       ...expected,
+      ...(artifact.portion.composition ? { portionCalibration: null } : {}),
       ...(sourceDimensions ? { sourceDimensions } : {}),
       assetBaseUrl: `${expected.origin}${PREPARED_ASSET_PATH}`,
       layerUrl: (hash) => assetUrl(expected.origin, expected.venueId, expected.photoId, hash),
@@ -448,11 +457,21 @@ export async function prepareOwnerMenu(
       ...(source.servingCount !== undefined ? { servingCount: source.servingCount } : {}),
       origin,
     };
-    const key = previewKey(venueId, draft.id, photo.photoId, photo.sha256);
+    const composition = source.approvedAlternatePhoto
+      ? { reference_photo_id: source.approvedAlternatePhoto.photoId }
+      : {};
+    const composedKey = previewKey(venueId, draft.id, photo.photoId, photo.sha256, composition);
+    const composed = Boolean(await storage.get(`${composedKey}/approval.json`));
+    const key = composed ? composedKey : previewKey(venueId, draft.id, photo.photoId, photo.sha256);
+    // A different selected reference must never inherit an older photo's approval.
+    if (source.approvedAlternatePhoto && !composed) continue;
     // No private human approval means ordinary photo fallback; corrupt approval never publishes.
     if (!(await storage.get(`${key}/approval.json`))) continue;
     try {
-      portions.set(source.dishId, await approvedOwnerPortion(storage, expected));
+      portions.set(
+        source.dishId,
+        await approvedOwnerPortion(storage, { ...expected, ...(composed ? { composition } : {}) }),
+      );
     } catch {
       throw new IngestionError('approved_portion_unavailable', 409);
     }
@@ -755,8 +774,23 @@ async function snapshotAsset(
       );
       const row = found.rows[0];
       if (!row) return null;
+      const reference = dish.portion.composition;
+      if (reference?.reference_photo_id) {
+        const available = await client.query(
+          `SELECT id FROM app_private.dish_draft_photo WHERE tenant_id=$1 AND draft_id=$2
+            AND id=$3 AND source_hash=$4 AND verification_status='verified'
+            AND storage_key='menu-assets/' || tenant_id || '/' || id || '/' || source_hash`,
+          [
+            content.venue_id,
+            row.draft_id,
+            reference.reference_photo_id,
+            reference.reference_sha256,
+          ],
+        );
+        if (!available.rows[0]) return null;
+      }
       return {
-        storage_key: `${previewKey(content.venue_id, row.draft_id, assetId, row.source_hash)}/${layer.depth === 0 ? 'background.svg' : 'dish.webp'}`,
+        storage_key: `${previewKey(content.venue_id, row.draft_id, assetId, row.source_hash, dish.portion.composition)}/${portionLayerName(dish.portion, dish.portion.layers.indexOf(layer))}`,
         hash: file,
         content_type: layer.depth === 0 ? 'image/svg+xml' : 'image/webp',
         approvedPortion: {
@@ -766,6 +800,7 @@ async function snapshotAsset(
           draftId: row.draft_id,
           photoId: assetId,
           sourceHash: row.source_hash,
+          ...(dish.portion.composition ? { composition: dish.portion.composition } : {}),
           sourceStorageKey: row.storage_key,
           sourceContentType: row.content_type,
           ...(dish.portion.physical_size

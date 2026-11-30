@@ -287,6 +287,7 @@ export function OwnerMenuWorkspace({
       }
     | undefined
   >(undefined);
+  const autoProcessedPhoto = useRef<File | null>(null);
   const [portionRequest, setPortionRequest] = useState<{
     draftId: string;
     photoId: string;
@@ -638,7 +639,14 @@ export function OwnerMenuWorkspace({
     const active = runtime.current;
     const draftId = editing?.id;
     const photoId = editing?.form.photoId;
-    if (view !== 'edit' || !active || !draftId || !photoId || pendingPhoto) {
+    if (
+      view !== 'edit' ||
+      !active ||
+      !draftId ||
+      !photoId ||
+      pendingPhoto ||
+      pendingAlternatePhoto
+    ) {
       setPortionReview(undefined);
       return;
     }
@@ -659,7 +667,7 @@ export function OwnerMenuWorkspace({
           setPortionReview({
             status: 'failed',
             message:
-              '2.5D processing failed. Please try another photo. The original photo is retained.',
+              'Perspective normalization or composition unavailable. The original photo is retained. You can supply a same-serving three-quarter photo and retry.',
           });
           return;
         }
@@ -680,7 +688,17 @@ export function OwnerMenuWorkspace({
       disposed = true;
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
-  }, [view, editing?.id, editing?.form.photoId, pendingPhoto, venueId, current, portionRequest]);
+  }, [
+    view,
+    editing?.id,
+    editing?.form.photoId,
+    editing?.form.alternatePhoto?.photoId,
+    pendingPhoto,
+    pendingAlternatePhoto,
+    venueId,
+    current,
+    portionRequest,
+  ]);
 
   const dirty =
     (view === 'details' && detailsDirty) ||
@@ -929,7 +947,7 @@ export function OwnerMenuWorkspace({
       setError('Confirm you have the right to use this photo.');
       return;
     }
-    const alternate = stayOnEditor ? null : pendingAlternatePhoto;
+    const alternate = pendingAlternatePhoto;
     if (alternate && alternate.validation !== 'ready') {
       document.getElementById('s09-alternate-picker')?.focus();
       return;
@@ -1064,6 +1082,37 @@ export function OwnerMenuWorkspace({
       }
     });
   };
+
+  // Start once after the single upload's rights confirmation. Failed runs retain
+  // the photo and use the explicit retry control, never an automatic paid loop.
+  useEffect(() => {
+    if (
+      view !== 'edit' ||
+      !pendingPhoto ||
+      !licenseChecked ||
+      busy ||
+      running.current ||
+      !editing?.form.name.trim() ||
+      Boolean(editing.form.aiIng?.length || editing.form.aiAlg?.length) ||
+      Boolean(
+        pendingAlternatePhoto &&
+          (!pendingAlternatePhoto.confirmed || pendingAlternatePhoto.validation !== 'ready'),
+      ) ||
+      autoProcessedPhoto.current === pendingPhoto
+    )
+      return;
+    autoProcessedPhoto.current = pendingPhoto;
+    saveDish(true);
+  }, [
+    view,
+    pendingPhoto,
+    pendingAlternatePhoto,
+    licenseChecked,
+    busy,
+    editing?.form.name,
+    editing?.form.aiIng,
+    editing?.form.aiAlg,
+  ]);
 
   const reviewDrafts = drafts.filter(
     (draft) => !draft.removed_at && !['rejected', 'superseded'].includes(draft.review_status),
@@ -1453,7 +1502,13 @@ export function OwnerMenuWorkspace({
           onApprovePortion={() => {
             const id = editing.id;
             const photoId = editing.form.photoId;
-            if (!photoId || pendingPhoto || portionReview?.status !== 'needs_review') return;
+            if (
+              !photoId ||
+              pendingPhoto ||
+              pendingAlternatePhoto ||
+              portionReview?.status !== 'needs_review'
+            )
+              return;
             void run(async (active) => {
               await active.client.approveDraftPortion(venueId, id, photoId);
               if (current(active)) {

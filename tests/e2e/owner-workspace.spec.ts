@@ -3582,7 +3582,7 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   finishFirstGeneration!();
   await expect(
     page.getByText(
-      '2.5D processing failed. Please try another photo. The original photo is retained.',
+      'Perspective normalization or composition unavailable. The original photo is retained. You can supply a same-serving three-quarter photo and retry.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
@@ -3740,26 +3740,20 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
   expect(generations).toBe(0);
 
   await rights.check();
-  await expect(generateBtn).toBeEnabled();
+  await generateBtn.click();
+  await expect(page.getByText('Confirm the three-quarter photo before saving.')).toBeVisible();
+  await expect(angleRights).toBeFocused();
   expect(state.photos.size).toBe(0);
   expect(generations).toBe(0);
-  await generateBtn.click();
+  const photoApprovals = () =>
+    state.apiCalls.filter((call) => /\/photos\/[^/]+\/approve$/.test(call.path));
+  await angleRights.check();
+  // Confirming the selected uploads starts one shared composition automatically.
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
   ).toBeVisible();
-  expect(state.photos.size).toBe(1);
-  expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(true);
+  expect(state.photos.size).toBe(2);
   expect(generations).toBe(1);
-
-  const photoApprovals = () =>
-    state.apiCalls.filter((call) => /\/photos\/[^/]+\/approve$/.test(call.path));
-  await expect(angleRights).not.toBeChecked();
-  await continueButton.click();
-  await expect(page.getByText('Confirm the three-quarter photo before saving.')).toBeVisible();
-  await expect(angleRights).toBeFocused();
-  expect(state.photos.size).toBe(1);
-  expect(photoApprovals()).toHaveLength(0);
-  await angleRights.check();
   await continueButton.click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
@@ -3792,6 +3786,9 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
 
   await rights.check();
   await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
+  ).toBeVisible();
   await continueButton.click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
@@ -3800,7 +3797,7 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
   expect(state.photos.size).toBe(3);
   expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
   expect(photoApprovals()).toHaveLength(1);
-  expect(generations).toBe(1);
+  expect(generations).toBe(2);
 });
 
 test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({
