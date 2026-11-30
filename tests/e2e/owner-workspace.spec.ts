@@ -4801,7 +4801,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const question = `How many visits did ${historicalDishName} have in this report?`;
   const averageQuestion = 'Which dish has more avg time in the selected report?';
   const latestQuestion = 'How did Bowl perform?';
-  const historyQuestion = 'How many openings';
+  const historyQuestion = 'How many openings?';
   const historicalAverage = 0.001;
   const normal = (value: number) => ({ value, status: 'NORMAL' as const });
   const firstDish = UNEEZA_REPORT.dishes[0]!;
@@ -4815,6 +4815,9 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const datedReference = 'signed-analytics-question-date-reference';
   const latestReference = 'signed-analytics-latest-question-reference';
   const historyReference = 'signed-analytics-history-question-reference';
+  const historyStart = '2025-10-01T00:00:00.000Z';
+  const historyEnd = '2026-10-21T12:00:00.000Z';
+  let historyReads = 0;
   const datedQuestion = 'How many openings on 2026-10-20?';
   const normalizedDatedQuestion = 'How many openings';
   const analysisQuestion = 'Give me an analysis report';
@@ -4899,52 +4902,37 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     const end = url.searchParams.get('end_time');
     requests.push({ start, end });
     const report = { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] };
-    if (!start)
-      return route.fulfill({
-        headers: { ...headers, 'X-Owner-Report-Ref': latestReference },
-        json: report,
-      });
-    if (!start.startsWith('2026-10-')) {
-      const currentEnd = '2026-10-21T12:00:00.000Z';
-      const duration = Date.parse(currentEnd) - Date.parse(start);
-      const baselineStart = new Date(Date.parse(start) - duration).toISOString();
-      const current = { start_time: start, end_time: currentEnd };
-      const baseline = { start_time: baselineStart, end_time: start };
-      const days = ({ start_time, end_time }: typeof current) => {
-        const dates: Array<{ start_time: string; end_time: string; opens: typeof missing }> = [];
-        const limit = Date.parse(end_time);
-        const dayMs = 86_400_000;
-        for (let point = Date.parse(start_time); point < limit; ) {
-          const next = Math.min((Math.floor(point / dayMs) + 1) * dayMs, limit);
-          dates.push({
-            start_time: new Date(point).toISOString(),
-            end_time: new Date(next).toISOString(),
-            opens: missing,
-          });
-          point = next;
-        }
-        return dates;
-      };
+    if (url.searchParams.get('history') === 'all') {
+      expect(start).toBeNull();
+      expect(end).toBeNull();
+      historyReads += 1;
+      const duration = Date.parse(historyEnd) - Date.parse(historyStart);
+      const current = { start_time: historyStart, end_time: historyEnd };
+      const baseline = { start_time: historyStart, end_time: historyStart };
       return route.fulfill({
         headers: { ...headers, 'X-Owner-Report-Ref': historyReference },
         json: OwnerDishReportSchema.parse({
           ...report,
           report_metadata: {
             ...report.report_metadata,
-            calculation_version: OWNER_REPORT_RANGE_VERSION,
-            generated_at: currentEnd,
+            calculation_version: 'owner.lifetime.v1',
+            generated_at: historyEnd,
             date_window: { ...current, duration_hours: duration / 3_600_000 },
             freshness: { is_stale: null, last_event_ingested_at: null },
           },
           summary: {
             current: metrics(92, 293),
-            baseline: metrics(42, 83),
+            baseline: { ...metrics(0), menu_sessions: missing, dish_opens: missing },
             periods: { current, baseline },
-            daily_opens: { current: days(current), baseline: days(baseline) },
           },
         }),
       });
     }
+    if (!start)
+      return route.fulfill({
+        headers: { ...headers, 'X-Owner-Report-Ref': latestReference },
+        json: report,
+      });
     const first = Number(start.slice(8, 10));
     const trend = first === 18;
     const dated = first === 20 || trend;
@@ -5009,10 +4997,9 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
       (prompt === historyQuestion && sentReference === historyReference)
     ) {
       const latest = prompt === latestQuestion;
-      expect(sentReference).toBe(latest ? latestReference : historyReference);
+      expect(sentReference).toBe(historyReference);
       if (latest && holdLatestAnswer) await latestAnswerGate.promise;
-      const reportStart = new Date(Date.parse(date(22)) - 180 * 86_400_000).toISOString();
-      const latestWindow = UNEEZA_REPORT.report_metadata.date_window;
+      const timeWindow = { start: historyStart, end: historyEnd };
       return route.fulfill({
         headers,
         json: {
@@ -5023,12 +5010,12 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
           ...(latest
             ? {
                 status: 'reported_dishes',
-                timeWindow: { start: latestWindow.start_time, end: latestWindow.end_time },
+                timeWindow,
                 dishIds: [firstDish.dish_id],
               }
             : {
                 status: 'reported_metric',
-                timeWindow: { start: reportStart, end: '2026-10-21T12:00:00.000Z' },
+                timeWindow,
                 overview: { period: 'current' },
                 chart: false,
                 metric: 'dish_opens',
@@ -5300,15 +5287,13 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(card.locator('.v')).toHaveText('Unavailable');
 
     await page.clock.setFixedTime(new Date('2026-10-21T12:00:00.000Z'));
-    await askReportQuestion(panel, 'How many openings all time?');
+    await askReportQuestion(panel, historyQuestion);
     await expect(latestChatTurn(panel).getByText('293', { exact: true })).toBeVisible();
     await expect(
-      latestChatTurn(panel).getByText(/uses up to the latest 180 UTC days/),
+      latestChatTurn(panel).getByText(/Retained history period:.*Oct 1.*2025/),
     ).toBeVisible();
-    expect(requests.at(-1)).toEqual({
-      start: new Date(Date.parse(date(22)) - 180 * 86_400_000).toISOString(),
-      end: date(22),
-    });
+    expect(requests.at(-1)).toEqual({ start: null, end: null });
+    expect(historyReads).toBe(2);
     await expect(latest).toBeVisible();
     await askReportQuestion(panel, analysisQuestion + ' for yesterday');
     await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();

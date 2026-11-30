@@ -3,6 +3,7 @@ import { z } from 'zod';
 // ADR 0015 (D1): suppress behavioral cells below ten eligible sessions.
 export const PRIVACY_FLOOR_SESSIONS = 10;
 export const OWNER_REPORT_RANGE_VERSION = 'owner.utc-range.v1';
+export const OWNER_REPORT_LIFETIME_VERSION = 'owner.lifetime.v1';
 export const OWNER_REPORT_MAX_RANGE_DAYS = 180;
 
 const UTC_DAY_MS = 86_400_000;
@@ -13,6 +14,8 @@ const utcMidnight = z.iso
     message: 'Report range dates must be UTC midnights',
   })
   .transform((value) => new Date(value).toISOString());
+export const OwnerReportLifetimeStartSchema = utcMidnight;
+export type OwnerReportLifetimeRequest = { start_time?: string };
 
 export const OwnerReportRangeRequestSchema = z
   .strictObject({ start_time: utcMidnight, end_time: utcMidnight })
@@ -371,7 +374,8 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
     .superRefine((report, ctx) => {
       const metadata = report.report_metadata;
       const day = isProductionDay(report);
-      const range = metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+      const lifetime = metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
+      const range = lifetime || metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
       const today = day && metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION;
       const batch =
         day ||
@@ -507,7 +511,11 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
             (today && end > start && at(window.start_time) === start)) &&
           (today || summary.current.portion_previews_shown.status === 'MISSING') &&
           !summary.daily_opens
-        : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
+        : lifetime
+          ? end > start &&
+            at(baseline.start_time) === start &&
+            Object.values(summary.baseline).every((cell) => cell.status === 'MISSING')
+          : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
       const dishPeriod = day && !today ? baseline : current;
       const dishStart = at(window.start_time);
       const validDishStart =
@@ -517,9 +525,10 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       const validRange =
         !range ||
         (start % UTC_DAY_MS === 0 &&
-          end - start <= MAX_RANGE_MS &&
           at(metadata.generated_at) === end &&
-          summary.daily_opens !== undefined &&
+          (lifetime
+            ? summary.daily_opens === undefined
+            : end - start <= MAX_RANGE_MS && summary.daily_opens !== undefined) &&
           (dishStart === start ||
             (summary.current.portion_previews_shown.status === 'MISSING' &&
               summary.baseline.portion_previews_shown.status === 'MISSING')));
@@ -579,7 +588,8 @@ export function toOwnerReport(internal: unknown): OwnerDishReport {
   const report = InternalOwnerDishReportSchema.parse(internal);
   const singleSession =
     isProductionDay(report) ||
-    report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+    report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION ||
+    report.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
   return OwnerDishReportSchema.parse({
     ...report,
     dishes: report.dishes.map((dish) => {

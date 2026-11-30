@@ -93,7 +93,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "d39f9b5527ae1f0e3ec7ab0bdfe54e0ec9a4ec9d065098953a6fd70c307fc966"
+      "sourceFingerprint": "88d74f5e0504acf02d74dcb565fa3d9e9e3b6e15c65f05cb642bf00e6c734e97"
     },
     {
       "id": "tokens",
@@ -511,7 +511,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4be294d72c1ffcad5ec4ed1ab7a4c97f9a49774c4ab17c2ecb95f17221e56dfd"
+      "sourceFingerprint": "390afb817db536fd1bdbe28cfb75ef2bce53036124d9fafb87dbfe888d373f4e"
     },
     {
       "id": "backend",
@@ -807,7 +807,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "4d19e66d206b573f9b9b26c1dfbd7a5235a95b3f8ddd17d0a1247a2233af4d8b"
+      "sourceFingerprint": "4bdafa9f9437bc6437512d109dfb91fa1cfc55adc340f3974ab4da07ceb6a7a2"
     },
     {
       "id": "database",
@@ -871,7 +871,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "8eb2986af31eb70aec7dc5e7e48783a87f9907f541eb208c5a937824188a512b"
+      "sourceFingerprint": "60943c742ba0690cb07f2af2e24fddf21c1746664188020c5f163a7d29189b2d"
     },
     {
       "id": "measurement",
@@ -1386,7 +1386,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "Owner chat uses the PR172 desktop/mobile conversation and suggestion styles. Range-capable chat reads its own signed Latest or asked date range. Dashboard filter changes leave those turns and pending requests in place. The all-time prompt uses up to 180 UTC days; older retained ranges can be specified separately. Dish detail, KPI summaries and opening charts share #311 formatting. Explicit dashboard questions still use its signed snapshot. Venue or account changes clear the thread.",
+      "summary": "Owner chat uses the PR172 conversation and suggestions and #311 metrics. Undated questions read full retained venue history by default. Explicit date questions use the signed UTC range; comparisons to the previous period use a separate Latest report. Lifetime references bind the authorized history start and settlement anchor. The lifetime aggregate recomputes distinct cohorts without a comparison baseline or daily series. Dashboard filters leave independent turns and pending requests in place. Venue or account changes clear the thread.",
       "files": [
         "frontend/console/src/owner/OwnerChat.tsx",
         "frontend/console/src/owner/owner-chat.css",

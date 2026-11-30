@@ -5,6 +5,7 @@ import {
 import { resolveOwnerQuestionPeriod } from '@peekaplate/contracts/owner-question-period';
 import {
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
   ownerCompletedUtcWeek,
@@ -566,7 +567,7 @@ function readOverviewCount(
 
 export function answerOwnerReportQuestion(
   report: OwnerDishReport,
-  question: string,
+  input: string,
   now: Date,
   reportSnapshot: string,
   displayActionsAllowed = false,
@@ -575,6 +576,16 @@ export function answerOwnerReportQuestion(
   includeDatedAnalysis = false,
 ): OwnerReportQuestionResult {
   const metadata = report.report_metadata;
+  // The scope is already bound by the reference. These qualifiers are optional.
+  const question =
+    metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION
+      ? /^(?:all[- ]time|all available history|lifetime report)[.!?]*$/i.test(input)
+        ? 'Give me an analysis report'
+        : input.replace(
+            / (?:for |across |over )?(?:all[- ]time|all available history|our entire history|since (?:we opened|opening|launch))[.!?]*$/i,
+            '',
+          )
+      : input;
   const timeWindow = toTimeWindow(metadata.date_window);
   const base = {
     schemaVersion: 'owner-report-question.v1',

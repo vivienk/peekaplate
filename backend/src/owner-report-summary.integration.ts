@@ -92,9 +92,9 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
     dishes: { dish_id: string; dish_revision_id: string }[],
     time: number,
     seconds: number[],
+    session = crypto.randomUUID(),
   ) {
-    const session = crypto.randomUUID(),
-      producer = crypto.randomUUID();
+    const producer = crypto.randomUUID();
     let sequence = 0;
     await event(tenant, session, producer, ++sequence, time, 'menu_viewed', {
       entry_source: 'direct_link',
@@ -141,6 +141,29 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
         includeSummary: true,
       }),
     );
+
+  it('reads observations older than 180 days and counts a repeated session once across the retained history', async () => {
+    const fixture = await venue();
+    const foreign = await venue();
+    const old = Date.parse('2034-05-01T08:00:00Z');
+    const session = crypto.randomUUID();
+    await visit(foreign.id, foreign.dishes.slice(0, 1), old - 86_400_000, [40]);
+    await visit(fixture.id, fixture.dishes.slice(0, 1), old, [10], session);
+    await visit(fixture.id, fixture.dishes.slice(0, 1), current, [30], session);
+    await visit(fixture.id, fixture.dishes.slice(0, 1), current + 60_000, [20]);
+    const lifetime = OwnerDishReportSchema.parse(
+      await readOwnerReport(runtime, actor, fixture.id, now, 'synthetic', {
+        trafficClass: 'test',
+        lifetime: {},
+      }),
+    );
+    expect(lifetime.summary?.periods.current.start_time).toBe('2034-05-01T00:00:00.000Z');
+    expect(lifetime.summary?.current.menu_sessions).toEqual({ value: 2, status: 'NORMAL' });
+    expect(lifetime.summary?.current.dish_opens).toEqual({ value: 3, status: 'NORMAL' });
+    expect(lifetime.summary?.current.avg_interaction_time_seconds.value).toBe(20);
+    expect(lifetime.summary?.baseline.menu_sessions.status).toBe('MISSING');
+    expect(lifetime.summary?.daily_opens).toBeUndefined();
+  });
 
   it('counts venue sessions once, actual openings, and weighted final activity across two exact windows', async () => {
     const fixture = await venue();

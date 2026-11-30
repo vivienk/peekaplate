@@ -58,9 +58,11 @@ import {
 } from '@peekaplate/contracts';
 import {
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_MAX_RANGE_DAYS,
   OWNER_REPORT_RANGE_VERSION,
   OwnerDishReportSchema,
+  type OwnerReportLifetimeRequest,
   type OwnerReportRangeRequest,
 } from '@peekaplate/contracts/owner-report';
 import { Hono } from 'hono';
@@ -361,6 +363,7 @@ type Dependencies = {
     env: Bindings,
     source: OwnerReportSource,
     range?: OwnerReportRangeRequest,
+    lifetime?: OwnerReportLifetimeRequest,
   ) => ReturnType<typeof queryOwnerReport>;
   verifyTeam?: (authorization: string, env: Bindings) => Promise<void>;
   verifyMenu?: (authorization: string, env: Bindings) => Promise<MenuAuthority>;
@@ -818,9 +821,13 @@ const dependencies: Dependencies = {
       await client.end();
     }
   },
-  async readOwnerReport(actorId, venueId, now, env, source, range) {
+  async readOwnerReport(actorId, venueId, now, env, source, range, lifetime) {
     const dateRange = range && resolveOwnerReportRange(range, now);
-    if (range && (!dateRange || env.OWNER_REPORT_DATE_RANGES_ENABLED !== 'true')) {
+    if (
+      (range && !dateRange) ||
+      ((range || lifetime) && env.OWNER_REPORT_DATE_RANGES_ENABLED !== 'true') ||
+      (range && lifetime)
+    ) {
       throw new AuthUnavailableError();
     }
     const connectionString =
@@ -837,6 +844,7 @@ const dependencies: Dependencies = {
         return await queryOwnerReport(client, actorId, venueId, now, source, {
           includeSummary: true,
           ...(dateRange ? { dateRange } : {}),
+          ...(lifetime ? { lifetime } : {}),
           productionDay: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-day',
           productionToday: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-today',
           productionDishLiveStart: ownerReportDishLiveStart(
@@ -874,6 +882,7 @@ const dependencies: Dependencies = {
         trafficClass: syntheticReportTrafficClass(venueId),
         includeSummary: true,
         ...(dateRange ? { dateRange } : {}),
+        ...(lifetime ? { lifetime } : {}),
         ...(env.APP_ENV === 'staging' && env.OWNER_AI_SYNTHETIC_COMPLETENESS_SEAL
           ? {
               syntheticSeal: env.OWNER_AI_SYNTHETIC_COMPLETENESS_SEAL,
@@ -1623,8 +1632,48 @@ export function createApp(services: Dependencies = dependencies) {
     if (!services.readOwnerReport) throw new AuthUnavailableError();
     const now = services.now?.() ?? new Date();
     const venueId = scope.data.venueId.toLowerCase();
-    const requested = requestedOwnerReportRange(new URL(c.req.url).searchParams);
+    const params = new URL(c.req.url).searchParams;
+    const requested = requestedOwnerReportRange(params);
     const rangeEnabled = env.OWNER_REPORT_DATE_RANGES_ENABLED === 'true';
+    const history = params.getAll('history');
+    if (history.length) {
+      if (history.length !== 1 || history[0] !== 'all' || requested.kind !== 'default')
+        return c.json({ error: 'invalid_request' }, 400);
+      const secret = env.OWNER_AI_REPORT_REFERENCE_SECRET;
+      if (
+        !rangeEnabled ||
+        env.OWNER_AI_RESPONSES_ENABLED !== 'true' ||
+        !secret ||
+        (env.APP_ENV !== 'local' && !env.OWNER_AI_RATE_LIMITER)
+      )
+        return c.json({ error: 'service_unavailable' }, 503);
+      if (
+        env.APP_ENV !== 'local' &&
+        !(await env.OWNER_AI_RATE_LIMITER!.limit({ key: `${venueId}:${actorId}:history` })).success
+      )
+        return c.json({ error: 'rate_limited' }, 429);
+      const historyReport = OwnerDishReportSchema.parse(
+        await services.readOwnerReport(actorId, venueId, now, env, source, undefined, {}),
+      );
+      if (
+        historyReport.source !== source ||
+        historyReport.venue_id !== venueId ||
+        historyReport.report_metadata.calculation_version !== OWNER_REPORT_LIFETIME_VERSION
+      )
+        throw new AuthUnavailableError();
+      const reference = await mintOwnerReportReference(
+        historyReport,
+        { actorId, venueId },
+        secret,
+        now,
+        false,
+        undefined,
+        true,
+      );
+      c.header('Cache-Control', 'no-store');
+      c.header(OWNER_REPORT_REFERENCE_HEADER, reference);
+      return c.json(historyReport);
+    }
     if (requested.kind === 'invalid') return c.json({ error: 'invalid_request' }, 400);
     const range = requested.kind === 'range' ? requested.range : undefined;
     if (range && !rangeEnabled) return c.json({ error: 'service_unavailable' }, 503);

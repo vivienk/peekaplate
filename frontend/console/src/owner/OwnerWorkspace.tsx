@@ -12,6 +12,7 @@ import { resolveOwnerQuestionPeriod } from '@peekaplate/contracts/owner-question
 import {
   isOwnerProductionCalendarVersion,
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
@@ -1104,7 +1105,6 @@ type ReportTurn = {
   question: string;
   reply: Reply;
   independent: boolean;
-  historyDays?: number;
 };
 const MAX_REPORT_TURNS = 12;
 
@@ -1119,7 +1119,7 @@ function reportQuestionGuidance(question: string, canSelectDates: boolean): stri
   const help = /^(?:help|what can i ask(?: you)?(?: about)?|what can you do)$/.test(message);
   if (greeting || help) {
     const examples = canSelectDates
-      ? 'Ask about your restaurant. Chat uses its own latest report. Include “yesterday,” an exact date range, or “all time” to read the available history window.'
+      ? 'Ask about your restaurant. Include dates if you want a specific period.'
       : 'Ask about this report. Try “How many openings?” or “Which dish had the most visits?”';
     return `${greeting ? 'Hi! ' : ''}${examples}`;
   }
@@ -1552,25 +1552,6 @@ function mentionsDashboardReport(question: string) {
   );
 }
 
-function historyQuestion(question: string, now: Date, maxDays: number) {
-  const subject = question.replace(/[.!?]+$/, '').trim();
-  const suffix =
-    / (?:for |across |over )?(?:all[- ]time|all available history|our entire history|since (?:we opened|opening|launch))$/i.exec(
-      subject,
-    );
-  if (!suffix && !/^(?:all[- ]time|all available history|lifetime report)$/i.test(subject))
-    return null;
-  const end = (Math.floor(now.getTime() / questionDayMs) + 1) * questionDayMs;
-  return {
-    kind: 'range' as const,
-    question: suffix ? subject.slice(0, suffix.index) : 'Give me an analysis report',
-    range: {
-      start_time: new Date(end - maxDays * questionDayMs).toISOString(),
-      end_time: new Date(end).toISOString(),
-    },
-  };
-}
-
 function matchesQuestionRange(report: OwnerDishReport, range: OwnerReportRangeRequest, now: Date) {
   const current = report.summary?.periods.current;
   if (!current) return false;
@@ -1622,20 +1603,14 @@ function useOwnerReportQuestion({
         : thread.turns.filter(({ independent }) => independent);
   if (thread.scope !== scope || thread.key !== replyKey) setThread({ scope, key: replyKey, turns });
   const turnSequence = useRef(0);
-  function beginTurn(
-    text: string,
-    reply: Reply,
-    independent: boolean,
-    typed: boolean,
-    historyDays?: number,
-  ) {
+  function beginTurn(text: string, reply: Reply, independent: boolean, typed: boolean) {
     const id = ++turnSequence.current;
     if (typed) setComposer((current) => ({ ...current, question: '' }));
     setThread((current) => ({
       ...current,
       turns: [
         ...current.turns.slice(1 - MAX_REPORT_TURNS),
-        { id, question: text, reply, independent, ...(historyDays && { historyDays }) },
+        { id, question: text, reply, independent },
       ],
     }));
     return id;
@@ -1716,8 +1691,7 @@ function useOwnerReportQuestion({
     }
     const now = new Date();
     const followUp = canSelectDates ? contextualReportQuestion(text, latestReply) : undefined;
-    const history = rangeMaxDays ? historyQuestion(text, now, rangeMaxDays) : null;
-    const period = history ?? resolveOwnerQuestionPeriod(followUp ?? text, now);
+    const period = resolveOwnerQuestionPeriod(followUp ?? text, now);
     if (period?.kind === 'invalid') {
       beginTurn(text, { kind: 'period-error', invalid: true }, true, typed);
       return;
@@ -1734,13 +1708,7 @@ function useOwnerReportQuestion({
       key: independent ? null : replyKey,
       ...(typed && { typedQuestion: text }),
     };
-    const turn = beginTurn(
-      text,
-      { kind: 'loading' },
-      independent,
-      typed,
-      history ? rangeMaxDays : undefined,
-    );
+    const turn = beginTurn(text, { kind: 'loading' }, independent, typed);
     try {
       let prompt = text;
       let selectedReport = report;
@@ -1756,6 +1724,11 @@ function useOwnerReportQuestion({
           venueId,
           accessToken,
           range: period?.range,
+          lifetime:
+            period === null &&
+            !/\b(?:previous|prior|preceding|last|baseline) (?:reports?|(?:report )?(?:windows?|periods?))\b/i.test(
+              text,
+            ),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
         });
         controller.signal.throwIfAborted();
@@ -1878,6 +1851,11 @@ function OwnerReportChatTurn({
         ? 'Previous Overview period'
         : 'Current Overview period';
   }
+  if (
+    !separateDishPeriod &&
+    answerReport?.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION
+  )
+    answerPeriodLabel = 'Retained history period';
   const busy = reply?.kind === 'loading';
   return (
     <div className="owner-chat__turn" data-chat-turn>
@@ -2013,13 +1991,6 @@ function OwnerReportChatTurn({
                 <p className="owner-muted">
                   {independent ? 'Previous requested period' : 'Previous Overview period'}:{' '}
                   {reportPeriod(evidence.baseline, answerPacific, answerRanged)}
-                </p>
-              )}
-              {turn.historyDays && (
-                <p className="owner-muted">
-                  This request uses up to the latest {turn.historyDays} UTC days through the
-                  reporting cutoff. Ask for specific earlier dates to read older records that are
-                  still available.
                 </p>
               )}
             </>
@@ -2246,8 +2217,7 @@ function LiveAiPanel({
         )}
         {canSelectDates && (
           <p className="owner-muted">
-            Ask about your restaurant. Include dates to read a different period from the latest
-            report.
+            Ask about your restaurant. Include dates if you want a specific period.
           </p>
         )}
         {!canSelectDates && reportReference && !referenceExpired && !reply && (

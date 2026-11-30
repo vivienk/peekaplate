@@ -6,9 +6,11 @@ import {
   OwnerReportQuestionRequestSchema,
 } from '@peekaplate/contracts/owner-analysis';
 import {
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
   OwnerDishReportSchema,
+  type OwnerReportLifetimeRequest,
   type OwnerReportRangeRequest,
 } from '@peekaplate/contracts/owner-report';
 import type { Context, Hono } from 'hono';
@@ -46,6 +48,7 @@ export function registerOwnerAnalysisRoutes(
       env: Bindings,
       source: OwnerDishReport['source'],
       range?: OwnerReportRangeRequest,
+      lifetime?: OwnerReportLifetimeRequest,
     ) => Promise<unknown>;
     allowedOrigins: readonly string[];
     allowedOrigin?: (origin: string, env: Bindings) => string | undefined;
@@ -140,7 +143,11 @@ export function registerOwnerAnalysisRoutes(
       return c.json({ error: 'report_reference_unavailable' }, 409);
     }
     const range = reference?.range;
-    if (range && (!questionRoute || env.OWNER_REPORT_DATE_RANGES_ENABLED !== 'true')) {
+    const lifetime = reference?.lifetime;
+    if (
+      (range || lifetime) &&
+      (!questionRoute || env.OWNER_REPORT_DATE_RANGES_ENABLED !== 'true')
+    ) {
       return c.json({ error: 'report_reference_unavailable' }, 409);
     }
     if (questionRoute) {
@@ -157,9 +164,11 @@ export function registerOwnerAnalysisRoutes(
     // The existing reader checks current owner membership in a tenant-scoped read-only transaction.
     // The question is data for the report interpreter; callers never supply report data or policy.
     const anchor = reference?.anchor ?? now;
-    const reportRead = range
-      ? options.readReport(actor, scope.data.venueId, anchor, env, source, range)
-      : options.readReport(actor, scope.data.venueId, anchor, env, source);
+    const reportRead = lifetime
+      ? options.readReport(actor, scope.data.venueId, anchor, env, source, undefined, lifetime)
+      : range
+        ? options.readReport(actor, scope.data.venueId, anchor, env, source, range)
+        : options.readReport(actor, scope.data.venueId, anchor, env, source);
     const report = OwnerDishReportSchema.safeParse(
       await reportRead.catch((error: unknown) => {
         if (!questionRoute && !(error instanceof CommandError)) {
@@ -184,6 +193,8 @@ export function registerOwnerAnalysisRoutes(
     if (
       (report.data.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION) !==
         (range !== undefined) ||
+      (report.data.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION) !==
+        (lifetime !== undefined) ||
       (reference && snapshot !== reference.snapshot)
     ) {
       return c.json({ error: 'report_reference_unavailable' }, 409);

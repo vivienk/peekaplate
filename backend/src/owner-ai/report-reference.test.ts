@@ -5,6 +5,7 @@ import {
 import {
   OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
   OwnerDishReportSchema,
@@ -20,7 +21,7 @@ import {
 } from '../../scripts/owner-ai-local-fixture';
 import { CommandError } from '../dish-command';
 import { type Bindings, createApp } from '../index';
-import { ownerReportDayWindow } from '../owner-report-batches';
+import { latestOwnerReportBatchEnd, ownerReportDayWindow } from '../owner-report-batches';
 import {
   mintOwnerReportReference,
   OWNER_REPORT_REFERENCE_HEADER,
@@ -222,9 +223,9 @@ function setup(
     OWNER_AI_REPORT_REFERENCE_SECRET: secret,
   };
   const baseUrl = source === 'production' ? 'https://api.peekaplate.app' : '';
-  const get = (displayActions = false, range?: OwnerReportRangeRequest) =>
+  const get = (displayActions = false, range?: OwnerReportRangeRequest, history = false) =>
     worker.request(
-      `${baseUrl}${venuePath}/analytics/dishes?source=${source}${displayActions ? '&displayActions=true' : ''}${range ? `&${new URLSearchParams(range)}` : ''}`,
+      `${baseUrl}${venuePath}/analytics/dishes?source=${source}${displayActions ? '&displayActions=true' : ''}${range ? `&${new URLSearchParams(range)}` : ''}${history ? '&history=all' : ''}`,
       { headers: { Authorization: `Bearer ${owner}`, Origin: reportOrigin } },
       env,
     );
@@ -472,6 +473,73 @@ it('re-reads the signed range across a cutoff and abstains while completeness is
   delete s.env.OWNER_REPORT_DATE_RANGES_ENABLED;
   expect((await s.ask(token, question)).status).toBe(409);
   expect(s.readOwnerReport).not.toHaveBeenCalled();
+  expect(s.provider).not.toHaveBeenCalled();
+});
+
+it('binds the full retained history and keeps the ordinary date range capped', async () => {
+  const s = setup('production');
+  s.advance(rangeSignedAt.getTime() - start);
+  s.env.OWNER_REPORT_DATE_RANGES_ENABLED = 'true';
+  const start_time = '2025-10-01T00:00:00.000Z';
+  const end_time = new Date(latestOwnerReportBatchEnd(rangeSignedAt)).toISOString();
+  const report = rangeReport();
+  const missing = { status: 'MISSING', value: null } as const;
+  report.report_metadata.calculation_version = OWNER_REPORT_LIFETIME_VERSION;
+  report.report_metadata.generated_at = end_time;
+  report.report_metadata.date_window = {
+    start_time,
+    end_time,
+    duration_hours: Math.floor((Date.parse(end_time) - Date.parse(start_time)) / 3_600_000),
+  };
+  report.summary!.periods = {
+    current: { start_time, end_time },
+    baseline: { start_time, end_time: start_time },
+  };
+  delete report.summary!.daily_opens;
+  report.summary!.baseline = {
+    menu_sessions: missing,
+    dish_opens: missing,
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  };
+  s.readOwnerReport.mockResolvedValue(OwnerDishReportSchema.parse(report));
+  expect((await s.get(false, { start_time, end_time: '2026-11-01T00:00:00Z' })).status).toBe(400);
+  expect((await s.get(false, requestedRange, true)).status).toBe(400);
+  const read = await s.get(false, undefined, true);
+  expect(read.status).toBe(200);
+  const token = read.headers.get(OWNER_REPORT_REFERENCE_HEADER) ?? undefined;
+  expect(token).toBeTruthy();
+  expect(decodeJwt(token!).version).toBe(3);
+  expect(decodeJwt(token!).lifetimeStart).toBe(start_time);
+  s.advance(2_000);
+  const query = { question: 'How many menu sessions all time?' };
+  const replay = await s.ask(
+    token,
+    query,
+    owner,
+    productionOrigin,
+    LOCAL_AI_VENUE,
+    OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
+  );
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({
+    status: 'reported_metric',
+    timeWindow: { start: start_time, end: end_time },
+  });
+  expect(s.readOwnerReport.mock.calls.at(-1)).toEqual([
+    owner,
+    LOCAL_AI_VENUE,
+    rangeSignedAt,
+    s.env,
+    'production',
+    undefined,
+    { start_time },
+  ]);
+  expect((await s.ask(token, query, 'different-owner')).status).toBe(409);
+  expect((await s.analyze(token)).status).toBe(409);
+  s.readOwnerReport.mockResolvedValueOnce(rangeReport());
+  expect((await s.ask(token, query)).status).toBe(409);
   expect(s.provider).not.toHaveBeenCalled();
 });
 
