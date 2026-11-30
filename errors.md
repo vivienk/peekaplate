@@ -6232,3 +6232,14 @@ fix and verifies zero artwork requests once only published menus can poll.
 Candidate review database tests cover rejection during approval upload, exact
 preview matching, and idempotent approval replay. The legacy replay test now
 selects the exact artwork stream label, keeping other fixtures' events separate.
+
+## 2026-11-30 — reviewed ingredient generation eligibility
+
+Signed-in production acceptance showed an empty candidate list although reviewed
+ingredients were present in the published menu. Generation read only original
+draft ingredients and required an ingestion-time placeholder. Four database
+regressions reproduced omitted review corrections, ignored empty/null clears,
+and legacy drafts without placeholders. The claim now reads the active
+tenant/job/candidate correction and reserves directly from eligible labels.
+The initial synthetic review fixture required the canonical source hash prefix;
+it was corrected before reproducing all four behavioral failures.

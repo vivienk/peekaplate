@@ -496,7 +496,7 @@ After reconciling develop: PASS `pnpm verify lint typecheck test context:check d
 The owner workspace now starts decorative generation when an uploaded source has
 finished extraction and the owner reaches dish review. It resumes unclaimed work
 on subsequent workspace visits. Each POST processes one missing label from the
-requested source's saved draft ingredients and venue placeholders; the browser cannot submit an arbitrary
+requested source's effective saved ingredients, including corrections on its active owner review; explicit empty or null corrections clear the original list. Older drafts do not require ingestion-time placeholder rows; the browser cannot submit an arbitrary
 prompt or another venue's source. The authenticated extraction gateway forwards
 the request to the existing Gemini image adapter. It does not rerun OCR or alter
 OCR's two-attempt budget.
