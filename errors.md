@@ -5871,6 +5871,26 @@ The first #306 workspace CI run still served the default report fixture for a
 week and rejects a forged count from the dashboard report. The runtime stayed
 the same.
 
+## 2026-11-30 Possessive weekly questions used Today instead
+
+Production accepted “Give me the past week’s report of dishes” but reused the
+selected Today report. The answer parser understood the wording, but the
+shared date resolver missed the possessive in the leading weekly phrase. The
+[range resolver regressions](packages/contracts/src/owner-question-period.test.ts)
+verify straight and curly apostrophes and distinguish the past seven days from
+the previous calendar week.
+The [workspace browser fixture](tests/e2e/owner-workspace.spec.ts) now pins
+its October clock and checks the separately signed weekly request.
+
+The Overview summary also withheld current Pacific timing and all UTC-range
+2.5D totals. The [production report integration](backend/src/owner-production-report.integration.ts)
+checks measured values, a pre-cutover gap and the older console response. The
+Suggested action read depended on an optional signed AI reference and rejected
+valid venue counts when dish coverage was empty. The
+[suggestion regression](frontend/console/src/owner/ReportReviewSuggestion.test.tsx)
+checks recorded venue counts and the genuinely empty case. Approval still
+requires a signed report and current publication.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}

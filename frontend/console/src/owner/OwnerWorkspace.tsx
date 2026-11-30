@@ -288,36 +288,37 @@ export function OwnerWorkspace({
     reportState.kind !== 'denied'
       ? reportScope
       : '';
-  const aiReportState = showAi && aiScope && reportState.kind === 'ready' ? reportState : null;
+  const readyReportState = aiScope && reportState.kind === 'ready' ? reportState : null;
+  const aiReportState = showAi ? readyReportState : null;
   const aiRefreshing = refreshing || reportState.kind === 'loading';
-  const answerScope = useMemo(
+  const reportSnapshotScope = useMemo(
     () =>
-      aiReportState?.reference
+      readyReportState
         ? `${aiScope}:${canonicalJson({
-            ...aiReportState.report,
-            dishes: [...aiReportState.report.dishes].sort((a, b) =>
+            ...readyReportState.report,
+            dishes: [...readyReportState.report.dishes].sort((a, b) =>
               a.dish_id.localeCompare(b.dish_id),
             ),
           })}`
         : aiScope,
-    [aiScope, aiReportState],
+    [aiScope, readyReportState],
   );
   const reviewSuggestion = useMemo(
-    () => (aiReportState?.reference ? deriveReportReviewSuggestion(aiReportState.report) : null),
-    [aiReportState],
+    () => (readyReportState ? deriveReportReviewSuggestion(readyReportState.report) : null),
+    [readyReportState],
   );
   const reportReview = useReportReviewSuggestion({
     suggestion: reviewSuggestion,
-    reportScope: answerScope,
+    reportScope: reportSnapshotScope,
     apiBase: apiBase ?? '',
     venueId: selected?.venueId ?? '',
     getAccessToken,
-    canApprove: Boolean(aiScope && workspaceSetup.published === true),
+    canApprove: Boolean(readyReportState?.reference && workspaceSetup.published === true),
     onAccessFailure: accessFailure,
   });
   const reportQuestion = useOwnerReportQuestion({
     scope: aiScope,
-    replyKey: answerScope,
+    replyKey: aiReportState?.reference ? reportSnapshotScope : aiScope,
     apiBase: apiBase ?? '',
     venueId: selected?.venueId ?? '',
     getAccessToken,
@@ -622,6 +623,7 @@ export function OwnerWorkspace({
             page={activePage}
             restaurantName={workspaceSetup.restaurantName}
             menu={menu?.dishes ?? []}
+            published={workspaceSetup.published === true}
             state={reportState}
             suggestedAction={reportReview && <ReportReviewSuggestion review={reportReview} />}
             retry={retry}
@@ -817,6 +819,7 @@ function LiveDashboardReport({
   page,
   restaurantName,
   menu,
+  published,
   state,
   suggestedAction,
   retry,
@@ -830,6 +833,7 @@ function LiveDashboardReport({
   page: 'overview' | 'report' | 'performance';
   restaurantName: string;
   menu: LiveMenuRow[];
+  published: boolean;
   state: ReportState;
   suggestedAction: ReactNode;
   retry: () => void;
@@ -867,7 +871,7 @@ function LiveDashboardReport({
   const reportContent = (
     <ReportView
       state={state}
-      savedMenu={menu}
+      savedMenu={published ? [] : menu}
       onRetry={retry}
       refreshing={refreshing}
       refreshControl={page === 'performance' ? reportRefresh : undefined}

@@ -4340,13 +4340,14 @@ for (const withDishVisits of [false, true]) {
         end_time: isoDay(first + offset + 1),
         opens: { status: 'NORMAL' as const, value: 1 },
       }));
+    const selectedReference = 'signed-selected-range-reference';
     const reference = 'signed-week-reference';
     const headers = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Expose-Headers': 'X-Owner-Report-Range-Max-Days, X-Owner-Report-Ref',
       'X-Owner-Report-Range-Max-Days': '180',
-      'X-Owner-Report-Ref': reference,
     };
+    let weeklyReads = 0;
     await context.route(`${api}/api/v1/venues/*/analytics/dishes*`, (route) => {
       if (route.request().method() !== 'GET') return route.fallback();
       const url = new URL(route.request().url());
@@ -4354,8 +4355,12 @@ for (const withDishVisits of [false, true]) {
       if (!url.searchParams.has('start_time')) return route.fulfill({ headers, json: report });
       expect(url.searchParams.get('start_time')).toBe(current.start_time);
       expect(url.searchParams.get('end_time')).toBe(current.end_time);
+      weeklyReads += 1;
       return route.fulfill({
-        headers,
+        headers: {
+          ...headers,
+          'X-Owner-Report-Ref': weeklyReads === 1 ? selectedReference : reference,
+        },
         json: OwnerDishReportSchema.parse({
           ...report,
           dishes: withDishVisits ? [dish] : [],
@@ -4392,9 +4397,11 @@ for (const withDishVisits of [false, true]) {
       expect(route.request().headers().accept).toContain(
         'application/vnd.peekaplate.recorded-report+json',
       );
-      expect(route.request().headers()['x-owner-report-ref']).toBe(reference);
       const requestQuestion = route.request().postDataJSON().question;
       expect([question, dishQuestion]).toContain(requestQuestion);
+      expect(route.request().headers()['x-owner-report-ref']).toBe(
+        requestQuestion === dishQuestion ? selectedReference : reference,
+      );
       const dishWindow = { start: dishStart, end: current.end_time };
       const points = withDishVisits ? [{ label: bowl.name, value: 3 }] : [];
       return route.fulfill({
@@ -4423,6 +4430,7 @@ for (const withDishVisits of [false, true]) {
         },
       });
     });
+    await page.clock.setFixedTime(new Date('2026-10-25T12:01:00.000Z'));
     await signIn(page);
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await page.getByRole('button', { name: 'Latest report', exact: true }).click();
@@ -4436,6 +4444,7 @@ for (const withDishVisits of [false, true]) {
     await expect(
       panel.getByRole('heading', { name: 'Recorded restaurant activity' }),
     ).toBeVisible();
+    expect(weeklyReads).toBe(2);
     await expect(panel.getByRole('listitem').filter({ hasText: 'Dish opens' })).toContainText(
       '293',
     );
@@ -4790,7 +4799,15 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(firstRange).toBeFocused();
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await expect(card.locator('.v')).toHaveText('41');
+    // The Oct 24 response has venue activity and omits X-Owner-Report-Ref.
+    await expect(suggestion).toContainText('41');
+    await expect(suggestion).toContainText('32');
+    await expect(approve).toHaveCount(0);
     await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
+    await expect(suggestion).toContainText('41');
+    await expect(suggestion).toContainText('32');
+    await expect(approve).toHaveCount(0);
+    expect(approvalRequests).toBe(1);
     await firstRange.click();
     await dialog.getByText('Latest report', { exact: true }).click();
     await expect(dialog.getByRole('radio', { name: 'Latest report', exact: true })).toBeChecked();

@@ -26,7 +26,7 @@ const unfinishedPeriod =
 const dishReport =
   '(?:dish (?:report|summary|breakdown|performance)|(?:report|summary|breakdown) (?:of|on|for) (?:the )?dishes)';
 const leadingWeekReport = new RegExp(
-  '(?:^| )(last|past) (?:calendar )?week ' + dishReport + '$',
+  "(?:^| )(last|past) (?:calendar )?week(?:['’]s)? " + dishReport + '$',
   'i',
 );
 const dishReportTail = new RegExp('(?:^| )' + dishReport + '$', 'i');

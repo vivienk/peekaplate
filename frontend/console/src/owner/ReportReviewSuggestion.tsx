@@ -22,15 +22,25 @@ const rates = new Intl.NumberFormat('en-US', { style: 'percent', maximumFraction
 
 export function deriveReportReviewSuggestion(report: OwnerDishReport): ReviewSuggestion | null {
   const { summary, report_metadata: metadata, dishes } = report;
-  if (!summary || metadata.report_status !== 'NORMAL' || metadata.freshness.is_stale === true)
+  if (
+    !summary ||
+    metadata.report_status === 'ERROR' ||
+    metadata.report_status === 'STALE' ||
+    metadata.freshness.is_stale === true
+  )
     return null;
 
-  const current = summary.periods.current;
-  const start = Date.parse(current.start_time);
-  const end = Date.parse(current.end_time);
+  const observed = (metrics: typeof summary.current) => ({
+    visits: visibleOwnerReportCount(metrics.menu_sessions),
+    opens: visibleOwnerReportCount(metrics.dish_opens),
+  });
+  const current = observed(summary.current);
+  const isBaseline = (current.visits ?? 0) <= 0 && (current.opens ?? 0) <= 0;
+  const window = isBaseline ? summary.periods.baseline : summary.periods.current;
+  const start = Date.parse(window.start_time);
+  const end = Date.parse(window.end_time);
   if (!(start < end)) return null;
-  const visits = visibleOwnerReportCount(summary.current.menu_sessions);
-  const opens = visibleOwnerReportCount(summary.current.dish_opens);
+  const { visits, opens } = isBaseline ? observed(summary.baseline) : current;
   if ((visits ?? 0) <= 0 && (opens ?? 0) <= 0) return null;
 
   const evidence = [
@@ -47,13 +57,14 @@ export function deriveReportReviewSuggestion(report: OwnerDishReport): ReviewSug
   const zone = isOwnerProductionCalendarVersion(metadata.calculation_version)
     ? 'Pacific time'
     : 'UTC';
-  const formatPeriod = (window: typeof current) =>
+  const formatPeriod = (window: typeof summary.periods.current) =>
     `${time.format(new Date(window.start_time))} – ${time.format(new Date(window.end_time))} ${zone}`;
-  let period = `Restaurant activity period: ${formatPeriod(current)}.`;
+  let period = `${isBaseline ? 'Previous restaurant activity period' : 'Restaurant activity period'}: ${formatPeriod(window)}.`;
   let text = 'Review the menu descriptions against the approved dish details.';
 
   const labels = new Set(dishes.map(({ name }) => name.normalize('NFKC').trim().toLowerCase()));
   if (
+    !isBaseline &&
     dishes.length > 1 &&
     dishes.length === metadata.coverage.total_dishes_monitored &&
     dishes.length === metadata.coverage.measurable_dishes_count &&
@@ -285,7 +296,7 @@ export function ReportReviewSuggestion({
             <p>
               {approvalAvailable
                 ? 'Approval saves a private review plan in Actions.'
-                : 'Saving requires one currently published prepared menu.'}
+                : 'Saving requires a signed report and one currently published prepared menu.'}
             </p>
           )}
           {state.phase === 'retry' && (
