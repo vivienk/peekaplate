@@ -254,6 +254,7 @@ export function ReportView({
   onRetry,
   refreshing = false,
   refreshControl,
+  dateFilter,
   presentation = 'data',
   savedMenu = [],
 }: {
@@ -263,45 +264,68 @@ export function ReportView({
   onRetry?: () => void;
   refreshing?: boolean;
   refreshControl?: ReactNode;
+  dateFilter?: ReactNode;
   presentation?: 'data' | 'performance';
 }) {
-  if (state.kind === 'ready')
-    return (
+  const content =
+    state.kind === 'ready' ? (
       <ReportTable
         report={state.report}
         saved={saved}
         presentation={presentation}
-        refreshControl={refreshControl}
+        refreshControl={presentation === 'data' ? refreshControl : undefined}
         savedMenu={savedMenu}
       />
+    ) : state.kind === 'loading' ? (
+      <div className="card" role="status">
+        {OWNER_REPORT_STATE_TEXT.loading}
+      </div>
+    ) : (
+      <div className="card" role={state.kind === 'error' ? 'alert' : 'status'}>
+        <p>{OWNER_REPORT_STATE_TEXT[state.kind]}</p>
+        {state.kind === 'error' && onRetry && (
+          <button type="button" className="btn primary" onClick={onRetry} disabled={refreshing}>
+            {refreshing ? 'Retrying…' : 'Try again'}
+          </button>
+        )}
+      </div>
     );
+  if (presentation === 'performance') {
+    const metadata = state.kind === 'ready' ? state.report.report_metadata : undefined;
+    const zone = isOwnerProductionCalendarVersion(metadata?.calculation_version)
+      ? OWNER_REPORT_TIME_ZONE
+      : 'UTC';
+    return (
+      <div className="performance-page stack">
+        <div className="pagehead">
+          <span className="eyebrow">
+            Dish performance
+            {metadata &&
+              ` · ${formatOwnerReportTime(metadata.date_window.start_time, zone)} – ${formatOwnerReportTime(metadata.date_window.end_time, zone)} (end exclusive)`}
+          </span>
+          <div className="pagehead__row">
+            <h1>What diners did with each dish</h1>
+            {dateFilter}
+          </div>
+          <p className="lede">
+            Review visits, open rates and engagement by dish. Verified orders need linked order
+            records.
+          </p>
+          {refreshControl}
+        </div>
+        {content}
+      </div>
+    );
+  }
+  if (state.kind === 'ready') return content;
   return (
     <div className="stack">
       <div className="pagehead">
-        <span className="eyebrow">
-          {presentation === 'performance' ? 'Dish performance' : 'Report data'}
-        </span>
-        <h1>
-          {presentation === 'performance'
-            ? 'What diners did with each dish'
-            : 'Dish report from the report API'}
-        </h1>
+        <span className="eyebrow">Report data</span>
+        <h1>Dish report from the report API</h1>
         {refreshControl}
       </div>
-      {state.kind === 'loading' ? (
-        <div className="card" role="status">
-          {OWNER_REPORT_STATE_TEXT.loading}
-        </div>
-      ) : (
-        <div className="card" role={state.kind === 'error' ? 'alert' : 'status'}>
-          <p>{OWNER_REPORT_STATE_TEXT[state.kind]}</p>
-          {state.kind === 'error' && onRetry && (
-            <button type="button" className="btn primary" onClick={onRetry} disabled={refreshing}>
-              {refreshing ? 'Retrying…' : 'Try again'}
-            </button>
-          )}
-        </div>
-      )}
+      {content}
     </div>
   );
 }
@@ -363,8 +387,6 @@ function ReportTable({
       <LivePerf
         report={r}
         savedMenu={savedMenu}
-        headerAction={refreshControl}
-        period={`${formatOwnerReportTime(m.date_window.start_time, zone)} – ${formatOwnerReportTime(m.date_window.end_time, zone)} (end exclusive)`}
         summary={`${m.coverage.measurable_dishes_count} measurable · report ${m.report_status.toLowerCase()} · ${freshnessLabel(m.freshness.is_stale)}`}
         notice={
           saved ? (

@@ -1430,8 +1430,8 @@ export function createApp(services: Dependencies = dependencies) {
     '/venues/:venueId/owner-insight-actions',
     cors({
       origin: (origin, c) => ownerConsoleOrigin(origin, c.env),
-      allowMethods: ['GET', 'OPTIONS'],
-      allowHeaders: ['Authorization'],
+      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      allowHeaders: ['Authorization', 'Content-Type'],
       maxAge: 86400,
     }),
   );
@@ -1978,11 +1978,14 @@ export function createApp(services: Dependencies = dependencies) {
   });
 
   app.post('/venues/:venueId/owner-insight-actions', async (c) => {
+    const env = c.env ?? {};
+    if (env.APP_ENV === 'production' && !ownerWorkflowAvailable(env))
+      return c.json({ error: 'not_found' }, 404);
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer \S+$/i.test(authorization)) {
       return c.json({ error: 'unauthorized' }, 401);
     }
-    const actorId = await services.verify(authorization, c.env ?? {});
+    const actorId = await services.verify(authorization, env);
     const scope = VenueScopeSchema.safeParse(c.req.param());
     if (!scope.success) return c.json({ error: 'invalid_request' }, 400);
     if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('Content-Type') ?? '')) {
@@ -1999,12 +2002,7 @@ export function createApp(services: Dependencies = dependencies) {
     if (!parsed.success) return c.json({ error: 'invalid_request' }, 400);
     if (!services.createOwnerAction) throw new AuthUnavailableError();
 
-    const result = await services.createOwnerAction(
-      actorId,
-      scope.data.venueId,
-      parsed.data,
-      c.env ?? {},
-    );
+    const result = await services.createOwnerAction(actorId, scope.data.venueId, parsed.data, env);
     return c.json(result, 201);
   });
 

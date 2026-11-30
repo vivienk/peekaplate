@@ -22,12 +22,12 @@ type OverviewSelection = { metric: OverviewMetric; period: 'current' | 'baseline
 const metricPhrases: readonly [DishMetric, RegExp][] = [
   ['open_rate', /\b(?:open|opening|view) rates?\b/gu],
   ['save_rate', /\b(?:save|saving|favorite|favourite) rates?\b/gu],
-  ['engagement_rate', /\bengagement rates?\b/gu],
+  ['engagement_rate', /\bengagement(?: rates?)?\b/gu],
   ['active_sessions', /\b(?:active sessions?|sessions?|(?:dish )?visits?)\b/gu],
   ['timing_coverage', /\b(?:interaction )?timing coverage\b/gu],
   [
     'avg_interaction_time_seconds',
-    /\b(?:avg|average) (?:dish )?(?:interaction|active) (?:time|duration)(?: in seconds)?\b/gu,
+    /\b(?:avg|average) (?:dish )?(?:(?:interaction|active) (?:time|duration)|time(?: interacting)?)(?: in seconds)?\b/gu,
   ],
   ['portion_previews_shown', /\b(?:(?:2 5d )?portion|2 5d) previews?(?: shown| viewed)?\b/gu],
   ['comparisons_started', /\b(?:comparisons?(?: started| starts?)?|compare starts?)\b/gu],
@@ -45,7 +45,7 @@ const reportContextSuffix = / (?:in|for|during) (?:this|the) report$/;
 const openingCount =
   /^(?:(?:total|restaurant wide|restaurant) )?(?:(?:dish )?(?:opens|openings|open(?:ing)? counts?)|times (?:(?:the )?dishes were|were (?:the )?dishes) opened)$/;
 const restaurantVisits =
-  /^(?:restaurant(?: wide)? visits|menu sessions)(?: (?:were there|are there|did we (?:have|record|see|get)))?$/;
+  /^(?:restaurant(?: wide)? visits|menu (?:sessions|visits))(?: (?:were there|are there|did we (?:have|record|see|get)))?$/;
 const implicitCurrentWindow = / this (?:report|window|period)$/;
 const historicalWindow =
   / (?:in |for |over |during )?(?:the )?(yesterday|last week|past week|last 7 days|past 7 days)$/;
@@ -222,6 +222,19 @@ function interpretDishQuestion(
     query = query.replace(/ (?:for )?today$/, '');
   }
 
+  if (
+    /^(?:(?:most )?popular (?:dish|food)|which dish (?:was|is) (?:the )?most popular)$/u.test(
+      query.replace(readPrefix, ''),
+    )
+  ) {
+    return {
+      metric: 'active_sessions',
+      dishes: report.dishes,
+      chart,
+      rank: { order: 'high', size: 1 },
+    };
+  }
+
   // Match whole names in longest-first order. Ambiguous names never select a row.
   const names = new Map<string, Dish | null>();
   for (const dish of report.dishes) {
@@ -282,7 +295,7 @@ function interpretDishQuestion(
   if (chart && !usesVisitAlias && query === '@metric')
     return { metric, dishes: report.dishes, chart };
   const singleRank =
-    /^which dish(?:es)? (?:had|has|have|got) (?:the )?(highest|lowest|most|fewest) @metric$/.exec(
+    /^which dish(?:es)? (?:had|has|have|got) (?:the )?(highest|lowest|most|fewest|more|less|longest|shortest) @metric$/.exec(
       query,
     );
   const groupRank =
@@ -297,8 +310,12 @@ function interpretDishQuestion(
   const size = ranks[quantity] ?? Number(quantity);
   if (!Number.isInteger(size) || size < 1 || size > maxPoints) return null;
   const direction = singleRank?.[1] ?? groupRank?.[1] ?? metricRank?.[2];
-  const order =
-    direction === 'lowest' || direction === 'bottom' || direction === 'fewest' ? 'low' : 'high';
+  if (
+    metric !== 'avg_interaction_time_seconds' &&
+    /^(?:more|less|longest|shortest)$/.test(direction ?? '')
+  )
+    return null;
+  const order = /^(?:lowest|bottom|fewest|less|shortest)$/.test(direction ?? '') ? 'low' : 'high';
   return { metric, dishes: report.dishes, chart, rank: { order, size } };
 }
 

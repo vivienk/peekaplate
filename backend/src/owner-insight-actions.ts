@@ -200,10 +200,24 @@ export async function createOwnerInsightAction(
     );
     if (replay) return replay;
 
+    const requiresPublishedRevision =
+      input.category === 'description_update' && input.insightKey.startsWith('description-review:');
+    if (requiresPublishedRevision) {
+      // Publish and withdraw take this lock after their command receipt lock.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `menu-publication:${venueId}:${input.menuId}`,
+      ]);
+    }
     const subject = await client.query(
-      `SELECT 1
-       FROM app_private.menu_review_subject
-       WHERE tenant_id = $1 AND menu_id = $2 AND menu_revision_id = $3`,
+      requiresPublishedRevision
+        ? `SELECT 1
+           FROM app_private.menu_publication_current publication
+           JOIN app_private.menu_approval approval USING (tenant_id, menu_id, approval_id)
+           WHERE publication.tenant_id = $1 AND publication.menu_id = $2
+             AND publication.status = 'published' AND approval.menu_revision_id = $3`
+        : `SELECT 1
+           FROM app_private.menu_review_subject
+           WHERE tenant_id = $1 AND menu_id = $2 AND menu_revision_id = $3`,
       [venueId, input.menuId, input.menuRevisionId],
     );
     if (subject.rowCount !== 1) {

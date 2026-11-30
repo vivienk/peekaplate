@@ -440,9 +440,12 @@ test('the production day report retries transient failures but stops after acces
     .getByRole('button', { name: 'Overview', exact: true })
     .click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  await expect(panel.getByText('Dish Performance uses a different report period.')).toBeVisible();
+  await expect(panel.getByText(/^Overview period:/)).toBeVisible();
   await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toBeVisible();
-  await panel.getByRole('button', { name: 'Open Dish Performance to ask a question' }).click();
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('button', { name: 'Dish performance', exact: true })
+    .click();
   await expect(table.getByText('Report response 1')).toBeVisible();
   await expect(panel.getByText(/Dish Performance period:/)).toBeVisible();
 
@@ -636,7 +639,6 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
     await panel.getByRole('button', { name: 'Send question' }).click();
   }
   await expect(panel.getByText(/^Overview period:/)).toBeVisible();
-  await expect(panel.getByText('Dish Performance uses a different report period.')).toBeVisible();
   await ask('What were verified orders?');
   await expect(panel.getByText(/This report cannot answer that question/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toHaveCount(0);
@@ -672,10 +674,12 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
   await refresh('missing');
   await expect(panel.getByText(/not enough verified evidence/)).toBeVisible();
   await expect(panel.getByText('0', { exact: true })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Open Dish Performance to ask a question' }).click();
-  await expect(
-    panel.getByText('Restaurant-wide opening totals use the Overview period.'),
-  ).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('button', { name: 'Dish performance', exact: true })
+    .click();
+  await expect(panel.getByText(/^Dish Performance period:/)).toBeVisible();
+  await expect(panel.getByText(/not enough verified evidence/)).toBeVisible();
   expect(calls).toEqual([
     { reference: 'fixture-overview-eleven', question: 'What were verified orders?' },
     { reference: 'fixture-overview-eleven', question: 'How many openings?' },
