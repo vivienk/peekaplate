@@ -513,9 +513,9 @@ it('answers the past-week dish-report prompt from the signed range and states wh
     baseline: buckets(baseline.start_time),
   };
   const question = { question: 'give past week’s report of dishes?' };
-  const getReference = async () => {
+  const getReference = async (range = current) => {
     s.readOwnerReport.mockResolvedValue(OwnerDishReportSchema.parse(report));
-    const response = await s.get(true, current);
+    const response = await s.get(true, range);
     expect(response.status).toBe(200);
     return response.headers.get(OWNER_REPORT_REFERENCE_HEADER) ?? undefined;
   };
@@ -541,6 +541,10 @@ it('answers the past-week dish-report prompt from the signed range and states wh
     points: [
       { label: report.dishes[0]!.name, value: report.dishes[0]!.metrics.active_sessions.value },
     ],
+  });
+  expect(await askRecorded('Give last week’s report of dishes.')).toMatchObject({
+    status: 'reported_week',
+    timeWindow: { start: current.start_time, end: current.end_time },
   });
   expect(await askRecorded('What were restaurant visits last week as a chart?')).toMatchObject({
     status: 'reported_metric',
@@ -580,6 +584,31 @@ it('answers the past-week dish-report prompt from the signed range and states wh
     OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
   );
   expect(expired.status).toBe(409);
+
+  const rolling = ownerCompletedUtcWeek('last-7', signedAt);
+  const rollingBaseline = iso(Date.parse(rolling.start_time) - 7 * dayMs);
+  report.report_metadata.generated_at = rolling.end_time;
+  report.report_metadata.date_window = {
+    ...rolling,
+    duration_hours: 168,
+  };
+  summary.periods = {
+    current: rolling,
+    baseline: { start_time: rollingBaseline, end_time: rolling.start_time },
+  };
+  summary.daily_opens = {
+    current: buckets(rolling.start_time),
+    baseline: buckets(rollingBaseline),
+  };
+  token = await getReference(rolling);
+  expect(await askRecorded('Give last week’s report of dishes.')).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+  expect(await askRecorded()).toMatchObject({
+    status: 'reported_week',
+    timeWindow: { start: rolling.start_time, end: rolling.end_time },
+  });
   expect(s.provider).not.toHaveBeenCalled();
 });
 

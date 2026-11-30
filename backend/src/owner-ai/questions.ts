@@ -65,11 +65,11 @@ const ranks: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four
 const dishReportPhrase =
   '(?:dish (?:report|summary|breakdown|performance)|(?:report|summary|breakdown) (?:of|on|for) (?:the )?dishes)';
 const pastWeeklyDishReport = new RegExp(
-  '^(?:(?:past|last) week ' +
+  '^(?:(past|last) week ' +
     dishReportPhrase +
     '|' +
     dishReportPhrase +
-    ' (?:for|over|during|from|in) (?:the )?(?:past|last) week)$',
+    ' (?:for|over|during|from|in) (?:the )?(past|last) week)$',
 );
 const countMetrics = new Set<DishMetric>([
   'active_sessions',
@@ -313,8 +313,10 @@ function reportedWeek(
   report: OwnerDishReport,
   now: Date,
   base: Pick<Refusal, 'schemaVersion' | 'venueId' | 'source' | 'reportSnapshot' | 'timeWindow'>,
+  period: 'last' | 'past',
 ) {
   const { summary, report_metadata: metadata } = report;
+  const presets = period === 'last' ? (['last-week'] as const) : (['last-week', 'last-7'] as const);
   if (
     !summary ||
     metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
@@ -322,7 +324,7 @@ function reportedWeek(
     metadata.report_status === 'STALE' ||
     metadata.freshness.is_stale === true ||
     Date.parse(metadata.generated_at) > now.getTime() ||
-    !(['last-week', 'last-7'] as const).some((preset) => {
+    !presets.some((preset) => {
       const range = ownerCompletedUtcWeek(preset, now);
       return (
         Date.parse(range.start_time) === Date.parse(summary.periods.current.start_time) &&
@@ -439,12 +441,13 @@ export function answerOwnerReportQuestion(
   const abstain = (reason: Refusal['reason']) =>
     OwnerReportQuestionResultSchema.parse({ ...base, status: 'abstained', reason });
   let parts = questionParts(question);
-  if (
+  const weeklyReport =
     includeRecordedReport &&
     !parts.chart &&
-    pastWeeklyDishReport.test(parts.query.replace(readPrefix, ''))
-  ) {
-    const recorded = reportedWeek(report, now, base);
+    pastWeeklyDishReport.exec(parts.query.replace(readPrefix, ''));
+  if (weeklyReport) {
+    const period = weeklyReport[1] ?? weeklyReport[2];
+    const recorded = reportedWeek(report, now, base, period === 'last' ? 'last' : 'past');
     return recorded?.success ? recorded.data : abstain('unusable_evidence');
   }
   if (includeReported && weeklyVisitLeader.test(parts.query)) {
