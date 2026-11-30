@@ -176,7 +176,13 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
       ingredients: ['Chickpea'],
     });
     await db.query('COMMIT');
-    const provider = vi.fn(async () => Response.json({ ...asset, label: 'chickpea' }));
+    await admin.query(
+      "UPDATE app_private.ingredient_artwork_queue SET requested_at='-infinity' WHERE tenant_id=$1",
+      [venue],
+    );
+    const provider = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      Response.json({ ...asset, label: JSON.parse(String(init?.body)).label }),
+    );
     const scheduledEnv = {
       ...env,
       INGREDIENT_ARTWORK_ENABLED: 'true',
@@ -184,13 +190,15 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     };
     expect(
       await generateArtworkCandidates({ client: db, env: scheduledEnv, fetchImpl: provider }),
-    ).toEqual({ attempted: 1 });
+    ).toMatchObject({ attempted: expect.any(Number) });
     const [listed] = await listCandidates(db, actor, venue, env);
     expect(listed?.label).toBe('chickpea');
     expect(listed?.status).toBe('needs_review');
     expect(await readArtwork(db, venue, ['chickpea'])).toEqual([]);
     await generateArtworkCandidates({ client: db, env: scheduledEnv, fetchImpl: provider });
-    expect(provider).toHaveBeenCalledTimes(1);
+    expect(
+      provider.mock.calls.filter(([, init]) => JSON.parse(String(init?.body)).label === 'chickpea'),
+    ).toHaveLength(1);
     expect(await claimCandidate(db, actor, venue, job)).toBeNull();
   });
   it('upload and background claims cannot bill twice for the same ingredient', async () => {
@@ -289,5 +297,30 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     );
     await reviewArtwork(db, actor, venue, approval, bucket);
     expect((await readArtwork(db, venue, ['coconut']))[0]?.version).toBe(2);
+  });
+  it('serializes distinct venues competing for the final global reservation', async () => {
+    const first = await seed(['saffron']);
+    const other = await seed(['sumac']);
+    const filler = await seed(['budget']);
+    const count = await admin.query(
+      "SELECT count(*)::int AS n FROM app_private.ingredient_artwork_generation WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
+    );
+    await admin.query(
+      `INSERT INTO app_private.ingredient_artwork_generation (tenant_id,label,id,job_id,status,expected_version)
+      SELECT $1, 'budget ' || i, gen_random_uuid(), $2, 'failed', 0 FROM generate_series(1,$3::int) i`,
+      [filler.venue, filler.job, 199 - count.rows[0].n],
+    );
+    try {
+      const claims = await Promise.all([
+        claimCandidate(db, actor, first.venue, first.job),
+        claimCandidate(second, null, other.venue, null),
+      ]);
+      expect(claims.filter(Boolean)).toHaveLength(1);
+    } finally {
+      await admin.query(
+        'DELETE FROM app_private.ingredient_artwork_generation WHERE tenant_id=$1',
+        [filler.venue],
+      );
+    }
   });
 });

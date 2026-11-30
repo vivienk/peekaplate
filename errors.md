@@ -6113,3 +6113,18 @@ regressions cover shared upload/scheduler claims, failed-attempt budgets and app
 The first focused database run passed 11 cases and exposed an invalid manual-draft test fixture:
 it cleared job_id but left extracted provenance. The fixture now sets manual origin and evidence
 fields together; the database constraint was preserved.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T16:59:31.982Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T17:00:18.637Z","exitCode":1}
+```
+
+The full database run passed 229 cases; the scheduler regression incorrectly assumed its fixture
+was the only queued venue. It now prioritizes its own venue and asserts one paid call for that
+specific ingredient while allowing other queued fixtures to be processed. The unrelated synthetic
+activity unit test timed out under parallel load and passed all three cases in a focused rerun.
