@@ -167,7 +167,6 @@ describe('owner report summary', () => {
             ]
           : [],
     }));
-    const readTodayEvents = vi.fn(async () => []);
     const runRange = async (asOf: Date, productionDishDayStart?: Date) =>
       OwnerDishReportSchema.parse(
         await readOwnerReport({ query } as unknown as Client, 'actor', venue, asOf, 'production', {
@@ -177,11 +176,9 @@ describe('owner report summary', () => {
             storage: { get: vi.fn(), put: vi.fn() },
             origin: 'https://api.peekaplate.app',
           },
-          readTodayEvents,
         }),
       );
     const report = await runRange(asOf);
-    expect(readTodayEvents).not.toHaveBeenCalled();
     expect(report.report_metadata.calculation_version).toBe(OWNER_REPORT_RANGE_VERSION);
     expect(report.report_metadata.freshness).toEqual({
       last_event_ingested_at: null,
@@ -205,14 +202,15 @@ describe('owner report summary', () => {
     expect(spanningCutover.summary?.baseline.avg_interaction_time_seconds.status).toBe('MISSING');
     const [sql, parameters] = query.mock.calls.find(([sql]) => sql.includes('owner_summary.v1'))!;
     expect(sql).toContain("canonical.source_environment='production'");
-    expect(parameters).toEqual([venue, start, end, new Date('2026-11-17T00:00:00Z'), '[]', '[]']);
+    expect(sql).toContain('jsonb_to_recordset($4::jsonb)');
+    expect(sql).not.toContain('posthog_today');
+    expect(parameters).toEqual([venue, start, end, '[]']);
 
-    await runRange(new Date('2026-11-12T12:06:00Z'));
-    expect(readTodayEvents).toHaveBeenCalledExactlyOnceWith(
-      venue,
-      new Date('2026-11-12T00:00:00Z'),
-      end,
-    );
+    const sameDayRange = await runRange(new Date('2026-11-12T12:06:00Z'));
+    expect(sameDayRange.summary?.periods.current).toEqual({
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+    });
   });
   it('checks owner membership before summary access', async () => {
     await expect(run(undefined, 'viewer')).rejects.toMatchObject({ code: 'forbidden' });

@@ -6,7 +6,6 @@ import {
   PRODUCTION_REPORT_FILTER,
   REPORT_PUBLICATION_FILTER,
   REPORT_PUBLICATIONS,
-  TODAY_REPORT_EVIDENCE,
 } from './owner-report-evidence';
 
 type DisplayAction = 'portion_previews_shown' | 'comparisons_started';
@@ -19,7 +18,7 @@ type Row = {
   visits: string;
 };
 
-const query = `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS},
+const query = `WITH ${REPORT_PUBLICATIONS},
 portions AS MATERIALIZED (
   SELECT po.dish_id, obs.session_id
   FROM app_private.owner_observation_v1 obs

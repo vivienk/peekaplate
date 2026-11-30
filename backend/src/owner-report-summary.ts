@@ -12,7 +12,6 @@ import {
   PRODUCTION_REPORT_FILTER,
   REPORT_PUBLICATION_FILTER,
   REPORT_PUBLICATIONS,
-  TODAY_REPORT_EVIDENCE,
 } from './owner-report-evidence';
 
 const baselineStartExpression = '$2::timestamptz - ($3::timestamptz-$2::timestamptz)';
@@ -74,7 +73,7 @@ SELECT p.period,
 FROM periods p`;
 
 const productionQuery = query
-  .replace('WITH periods AS', `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, periods AS`)
+  .replace('WITH periods AS', `WITH ${REPORT_PUBLICATIONS}, periods AS`)
   .replace(
     'AND obs.occurred_at>=p.starts AND obs.occurred_at<p.ends',
     `AND obs.occurred_at>=p.starts AND obs.occurred_at<p.ends
@@ -186,7 +185,7 @@ export async function readOwnerReportSummary(
       : settledBaseline
         ? productionQuery.replace(baselineInterval, '')
         : dayBaselineStart
-          ? productionQuery.replace(baselineStartExpression, '$7::timestamptz')
+          ? productionQuery.replace(baselineStartExpression, '$5::timestamptz')
           : scopedQuery,
     [
       venueId,
