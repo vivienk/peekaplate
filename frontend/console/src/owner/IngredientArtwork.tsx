@@ -34,9 +34,24 @@ export function IngredientArtwork({
     setClient(next);
     setCandidates([]);
     setSelected(null);
+    let poll: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       const rows = await next.artworkCandidates(venueId);
       if (!controller.signal.aborted) setCandidates(rows);
+      return rows.some((row) => row.status === 'generating');
+    };
+    const pollPending = async () => {
+      try {
+        if ((await refresh()) && !controller.signal.aborted)
+          poll = setTimeout(() => void pollPending(), 3000);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403)) {
+          setCandidates([]);
+          setSelected(null);
+          callbacks.current.onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
+        } else setMessage('Artwork status is unavailable. Reload artwork to check again.');
+      }
     };
     void (async () => {
       try {
@@ -50,6 +65,7 @@ export function IngredientArtwork({
         }
         if (!controller.signal.aborted)
           setMessage('Review each illustration before it appears on your diner menu.');
+        if (!controller.signal.aborted) await pollPending();
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403)) {
@@ -62,7 +78,10 @@ export function IngredientArtwork({
           );
       }
     })();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      clearTimeout(poll);
+    };
   }, [apiBase, venueId, jobIds, reload]);
 
   const act = async (work: () => Promise<void>) => {

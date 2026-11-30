@@ -4,6 +4,7 @@ import type { Client } from 'pg';
 import type { Bindings } from './index';
 import { IngestionError } from './ingestion/repository';
 import { reviewedPng } from './ingredient-artwork';
+import { placeholderLabels } from './ingredient-artwork-placeholders';
 import { withOwnerMenuTransaction } from './owner-menu';
 
 type Row = {
@@ -35,18 +36,25 @@ export async function claimCandidate(client: Client, actor: string, venue: strin
       [venue, job],
     );
     if ((budget.rows[0]?.per_job ?? 0) >= 20 || (budget.rows[0]?.per_day ?? 0) >= 40) return null;
+    const drafts = await client.query<{ ingredients: unknown[] | null }>(
+      `SELECT ingredients FROM app_private.dish_drafts WHERE tenant_id=$1 AND job_id=$2
+       AND removed_at IS NULL AND review_status NOT IN ('rejected','superseded')`,
+      [venue, job],
+    );
+    const labels = placeholderLabels(drafts.rows);
+    if (!labels.length) return null;
     const result = await client.query<Row>(
       `INSERT INTO app_private.ingredient_artwork_generation
        (tenant_id, label, id, job_id, status, expected_version)
        SELECT p.tenant_id, p.label, $3, $2, 'generating', COALESCE(c.version, 0)
        FROM app_private.ingredient_artwork_placeholder p
        LEFT JOIN app_private.ingredient_artwork_current c ON c.tenant_id=p.tenant_id AND c.label=p.label
-       WHERE p.tenant_id=$1 AND p.first_job_id=$2 AND c.label IS NULL
+       WHERE p.tenant_id=$1 AND p.label=ANY($4::text[]) AND c.label IS NULL
        AND NOT EXISTS (SELECT 1 FROM app_private.ingredient_artwork_generation g
                        WHERE g.tenant_id=p.tenant_id AND g.label=p.label)
        ORDER BY p.created_at, p.label LIMIT 1
        ON CONFLICT DO NOTHING RETURNING id,label,status,expected_version`,
-      [venue, job, randomUUID()],
+      [venue, job, randomUUID(), labels],
     );
     return result.rows[0] ?? null;
   });

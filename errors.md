@@ -5889,3 +5889,8 @@ focused reruns and a bounded-worker full run establish the final results.
 ```json
 {"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T07:00:04.202Z","exitCode":1}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T07:03:26.380Z","exitCode":1}
+```

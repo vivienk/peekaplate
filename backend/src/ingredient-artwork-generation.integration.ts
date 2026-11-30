@@ -77,6 +77,11 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
       SELECT $1, label, $2 FROM unnest($3::text[]) label`,
       [venue, job, labels],
     );
+    await admin.query(
+      `INSERT INTO app_private.dish_drafts(id,tenant_id,job_id,draft_id,draft_index,name,ingredients,source_id,source_text,evidence)
+      VALUES($1,$2,$3,'synthetic',0,'Synthetic dish',$4::jsonb,'synthetic','Synthetic ingredient text','{}')`,
+      [crypto.randomUUID(), venue, job, JSON.stringify(labels)],
+    );
     return { venue, job };
   }
   it('generates once, retains private bytes, and publishes only after explicit approval', async () => {
@@ -115,6 +120,22 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     expect(provider).not.toHaveBeenCalled();
     const row = await claimCandidate(db, actor, one.venue, one.job);
     expect(await listCandidates(db, actor, two.venue, env, row!.id)).toEqual([]);
+  });
+  it('a repeated upload can claim a label first seen in an older source', async () => {
+    const { venue, job } = await seed();
+    const later = crypto.randomUUID();
+    await admin.query(
+      `INSERT INTO app_private.menu_ingestion_jobs(id,tenant_id,source_type,idempotency_key,status,finished_at)
+      VALUES($1::uuid,$2,'pdf',$1::text,'complete',now())`,
+      [later, venue],
+    );
+    await admin.query(
+      `INSERT INTO app_private.dish_drafts(id,tenant_id,job_id,draft_id,draft_index,name,ingredients,source_id,source_text,evidence)
+      VALUES($1,$2,$3,'later',0,'Synthetic dish','["coconut"]','synthetic','Synthetic text','{}')`,
+      [crypto.randomUUID(), venue, later],
+    );
+    expect((await claimCandidate(db, actor, venue, later))?.label).toBe('coconut');
+    expect(await claimCandidate(db, actor, venue, job)).toBeNull();
   });
   it('provider failure retains the reservation and never silently spends again', async () => {
     const { venue, job } = await seed();

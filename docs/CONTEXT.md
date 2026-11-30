@@ -298,7 +298,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps. Owner upload review starts bounded private icon generation and explicit artwork review. Draft S13 uses the actual diner renderer in a same-origin memory-only frame.",
+      "summary": "Console reuses auth, S05-S13 and dashboards; upload review generates private ingredient art. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Overview range requests require an advertised API capability and validate the returned dates. The owner question composer keeps drafts editable during reference renewal and responds to greetings without report data. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. S09 reviews suggestions before 2.5D saves and rechecks allergen support on ingredient edits. The correction command retains description dismissals. Typed allergen aliases identify stored codes. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 reuses the diner draft renderer and verifies published link/QR. Staging and local keep their existing entry and confirmation steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -488,7 +488,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/diner-draft.html",
         "frontend/console/src/publish/draft-frame.ts",
         "frontend/console/src/owner/IngredientArtwork.tsx",
-        "docs/owner-diner-preview.md"
+        "docs/owner-diner-preview.md",
+        "frontend/console/src/publish/draft-assets.ts",
+        "frontend/console/src/publish/draft-assets.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -499,12 +501,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "27eb130d4299edabc3a59ec6c9d9603b5e9782ed30ce7aac1237254c5e827298"
+      "sourceFingerprint": "bb88b7352748396d97bd729bf88f4adf9591a00f9917f235c0eaf0e376c4ae78"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Ambiguous evidence keeps the affected cutoff unavailable. Owner AI uses checked report references and gates provider use on verified freshness. Production owner-workflow and extraction entry are opt-in with distinct origin, storage, Queue and capability audience. The separate production portion-only deployment requires matching source origin; menu OCR transport is separate. Owner artwork generation claims saved labels with durable spend caps and private candidate storage; exact approval remains on the artwork event path.",
+      "summary": "Worker scopes owner/menu/report routes and bounded private artwork generation by tenant. Owner dietary selections and clears pass through the existing review and approval commands to the public bundle from approved dish revisions. Production San Francisco day dish aggregates use the first eligible event for the completed day. Production batch reports enforce a fail-closed batch freshness evaluator, keeping is_stale unknown until queue-drain watermark infra is deployed. Same-UTC-day PostHog evidence can discard malformed copies only when a valid row corroborates the exact event identity. Ambiguous evidence keeps the affected cutoff unavailable. Owner AI uses checked report references and gates provider use on verified freshness. Production owner-workflow and extraction entry are opt-in with distinct origin, storage, Queue and capability audience. The separate production portion-only deployment requires matching source origin; menu OCR transport is separate.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -792,7 +794,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "7e088a7eefe298b81c3f504bc2a279bad67845e23c198e56662b14d35367abee"
+      "sourceFingerprint": "c8fc99d81eadb58f7b231e1bffe86c673aec63b5bfcfef3c25b684cd118faee6"
     },
     {
       "id": "database",
@@ -1022,7 +1024,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Ingredient sidecars/artwork retain provenance; FE-06.4 is read-only and upstream usage separately gated. QA-02 strict scoring binds frozen reference/export bytes and occurrence mappings. Private portion/cutout/model helpers validate hashes with request-scoped temp files; Tripo allows two exact download hosts; ambiguous submissions cannot auto-resubmit and generated assets stay publication-ineligible. Offline checks do not establish human reference truth, real-menu accuracy, physical scale or hosted acceptance. A service-authenticated decorative icon endpoint reuses the existing provider and image validation without approving artwork or food.",
+      "summary": "Vision-first needs_review drafts preserve source links and private attempts. V4 retries one transient 429 on the active page in the same loop, with a fresh budget reservation. It grounds ingredient proposals in printed descriptions, excludes priced add-ons, requires matching printed text for scalar prices, and leaves currency for owner review. Google AI Studio and OpenRouter receive strict V4Batch without format downgrade. Vision never upgrades AI-02 allergen/diet confidence. Authenticated icon generation retains private review and provenance; FE-06.4 remains read-only and gated. QA-02 strict scoring binds frozen reference/export bytes and occurrence mappings. Private portion/cutout/model helpers validate hashes with request-scoped temp files; Tripo allows two exact download hosts; ambiguous submissions cannot auto-resubmit and generated assets stay publication-ineligible. Offline checks do not establish human reference truth, real-menu accuracy, physical scale or hosted acceptance.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1163,7 +1165,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "b4ee8a665337773ec9a0a02d5ad2b0730f7820f27152d54015a4c8efb20bb8e6"
+      "sourceFingerprint": "565d035bdbbc88705f52f57ab97509926a21a6379a74cd194461039711fbd805"
     },
     {
       "id": "assets",

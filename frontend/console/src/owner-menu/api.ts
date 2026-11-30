@@ -544,7 +544,7 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         (body) => {
           if (
             !(body instanceof Blob) ||
-            !['image/png', 'image/jpeg'].includes(body.type) ||
+            !['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(body.type) ||
             !body.size ||
             body.size > MAX_FILE_BYTES
           )

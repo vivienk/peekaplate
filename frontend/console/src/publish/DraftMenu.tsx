@@ -1,9 +1,11 @@
-// Existing prepared-menu presentation, shared without importing its API controller.
+// Private frame around the same diner renderer used after publication.
 import { useEffect, useRef } from 'react';
 
 export function DraftMenu({
   preview,
+  assetUrls,
 }: {
+  assetUrls?: Record<string, string>;
   preview: {
     content: {
       restaurant: { name: string };
@@ -30,10 +32,10 @@ export function DraftMenu({
   const frame = useRef<HTMLIFrameElement>(null);
   const send = () =>
     frame.current?.contentWindow?.postMessage(
-      { type: 'peekaplate:draft-menu', content: preview.content },
+      { type: 'peekaplate:draft-menu', content: preview.content, assetUrls },
       window.location.origin,
     );
-  useEffect(send, [preview]);
+  useEffect(send, [preview, assetUrls]);
   return (
     <iframe
       ref={frame}

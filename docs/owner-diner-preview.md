@@ -12,8 +12,10 @@ local storage, a public menu bundle or analytics. Saves inside the frame are
 memory-only. Approved ingredient decorations use the existing artwork catalogue;
 unreviewed candidates are visible only in the owner's separate review controls.
 
-Card and detail photos are fetched through the authenticated prepared-asset API,
-deduplicated into blob URLs, and revoked when the owner leaves. After publication,
+Logo, card/detail photos and portion artwork are fetched through the authenticated prepared-asset API,
+deduplicated into blob URLs, and revoked when the owner leaves. Original source
+identities are validated before transport URLs are substituted, preserving captured
+angle bindings and byte/hash validation. After publication,
 the same phone switches to the diner URL returned by the publication API.
 The public menu renderer and publication gates remain unchanged.
 

@@ -763,7 +763,11 @@ async function openAccount(page: Page) {
     await menu.locator('summary').click();
 }
 
-async function preparedPublication(context: BrowserContext, privatePhotos = false) {
+async function preparedPublication(
+  context: BrowserContext,
+  privatePhotos = false,
+  privateVisuals = false,
+) {
   const id = (n: number) => `55555555-5555-4555-8555-${String(n).padStart(12, '0')}`;
   const menu = {
     venueId: venue.venueId,
@@ -786,12 +790,27 @@ async function preparedPublication(context: BrowserContext, privatePhotos = fals
     height: 480,
     alt: 'Labelled synthetic test image',
   };
+  const visualPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAJElEQVR4nO3MMQEAAAgDoEU0ju01hIcPBCABADiarrkeAEA+LbVgAsefyYE+AAAAAElFTkSuQmCC',
+    'base64',
+  );
+  const visualHash = createHash('sha256').update(visualPng).digest('hex');
   const content = {
     schema_version: 1,
     venue_id: venue.venueId,
     menu_id: menu.menuId,
     menu_revision_id: menu.menuRevisionId,
-    restaurant: { name: 'Synthetic Bridge Cafe', logo: null },
+    restaurant: {
+      name: 'Synthetic Bridge Cafe',
+      logo: privateVisuals
+        ? {
+            url: `${api}/public/prepared-assets/${venue.venueId}/logo/${visualHash}.png`,
+            width: 32,
+            height: 32,
+            alt: 'Synthetic restaurant logo',
+          }
+        : null,
+    },
     categories: [
       {
         category_id: id(5),
@@ -808,6 +827,27 @@ async function preparedPublication(context: BrowserContext, privatePhotos = fals
             allergens: null,
             dietary: [],
             images: { card: photo, detail: photo },
+            ...(privateVisuals
+              ? {
+                  portion_angle: {
+                    schema_version: 1,
+                    dish_id: id(6),
+                    dish_revision_id: id(7),
+                    source_photo_sha256: 'c'.repeat(64),
+                    owner_approval_id: id(12),
+                    url: `${api}/public/prepared-assets/${venue.venueId}/${id(11)}/${visualHash}`,
+                    sha256: visualHash,
+                    size_bytes: visualPng.length,
+                    width: 32,
+                    height: 32,
+                    angle: 'three_quarter',
+                    geometry_is_estimated: false,
+                    mime_type: 'image/png',
+                    captured_photo_id: id(11),
+                    source_photo_id: id(6),
+                  },
+                }
+              : {}),
           },
         ],
       },
@@ -1043,6 +1083,25 @@ test('private prepared photos use owner-authenticated blobs and are revoked on l
     .toBe(true);
 });
 
+test('private preview loads the restaurant logo and captured angle through authenticated assets', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  const state = await preparedPublication(context, true, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
+  const diner = page.frameLocator('iframe[title="Draft diner menu"]');
+  await expect(
+    diner.getByRole('img', { name: 'Synthetic Bridge Cafe', exact: true }),
+  ).toBeVisible();
+  await expect(diner.locator('.pp-card:visible img[data-dish-image="angle"]')).toBeVisible();
+  expect(state.previewPhotoReads).toBe(3);
+  expect(state.previewPhotoAuth.every((value) => value.startsWith('Bearer '))).toBe(true);
+  expect(state.publicPhotoReads).toBe(0);
+  expect(state.publishes).toHaveLength(0);
+});
+
 for (const width of [1440, 390]) {
   test(`prepared owner menu publishes only after confirmation and exposes the returned URL at ${width}px`, async ({
     context,
@@ -1062,9 +1121,11 @@ for (const width of [1440, 390]) {
     const diner = page.frameLocator('iframe[title="Draft diner menu"]');
     await expect(diner.locator('.pp-card:visible')).toHaveCount(1);
     await expect(diner.getByRole('heading', { name: 'Synthetic Garden Soup' })).toBeVisible();
-    await expect(diner.getByText('CA$8.50')).toBeVisible();
+    await expect(diner.locator('.pp-card:visible').getByText('CA$8.50')).toBeVisible();
     await diner.getByRole('button', { name: 'Open Synthetic Garden Soup' }).click();
-    await expect(diner.getByText('Fictional soup used only for testing.', { exact: true })).toBeVisible();
+    await expect(
+      diner.getByText('Fictional soup used only for testing.', { exact: true }),
+    ).toBeVisible();
     await expect(diner.locator('.pp-ingredient').first()).toBeVisible();
     await expect(diner.locator('.pp-allergy-note')).toBeVisible();
     expect(state.approvals).toHaveLength(0);
@@ -4628,84 +4689,90 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
   expect(state.verificationCommands).toHaveLength(1);
 });
 
-test('uploaded menu generates private ingredient candidates and waits for owner approval', async ({
-  context,
-  page,
-}) => {
-  const state = await fixture(context);
-  state.jobs[venue.venueId] = [
-    {
-      id: JOB,
-      source_type: 'pdf',
-      status: 'complete',
-      attempt_count: 1,
-      max_attempts: 3,
-      error_code: null,
-      draft_count: 1,
-      created_at: '2026-11-29T00:00:00Z',
-      started_at: '2026-11-29T00:00:01Z',
-      finished_at: '2026-11-29T00:00:02Z',
-    },
-  ];
-  const candidateId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  let generated = false,
-    approved = false,
-    generationCalls = 0,
-    approvals = 0;
-  const png =
-    'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAJElEQVR4nO3MMQEAAAgDoEU0ju01hIcPBCABADiarrkeAEA+LbVgAsefyYE+AAAAAElFTkSuQmCC';
-  const approval = {
-    commandId: candidateId,
-    label: 'coconut',
-    expectedVersion: 0,
-    status: 'approved',
-    sha256: createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex'),
-    pngBase64: png,
-    sourceAssetId: 'a'.repeat(64),
-    styleVersion: 'figma-149-2169.v1',
-    rightsConfirmed: true,
-    recipe: 'synthetic',
-    reason: 'Reviewed illustration',
-  };
-  await context.route(`${api}/venues/${venue.venueId}/ingredient-icons/**`, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    expect(route.request().headers().authorization).toMatch(/^Bearer /);
-    const candidate = {
-      id: candidateId,
+for (const alreadyRunning of [false, true]) {
+  test(`uploaded menu generates private ingredient candidates and waits for owner approval (already running: ${alreadyRunning})`, async ({
+    context,
+    page,
+  }) => {
+    const state = await fixture(context);
+    state.jobs[venue.venueId] = [
+      {
+        id: JOB,
+        source_type: 'pdf',
+        status: 'complete',
+        attempt_count: 1,
+        max_attempts: 3,
+        error_code: null,
+        draft_count: 1,
+        created_at: '2026-11-29T00:00:00Z',
+        started_at: '2026-11-29T00:00:01Z',
+        finished_at: '2026-11-29T00:00:02Z',
+      },
+    ];
+    const candidateId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    let generated = alreadyRunning,
+      approved = false,
+      generationCalls = 0,
+      approvals = 0;
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAJElEQVR4nO3MMQEAAAgDoEU0ju01hIcPBCABADiarrkeAEA+LbVgAsefyYE+AAAAAElFTkSuQmCC';
+    const approval = {
+      commandId: candidateId,
       label: 'coconut',
-      status: approved ? 'approved' : 'needs_review',
+      expectedVersion: 0,
+      status: 'approved',
+      sha256: createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex'),
+      pngBase64: png,
+      sourceAssetId: 'a'.repeat(64),
+      styleVersion: 'figma-149-2169.v1',
+      rightsConfirmed: true,
+      recipe: 'synthetic',
+      reason: 'Reviewed illustration',
     };
-    if (path.endsWith('/generate')) {
-      expect(route.request().postDataJSON()).toEqual({ jobId: JOB });
-      generationCalls++;
-      const processed = !generated;
-      generated = true;
-      return route.fulfill({ json: { processed } });
-    }
-    if (path.endsWith('/candidates'))
-      return route.fulfill({ json: { candidates: generated ? [candidate] : [] } });
-    if (path.endsWith(candidateId)) return route.fulfill({ json: { ...candidate, approval } });
-    if (path.endsWith('/review')) {
-      expect(route.request().postDataJSON()).toEqual(approval);
-      approvals++;
-      approved = true;
-      return route.fulfill({
-        json: {
-          state: { label: 'coconut', status: 'approved', version: 1, sha256: approval.sha256 },
-        },
-      });
-    }
-    return route.abort();
+    let candidateReads = 0;
+    await context.route(`${api}/venues/${venue.venueId}/ingredient-icons/**`, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      expect(route.request().headers().authorization).toMatch(/^Bearer /);
+      const candidate = {
+        id: candidateId,
+        label: 'coconut',
+        status: approved ? 'approved' : 'needs_review',
+      };
+      if (path.endsWith('/generate')) {
+        expect(route.request().postDataJSON()).toEqual({ jobId: JOB });
+        generationCalls++;
+        const processed = !generated;
+        generated = true;
+        return route.fulfill({ json: { processed } });
+      }
+      if (path.endsWith('/candidates')) {
+        candidateReads++;
+        if (alreadyRunning && candidateReads < 3) candidate.status = 'generating';
+        return route.fulfill({ json: { candidates: generated ? [candidate] : [] } });
+      }
+      if (path.endsWith(candidateId)) return route.fulfill({ json: { ...candidate, approval } });
+      if (path.endsWith('/review')) {
+        expect(route.request().postDataJSON()).toEqual(approval);
+        approvals++;
+        approved = true;
+        return route.fulfill({
+          json: {
+            state: { label: 'coconut', status: 'approved', version: 1, sha256: approval.sha256 },
+          },
+        });
+      }
+      return route.abort();
+    });
+    await signIn(page);
+    await expect(page.getByRole('button', { name: 'Review coconut' })).toBeVisible();
+    expect(approvals).toBe(0);
+    await page.getByRole('button', { name: 'Review coconut' }).click();
+    await expect(
+      page.getByRole('img', { name: 'coconut illustration awaiting review' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Approve illustration' }).click();
+    await expect(page.getByText('coconut — approved')).toBeVisible();
+    expect(approvals).toBe(1);
+    expect(generationCalls).toBe(alreadyRunning ? 1 : 2);
   });
-  await signIn(page);
-  await expect(page.getByRole('button', { name: 'Review coconut' })).toBeVisible();
-  expect(approvals).toBe(0);
-  await page.getByRole('button', { name: 'Review coconut' }).click();
-  await expect(
-    page.getByRole('img', { name: 'coconut illustration awaiting review' }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Approve illustration' }).click();
-  await expect(page.getByText('coconut — approved')).toBeVisible();
-  expect(approvals).toBe(1);
-  expect(generationCalls).toBe(2);
-});
+}
