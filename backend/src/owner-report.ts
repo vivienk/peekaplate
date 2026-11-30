@@ -19,7 +19,6 @@ import {
   OWNER_BATCH_MS,
   readBatchedOwnerReport,
   readDailyOwnerReport,
-  restaurantCountsOnly,
 } from './owner-report-batches';
 import { readOwnerReportDisplayActions } from './owner-report-display-actions';
 import {
@@ -105,6 +104,8 @@ export async function readOwnerReport(
           source,
           options,
           dateRange.end.getTime() - dateRange.start.getTime(),
+          undefined,
+          source === 'production' ? (legacyCutover ?? dateRange.end) : undefined,
         )
       : source === 'production' && options.productionPublications
         ? options.productionDay || options.productionToday
@@ -152,11 +153,6 @@ export async function readOwnerReport(
         : await measureReport(client, venueId, now, source, options);
     await client.query('COMMIT');
     started = false;
-    if (dateRange && source === 'production') {
-      const baselineStart = 2 * dateRange.start.getTime() - dateRange.end.getTime();
-      if (!legacyCutover || baselineStart < legacyCutover.getTime())
-        return restaurantCountsOnly(report);
-    }
     return report;
   } catch (error) {
     if (started) {
@@ -228,13 +224,20 @@ async function measureReport(
   options: ReportOptions,
   durationMs = 86_400_000,
   day?: DailyScope,
+  rangeDishCutover?: Date,
 ) {
   const dateRange = options.dateRange;
   const isBatch = !dateRange && (Boolean(day) || durationMs === OWNER_BATCH_MS);
   const productionDay = source === 'production' && day !== undefined;
   const productionToday = productionDay && day.settledBaseline !== undefined;
   const windowStart = new Date(now.getTime() - durationMs);
-  const dishStart = day?.dishStart ?? windowStart;
+  const baselineStart = day?.baselineStart ?? new Date(windowStart.getTime() - durationMs);
+  const dishWindowAvailable = !rangeDishCutover || rangeDishCutover < now;
+  const dishStart =
+    day?.dishStart ??
+    (dishWindowAvailable && rangeDishCutover && rangeDishCutover > windowStart
+      ? rangeDishCutover
+      : windowStart);
   const liveEvidence =
     source === 'production' && options.productionPublications
       ? await readReportEvidence(
@@ -242,9 +245,7 @@ async function measureReport(
           venueId,
           now,
           options,
-          productionToday
-            ? windowStart
-            : (day?.baselineStart ?? new Date(now.getTime() - 2 * durationMs)),
+          productionToday ? windowStart : baselineStart,
         )
       : undefined;
   const query = liveEvidence
@@ -252,12 +253,16 @@ async function measureReport(
     : options.trafficClass === 'test'
       ? TEST_OWNER_REPORT_QUERY
       : OWNER_REPORT_QUERY;
-  const result = await client.query(query, [
-    venueId,
-    dishStart,
-    now,
-    ...(liveEvidence ? liveEvidenceParameters(liveEvidence) : []),
-  ]);
+  const rows = dishWindowAvailable
+    ? (
+        await client.query(query, [
+          venueId,
+          dishStart,
+          now,
+          ...(liveEvidence ? liveEvidenceParameters(liveEvidence) : []),
+        ])
+      ).rows
+    : [];
   const summary =
     options.includeSummary || dateRange
       ? await readOwnerReportSummary(
@@ -271,6 +276,7 @@ async function measureReport(
           day?.baselineStart,
           day?.settledBaseline,
           Boolean(dateRange),
+          rangeDishCutover,
         )
       : undefined;
   const complete =
@@ -283,7 +289,6 @@ async function measureReport(
       anchor: now,
       validationNow: options.validationNow ?? new Date(),
     }));
-  const rows = result.rows;
   const exposedDishes = new Set(
     rows
       .filter((row) => Number(row.total_sessions) >= PRIVACY_FLOOR_SESSIONS)
@@ -689,10 +694,11 @@ function buildInternalReport(
 ) {
   const range = version === OWNER_REPORT_RANGE_VERSION;
   const productionDay = version !== undefined && !range;
+  const allowSingleSession = productionDay || range;
   const start = new Date(now.getTime() - durationMs);
   const isBatch = productionDay || durationMs === OWNER_BATCH_MS;
-  const protectSmallPartitions = range || (isBatch && !productionDay);
-  const minimumSessions = productionDay ? 1 : PRIVACY_FLOOR_SESSIONS;
+  const protectSmallPartitions = isBatch && !allowSingleSession;
+  const minimumSessions = allowSingleSession ? 1 : PRIVACY_FLOOR_SESSIONS;
   const visibleRows = protectSmallPartitions
     ? rows.filter((row) => Number(row.total_sessions) >= minimumSessions)
     : rows;
@@ -715,7 +721,7 @@ function buildInternalReport(
       },
       coverage: {
         total_dishes_monitored: visibleRows.length,
-        measurable_dishes_count: productionDay
+        measurable_dishes_count: allowSingleSession
           ? visibleRows.length
           : visibleRows.filter((row) => Number(row.total_sessions) >= minimumSessions).length,
       },
@@ -729,7 +735,7 @@ function buildInternalReport(
       const totalSessions = Number(row.total_sessions);
       const openEligibleSessions = Number(row.open_eligible_sessions);
       const timedSessions = Number(row.timed_sessions);
-      const belowDishFloor = !productionDay && totalSessions < minimumSessions;
+      const belowDishFloor = !allowSingleSession && totalSessions < minimumSessions;
       const coverageHasSmallSessionGroup =
         protectSmallPartitions &&
         [row.timed_opening_sessions, row.untimed_opening_sessions]

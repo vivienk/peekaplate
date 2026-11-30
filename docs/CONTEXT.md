@@ -90,7 +90,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "ee14aa81f340624fb62e2119003170d193d417c9989ace9b0dbe6abd27cd5651"
+      "sourceFingerprint": "20156f17ce92bfe17f4794fdad94fa5f1df3a68550a5b9a1d0e0d481620e5acb"
     },
     {
       "id": "tokens",
@@ -495,7 +495,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "176a65ff6d9878e72a6839c3bb8d558662465666027bb65edd175abb75b0262c"
+      "sourceFingerprint": "548a2ed2585296d3c517c0a96db2fcd1cf507145cc5f539d5f64b1400d596269"
     },
     {
       "id": "backend",
@@ -785,7 +785,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "4710cde7034e9062e3e97c3ce95083d9e9553c82481f5ea4ac7a51ba45db6c8e"
+      "sourceFingerprint": "5356add935dfe866ae9374d6cc85b20dcd3baaf7d7d24d961d5c27fc7f52a924"
     },
     {
       "id": "database",
@@ -849,7 +849,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "f3fb934e485e360859e55493cd4cded77eca12c47b62a207554a0a8f78d3ea59"
+      "sourceFingerprint": "8eb2986af31eb70aec7dc5e7e48783a87f9907f541eb208c5a937824188a512b"
     },
     {
       "id": "measurement",
@@ -948,7 +948,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "c03c3b749c9843eecc764483a2637d46972f314c6f9897388e05da3c850770c4"
+      "sourceFingerprint": "d69a510468e74cad81c2fe8da9952aa872a3c8ec556e33767c878e1d43f44dd4"
     },
     {
       "id": "agents",
@@ -1217,7 +1217,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. The opt-in UTC range report reuses authorized evidence and applies the legacy privacy floor. Overview and signed questions bind the selected range and effective cutoff.",
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Overview and descriptive signed question replies bind the exact selected and effective periods. Unknown freshness stays visible.",
       "files": [
         "backend/src/owner-report-posthog.ts",
         "backend/src/owner-report-posthog.test.ts",

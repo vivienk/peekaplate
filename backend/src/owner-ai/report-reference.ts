@@ -80,16 +80,16 @@ export async function mintOwnerReportReference(
     effectiveRange?.start.getTime() ??
     day?.start.getTime() ??
     (productionBatch ? expectedEnd - OWNER_BATCH_MS : undefined);
-  const window = day ? report.summary?.periods.current : metadata.date_window;
+  const window = effectiveRange || day ? report.summary?.periods.current : metadata.date_window;
   if (
     report.venue_id !== scope.venueId ||
     !window ||
     Date.parse(window.end_time) !== expectedEnd ||
     (expectedStart !== undefined && Date.parse(window.start_time) !== expectedStart) ||
     (effectiveRange &&
-      (!report.summary ||
-        Date.parse(report.summary.periods.current.start_time) !== expectedStart ||
-        Date.parse(report.summary.periods.current.end_time) !== expectedEnd))
+      (Date.parse(metadata.date_window.start_time) < effectiveRange.start.getTime() ||
+        Date.parse(metadata.date_window.start_time) > effectiveRange.end.getTime() ||
+        Date.parse(metadata.date_window.end_time) !== expectedEnd))
   ) {
     throw new Error('Invalid owner report reference scope');
   }

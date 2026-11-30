@@ -1,4 +1,5 @@
 import {
+  OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
   OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
   OwnerAnalysisRequestSchema,
   OwnerReportQuestionRequestSchema,
@@ -185,6 +186,11 @@ export function registerOwnerAnalysisRoutes(
       const displayActionsAllowed =
         reference?.displayActions === true &&
         (source !== 'production' || env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true');
+      const accepts =
+        c.req
+          .header('Accept')
+          ?.split(',')
+          .map((value) => value.trim()) ?? [];
       return c.json(
         answerOwnerReportQuestion(
           report.data,
@@ -192,11 +198,8 @@ export function registerOwnerAnalysisRoutes(
           now,
           snapshot,
           displayActionsAllowed,
-          c.req
-            .header('Accept')
-            ?.split(',')
-            .some((mediaType) => mediaType.trim() === OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE) ??
-            false,
+          accepts.includes(OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE),
+          accepts.includes(OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE),
         ),
       );
     }
