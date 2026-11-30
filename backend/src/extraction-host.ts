@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { type ExtractionSource, readExtractionCapability } from './extraction-capability';
+import { type AngleEnv, angleRoute } from './portion-angle-provider';
+
+export { PortionAngleGenerator } from './portion-angle-provider';
 
 type Stub = { fetch(request: Request): Promise<Response> };
 export type ExtractionHostEnv = {
@@ -22,7 +25,8 @@ export type ExtractionHostEnv = {
       options: { onlyIf: { etagDoesNotMatch: string }; httpMetadata: { contentType: string } },
     ): Promise<unknown | null>;
   };
-} & Partial<Record<(typeof pipelineVariables)[number], string>>;
+} & AngleEnv &
+  Partial<Record<(typeof pipelineVariables)[number], string>>;
 
 const pipelineVariables = [
   'OCR_SPACE_API_KEY',
@@ -499,6 +503,9 @@ export default {
       return json('not_configured', 503);
     const containerName =
       environment === 'production' ? 'production-extractor' : 'staging-extractor';
+    if (new URL(request.url).pathname === '/v1/portion-angles' && !portionOnly) {
+      return angleRoute(request, env);
+    }
     const supplied = new TextEncoder().encode(request.headers.get('authorization') ?? '');
     const expected = new TextEncoder().encode(`Bearer ${secret}`);
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {

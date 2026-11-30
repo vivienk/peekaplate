@@ -516,7 +516,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Bounded private ingredient artwork generation uses authenticated tenant authority.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Bounded private ingredient artwork generation uses authenticated tenant authority. Private angle generation uses durable spend receipts, daily limits and seven-day R2 caching; owner acceptance remains separate.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -793,7 +793,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/ingredient-artwork-generation.ts",
         "backend/src/ingredient-artwork-generation.integration.ts",
         "migrations/20261130010000_ingredient_artwork_generation.sql",
-        "backend/wrangler.ocr.production.jsonc"
+        "backend/wrangler.ocr.production.jsonc",
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts",
+        "backend/src/portion-angle-provider.workerd-harness.ts"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -807,7 +810,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "dc0f32a7396e847a6a280b95b1d3a4fb4df596017bda8ba6ca8e48a6e364ac69"
+      "sourceFingerprint": "105342a2b5e37e322de905c58361c03d57dfac3cc79d6520b9e874cf457164fc"
     },
     {
       "id": "database",
@@ -1223,19 +1226,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
-        "processing"
-      ],
-      "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
-      "files": [
-        "processing/src/peekaplate_processing/tripo.py",
-        "processing/tests/test_generate_model.py",
-        "docs/tripo-cutout-to-3d.md"
-      ],
-      "next": "Resume the existing private job separately; offline tests do not establish live provider availability."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
         "contracts",
         "backend",
         "console",
@@ -1394,6 +1384,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/OwnerWorkspace.tsx"
       ],
       "next": "Verify chat, scope invalidation and responsive accessibility before review and production promotion."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend",
+        "processing"
+      ],
+      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend.",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "backend/wrangler.ocr.production.jsonc",
+        "docs/production-angle-provider.md"
+      ],
+      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
     }
   ]
 }

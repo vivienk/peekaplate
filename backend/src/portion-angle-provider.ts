@@ -1,0 +1,212 @@
+import { DurableObject } from 'cloudflare:workers';
+import { Buffer } from 'node:buffer';
+import { createHash, timingSafeEqual } from 'node:crypto';
+
+export type AngleEnv = {
+  PORTION_ANGLE_SERVICE_TOKEN?: string;
+  OPENROUTER_API_KEY?: string;
+  PORTION_ANGLE_MODEL?: string;
+  PORTION_ANGLE_DAILY_LIMIT?: string;
+  ANGLE_CACHE_BUCKET?: R2Bucket;
+  ANGLE_GENERATOR?: { getByName(name: string): { fetch(request: Request): Promise<Response> } };
+};
+const maxBytes = 12_000_000;
+const retention = 7 * 24 * 60 * 60 * 1000;
+const prompt =
+  'Render this same dish, serving and plate at a three-quarter perspective, viewed approximately 40 degrees above the table. Preserve all visible ingredients, their quantities, colors, arrangement and plate shape. Do not add food, garnishes, utensils, text or decorations. Center the entire plate with space around its edges on a plain neutral background. This is an estimated reference for owner review, not a measurement.';
+const error = (code: string, status: number) =>
+  Response.json({ error: code }, { status, headers: { 'Cache-Control': 'no-store' } });
+export async function boundedBytes(
+  body: ReadableStream<Uint8Array> | null,
+  limit: number,
+): Promise<Buffer> {
+  if (!body) throw new Error('Empty response');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        throw new Error('Size limit');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks);
+}
+function mediaType(bytes: Buffer): string | null {
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+    return 'image/png';
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP')
+    return 'image/webp';
+  return null;
+}
+export async function angleRoute(request: Request, env: AngleEnv): Promise<Response> {
+  if (
+    !env.PORTION_ANGLE_SERVICE_TOKEN ||
+    env.PORTION_ANGLE_SERVICE_TOKEN.length < 48 ||
+    !env.ANGLE_GENERATOR
+  )
+    return error('not_configured', 503);
+  const supplied = Buffer.from(request.headers.get('authorization') ?? '');
+  const expected = Buffer.from(`Bearer ${env.PORTION_ANGLE_SERVICE_TOKEN}`);
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+    return error('unauthorized', 401);
+  if (request.method !== 'POST' || new URL(request.url).search)
+    return error('invalid_request', 400);
+  try {
+    return await env.ANGLE_GENERATOR.getByName('angle-budget-v1').fetch(request);
+  } catch {
+    return error('angle_unavailable', 502);
+  }
+}
+
+// One global coordinator atomically reserves spend before any network call. Receipts
+// survive container restarts; an ambiguous provider result is never paid for again.
+export class PortionAngleGenerator extends DurableObject<AngleEnv> {
+  constructor(ctx: DurableObjectState, env: AngleEnv) {
+    super(ctx, env);
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, source_hash TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, media_type TEXT)',
+    );
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS daily_budget (day TEXT PRIMARY KEY, used INTEGER NOT NULL)',
+    );
+  }
+  async fetch(request: Request): Promise<Response> {
+    const bucket = this.env.ANGLE_CACHE_BUCKET;
+    const key = this.env.OPENROUTER_API_KEY;
+    const limit = Number(this.env.PORTION_ANGLE_DAILY_LIMIT ?? '20');
+    if (!bucket || !key || !Number.isInteger(limit) || limit < 1 || limit > 100)
+      return error('not_configured', 503);
+    const id = request.headers.get('idempotency-key') ?? '';
+    if (!/^[a-f0-9]{64}$/.test(id)) return error('invalid_request', 400);
+    let source: Buffer;
+    try {
+      source = await boundedBytes(request.body, maxBytes);
+    } catch {
+      return error('invalid_image', 413);
+    }
+    const mime = mediaType(source);
+    if (!mime) return error('invalid_image', 415);
+    const hash = createHash('sha256').update(source).digest('hex');
+    const now = Date.now();
+    const day = new Date(now).toISOString().slice(0, 10);
+    const sql = this.ctx.storage.sql;
+    const outcome = this.ctx.storage.transactionSync(() => {
+      const prior = sql
+        .exec<{ source_hash: string; status: string; media_type: string | null }>(
+          'SELECT source_hash, status, media_type FROM attempts WHERE id = ?',
+          id,
+        )
+        .toArray()[0];
+      if (prior) return prior.source_hash !== hash ? 'conflict' : prior.status;
+      const used =
+        sql.exec<{ used: number }>('SELECT used FROM daily_budget WHERE day = ?', day).toArray()[0]
+          ?.used ?? 0;
+      if (used >= limit) return 'budget';
+      sql.exec(
+        'INSERT INTO daily_budget (day, used) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET used = used + 1',
+        day,
+      );
+      sql.exec(
+        "INSERT INTO attempts (id, source_hash, status, created_at) VALUES (?, ?, 'submitting', ?)",
+        id,
+        hash,
+        now,
+      );
+      return 'reserved';
+    });
+    const cacheKey = `portion-angle-references/${id}`;
+    if (outcome === 'ready') {
+      const cached = await bucket.get(cacheKey);
+      if (!cached) return error('angle_unavailable', 502);
+      return new Response(cached.body, {
+        headers: {
+          'Content-Type': cached.httpMetadata?.contentType ?? 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+    if (outcome !== 'reserved')
+      return error(
+        outcome === 'budget' ? 'angle_budget_exhausted' : 'angle_attempt_unavailable',
+        outcome === 'budget' ? 429 : 409,
+      );
+    try {
+      if ((await this.ctx.storage.getAlarm()) === null)
+        await this.ctx.storage.setAlarm(now + retention);
+      const response = await fetch('https://openrouter.ai/api/v1/images', {
+        method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(75_000),
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.env.PORTION_ANGLE_MODEL ?? 'google/gemini-3.1-flash-image',
+          prompt,
+          n: 1,
+          resolution: '512',
+          aspect_ratio: '1:1',
+          response_format: 'b64_json',
+          input_references: [
+            {
+              type: 'image_url',
+              image_url: { url: `data:${mime};base64,${source.toString('base64')}` },
+            },
+          ],
+        }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error('Provider unavailable');
+      }
+      const payload = JSON.parse(
+        (await boundedBytes(response.body, 16_100_000)).toString('utf8'),
+      ) as { data?: Array<{ b64_json?: string; media_type?: string }> };
+      const item = payload.data?.length === 1 ? payload.data[0] : undefined;
+      if (!item?.b64_json || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.b64_json))
+        throw new Error('Invalid image');
+      const bytes = Buffer.from(item.b64_json, 'base64');
+      const outputMime = mediaType(bytes);
+      if (
+        !outputMime ||
+        !bytes.length ||
+        bytes.length > maxBytes ||
+        (item.media_type && item.media_type !== outputMime)
+      )
+        throw new Error('Invalid image');
+      await bucket.put(cacheKey, bytes, { httpMetadata: { contentType: outputMime } });
+      sql.exec("UPDATE attempts SET status = 'ready', media_type = ? WHERE id = ?", outputMime, id);
+      return new Response(bytes, {
+        headers: { 'Content-Type': outputMime, 'Cache-Control': 'no-store' },
+      });
+    } catch {
+      sql.exec("UPDATE attempts SET status = 'failed' WHERE id = ?", id);
+      return error('angle_unavailable', 502);
+    }
+  }
+  async alarm(): Promise<void> {
+    const expired = this.ctx.storage.sql
+      .exec<{ id: string }>(
+        "SELECT id FROM attempts WHERE created_at <= ? AND status != 'expired' LIMIT 100",
+        Date.now() - retention,
+      )
+      .toArray();
+    for (const { id } of expired) {
+      await this.env.ANGLE_CACHE_BUCKET?.delete(`portion-angle-references/${id}`);
+      this.ctx.storage.sql.exec(
+        "UPDATE attempts SET status = 'expired', media_type = NULL WHERE id = ?",
+        id,
+      );
+    }
+    // Keep small durable tombstones so retries cannot trigger a new paid request.
+    await this.ctx.storage.setAlarm(Date.now() + 24 * 60 * 60 * 1000);
+  }
+}
