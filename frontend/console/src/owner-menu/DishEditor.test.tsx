@@ -226,7 +226,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     expect(html).toContain('Suggested. Check it before you continue.');
     expect(html).toContain('Allergens not confirmed');
     // The review box names allergens whenever AI suggested some, because ticking it confirms them.
-    expect(html).toContain('I reviewed the AI-drafted text, ingredients and allergens.');
+    expect(html).toContain('I reviewed the text, ingredients and allergens.');
     const reviewed = captured.props!;
     reviewed.setEd({ ...reviewed.ed, draft: { ...reviewed.ed.draft, aiReviewed: true } });
     const accepted = onChange.mock.lastCall![0];
@@ -261,7 +261,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
   it('keeps unreviewed AI allergens unconfirmed and the original review wording without them', () => {
     const value = emptyManualDish();
     const plain = render({ value, onReviewConfirmedChange: noop });
-    expect(plain).toContain('I reviewed the AI-drafted text and ingredients. They are accurate.');
+    expect(plain).toContain('I reviewed the text and ingredients. They are accurate.');
     expect(plain).not.toContain('ingredients and allergens');
   });
 
@@ -561,6 +561,49 @@ describe('live Screen 9 on the authored #172 presentation', () => {
         allergens: { status: 'unknown', items: [] },
         aiAlg: [],
         allergenSources: {},
+      }),
+    );
+  });
+
+  it('keeps the suggestion while a second ingredient supports it', () => {
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Shrimp', 'Lobster'] },
+        allergens: { status: 'proposed', items: ['milk', 'crustacean shellfish'] },
+        aiAlg: ['crustacean shellfish'],
+        allergenSources: { 'crustacean shellfish': ['Shrimp'] },
+      },
+      onChange,
+    });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, ing: ['Lobster'] } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'proposed', items: ['milk', 'crustacean shellfish'] },
+        allergenSources: { 'crustacean shellfish': ['Lobster'] },
+      }),
+    );
+  });
+
+  it('clears an untraceable saved proposal when its inputs change', () => {
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Shrimp', 'Rice'] },
+        allergens: { status: 'proposed', items: ['crustacean shellfish'] },
+        aiAlg: ['crustacean shellfish'],
+      },
+      onChange,
+    });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, ing: ['Rice'] } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'unknown', items: [] },
+        aiAlg: [],
       }),
     );
   });

@@ -298,7 +298,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Overview range requests require an advertised API capability and validate the returned dates. The owner question composer keeps drafts editable during reference renewal and responds to greetings without report data. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. Owners review description ingredient proposals, and the correction command retains dismissals. Typed allergen aliases must identify the stored allergen. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps.",
+      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Overview range requests require an advertised API capability and validate the returned dates. The owner question composer keeps drafts editable during reference renewal and responds to greetings without report data. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. S09 reviews suggestions before 2.5D saves and rechecks allergen support on ingredient edits. The correction command retains description dismissals. Typed allergen aliases identify stored codes. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -495,7 +495,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8e1c23b795f45d0532bef783b08ec2323dc7ea5f2db1793eda1b6e268b502b53"
+      "sourceFingerprint": "dbeb9dead7e6000d32c4d1278d30033bea1ac8edf0815ba05c685087b904db7e"
     },
     {
       "id": "backend",
@@ -785,7 +785,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "7abc3fcb4e0c26a582c8392b91e76cc2e90ca3d390312afc87f0c37a3493c7b9"
+      "sourceFingerprint": "cfc903b9e12081bd8e41f7ab3300c95df7398d7ef7974213f3dd0d9900df9a26"
     },
     {
       "id": "database",

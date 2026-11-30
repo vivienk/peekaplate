@@ -175,7 +175,14 @@ const wordsOf = (item: string) =>
 export function unsupportedAllergenNotes(ingredients: readonly string[]): string[] {
   const notes: string[] = [];
   for (const [words, note] of UNSUPPORTED_WORDS) {
-    const ingredient = ingredients.find((item) => words.test(wordsOf(item)));
+    const ingredient = ingredients.find((item) => {
+      const name = wordsOf(item);
+      const unqualified = name
+        .replace(/\b(?:gluten|shellfish) free\b/g, '')
+        .replace(/\b(?:no|without|sans) (?:gluten|shellfish)\b/g, '')
+        .replace(/\bcrustacean shellfish\b/g, '');
+      return words.test(unqualified);
+    });
     if (ingredient) notes.push(note(ingredient));
   }
   return notes;
@@ -221,12 +228,10 @@ const ALLERGEN_WORDS: ReadonlyArray<readonly [AllergenCode, RegExp]> = [
   ['sesame', /\b(?:sesame|tahini)\b/],
 ];
 
-// Words that rule an allergen out of one ingredient: "egg-free mayo", "no nuts", "without dairy",
-// "gluten-free bread". "Vegan" rules out the animal allergens.
+// Respect explicit exclusions without treating "lactose-free" as milk-free or
+// generic gluten-free labeling as a contradiction of an explicitly named wheat source.
 const RULED_OUT_ALIASES: Readonly<Record<string, readonly AllergenCode[]>> = {
   dairy: ['milk'],
-  lactose: ['milk'],
-  gluten: ['wheat'],
   nut: ['nuts', 'peanut'],
   nuts: ['nuts', 'peanut'],
   shellfish: ['crustacean shellfish'],
@@ -235,10 +240,14 @@ const ANIMAL: readonly AllergenCode[] = ['milk', 'egg', 'fish', 'crustacean shel
 function ruledOut(words: string): Set<AllergenCode> {
   const out = new Set<AllergenCode>(/\bvegan\b/.test(words) ? ANIMAL : []);
   const named = [
-    ...[...words.matchAll(/\b([a-z]+(?: [a-z]+)?) free\b/g)].map((m) => m[1] ?? ''),
-    ...[...words.matchAll(/\b(?:no|non|without|sans|zero)\s+([a-z]+(?: [a-z]+)?)/g)].map(
+    ...[...words.matchAll(/\b((?:crustacean shellfish|tree nuts?|[a-z]+)) free\b/g)].map(
       (m) => m[1] ?? '',
     ),
+    ...[
+      ...words.matchAll(
+        /\b(?:no|non|without|sans|zero) ((?:crustacean shellfish|tree nuts?|[a-z]+))\b/g,
+      ),
+    ].map((m) => m[1] ?? ''),
   ];
   for (const phrase of named)
     for (const word of [phrase, ...phrase.split(' ')]) {
@@ -258,6 +267,20 @@ export function allergensFromIngredients(
   for (const [allergen, pattern] of ALLERGEN_WORDS) {
     const ingredient = ingredients.find((item) => {
       const words = wordsOf(item);
+      if (
+        allergen === 'wheat' &&
+        /\b(?:gluten free|(?:no|without|sans) gluten)\b/.test(words) &&
+        !/\b(?:wheat|spelt)\b/.test(words)
+      )
+        return false;
+      if (
+        allergen === 'milk' &&
+        /\b(?:vegan|plant based|(?:soy|oat|rice|almond|cashew|coconut) (?:milk|cream|cheddar|cheese|butter))\b/.test(
+          words,
+        ) &&
+        !/\b(?:whey|milk protein)\b/.test(words)
+      )
+        return false;
       return pattern.test(words) && !ruledOut(words).has(allergen);
     });
     if (ingredient) found.push({ allergen, ingredient });
@@ -274,12 +297,13 @@ export function pruneStaleAllergens(
   allergens: { alg: string[]; aiAlg: string[]; sources: Readonly<Record<string, string[]>> },
   ingredients: readonly string[],
 ): { alg: string[]; aiAlg: string[]; sources: Record<string, string[]> } {
-  const present = new Set(ingredients.map((item) => item.trim().toLowerCase()));
   const sources: Record<string, string[]> = {};
   const stale = new Set<string>();
-  for (const [code, from] of Object.entries(allergens.sources)) {
+  for (const code of Object.keys(allergens.sources)) {
     if (!allergens.aiAlg.includes(code)) continue;
-    const left = from.filter((item) => present.has(item.trim().toLowerCase()));
+    const left = ingredients.filter((item) =>
+      allergensFromIngredients([item]).some((match) => match.allergen === code),
+    );
     if (left.length) sources[code] = left;
     else stale.add(code);
   }
@@ -396,6 +420,10 @@ export function dishFromReviewItem(
     }),
     // Only an explicit owner correction can add these; extraction never supplies them.
     allergens: effective.allergens ?? { status: 'unknown', items: [] },
+    ...(effective.allergens?.status === 'proposed' && {
+      aiAlg: [...effective.allergens.items],
+      aiUsed: true,
+    }),
     ...(effective.dietary !== undefined && { dietary: [...effective.dietary] }),
     photoId: effective.photo_id ?? null,
     ...(effective.alternate_photo !== undefined && { alternatePhoto: effective.alternate_photo }),

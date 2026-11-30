@@ -198,6 +198,9 @@ describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
     expect(codes(['Egg-free brioche'])).toEqual(['wheat']);
     expect(codes(['Spelt flour'])).toEqual(['wheat']);
     expect(codes(['Free-range eggs'])).toEqual(['egg']);
+    expect(codes(['Gluten-free wheat starch'])).toEqual(['wheat']);
+    expect(codes(['Lactose-free milk'])).toEqual(['milk']);
+    expect(codes(['Plant-based cheddar cheese'])).toEqual([]);
   });
 
   it('suggests each supported allergen when its own name is the ingredient', () => {
@@ -227,7 +230,7 @@ describe('pruneStaleAllergens', () => {
         },
         ['cheese', 'Rice'],
       ),
-    ).toEqual({ alg: ['milk', 'egg'], aiAlg: ['milk', 'egg'], sources: { milk: ['Cheese'] } });
+    ).toEqual({ alg: ['milk', 'egg'], aiAlg: ['milk', 'egg'], sources: { milk: ['cheese'] } });
   });
 
   it('keeps allergens the owner typed or already reviewed', () => {
@@ -295,6 +298,13 @@ describe('gluten and shellfish', () => {
       '“Mussels” may be shellfish that isn’t a crustacean. Only crustacean shellfish (shrimp, crab, lobster) is supported.',
     ]);
     expect(unsupportedAllergenNotes(['Shrimp', 'Rice', 'Oats'])).toEqual([]);
+    expect(
+      unsupportedAllergenNotes([
+        'Gluten-free wheat starch',
+        'Shellfish-free seasoning',
+        'Crustacean shellfish',
+      ]),
+    ).toEqual([]);
     expect(allergensFromIngredients(['Mussels', 'Barley']).map((f) => f.allergen)).toEqual([]);
   });
 });

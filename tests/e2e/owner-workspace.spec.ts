@@ -668,7 +668,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
 
 async function acknowledgeDish(page: Page) {
   const review = page.getByRole('checkbox', {
-    name: /I reviewed the AI-drafted text/,
+    name: /I reviewed the text/,
   });
   if (await review.isVisible()) await review.check();
   const license = page.getByRole('checkbox', {
@@ -1914,7 +1914,7 @@ test('manual dish and original private photo survive save and reload', async ({
     name: 'I have the right to use this photo.',
   });
   const reviewed = page.getByRole('checkbox', {
-    name: /I reviewed the AI-drafted text/,
+    name: /I reviewed the text/,
   });
   await expect(license).not.toBeChecked();
   await expect(reviewed).not.toBeChecked();
@@ -3732,7 +3732,7 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
     exact: true,
   });
   await expect(generateBtn).toBeDisabled();
-  await page.getByRole('checkbox', { name: /I reviewed the AI-drafted text/ }).check();
+  await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
   const continueButton = page.getByRole('button', { name: 'Continue to review', exact: true });
   await expect(continueButton).toBeDisabled();
   expect(state.photos.size).toBe(0);
@@ -3791,7 +3791,7 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
   expect(generations).toBe(1);
 
   await rights.check();
-  await page.getByRole('checkbox', { name: /I reviewed the AI-drafted text/ }).check();
+  await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
   await continueButton.click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
@@ -4519,9 +4519,7 @@ test('removes several dishes in a row without waiting for each refresh', async (
   state.releaseJobs();
 });
 
-// Sai's #299 review: a word-match allergen suggestion survives Save photo and generate 2.5D and a
-// reopened draft with its marker and the required review, and only the owner's review confirms it.
-test('keeps a suggested allergen tagged and unconfirmed through the 2.5D save and reopen until reviewed', async ({
+test('requires review of suggested allergens before the 2.5D save and preserves the decision on reopen', async ({
   context,
   page,
 }) => {
@@ -4580,33 +4578,32 @@ test('keeps a suggested allergen tagged and unconfirmed through the 2.5D save an
     .getByLabel('Dish photo', { exact: true })
     .setInputFiles({ name: 'prawns.png', mimeType: 'image/png', buffer: image });
   await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
-  await page.getByRole('button', { name: 'Save photo and generate 2.5D', exact: true }).click();
+  const generate = page.getByRole('button', { name: 'Save photo and generate 2.5D', exact: true });
+  const review = page.getByRole('checkbox', { name: /^I reviewed the text/ });
+  const saved = () => state.drafts[venue.venueId]?.[0]?.manual_fields;
+  await expect(generate).toBeDisabled();
+  await expect(suggestedShellfish).toContainText('Suggested');
+  await expect(review).not.toBeChecked();
+  expect(saved()).toBeUndefined();
+  await review.check();
+  await expect(suggestedShellfish).not.toContainText('Suggested');
+  await generate.click();
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Prawn Bowl' }),
   ).toBeVisible();
-  const saved = () => state.drafts[venue.venueId]?.[0]?.manual_fields;
-  expect(saved()?.allergens).toEqual({ status: 'proposed', items: ['crustacean shellfish'] });
-  // After the save the suggestion keeps its marker and still needs the owner's review.
-  await expect(suggestedShellfish).toContainText('Suggested');
-  const review = page.getByRole('checkbox', {
-    name: 'I reviewed the AI-drafted text, ingredients and allergens. They are accurate.',
-  });
-  await expect(review).not.toBeChecked();
-  const continueButton = page.getByRole('button', { name: 'Continue to review', exact: true });
-  await expect(continueButton).toBeDisabled();
+  expect(saved()?.allergens).toEqual({ status: 'confirmed', items: ['crustacean shellfish'] });
 
-  // A reopened draft restores the same pending review.
+  // Reopening retains the confirmed list. S11 verification remains a separate action.
   await page.reload();
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Fictional Prawn Bowl', exact: true }).click();
-  await expect(suggestedShellfish).toContainText('Suggested');
-  await expect(review).not.toBeChecked();
-  await expect(continueButton).toBeDisabled();
+  await expect(suggestedShellfish).toBeVisible();
+  await expect(suggestedShellfish).not.toContainText('Suggested');
 
   await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
   await review.check();
   await expect(suggestedShellfish).not.toContainText('Suggested');
-  await continueButton.click();
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
   await expect(
     page.getByText('Draft saved. This has not approved or published your menu.'),
   ).toBeVisible();

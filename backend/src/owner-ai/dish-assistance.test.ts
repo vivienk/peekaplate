@@ -603,7 +603,9 @@ it('suggests only supported allergen codes as unverified proposals after members
     'eggplant is not egg',
     'nutmeg, coconut and butternut squash are not nuts',
     'coconut, oat and rice milk are not milk',
-    'Gluten alone is not wheat',
+    'Gluten alone does not identify wheat',
+    'Gluten-free labeling does not rule out explicitly named wheat',
+    'Lactose-free dairy can still contain milk protein',
     'clams, mussels, oysters, scallops and squid are not crustacean shellfish',
   ])
     expect(request.instructions).toContain(rule);

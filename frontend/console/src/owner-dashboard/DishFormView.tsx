@@ -58,7 +58,7 @@ export function DishFormView({
   orig: MenuItem | null;
   cancel: () => void;
   toReview: () => void;
-  /** Onboarding (S9 -> S10): "I reviewed the AI-drafted text and ingredients" must always be ticked. */
+  /** Onboarding (S9 -> S10) always requires the review checkbox. */
   requireReviewBox?: boolean;
   categories: readonly string[];
   /** Keeps a new category for the page, so the next Add or Edit form offers it too. */
@@ -97,6 +97,7 @@ export function DishFormView({
   onGeneratePortion?: () => void;
 }) {
   const dr = ed.draft;
+  const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
   const latest = useRef(ed);
   latest.current = ed;
   const mounted = useRef(true);
@@ -137,7 +138,7 @@ export function DishFormView({
     if (!imageFor(d)) er['f-photo'] = 'Add a photo of the dish';
     if (d.upload && !d.rights) er['f-rights'] = 'Confirm you have the right to use this photo';
     if ((requireReviewBox || d.aiUsed) && !d.aiReviewed)
-      er['f-ai'] = 'Confirm you reviewed the AI-drafted text and ingredients';
+      er['f-ai'] = 'Confirm you reviewed the dish details';
     return er;
   };
   const ready = Object.keys(check(dr)).length === 0;
@@ -377,7 +378,11 @@ export function DishFormView({
                     size="md"
                     type="button"
                     disabled={
-                      busy || !dr.upload || !dr.rights || portionReview?.status === 'processing'
+                      busy ||
+                      !dr.upload ||
+                      !dr.rights ||
+                      pendingSuggestions ||
+                      portionReview?.status === 'processing'
                     }
                     onClick={() => {
                       if (!dr.rights) {
@@ -393,6 +398,9 @@ export function DishFormView({
                   >
                     Save photo and generate 2.5D
                   </Btn>
+                )}
+                {onGeneratePortion && !portionReview?.approved && pendingSuggestions && (
+                  <p>Review the suggested ingredients and allergens before saving for 2.5D.</p>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
                   <>
@@ -529,7 +537,10 @@ export function DishFormView({
                 className="pp-input s09-textarea"
                 placeholder="Add description if available..."
                 value={dr.desc}
-                onChange={(e) => set({ desc: e.target.value })}
+                onChange={(e) => {
+                  setAlgNote('');
+                  set({ desc: e.target.value });
+                }}
               />
             </div>
             <div className="s09-airow">
@@ -650,8 +661,10 @@ export function DishFormView({
                       setSuggestionError(
                         'AI suggestions are unavailable. Only the description was checked.',
                       );
-                    const fromDesc = s.filter((x) =>
-                      local.some((y) => y.toLowerCase() === x.toLowerCase()),
+                    const fromDesc = s.filter(
+                      (x) =>
+                        local.some((y) => y.toLowerCase() === x.toLowerCase()) &&
+                        !remote.some((y) => y.toLowerCase() === x.toLowerCase()),
                     );
                     const found = newAllergens(s);
                     setAi({
@@ -754,14 +767,9 @@ export function DishFormView({
                       setSuggestionError(
                         'AI suggestions are unavailable. Only the ingredient names were checked.',
                       );
-                    // Only word-match suggestions record a source; an AI suggestion stays until
-                    // the owner removes or reviews it.
-                    const wordOnly = s.filter((code) => !remote.includes(code));
-                    const algFrom = Object.fromEntries(
-                      Object.entries({ ...dr.algFrom, ...sourcesOf(dr.ing, wordOnly) }).filter(
-                        ([code]) => !remote.includes(code),
-                      ),
-                    );
+                    // Retain known ingredient support even if the model found the same code.
+                    const wordOnly = s.filter((code) => local.includes(code));
+                    const algFrom = { ...dr.algFrom, ...sourcesOf(dr.ing, wordOnly) };
                     setAi({ alg: [...dr.alg, ...s], aiAlg: [...dr.aiAlg, ...s], algFrom });
                     if (wordOnly.length)
                       setAlgNote(
@@ -776,9 +784,10 @@ export function DishFormView({
                 Suggest
               </Btn>
             </div>
-            {tags('Allergens', dr.alg, dr.aiAlg, (t) =>
-              set({ alg: dr.alg.filter((x) => x !== t), aiAlg: dr.aiAlg.filter((x) => x !== t) }),
-            )}
+            {tags('Allergens', dr.alg, dr.aiAlg, (t) => {
+              setAlgNote('');
+              set({ alg: dr.alg.filter((x) => x !== t), aiAlg: dr.aiAlg.filter((x) => x !== t) });
+            })}
           </div>
           <DietaryField id="f-diet" value={dr.diet} onChange={(diet) => set({ diet })} />
           <div className="pp-field">
@@ -796,11 +805,10 @@ export function DishFormView({
                 onChange={(e) => set({ aiReviewed: e.target.checked })}
               />
               <span>
-                {/* Rania's wording; it names allergens only when AI suggested some, because
-                    ticking it confirms them. */}
+                {/* The checkbox applies to both local suggestions and AI output. */}
                 {dr.aiAlg.length
-                  ? 'I reviewed the AI-drafted text, ingredients and allergens. They are accurate.'
-                  : 'I reviewed the AI-drafted text and ingredients. They are accurate.'}
+                  ? 'I reviewed the text, ingredients and allergens. They are accurate.'
+                  : 'I reviewed the text and ingredients. They are accurate.'}
               </span>
             </label>
             {fieldErr('f-ai')}

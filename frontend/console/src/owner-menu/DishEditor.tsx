@@ -155,7 +155,7 @@ export function DishEditor({
           if (dish.aiReviewed !== reviewConfirmed && dish.aiReviewed) {
             // Ticking the review box confirms what the owner reviewed: AI ingredients and,
             // when AI suggested any, the allergens list shown above it.
-            const confirmAllergens = (value.aiAlg ?? []).length > 0;
+            const confirmAllergens = value.allergens.status === 'proposed';
             if (value.ingredients.items.length || confirmAllergens)
               change({
                 ...value,
@@ -183,12 +183,23 @@ export function DishEditor({
             : [];
           const ingredients = dish.ing.filter((item) => !discarded.includes(item));
           const aiIng = dish.aiIng.filter((item) => ingredients.includes(item));
-          // A word-match allergen suggestion goes when every ingredient that suggested it does.
+          const allergenSources = dish.algFrom ?? value.allergenSources ?? {};
+          const evidenceChanged =
+            descriptionChanged ||
+            dish.name !== value.name ||
+            JSON.stringify(ingredients) !== JSON.stringify(value.ingredients.items);
+          // If the inputs change, discard unreviewed proposals without traceable ingredient
+          // support. This includes legacy pending drafts and earlier model results.
+          const stale = new Set(
+            evidenceChanged
+              ? dish.aiAlg.filter((code) => value.aiAlg?.includes(code) && !allergenSources[code])
+              : [],
+          );
           const kept = pruneStaleAllergens(
             {
-              alg: dish.alg,
-              aiAlg: dish.aiAlg.filter((item) => dish.alg.includes(item)),
-              sources: dish.algFrom ?? value.allergenSources ?? {},
+              alg: dish.alg.filter((code) => !stale.has(code)),
+              aiAlg: dish.aiAlg.filter((code) => dish.alg.includes(code) && !stale.has(code)),
+              sources: allergenSources,
             },
             ingredients,
           );
@@ -243,7 +254,13 @@ export function DishEditor({
         {...(onGeneratePortion
           ? {
               onGeneratePortion: () => {
-                if (busy || (onLicenseConfirmedChange && !licenseConfirmed)) return;
+                if (
+                  busy ||
+                  (onLicenseConfirmedChange && !licenseConfirmed) ||
+                  value.aiIng?.length ||
+                  value.allergens.status === 'proposed'
+                )
+                  return;
                 onGeneratePortion();
               },
             }
