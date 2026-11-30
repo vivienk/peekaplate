@@ -5,6 +5,7 @@
 // make no request, fire no event and never store, log or put the query in the URL.
 
 import { completeDishes } from '../menu/adapter';
+import { createDishImageScope, dishPhoto } from '../menu/dishImage';
 import { navButtonMarkup } from '../menu/navButton';
 import { formatPrice } from '../menu/price';
 import { SEARCH_STAFF_LINE, searchEmptyMarkup } from '../menu/searchView';
@@ -75,7 +76,7 @@ function escapeHtml(value: string): string {
 }
 
 function thumbMarkup(dish: CompleteDish, className: string): string {
-  const image = dish.images?.card;
+  const image = dishPhoto(dish, 'card');
   return image
     ? `<img class="${className}" src="${escapeHtml(image.url)}" alt="" width="${image.width}" height="${image.height}" loading="lazy" />`
     : `<span class="${className} pp-card__image--missing" aria-hidden="true"></span>`;
@@ -113,7 +114,10 @@ function optionMarkup(dish: CompleteDish, selected: boolean): string {
   `;
 }
 
-export function renderComparePicker(container: HTMLElement, options: ComparePickerOptions): void {
+export function renderComparePicker(
+  container: HTMLElement,
+  options: ComparePickerOptions,
+): () => void {
   const { menu, keptDishes, onClose, onConfirm, selectionLimit } = options;
   const confirmLabel = options.confirmLabel ?? 'Compare';
   const exclude = options.exclude ?? keptDishes.map((dish) => dish.dishId);
@@ -187,6 +191,16 @@ export function renderComparePicker(container: HTMLElement, options: ComparePick
   });
   title?.focus();
 
+  const keptImages = createDishImageScope();
+  const keptSlots = container.querySelectorAll<HTMLElement>('.pp-picker__kept-image');
+  for (const [index, dish] of keptDishes.entries())
+    keptImages.mount(keptSlots[index] ?? null, dish, { decorative: true });
+  let optionImages = createDishImageScope();
+  const stopImages = () => {
+    keptImages.stop();
+    optionImages.stop();
+  };
+
   const form = container.querySelector<HTMLFormElement>('.pp-picker__search');
   const input = container.querySelector<HTMLInputElement>('#pp-picker-search-input');
   const list = container.querySelector<HTMLElement>('.pp-picker__list');
@@ -195,7 +209,7 @@ export function renderComparePicker(container: HTMLElement, options: ComparePick
   const limit = container.querySelector<HTMLElement>('#pp-picker-limit');
   const empty = container.querySelector<HTMLElement>('.pp-search-empty');
   const clear = container.querySelector<HTMLButtonElement>('.pp-search-empty__clear');
-  if (!form || !input || !list || !staff || !status || !empty || !clear) return;
+  if (!form || !input || !list || !staff || !status || !empty || !clear) return stopImages;
 
   const updateConfirm = () => {
     if (confirm) confirm.disabled = selectedIds.length === 0 || !onConfirm;
@@ -215,10 +229,15 @@ export function renderComparePicker(container: HTMLElement, options: ComparePick
     const state = pickerViewState(menu, exclude, query);
     // Clear choices hidden by search, so Compare only confirms visible dishes.
     selectedIds = selectedIds.filter((id) => state.options.some((dish) => dish.dishId === id));
+    optionImages.stop();
+    optionImages = createDishImageScope();
     list.innerHTML = state.options
       .map((dish) => optionMarkup(dish, selectedIds.includes(dish.dishId)))
       .join('');
     list.hidden = state.options.length === 0;
+    const slots = list.querySelectorAll<HTMLElement>('.pp-picker__option-image');
+    for (const [index, dish] of state.options.entries())
+      optionImages.mount(slots[index] ?? null, dish, { decorative: true });
     empty.hidden = !state.noResults;
     staff.hidden = !state.allergyNotice;
     status.textContent = state.announcement;
@@ -275,4 +294,5 @@ export function renderComparePicker(container: HTMLElement, options: ComparePick
   });
 
   renderOptions();
+  return stopImages;
 }

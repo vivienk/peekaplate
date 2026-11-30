@@ -101,6 +101,9 @@ export function bindPortionPreview(
   let scroll = 0;
   let attempt: AbortController | undefined;
   let renderer: PortionRenderer | undefined;
+  let model3dDispose: (() => void) | undefined;
+  let model3dButton: HTMLButtonElement | undefined;
+  let model3dAbort: AbortController | undefined;
   let local3d: ReturnType<typeof import('./portion3d').bindLocal3d> | undefined;
   let ar: ReturnType<typeof import('./portionAR').bindPortionAR> | undefined;
   let arEntry: HTMLButtonElement | undefined;
@@ -119,9 +122,16 @@ export function bindPortionPreview(
     motion.key('Home');
     drag = undefined;
     attempt?.abort();
+    model3dAbort?.abort();
+    model3dAbort = undefined;
+    model3dDispose?.();
+    model3dDispose = undefined;
+    model3dButton?.remove();
+    model3dButton = undefined;
+    delete stage.dataset.model3d;
     renderer?.dispose();
     renderer = undefined;
-    stage.classList.remove('pp-portion--ready', 'pp-portion--original');
+    stage.classList.remove('pp-portion--ready', 'pp-portion--original', 'pp-portion--model3d');
     showOriginal = false;
     compare.textContent = 'Show original photo';
     compare.setAttribute('aria-pressed', 'false');
@@ -155,6 +165,32 @@ export function bindPortionPreview(
     } else {
       status.textContent = 'Couldn’t load preview.\nPlease try again.';
     }
+  };
+  const refreshVisual = () => {
+    const model = !showOriginal && Boolean(model3dDispose);
+    const cutout = !showOriginal && !model && Boolean(renderer);
+    const visible = model || cutout;
+    stage.classList.toggle('pp-portion--ready', visible);
+    stage.classList.toggle('pp-portion--original', showOriginal);
+    stage.classList.toggle('pp-portion--model3d', model);
+    if (model) stage.dataset.model3d = 'true';
+    else delete stage.dataset.model3d;
+    stage.setAttribute(
+      'aria-description',
+      'Use arrow keys for a slight tilt. Escape returns to dish details.',
+    );
+    if (!shown && visible && !sampleNotice && (dish.portion || dish.portionModel)) {
+      shown = true;
+      onPortionShown?.();
+    }
+    status.textContent = showOriginal
+      ? 'Original photo.'
+      : model
+        ? 'Estimated 3D geometry · drag to view different angles.'
+        : cutout
+          ? (sampleNotice ??
+            `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`)
+          : 'Original dish photograph.';
   };
   const photoObserver = new MutationObserver(() => {
     if (
@@ -198,30 +234,34 @@ export function bindPortionPreview(
             ? dish.previewPortion
             : dish.portion,
     );
-    if (
-      !parsed.success ||
-      (!cameraSample &&
-        (parsed.data.dish_id !== dish.dishId ||
-          parsed.data.dish_revision_id !== dish.dishRevisionId))
-    ) {
+    const hasValidCutout =
+      parsed.success &&
+      (cameraSample ||
+        (parsed.data.dish_id === dish.dishId &&
+          parsed.data.dish_revision_id === dish.dishRevisionId));
+    const approvedModel =
+      uploadedPortion === undefined && !fixtureCamera && !cameraSample && dish.portionModel;
+    if (!hasValidCutout && !approvedModel) {
       fallback();
       return;
     }
     try {
-      const { mount } = await import('./portionRenderer');
       if (controller.signal.aborted) return;
       const photo = stage.querySelector<HTMLImageElement>('img.pp-detail__image');
       if (!photo) throw new Error('Original photo unavailable');
       await photo.decode();
       if (controller.signal.aborted) return;
-      let renderManifest = parsed.data;
+      const hasAlternative = Boolean(approvedModel);
+      if (hasAlternative) clearTimeout(timer);
+      let renderManifest = hasValidCutout && parsed.success ? parsed.data : undefined;
       if (
         (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
         uploadedPortion === undefined &&
-        (cameraSample || fixtureCamera)
+        (cameraSample || fixtureCamera) &&
+        renderManifest
       ) {
         const { originalReviewPortion } = await import('./portionDemo');
-        const original = originalReviewPortion(parsed.data, visual);
+        const original = originalReviewPortion(renderManifest, visual);
         if (controller.signal.aborted) return;
         if (original) {
           renderManifest = original;
@@ -244,14 +284,35 @@ export function bindPortionPreview(
           }
         }
       }
-      const mounted = await mount(stage, renderManifest, controller.signal);
-      if (controller.signal.aborted || disposed) {
-        mounted.dispose();
-        return;
+      if (renderManifest) {
+        const cutout = new AbortController();
+        const abortCutout = () => cutout.abort();
+        const cutoutTimeout = hasAlternative ? setTimeout(abortCutout, 5000) : undefined;
+        if (hasAlternative)
+          controller.signal.addEventListener('abort', abortCutout, { once: true });
+        try {
+          const { mount } = await import('./portionRenderer');
+          if (controller.signal.aborted || disposed) return;
+          const mounted = await mount(
+            stage,
+            renderManifest,
+            hasAlternative ? cutout.signal : controller.signal,
+          );
+          if (controller.signal.aborted || disposed) {
+            mounted.dispose();
+            return;
+          }
+          renderer = mounted;
+        } catch (error) {
+          if (!hasAlternative) throw error;
+          renderManifest = undefined;
+        } finally {
+          clearTimeout(cutoutTimeout);
+          controller.signal.removeEventListener('abort', abortCutout);
+        }
       }
-      renderer = mounted;
+      if (controller.signal.aborted || disposed) return;
       clearTimeout(timer);
-      stage.classList.add('pp-portion--ready');
       stage.tabIndex = 0;
       stage.setAttribute('role', 'group');
       stage.setAttribute('aria-label', `${dish.name} portion preview`);
@@ -261,14 +322,81 @@ export function bindPortionPreview(
       );
       stage.setAttribute('aria-describedby', instructions.id);
       setState('ready');
-      if (!shown && !sampleNotice && dish.portion) {
-        shown = true;
-        onPortionShown?.();
+      refreshVisual();
+      if (approvedModel) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'View in 3D';
+        button.setAttribute('aria-pressed', 'false');
+        controls.append(button);
+        model3dButton = button;
+        button.addEventListener('click', async () => {
+          if (!active || disposed || button.disabled) return;
+          if (model3dDispose) {
+            model3dDispose();
+            model3dDispose = undefined;
+            model3dAbort?.abort();
+            model3dAbort = undefined;
+            button.textContent = 'View in 3D';
+            button.setAttribute('aria-pressed', 'false');
+            refreshVisual();
+            return;
+          }
+          if (showOriginal) {
+            showOriginal = false;
+            compare.setAttribute('aria-pressed', 'false');
+            compare.textContent = 'Show original photo';
+            refreshVisual();
+          }
+          const job = new AbortController();
+          const modelTimeout = setTimeout(() => job.abort(), 8000);
+          model3dAbort = job;
+          button.disabled = true;
+          status.textContent = 'Loading verified 3D dish…';
+          const unavailable = () => {
+            if (model3dAbort !== job || controller.signal.aborted || !active || disposed) return;
+            model3dDispose = undefined;
+            model3dAbort = undefined;
+            job.abort();
+            if (!renderer) {
+              fallback();
+              return;
+            }
+            button.disabled = false;
+            button.textContent = 'View in 3D';
+            button.setAttribute('aria-pressed', 'false');
+            refreshVisual();
+            status.textContent = '3D unavailable. The 2.5D/photo preview remains available.';
+          };
+          try {
+            const { mountPublished3d } = await import('./publishedModel3d');
+            if (job.signal.aborted || controller.signal.aborted) return;
+            const dispose = await mountPublished3d(stage, approvedModel, job.signal, unavailable);
+            if (job.signal.aborted || controller.signal.aborted || disposed) {
+              dispose();
+              return;
+            }
+            model3dDispose = dispose;
+            button.textContent = 'Show 2.5D fallback';
+            button.setAttribute('aria-pressed', 'true');
+            refreshVisual();
+          } catch {
+            unavailable();
+          } finally {
+            clearTimeout(modelTimeout);
+            if (!disposed && model3dAbort === job) button.disabled = false;
+          }
+        });
+        // A signed, approved GLB is the preferred multi-angle view. Keep the
+        // already mounted cutout visible while the model loads and on failure.
+        if (!showOriginal && !reduced.matches) button.click();
       }
-      status.textContent =
-        sampleNotice ??
-        `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`;
+      if (!renderer && !model3dButton) {
+        fallback();
+        return;
+      }
       const demoPortal =
+        Boolean(renderManifest) &&
         (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
         !!(visualSelect || fixtureCamera || uploadedPortion);
       if (demoPortal) {
@@ -295,11 +423,11 @@ export function bindPortionPreview(
         }
         ar = arModule.bindPortionAR(
           controls,
-          () => stage.querySelector<HTMLImageElement>('.pp-portion__css img'),
+          () => renderer?.image() ?? null,
           () => local3d?.getModelUrl(),
           sampleNotice,
           orientation,
-          renderManifest.physical_size,
+          renderManifest?.physical_size,
           () => stage.querySelector<HTMLImageElement>('img.pp-detail__image'),
           !sampleNotice && !visualSelect && uploadedPortion === undefined
             ? { count: dish.servingCount }
@@ -312,7 +440,7 @@ export function bindPortionPreview(
         }
       };
       if (demoPortal) await openCamera();
-      else {
+      else if (renderManifest) {
         const entry = document.createElement('button');
         arEntry = entry;
         entry.type = 'button';
@@ -367,7 +495,15 @@ export function bindPortionPreview(
     scroll = window.scrollY;
     history.pushState({ ...history.state, ppPortion: key }, '');
     void show();
-    if (dish.portion || fixtureCamera || cameraSample || uploadedPortion) orientation.request();
+    if (
+      dish.portion ||
+      dish.angledPortion ||
+      dish.portionModel ||
+      fixtureCamera ||
+      cameraSample ||
+      uploadedPortion
+    )
+      orientation.request();
   };
   const backClick = (event: Event) => {
     if (!active) return;
@@ -440,17 +576,25 @@ export function bindPortionPreview(
     renderer?.update(0, 0, reduced.matches ? 0 : 300);
   };
   const comparePhoto = () => {
-    if (!renderer || root.dataset.portionState !== 'ready') return;
+    if (root.dataset.portionState !== 'ready') return;
     local3d?.show2d();
+    if (model3dDispose) {
+      model3dButton?.click();
+    } else if (model3dAbort && !model3dAbort.signal.aborted) {
+      // Original-photo comparison must cancel an in-flight GLB load;
+      // it cannot allow a late model to cover the selected photograph.
+      model3dAbort.abort();
+      model3dAbort = undefined;
+      if (model3dButton) {
+        model3dButton.disabled = false;
+        model3dButton.textContent = 'View in 3D';
+      }
+    }
     showOriginal = !showOriginal;
-    stage.classList.toggle('pp-portion--original', showOriginal);
     compare.setAttribute('aria-pressed', String(showOriginal));
-    compare.textContent = showOriginal ? 'Show review candidate' : 'Show original photo';
+    compare.textContent = showOriginal ? 'Show portion preview' : 'Show original photo';
     reset();
-    status.textContent = showOriginal
-      ? 'Original photo.'
-      : (sampleNotice ??
-        `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`);
+    refreshVisual();
   };
   const motionChanged = () => {
     reset();
@@ -460,9 +604,7 @@ export function bindPortionPreview(
       !showOriginal &&
       root.dataset.portionState === 'ready'
     ) {
-      status.textContent =
-        sampleNotice ??
-        `${sizeLabel()} ${reduced.matches ? 'Motion is reduced.' : 'Drag to tilt the plate.'}`;
+      refreshVisual();
     }
   };
   const pointerup = (event: PointerEvent) => {

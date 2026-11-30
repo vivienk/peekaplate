@@ -31,11 +31,12 @@ import {
   dishFromManualDraft,
   dishFromReviewItem,
   emptyManualDish,
+  keepSuggestionMarkers,
   manualSaveCommand,
   reviewCorrection,
 } from '../owner-menu/dishForm';
 import { evidenceExcerpts } from '../owner-menu/evidence';
-import { errorMessage, menuProcessingState } from '../owner-menu/jobs';
+import { errorMessage, menuProcessingState, portionFailureMessage } from '../owner-menu/jobs';
 import {
   type CalibrationPhoto,
   calibrationMatchesPhoto,
@@ -43,6 +44,7 @@ import {
 } from '../owner-menu/portionCalibration';
 import { Button } from '../ui';
 import { FirstDashboardContent } from './FirstDashboard';
+import { IngredientArtwork } from './IngredientArtwork';
 import { type MenuSnapshot, menuSnapshot } from './menu-snapshot';
 import { OwnerPublish } from './OwnerPublish';
 import { draftToReviewDish } from './review/fromDishDraft';
@@ -61,6 +63,14 @@ type Editing = {
   saved: string;
   session?: ExtractionReviewSessionResponse;
 };
+type AlternatePhotoValidation = 'checking' | 'ready' | { message: string };
+type PendingAlternatePhoto = {
+  file: File;
+  key: string;
+  confirmed: boolean;
+  validation: AlternatePhotoValidation;
+};
+const CONFIRM_ALTERNATE_PHOTO = 'Confirm the three-quarter photo before saving.';
 type FileSelection = {
   files: File[];
   previewUrls: (string | null)[];
@@ -77,6 +87,89 @@ function typedMenuFile(file: File): File {
   const type =
     kind === 'pdf' ? 'application/pdf' : /\.png$/i.test(file.name) ? 'image/png' : 'image/jpeg';
   return new File([file], file.name, { type, lastModified: file.lastModified });
+}
+
+function validDishPhoto(file: File): boolean {
+  return (
+    file.size > 0 && file.size <= 12_000_000 && ['image/jpeg', 'image/png'].includes(file.type)
+  );
+}
+
+async function validateAlternatePhoto(file: File): Promise<AlternatePhotoValidation> {
+  if (!validDishPhoto(file) || file.size > 4_000_000) {
+    return { message: 'Choose a JPEG or PNG up to 4 MB.' };
+  }
+  try {
+    const photo = await createImageBitmap(file);
+    const { width, height } = photo;
+    photo.close();
+    return width > 2048 || height > 2048
+      ? { message: 'Use a photo that is at most 2048 pixels wide and tall.' }
+      : 'ready';
+  } catch {
+    return { message: 'This photo could not be opened. Choose a readable JPEG or PNG.' };
+  }
+}
+
+function SavedDishThumbnail({
+  draftId,
+  photoId,
+  readPhoto,
+  reloadVersion,
+}: {
+  draftId: string;
+  photoId: string | null | undefined;
+  readPhoto: (draftId: string, photoId: string) => Promise<Blob | null>;
+  reloadVersion: number;
+}) {
+  const thumbnail = useRef<HTMLSpanElement>(null);
+  const objectUrl = useRef<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(
+    () => () => {
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!photoId || !thumbnail.current || objectUrl.current) return;
+    let disposed = false;
+    // These are private originals. Read each one only when its menu row scrolls into view.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (disposed || !entry?.isIntersecting) return;
+      observer.disconnect();
+      void readPhoto(draftId, photoId)
+        .then((blob) => {
+          if (disposed || !blob) return;
+          objectUrl.current = URL.createObjectURL(blob);
+          setUrl(objectUrl.current);
+        })
+        .catch(() => {});
+    });
+    observer.observe(thumbnail.current);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [draftId, photoId, readPhoto, reloadVersion]);
+
+  return (
+    <span className="thumb" ref={thumbnail}>
+      {url ? (
+        <img
+          src={url}
+          alt=""
+          onError={() => {
+            URL.revokeObjectURL(url);
+            objectUrl.current = null;
+            setUrl(null);
+          }}
+        />
+      ) : (
+        <Icon n="menu" s={24} />
+      )}
+    </span>
+  );
 }
 
 export function OwnerMenuWorkspace({
@@ -136,8 +229,11 @@ export function OwnerMenuWorkspace({
   const urlAttempt = useRef<{ url: string; key: string } | null>(null);
   const photoAttempt = useRef<{ file: File; key: string } | null>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
+  const alternatePhotoPicker = useRef<HTMLInputElement>(null);
+  const alternatePhotoConfirmation = useRef<HTMLInputElement>(null);
   const [jobs, setJobs] = useState<MenuJob[]>([]);
   const [drafts, setDrafts] = useState<DishDraft[]>([]);
+  const [thumbnailReload, setThumbnailReload] = useState(0);
   const [reviews, setReviews] = useState<Record<string, ExtractionReviewSessionResponse>>({});
   const [reviewUnavailable, setReviewUnavailable] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -171,6 +267,14 @@ export function OwnerMenuWorkspace({
   const latestEditing = useRef(editing);
   latestEditing.current = editing;
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
+  const [confirmedOriginalAngle, setConfirmedOriginalAngle] = useState<File | null>(null);
+  const [pendingAlternatePhoto, setPendingAlternatePhoto] = useState<PendingAlternatePhoto | null>(
+    null,
+  );
+  const [alternatePreview, setAlternatePreview] = useState<{
+    key: File | string;
+    url: string | null;
+  } | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [calibrationPhoto, setCalibrationPhoto] = useState<
     (CalibrationPhoto & { draftId: string }) | undefined
@@ -182,10 +286,17 @@ export function OwnerMenuWorkspace({
         previewUrl?: string;
         message?: string;
         approved?: boolean;
+        reviewToken?: string;
       }
     | undefined
   >(undefined);
-  const [portionRetry, setPortionRetry] = useState(0);
+  const autoProcessedPhoto = useRef<File | null>(null);
+  const [portionRequest, setPortionRequest] = useState<{
+    draftId: string;
+    photoId: string;
+    editorGeneration: number;
+    useOriginalAngle?: boolean;
+  } | null>(null);
   // The dish form (S09) returns to where it was opened: S10 review or S06 source choice
   // (Rania, #213 review). null = opened from the Menu list, which it returns to.
   const [editBack, setEditBack] = useState<'review' | 'sources' | null>(null);
@@ -217,6 +328,15 @@ export function OwnerMenuWorkspace({
     (active: Active) => runtime.current === active && !active.controller.signal.aborted,
     [],
   );
+  const readRowPhoto = useCallback(
+    async (draftId: string, photoId: string) => {
+      const active = runtime.current;
+      if (!active) return null;
+      const blob = await active.client.readDraftPhoto(venueId, draftId, photoId);
+      return current(active) ? blob : null;
+    },
+    [venueId, current],
+  );
   const command = useCallback((kind: string, value: unknown) => {
     const key = JSON.stringify([kind, value]);
     let id = commands.current.get(key);
@@ -236,6 +356,7 @@ export function OwnerMenuWorkspace({
         setVerified(false);
         setJobs([]);
         setEditing(null);
+        setPendingAlternatePhoto(null);
         setLoaded(false);
         setProfile(null);
         setDetails(null);
@@ -396,6 +517,7 @@ export function OwnerMenuWorkspace({
     );
     setEditing(null);
     setPendingPhoto(null);
+    setPendingAlternatePhoto(null);
     setEditBack(null);
     setVerified(false);
   }, [section, navigation, detailsRequested, firstProfileStatus, setView]);
@@ -477,42 +599,108 @@ export function OwnerMenuWorkspace({
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [pendingPhoto, editing?.form.photoId, editing?.id, venueId, current, failure]);
-  // Generate from the saved photo, never an unsaved browser File. The private service
-  // keys artifacts to the current draft/photo and does not authorize publication.
+
+  const alternateValidation = pendingAlternatePhoto?.validation;
+  const alternatePhotoIssue =
+    typeof alternateValidation === 'object' ? alternateValidation.message : null;
+  const alternatePhotoSource =
+    alternateValidation === 'ready'
+      ? pendingAlternatePhoto?.file
+      : editing?.form.alternatePhoto?.photoId;
+  const shownAlternate = alternatePreview?.key === alternatePhotoSource ? alternatePreview : null;
+  const editingId = editing?.id;
+  useEffect(() => {
+    const active = runtime.current;
+    if (!editingId || !alternatePhotoSource) return;
+    let disposed = false;
+    let objectUrl: string | null = null;
+    const show = (blob: Blob) => {
+      objectUrl = URL.createObjectURL(blob);
+      setAlternatePreview({ key: alternatePhotoSource, url: objectUrl });
+    };
+    if (typeof alternatePhotoSource !== 'string') {
+      show(alternatePhotoSource);
+    } else if (active) {
+      void active.client
+        .readDraftPhoto(venueId, editingId, alternatePhotoSource)
+        .then((blob) => {
+          if (!disposed && current(active)) show(blob);
+        })
+        .catch(() => {
+          if (!disposed && current(active))
+            setAlternatePreview({ key: alternatePhotoSource, url: null });
+        });
+    }
+    return () => {
+      disposed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setAlternatePreview(null);
+    };
+  }, [alternatePhotoSource, editingId, venueId, current]);
+  // Opening the editor only reads saved previews. The explicit save-and-generate action
+  // queues generation for the confirmed photo after its attachment is saved.
   useEffect(() => {
     const active = runtime.current;
     const draftId = editing?.id;
     const photoId = editing?.form.photoId;
-    if (view !== 'edit' || !active || !draftId || !photoId || pendingPhoto) {
+    if (
+      view !== 'edit' ||
+      !active ||
+      !draftId ||
+      !photoId ||
+      pendingPhoto ||
+      pendingAlternatePhoto
+    ) {
       setPortionReview(undefined);
       return;
     }
+    const generate =
+      portionRequest?.editorGeneration === viewGeneration.current &&
+      portionRequest.draftId === draftId &&
+      portionRequest.photoId === photoId;
     let disposed = false;
     let previewUrl: string | null = null;
-    setPortionReview({ status: 'processing' });
-    void active.client
-      .generateDraftPortion(venueId, draftId, photoId)
+    setPortionReview(generate ? { status: 'processing' } : undefined);
+    const request = generate
+      ? active.client.generateDraftPortion(
+          venueId,
+          draftId,
+          photoId,
+          portionRequest.useOriginalAngle,
+        )
+      : active.client.readDraftPortion(venueId, draftId, photoId);
+    void request
       .then(async (result) => {
-        if (disposed || !current(active)) return;
+        if (!result || disposed || !current(active)) return;
         if (result.status === 'failed') {
           setPortionReview({
             status: 'failed',
             message:
-              '2.5D processing failed. Please try another photo. The original photo is retained.',
+              'Perspective normalization or composition unavailable. Your original photo is retained. If it already shows a three-quarter angle, confirm that here, or supply a same-serving reference photo.',
           });
           return;
         }
-        const blob = await active.client.readDraftPortionImage(venueId, draftId, photoId);
+        if (!result.reviewToken) throw new Error('portion_review_unavailable');
+        const blob = await active.client.readDraftPortionImage(
+          venueId,
+          draftId,
+          photoId,
+          result.reviewToken,
+        );
         if (disposed || !current(active)) return;
         previewUrl = URL.createObjectURL(blob);
-        setPortionReview({ status: 'needs_review', previewUrl, approved: result.approved });
+        setPortionReview({
+          status: 'needs_review',
+          previewUrl,
+          approved: result.approved,
+          reviewToken: result.reviewToken,
+        });
       })
-      .catch(() => {
+      .catch((reason: unknown) => {
         if (!disposed && current(active)) {
           setPortionReview({
             status: 'failed',
-            message:
-              '2.5D processing failed. Please try again or use another photo. The original photo is retained.',
+            message: portionFailureMessage(reason),
           });
         }
       });
@@ -520,11 +708,24 @@ export function OwnerMenuWorkspace({
       disposed = true;
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
-  }, [view, editing?.id, editing?.form.photoId, pendingPhoto, venueId, current, portionRetry]);
+  }, [
+    view,
+    editing?.id,
+    editing?.form.photoId,
+    editing?.form.alternatePhoto?.photoId,
+    pendingPhoto,
+    pendingAlternatePhoto,
+    venueId,
+    current,
+    portionRequest,
+  ]);
 
   const dirty =
     (view === 'details' && detailsDirty) ||
-    Boolean(editing && (JSON.stringify(editing.form) !== editing.saved || pendingPhoto));
+    Boolean(
+      editing &&
+        (JSON.stringify(editing.form) !== editing.saved || pendingPhoto || pendingAlternatePhoto),
+    );
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
@@ -557,7 +758,10 @@ export function OwnerMenuWorkspace({
       if (current(active)) setBusy(false);
     }
   };
-  const reload = () => void run((active) => load(active));
+  const reload = () =>
+    void run(async (active) => {
+      if (await load(active)) setThumbnailReload((version) => version + 1);
+    });
   // Adam's staging test: waiting for the full reload after each remove made deletes take 5-7 s and
   // silently ignored the next click. The removal response already carries the saved row, so the
   // list updates at once and the rest refreshes in the background. A later command supersedes this
@@ -617,6 +821,7 @@ export function OwnerMenuWorkspace({
     setReviewChecked(false);
     setLicenseChecked(false);
     setPendingPhoto(null);
+    setPendingAlternatePhoto(null);
     setView('edit');
   };
   const nextSource = (next?: MenuSource) => {
@@ -733,6 +938,7 @@ export function OwnerMenuWorkspace({
       setReviewChecked(false);
       setLicenseChecked(false);
       setPendingPhoto(null);
+      setPendingAlternatePhoto(null);
       setView('edit');
     });
   };
@@ -755,17 +961,26 @@ export function OwnerMenuWorkspace({
     setUploads([]);
     if (files.length) uploadFiles(files);
   };
-  const saveDish = (stayOnEditor = false) =>
+  const saveDish = (stayOnEditor = false, useOriginalAngle = false) => {
+    if (!editing || running.current) return;
+    if ((pendingPhoto || editing.form.photoId) && !licenseChecked) {
+      setError('Confirm you have the right to use this photo.');
+      return;
+    }
+    const alternate = pendingAlternatePhoto;
+    if (alternate && alternate.validation !== 'ready') {
+      document.getElementById('s09-alternate-picker')?.focus();
+      return;
+    }
+    if (alternate && !alternate.confirmed) {
+      setError(CONFIRM_ALTERNATE_PHOTO);
+      alternatePhotoConfirmation.current?.focus();
+      return;
+    }
     void run(async (active) => {
-      if (!editing) return;
-      if (editing.form.origin === 'manual') {
-        let saved = editing.draft;
-        const input = manualSaveCommand(editing.form, saved?.draft_version ?? 0, newCommandId());
-        input.commandId = command('dish', [editing.id, input.expectedVersion, input.fields]);
-        saved = await active.client.saveManualDraft(venueId, editing.id, input);
-        if (!current(active)) return;
-        let form = dishFromManualDraft(saved);
-        setEditing({ ...editing, draft: saved, form, saved: JSON.stringify(form) });
+      const editorGeneration = viewGeneration.current;
+      const stillEditing = () => current(active) && editorGeneration === viewGeneration.current;
+      const withSelectedPhotos = async (form: DishForm): Promise<DishForm | null> => {
         if (pendingPhoto) {
           if (photoAttempt.current?.file !== pendingPhoto)
             photoAttempt.current = { file: pendingPhoto, key: newIdempotencyKey() };
@@ -775,37 +990,60 @@ export function OwnerMenuWorkspace({
             pendingPhoto,
             photoAttempt.current.key,
           );
+          if (!stillEditing()) return null;
           form = { ...form, photoId: photo.id };
-          const attach = manualSaveCommand(
-            form,
-            saved.draft_version!,
-            command('attach-photo', [editing.id, saved.draft_version, photo.id]),
-          );
-          saved = await active.client.saveManualDraft(venueId, editing.id, attach);
-          if (!current(active)) return;
-          form = dishFromManualDraft(saved);
-          setPendingPhoto(null);
+        }
+        if (!alternate || !form.photoId) return form;
+        const photo = await active.client.uploadDraftPhoto(
+          venueId,
+          editing.id,
+          alternate.file,
+          alternate.key,
+        );
+        if (!stillEditing()) return null;
+        if (photo.id === form.photoId) {
+          setError('Choose a different photo for the three-quarter angle.');
+          return null;
+        }
+        if (photo.verificationStatus !== 'verified') {
+          await active.client.approveDraftPhoto(venueId, editing.id, photo.id, {
+            commandId: command('review-alternate-photo', [editing.id, photo.id, alternate.key]),
+          });
+          if (!stillEditing()) return null;
+        }
+        return { ...form, alternatePhoto: { photoId: photo.id, sourcePhotoId: form.photoId } };
+      };
+      let photoId = editing.form.photoId;
+      if (editing.form.origin === 'manual') {
+        let saved = editing.draft;
+        const saveManual = (form: DishForm, version: number) => {
+          const input = manualSaveCommand(form, version, newCommandId());
+          input.commandId = command('dish', [editing.id, input.expectedVersion, input.fields]);
+          return active.client.saveManualDraft(venueId, editing.id, input);
+        };
+        // A new draft must exist before photos can be uploaded to it.
+        if (!saved && pendingPhoto) {
+          saved = await saveManual(editing.form, 0);
+          if (!stillEditing()) return;
+          const form = keepSuggestionMarkers(editing.form, dishFromManualDraft(saved));
           setEditing({ ...editing, draft: saved, form, saved: JSON.stringify(form) });
         }
+        const savedForm = await withSelectedPhotos(editing.form);
+        if (!savedForm) return;
+        saved = await saveManual(savedForm, saved?.draft_version ?? 0);
+        if (!stillEditing()) return;
+        const form = keepSuggestionMarkers(editing.form, dishFromManualDraft(saved));
+        setPendingPhoto(null);
+        setEditing({ ...editing, draft: saved, form, saved: JSON.stringify(form) });
+        photoId = form.photoId;
       } else if (editing.session && editing.form.source) {
         const session = editing.session;
         const item = session.items.find(
           (value) => value.candidate.candidate_id === editing.form.source?.candidateId,
         );
         if (!item) return;
-        let savedForm = editing.form;
-        if (pendingPhoto) {
-          if (photoAttempt.current?.file !== pendingPhoto)
-            photoAttempt.current = { file: pendingPhoto, key: newIdempotencyKey() };
-          const photo = await active.client.uploadDraftPhoto(
-            venueId,
-            editing.id,
-            pendingPhoto,
-            photoAttempt.current.key,
-          );
-          if (!current(active)) return;
-          savedForm = { ...savedForm, photoId: photo.id };
-        }
+        const savedForm = await withSelectedPhotos(editing.form);
+        if (!savedForm) return;
         const corrected = reviewCorrection(item, savedForm);
         if (corrected) {
           const input = {
@@ -826,9 +1064,13 @@ export function OwnerMenuWorkspace({
               ]),
             },
           );
-          if (!current(active)) return;
+          if (!stillEditing()) return;
           setPendingPhoto(null);
-          const form = dishFromReviewItem(session.extractionResult.extraction_id, updated);
+          const form = keepSuggestionMarkers(
+            editing.form,
+            dishFromReviewItem(session.extractionResult.extraction_id, updated),
+          );
+          photoId = form.photoId;
           setEditing({
             ...editing,
             form,
@@ -842,17 +1084,16 @@ export function OwnerMenuWorkspace({
           });
         }
       }
+      if (alternate) setPendingAlternatePhoto(null);
+      if (stayOnEditor && photoId)
+        setPortionRequest({ draftId: editing.id, photoId, editorGeneration, useOriginalAngle });
       await load(active);
-      if (!current(active)) return;
+      if (!stillEditing()) return;
       // An extracted dish counts as reviewed once it is saved with both boxes ticked.
       if (editing.form.origin === 'extracted' && reviewChecked)
         setReviewedIds((ids) => new Set(ids).add(editing.id));
       setNotice('Draft saved. This has not approved or published your menu.');
-      // Explicit 2.5D preparation remains on S09 while the saved photo generates.
       // Normal Continue to review retains the authored S09 -> S10 navigation.
-      // A new photo already triggers generation; retry explicitly only for the saved photo.
-      if (stayOnEditor && !pendingPhoto && editing.form.photoId)
-        setPortionRetry((attempt) => attempt + 1);
       if (!stayOnEditor) {
         setEditing(null);
         setPendingPhoto(null);
@@ -860,6 +1101,44 @@ export function OwnerMenuWorkspace({
         setView('review');
       }
     });
+  };
+
+  // Start once after the single upload's rights confirmation. Failed runs retain
+  // the photo and use the explicit retry control, never an automatic paid loop.
+  useEffect(() => {
+    if (
+      view !== 'edit' ||
+      !pendingPhoto ||
+      !licenseChecked ||
+      busy ||
+      running.current ||
+      !editing?.form.name.trim() ||
+      Boolean(editing.form.aiIng?.length || editing.form.aiAlg?.length) ||
+      Boolean(
+        pendingAlternatePhoto &&
+          (!pendingAlternatePhoto.confirmed || pendingAlternatePhoto.validation !== 'ready'),
+      ) ||
+      autoProcessedPhoto.current === pendingPhoto
+    )
+      return;
+    autoProcessedPhoto.current = pendingPhoto;
+    saveDish(
+      true,
+      confirmedOriginalAngle === pendingPhoto &&
+        !pendingAlternatePhoto &&
+        !editing.form.alternatePhoto,
+    );
+  }, [
+    view,
+    pendingPhoto,
+    pendingAlternatePhoto,
+    confirmedOriginalAngle,
+    licenseChecked,
+    busy,
+    editing?.form.name,
+    editing?.form.aiIng,
+    editing?.form.aiAlg,
+  ]);
 
   const reviewDrafts = drafts.filter(
     (draft) => !draft.removed_at && !['rejected', 'superseded'].includes(draft.review_status),
@@ -1237,13 +1516,44 @@ export function OwnerMenuWorkspace({
           photoPending={Boolean(pendingPhoto)}
           calibrationPhotoUnavailable={calibrationPhotoUnavailable}
           {...(portionReview ? { portionReview } : {})}
-          onGeneratePortion={() => saveDish(true)}
+          onGeneratePortion={(useOriginalAngle = false) => {
+            if (
+              !licenseChecked ||
+              (!pendingPhoto && !editing.form.photoId) ||
+              portionReview?.status === 'processing'
+            )
+              return;
+            if (useOriginalAngle && (editing.form.alternatePhoto || pendingAlternatePhoto)) return;
+            saveDish(
+              true,
+              useOriginalAngle ||
+                Boolean(
+                  pendingPhoto &&
+                    pendingPhoto === confirmedOriginalAngle &&
+                    !pendingAlternatePhoto &&
+                    !editing.form.alternatePhoto,
+                ),
+            );
+          }}
+          allowOriginalAngle={!editing.form.alternatePhoto && !pendingAlternatePhoto}
           onApprovePortion={() => {
             const id = editing.id;
             const photoId = editing.form.photoId;
-            if (!photoId || pendingPhoto || portionReview?.status !== 'needs_review') return;
+            if (
+              !photoId ||
+              pendingPhoto ||
+              pendingAlternatePhoto ||
+              portionReview?.status !== 'needs_review' ||
+              !portionReview.reviewToken
+            )
+              return;
             void run(async (active) => {
-              await active.client.approveDraftPortion(venueId, id, photoId);
+              await active.client.approveDraftPortion(
+                venueId,
+                id,
+                photoId,
+                portionReview!.reviewToken!,
+              );
               if (current(active)) {
                 setPortionReview((previous) =>
                   previous?.status === 'needs_review' ? { ...previous, approved: true } : previous,
@@ -1285,16 +1595,21 @@ export function OwnerMenuWorkspace({
                 onChange={(event) => {
                   const selectedFile = event.target.files?.[0];
                   const file = selectedFile ? typedMenuFile(selectedFile) : undefined;
-                  if (
-                    file &&
-                    file.size > 0 &&
-                    file.size <= 12_000_000 &&
-                    ['image/jpeg', 'image/png'].includes(file.type)
-                  ) {
+                  if (file && validDishPhoto(file)) {
+                    setPortionRequest(null);
                     setPendingPhoto(file);
+                    setPendingAlternatePhoto(null);
+                    if (error === CONFIRM_ALTERNATE_PHOTO) setError(null);
                     setEditing((latest) =>
                       latest
-                        ? { ...latest, form: { ...latest.form, portionCalibration: null } }
+                        ? {
+                            ...latest,
+                            form: {
+                              ...latest.form,
+                              portionCalibration: null,
+                              ...(latest.form.alternatePhoto && { alternatePhoto: null }),
+                            },
+                          }
                         : latest,
                     );
                     setLicenseChecked(false);
@@ -1302,6 +1617,133 @@ export function OwnerMenuWorkspace({
                 }}
               />
             </>
+          }
+          alternatePhoto={
+            (pendingPhoto || editing.form.photoId) && (
+              <div className="s09-alternate-photo">
+                <h3>Three-quarter photo (optional)</h3>
+                <p id="s09-alternate-hint">
+                  Add a real photo of the same serving from a three-quarter angle. JPEG or PNG, up
+                  to 4 MB and 2048 pixels per side.
+                </p>
+                {pendingPhoto && !alternatePhotoSource && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={confirmedOriginalAngle === pendingPhoto}
+                      onChange={(event) =>
+                        setConfirmedOriginalAngle(event.target.checked ? pendingPhoto : null)
+                      }
+                    />{' '}
+                    My original photo already shows a three-quarter angle.
+                  </label>
+                )}
+                {shownAlternate?.url ? (
+                  <div className="s09-photo has">
+                    <img src={shownAlternate.url} alt="Three-quarter dish photo" />
+                  </div>
+                ) : alternatePhotoSource ? (
+                  <p role="status">
+                    {shownAlternate ? 'Three-quarter photo preview unavailable.' : 'Loading photo…'}
+                  </p>
+                ) : null}
+                <Btn
+                  id="s09-alternate-picker"
+                  type="button"
+                  size="md"
+                  aria-describedby={
+                    alternatePhotoIssue ? 's09-alternate-file-error' : 's09-alternate-hint'
+                  }
+                  onClick={() => alternatePhotoPicker.current?.click()}
+                >
+                  {alternatePhotoSource ? 'Replace three-quarter photo' : 'Add three-quarter photo'}
+                </Btn>
+                <input
+                  ref={alternatePhotoPicker}
+                  aria-label="Three-quarter photo"
+                  aria-describedby={
+                    alternatePhotoIssue ? 's09-alternate-file-error' : 's09-alternate-hint'
+                  }
+                  aria-invalid={Boolean(alternatePhotoIssue) || undefined}
+                  className="pp-onboard-hidden-input"
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  onChange={(event) => {
+                    const selected = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (!selected) return;
+                    const file = typedMenuFile(selected);
+                    const key = newIdempotencyKey();
+                    setError(null);
+                    setPendingAlternatePhoto({
+                      file,
+                      key,
+                      confirmed: false,
+                      validation: 'checking',
+                    });
+                    void validateAlternatePhoto(file).then((validation) => {
+                      setPendingAlternatePhoto((pending) =>
+                        pending?.key === key ? { ...pending, validation } : pending,
+                      );
+                    });
+                  }}
+                />
+                {alternateValidation === 'checking' && <p role="status">Checking photo…</p>}
+                {alternatePhotoIssue && (
+                  <p id="s09-alternate-file-error" className="pp-field__error" role="alert">
+                    {alternatePhotoIssue}
+                  </p>
+                )}
+                {(alternatePhotoSource || pendingAlternatePhoto) && (
+                  <Btn
+                    type="button"
+                    kind="text"
+                    size="md"
+                    onClick={() => {
+                      if (pendingAlternatePhoto) {
+                        setPendingAlternatePhoto(null);
+                        setError(null);
+                      } else {
+                        setEditing({ ...editing, form: { ...editing.form, alternatePhoto: null } });
+                      }
+                    }}
+                  >
+                    {pendingAlternatePhoto
+                      ? 'Discard selected three-quarter photo'
+                      : 'Remove three-quarter photo'}
+                  </Btn>
+                )}
+                {pendingAlternatePhoto?.validation === 'ready' && (
+                  <>
+                    <label className="s09-check">
+                      <input
+                        ref={alternatePhotoConfirmation}
+                        type="checkbox"
+                        checked={pendingAlternatePhoto.confirmed}
+                        aria-invalid={error === CONFIRM_ALTERNATE_PHOTO || undefined}
+                        aria-describedby={
+                          error === CONFIRM_ALTERNATE_PHOTO ? 's09-alternate-error' : undefined
+                        }
+                        onChange={(event) => {
+                          const confirmed = event.currentTarget.checked;
+                          setPendingAlternatePhoto({ ...pendingAlternatePhoto, confirmed });
+                          if (confirmed && error === CONFIRM_ALTERNATE_PHOTO) setError(null);
+                        }}
+                      />
+                      <span>
+                        I have the right to use this three-quarter photo and confirm it is a real
+                        photo of the same dish and serving.
+                      </span>
+                    </label>
+                    {error === CONFIRM_ALTERNATE_PHOTO && (
+                      <p id="s09-alternate-error" className="pp-field__error" role="alert">
+                        {error}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )
           }
           onChange={(form) => {
             if (!busy) {
@@ -1311,7 +1753,7 @@ export function OwnerMenuWorkspace({
           }}
           onSave={saveDish}
           busy={busy}
-          error={error}
+          error={error === CONFIRM_ALTERNATE_PHOTO ? null : error}
           evidence={item && editing.session ? evidenceExcerpts(editing.session, item) : []}
           saveLabel={editBack ? 'Continue to review' : 'Save draft'}
           cancelLabel={editBack ? 'Back' : 'Cancel'}
@@ -1328,6 +1770,7 @@ export function OwnerMenuWorkspace({
             ) {
               setEditing(null);
               setPendingPhoto(null);
+              setPendingAlternatePhoto(null);
               if (editBack) {
                 const back = editBack;
                 setEditBack(null);
@@ -1484,9 +1927,13 @@ export function OwnerMenuWorkspace({
                   const effective = reviewDishes.find((dish) => dish.id === draft.id);
                   return (
                     <div key={draft.id} className="mrow">
-                      <span className="thumb">
-                        <Icon n="menu" s={24} />
-                      </span>
+                      <SavedDishThumbnail
+                        key={effective?.photoId}
+                        draftId={draft.id}
+                        photoId={effective?.photoId}
+                        readPhoto={readRowPhoto}
+                        reloadVersion={thumbnailReload}
+                      />
                       <span className="dn">
                         {effective?.name ?? draft.name ?? 'Untitled dish'}
                         <small>
@@ -1544,7 +1991,27 @@ export function OwnerMenuWorkspace({
       {content}
     </section>
   );
-  if (view === 'review') return content;
+  const artwork = (
+    <IngredientArtwork
+      key={`${actorId}:${venueId}`}
+      apiBase={apiBase}
+      venueId={venueId}
+      jobIds={jobs
+        .filter((job) => job.status === 'complete' || job.status === 'incomplete')
+        .map((job) => job.id)
+        .sort()
+        .join(',')}
+      getAccessToken={getAccessToken}
+      onAccessFailure={onAccessFailure}
+    />
+  );
+  if (view === 'review')
+    return (
+      <>
+        {content}
+        {artwork}
+      </>
+    );
   if (view === 'edit' && section === 'menu' && editBack === null) return renderShell(body);
   return ['details', 'sources', 'url', 'photo', 'pdf', 'processing', 'edit', 'publish'].includes(
     view,
@@ -1560,6 +2027,11 @@ export function OwnerMenuWorkspace({
       {content}
     </OnboardingLayout>
   ) : (
-    renderShell(body)
+    renderShell(
+      <>
+        {body}
+        {artwork}
+      </>,
+    )
   );
 }

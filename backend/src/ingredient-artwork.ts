@@ -13,6 +13,8 @@ import { withOwnerMenuTransaction } from './owner-menu';
 import { authorizeStaffVenue } from './staff-venue';
 
 export const artworkKey = (venue: string, sha: string) => `ingredient-artwork/${venue}/${sha}.png`;
+export const artworkCandidateKey = (venue: string, id: string) =>
+  `private-ingredient-candidates/${venue}/${id}.json`;
 export type ArtworkStorage = {
   put(
     key: string,
@@ -23,7 +25,10 @@ export type ArtworkStorage = {
   head?(key: string): Promise<{ uploaded?: Date | string } | null>;
 };
 
-export function reviewedPng(input: Extract<ArtworkCommand, { status: 'approved' }>): Uint8Array {
+type ArtworkApproval = Extract<ArtworkCommand, { status: 'approved' }>;
+type CandidateRow = { id: string; label: string; expected_version: number; status: string };
+
+export function reviewedPng(input: ArtworkApproval): Uint8Array {
   const data = Buffer.from(input.pngBase64, 'base64');
   if (
     data.toString('base64') !== input.pngBase64 ||
@@ -64,6 +69,88 @@ export function reviewedPng(input: Extract<ArtworkCommand, { status: 'approved' 
   return data;
 }
 
+export async function readCandidateApproval(
+  storage: Pick<ArtworkStorage, 'get'> | undefined,
+  venue: string,
+  candidate: Pick<CandidateRow, 'id' | 'label' | 'expected_version'>,
+): Promise<ArtworkApproval | null> {
+  const object = await storage?.get?.(artworkCandidateKey(venue, candidate.id));
+  if (!object || object.size > 1_400_000) return null;
+  const bytes = await object.arrayBuffer();
+  if (bytes.byteLength > 1_400_000) throw new IngestionError('invalid_candidate', 503);
+  try {
+    const approval = ArtworkCommandSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    if (
+      approval.status === 'approved' &&
+      approval.commandId === candidate.id &&
+      approval.label === candidate.label &&
+      approval.expectedVersion === candidate.expected_version
+    ) {
+      reviewedPng(approval);
+      return approval;
+    }
+  } catch {
+    throw new IngestionError('invalid_candidate', 503);
+  }
+  throw new IngestionError('invalid_candidate', 503);
+}
+
+async function candidateRow(client: Client, venue: string, id: string, lock = false) {
+  const result = await client.query<CandidateRow>(
+    `SELECT id,label,expected_version,status FROM app_private.ingredient_artwork_generation
+    WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
+    [venue, id],
+  );
+  return result.rows[0];
+}
+
+function checkCandidateApproval(input: ArtworkApproval, candidate: CandidateRow) {
+  if (
+    candidate.status !== 'needs_review' ||
+    candidate.label !== input.label ||
+    candidate.expected_version !== input.expectedVersion
+  ) {
+    throw new IngestionError('candidate_conflict', 409);
+  }
+}
+
+async function lockArtworkLabel(client: Client, venue: string, label: string) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    `ingredient-artwork:${venue}:${label}`,
+  ]);
+}
+
+async function currentArtwork(client: Client, venue: string, label: string) {
+  const current = await client.query<{ stream_id: string; version: number }>(
+    'SELECT stream_id,version FROM app_private.ingredient_artwork_current WHERE tenant_id=$1 AND label=$2',
+    [venue, label],
+  );
+  return current.rows[0];
+}
+
+export async function rejectArtworkCandidate(
+  client: Client,
+  actor: string,
+  venue: string,
+  id: string,
+) {
+  await withOwnerMenuTransaction(client, actor, venue, async () => {
+    const candidate = await candidateRow(client, venue, id, true);
+    if (!candidate) throw new IngestionError('not_found', 404);
+    if (candidate.status !== 'needs_review') throw new IngestionError('candidate_conflict', 409);
+    await lockArtworkLabel(client, venue, candidate.label);
+    const current = await currentArtwork(client, venue, candidate.label);
+    if ((current?.version ?? 0) !== candidate.expected_version)
+      throw new IngestionError('candidate_conflict', 409);
+    const rejected = await client.query(
+      `UPDATE app_private.ingredient_artwork_generation SET status='rejected'
+      WHERE tenant_id=$1 AND id=$2 AND status='needs_review'`,
+      [venue, id],
+    );
+    if (rejected.rowCount !== 1) throw new IngestionError('candidate_conflict', 409);
+  });
+}
+
 type ArtEvent = {
   tenant_id: string;
   stream_id: string;
@@ -99,13 +186,17 @@ async function preflightArtworkReview(
   venue: string,
   input: ArtworkCommand,
   requestHash: string,
-): Promise<ArtworkState | null> {
+  requireCandidate: boolean,
+): Promise<{ cached?: ArtworkState; candidate?: CandidateRow }> {
   // Use a writable transaction because authorizeStaffVenue acquires FOR SHARE
   // on app_private.staff_membership, which PostgreSQL rejects in READ ONLY mode.
   await client.query('BEGIN');
   try {
     await authorizeStaffVenue(client, actor, venue, true);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [venue]);
+    const candidate =
+      input.status === 'approved' ? await candidateRow(client, venue, input.commandId) : undefined;
+    if (requireCandidate && !candidate) throw new IngestionError('not_found', 404);
     const receipt = await client.query<{ request_hash: string; result: unknown }>(
       'SELECT request_hash,result FROM app_private.es_command WHERE tenant_id=$1 AND actor_id=$2 AND idempotency_key=$3',
       [venue, actor, input.commandId],
@@ -115,16 +206,14 @@ async function preflightArtworkReview(
         throw new CommandError('command_conflict', 409);
       const cached = ArtworkStateSchema.parse(receipt.rows[0].result);
       await client.query('COMMIT');
-      return cached;
+      return { cached };
     }
-    const current = await client.query<{ stream_id: string; version: number }>(
-      'SELECT stream_id,version FROM app_private.ingredient_artwork_current WHERE tenant_id=$1 AND label=$2',
-      [venue, input.label],
-    );
-    if ((current.rows[0]?.version ?? 0) !== input.expectedVersion)
+    if (candidate && input.status === 'approved') checkCandidateApproval(input, candidate);
+    const current = await currentArtwork(client, venue, input.label);
+    if ((current?.version ?? 0) !== input.expectedVersion)
       throw new CommandError('version_conflict', 409);
     await client.query('COMMIT');
-    return null;
+    return candidate ? { candidate } : {};
   } catch (error) {
     try {
       await client.query('ROLLBACK');
@@ -163,23 +252,47 @@ async function uploadImmutableArtwork(
   }
 }
 
+function artworkReviewMetadata(input: ArtworkCommand) {
+  const { pngBase64: _bytes, ...metadata } = { pngBase64: undefined, ...input };
+  return metadata;
+}
+
+function artworkReviewHash(metadata: ReturnType<typeof artworkReviewMetadata>) {
+  return createHash('sha256')
+    .update(JSON.stringify({ type: 'ingredient.artwork.review', ...metadata }))
+    .digest('hex');
+}
+
 export async function reviewArtwork(
   client: Client,
   actor: string,
   venue: string,
   raw: ArtworkCommand,
   storage: ArtworkStorage,
+  requireCandidate = false,
 ): Promise<ArtworkState> {
   const input = ArtworkCommandSchema.parse(raw);
   const bytes = input.status === 'approved' ? reviewedPng(input) : null;
-  const { pngBase64: _bytes, ...metadata } = { pngBase64: undefined, ...input };
-  const hash = createHash('sha256')
-    .update(JSON.stringify({ type: 'ingredient.artwork.review', ...metadata }))
-    .digest('hex');
+  const metadata = artworkReviewMetadata(input);
+  const hash = artworkReviewHash(metadata);
 
   // Phase A: Preflight auth, idempotency, and expectedVersion without holding a write tx.
-  const cached = await preflightArtworkReview(client, actor, venue, input, hash);
+  const { cached, candidate } = await preflightArtworkReview(
+    client,
+    actor,
+    venue,
+    input,
+    hash,
+    requireCandidate,
+  );
   if (cached) return cached;
+
+  if (candidate) {
+    const preview = await readCandidateApproval(storage, venue, candidate);
+    if (!preview) throw new IngestionError('invalid_candidate', 503);
+    if (artworkReviewHash(artworkReviewMetadata(preview)) !== hash)
+      throw new IngestionError('candidate_conflict', 409);
+  }
 
   // Phase B: Upload immutable content-addressed bytes outside any PostgreSQL transaction.
   if (bytes && input.status === 'approved') {
@@ -199,26 +312,28 @@ export async function reviewArtwork(
       if (receipt.rows[0].request_hash !== hash) throw new CommandError('command_conflict', 409);
       return ArtworkStateSchema.parse(receipt.rows[0].result);
     }
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      `ingredient-artwork:${venue}:${input.label}`,
-    ]);
+    if (input.status === 'approved') {
+      // Rejection takes this same row lock before checking the artwork version.
+      const locked = await candidateRow(client, venue, input.commandId, true);
+      if (Boolean(locked) !== Boolean(candidate))
+        throw new IngestionError('candidate_conflict', 409);
+      if (locked) checkCandidateApproval(input, locked);
+    }
+    await lockArtworkLabel(client, venue, input.label);
     if (input.status === 'approved') {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
         `ingredient-artwork-blob:${venue}:${input.sha256}`,
       ]);
     }
-    const current = await client.query<{ stream_id: string; version: number }>(
-      'SELECT stream_id,version FROM app_private.ingredient_artwork_current WHERE tenant_id=$1 AND label=$2',
-      [venue, input.label],
-    );
-    if ((current.rows[0]?.version ?? 0) !== input.expectedVersion)
+    const current = await currentArtwork(client, venue, input.label);
+    if ((current?.version ?? 0) !== input.expectedVersion)
       throw new CommandError('version_conflict', 409);
     if (bytes && input.status === 'approved') {
       // GC may have deleted Phase B's object while we waited for this blob lock.
       // Repair under the transaction lock; pooled connections cannot use session locks.
       await uploadImmutableArtwork(storage, venue, input.sha256, bytes);
     }
-    const stream = current.rows[0]?.stream_id ?? randomUUID();
+    const stream = current?.stream_id ?? randomUUID();
     const state: ArtworkState = {
       label: input.label,
       version: input.expectedVersion + 1,

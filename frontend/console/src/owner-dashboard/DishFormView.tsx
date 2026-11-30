@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import { TextField } from '../foundations/TextField';
-import { CategoryField, mergeCategories } from './category-field';
+import { CategoryField, DietaryField, mergeCategories } from './category-field';
 import { Btn, Icon } from './controls';
 import type { MenuItem } from './data';
 import type { EditState } from './menu';
@@ -36,6 +36,10 @@ export function DishFormView({
   suggestAllergens,
   draftDescription,
   descriptionActionLabel = 'Draft with AI',
+  allergenLabel,
+  detectAllergens,
+  ingredientsInDescription,
+  allergenNotes,
   currency = 'USD',
   allowZeroPrice = false,
   busy = false,
@@ -43,17 +47,19 @@ export function DishFormView({
   sourceNote,
   evidence,
   photo,
+  alternatePhoto,
   portionCalibrationControl,
   portionReview,
   onApprovePortion,
   onGeneratePortion,
+  allowOriginalAngle = false,
 }: {
   ed: Extract<EditState, { step: 'form' | 'review' }>;
   setEd: (e: EditState) => void;
   orig: MenuItem | null;
   cancel: () => void;
   toReview: () => void;
-  /** Onboarding (S9 -> S10): "I reviewed the AI-drafted text and ingredients" must always be ticked. */
+  /** Onboarding (S9 -> S10) always requires the review checkbox. */
   requireReviewBox?: boolean;
   categories: readonly string[];
   /** Keeps a new category for the page, so the next Add or Edit form offers it too. */
@@ -64,6 +70,14 @@ export function DishFormView({
   suggestAllergens?: (name: string, ingredients: string[]) => Promise<string[]>;
   draftDescription?: (name: string, ingredients: string[]) => Promise<string>;
   descriptionActionLabel?: string;
+  /** Maps a typed allergen to the value to store, or explains why it cannot be added. */
+  allergenLabel?: (text: string) => { value: string } | { error: string };
+  /** Allergens named by ingredients, proposed for review; a plain word match, no AI. */
+  detectAllergens?: (ingredients: readonly string[]) => { allergen: string; ingredient: string }[];
+  /** Ingredients written in the description but missing from the list; a plain split, no AI. */
+  ingredientsInDescription?: (description: string, existing: readonly string[]) => string[];
+  /** Notes for ingredients that point to an allergen with no supported code (gluten, molluscs). */
+  allergenNotes?: (ingredients: readonly string[]) => string[];
   currency?: string;
   allowZeroPrice?: boolean;
   busy?: boolean;
@@ -71,6 +85,7 @@ export function DishFormView({
   sourceNote?: ReactNode;
   evidence?: ReactNode;
   photo?: ReactNode;
+  alternatePhoto?: ReactNode;
   portionCalibrationControl?: ReactNode;
   /** Private owner-only preview, never public publication evidence. */
   portionReview?: {
@@ -80,9 +95,11 @@ export function DishFormView({
     approved?: boolean;
   };
   onApprovePortion?: () => void;
-  onGeneratePortion?: () => void;
+  onGeneratePortion?: (useOriginalAngle?: boolean) => void;
+  allowOriginalAngle?: boolean;
 }) {
   const dr = ed.draft;
+  const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
   const latest = useRef(ed);
   latest.current = ed;
   const mounted = useRef(true);
@@ -99,7 +116,10 @@ export function DishFormView({
   const [aiDraft, setAiDraft] = useState<string | null>(null);
   const [ingText, setIngText] = useState('');
   const [algText, setAlgText] = useState('');
+  const [algError, setAlgError] = useState('');
+  const [ingError, setIngError] = useState('');
   const [suggestionError, setSuggestionError] = useState('');
+  const [algNote, setAlgNote] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (p: Partial<MenuItem>) => setEd({ ...ed, draft: { ...dr, ...p } });
   // Any AI suggestion needs a fresh review.
@@ -120,7 +140,7 @@ export function DishFormView({
     if (!imageFor(d)) er['f-photo'] = 'Add a photo of the dish';
     if (d.upload && !d.rights) er['f-rights'] = 'Confirm you have the right to use this photo';
     if ((requireReviewBox || d.aiUsed) && !d.aiReviewed)
-      er['f-ai'] = 'Confirm you reviewed the AI-drafted text and ingredients';
+      er['f-ai'] = 'Confirm you reviewed the dish details';
     return er;
   };
   const ready = Object.keys(check(dr)).length === 0;
@@ -161,19 +181,75 @@ export function DishFormView({
         {err(id)}
       </p>
     );
-  const addTo = (key: 'ing' | 'alg', text: string, clear: () => void) => {
+  // A repeat is not added again, and the owner is told why instead of nothing happening.
+  const addTo = (
+    key: 'ing' | 'alg',
+    text: string,
+    clear: () => void,
+    warn: (message: string) => void,
+    typed = text,
+    also: Partial<MenuItem> = {},
+  ): boolean => {
     const t = text.trim();
-    if (!t || dr[key].some((x) => x.toLowerCase() === t.toLowerCase())) return;
-    set({ [key]: [...dr[key], t] });
+    if (!t) return false;
+    const existing = dr[key].find((x) => x.toLowerCase() === t.toLowerCase());
+    if (existing) {
+      const asTyped = typed.trim();
+      warn(
+        asTyped.toLowerCase() === existing.toLowerCase()
+          ? `“${existing}” is already in the list.`
+          : `“${asTyped}” is already in the list as ${existing}.`,
+      );
+      return false;
+    }
+    set({ [key]: [...dr[key], t], ...also });
     clear();
+    return true;
   };
+  // Allergens an ingredient names, not already listed. They are added as proposals with the
+  // dashed tag, so the review box must be ticked before the dish can continue.
+  const newAllergens = (ingredients: readonly string[]) => {
+    const found = (detectAllergens?.(ingredients) ?? []).filter(
+      (f) => !dr.alg.includes(f.allergen),
+    );
+    return found.filter((f, i) => found.findIndex((g) => g.allergen === f.allergen) === i);
+  };
+  // Each suggestion records every ingredient that suggested it, so removing those ingredients
+  // (or the description they came from) also removes the suggestion.
+  const sourcesOf = (ingredients: readonly string[], codes: readonly string[]) => {
+    const sources: Record<string, string[]> = {};
+    for (const item of ingredients)
+      for (const f of detectAllergens?.([item]) ?? [])
+        if (codes.includes(f.allergen))
+          sources[f.allergen] = [...(sources[f.allergen] ?? []), item];
+    return sources;
+  };
+  const proposeAllergens = (
+    found: { allergen: string }[],
+    from: readonly string[],
+  ): Partial<MenuItem> => {
+    const codes = found.map((f) => f.allergen);
+    return codes.length
+      ? {
+          alg: [...dr.alg, ...codes],
+          aiAlg: [...dr.aiAlg, ...codes],
+          algFrom: { ...dr.algFrom, ...sourcesOf(from, codes) },
+          aiUsed: true,
+          aiReviewed: false,
+        }
+      : {};
+  };
+  const suggestedNote = (codes: string[], because: string) =>
+    `Suggested ${listText(codes)} because ${because} may contain ${codes.length > 1 ? 'them' : 'it'}. Check before you continue.`;
+  const listText = (items: string[]) =>
+    items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
   const onEnter = (add: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       add();
     }
   };
-  // Tag 2324:15403; AI suggestions keep the dashed "AI" tag until the owner reviews them.
+  // Tag 2324:15403; suggestions (AI or word match) keep the dashed tag until the owner reviews them.
   const tags = (label: string, items: string[], aiItems: string[], remove: (t: string) => void) =>
     items.length > 0 && (
       <ul className="tags" aria-label={label}>
@@ -183,8 +259,8 @@ export function DishFormView({
             <li key={t} className={`tag${ai ? ' ai' : ''}`}>
               {t}
               {ai && (
-                <span className="ai-mark" title="Suggested by AI">
-                  AI
+                <span className="ai-mark" title="Suggested. Check it before you continue.">
+                  Suggested
                 </span>
               )}
               <button type="button" aria-label={`Remove ${t}`} onClick={() => remove(t)}>
@@ -195,8 +271,42 @@ export function DishFormView({
         })}
       </ul>
     );
-  const addIng = () => addTo('ing', ingText, () => setIngText(''));
-  const addAlg = () => addTo('alg', algText, () => setAlgText(''));
+  const addIng = () => {
+    const item = ingText.trim();
+    const found = newAllergens([item]);
+    const added = addTo(
+      'ing',
+      ingText,
+      () => setIngText(''),
+      setIngError,
+      ingText,
+      proposeAllergens(found, [item]),
+    );
+    if (added)
+      setAlgNote(
+        [
+          found.length
+            ? suggestedNote(
+                found.map((f) => f.allergen),
+                `“${item}”`,
+              )
+            : '',
+          ...(allergenNotes?.([item]) ?? []),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+  };
+  const addAlg = () => {
+    if (!algText.trim()) return;
+    const mapped = allergenLabel?.(algText);
+    if (mapped && 'error' in mapped) {
+      setAlgError(mapped.error);
+      return;
+    }
+    setAlgError('');
+    addTo('alg', mapped?.value ?? algText, () => setAlgText(''), setAlgError, algText);
+  };
   return (
     <form className="s09" onSubmit={submit} noValidate aria-busy={busy}>
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
@@ -260,6 +370,7 @@ export function DishFormView({
                     {fieldErr('f-rights')}
                   </div>
                 )}
+                {alternatePhoto}
               </section>
               <section className="card s09-sidecard s09-sidecard--25d" aria-labelledby="s09-25d">
                 <h2 id="s09-25d">2.5D preview</h2>
@@ -268,10 +379,40 @@ export function DishFormView({
                     kind="outlined"
                     size="md"
                     type="button"
-                    disabled={busy || !dr.upload}
-                    onClick={onGeneratePortion}
+                    disabled={
+                      busy ||
+                      !dr.upload ||
+                      !dr.rights ||
+                      pendingSuggestions ||
+                      portionReview?.status === 'processing'
+                    }
+                    onClick={() => {
+                      if (!dr.rights) {
+                        setErrs((prev) => ({
+                          ...prev,
+                          'f-rights': 'Confirm you have the right to use this photo',
+                        }));
+                        document.getElementById('f-rights')?.focus();
+                        return;
+                      }
+                      onGeneratePortion();
+                    }}
                   >
                     Save photo and generate 2.5D
+                  </Btn>
+                )}
+                {onGeneratePortion && !portionReview?.approved && pendingSuggestions && (
+                  <p>Review the suggested ingredients and allergens before saving for 2.5D.</p>
+                )}
+                {onGeneratePortion && allowOriginalAngle && portionReview?.status === 'failed' && (
+                  <Btn
+                    kind="outlined"
+                    size="md"
+                    type="button"
+                    disabled={busy || !dr.upload || !dr.rights || pendingSuggestions}
+                    onClick={() => onGeneratePortion(true)}
+                  >
+                    Use original as three-quarter reference
                   </Btn>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
@@ -409,7 +550,10 @@ export function DishFormView({
                 className="pp-input s09-textarea"
                 placeholder="Add description if available..."
                 value={dr.desc}
-                onChange={(e) => set({ desc: e.target.value })}
+                onChange={(e) => {
+                  setAlgNote('');
+                  set({ desc: e.target.value });
+                }}
               />
             </div>
             <div className="s09-airow">
@@ -475,8 +619,11 @@ export function DishFormView({
                 placeholder="Add an ingredient"
                 hint="Ingredients are hidden from diners until you approve them"
                 value={ingText}
-                {...errOf('f-ing')}
-                onChange={(e) => setIngText(e.target.value)}
+                {...(ingError ? { error: ingError } : errOf('f-ing'))}
+                onChange={(e) => {
+                  setIngText(e.target.value);
+                  setIngError('');
+                }}
                 onKeyDown={onEnter(addIng)}
               />
               <Btn
@@ -493,36 +640,79 @@ export function DishFormView({
                 kind="primary"
                 size="md"
                 type="button"
-                disabled={busy || !suggestIngredients}
+                disabled={busy || !(suggestIngredients || ingredientsInDescription)}
+                aria-label="Suggest ingredients"
                 onClick={() => {
                   setSuggestionError('');
-                  void suggestIngredients?.(dr.name)
-                    .then((items) => {
-                      if (!stillCurrent()) return;
-                      const s = items.filter((x) => !dr.ing.includes(x));
-                      if (!s.length) {
-                        setSuggestionError(
-                          'No additional ingredients were suggested. Your dish has not changed.',
-                        );
-                        return;
-                      }
-                      setAi({ ing: [...dr.ing, ...s], aiIng: [...dr.aiIng, ...s] });
-                    })
-                    .catch(
-                      () =>
-                        stillCurrent() &&
-                        setSuggestionError(
-                          'AI suggestions are unavailable. Your dish has not changed.',
-                        ),
+                  void (async () => {
+                    // The description split works without the AI service; saved scan
+                    // suggestions are added when that service is on.
+                    const local = ingredientsInDescription?.(dr.desc, dr.ing) ?? [];
+                    let remote: string[] = [];
+                    let failed = false;
+                    if (suggestIngredients)
+                      remote = await suggestIngredients(dr.name).catch(() => {
+                        failed = true;
+                        return [];
+                      });
+                    if (!stillCurrent()) return;
+                    const s = [...local, ...remote].filter(
+                      (x, i, all) =>
+                        !dr.ing.some((y) => y.toLowerCase() === x.toLowerCase()) &&
+                        all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i,
                     );
+                    if (!s.length) {
+                      setSuggestionError(
+                        failed
+                          ? 'AI suggestions are unavailable, and the description had no other ingredients. Your dish has not changed.'
+                          : 'No additional ingredients were found. Your dish has not changed.',
+                      );
+                      return;
+                    }
+                    // A failed AI check is reported even when the description split found some.
+                    if (failed)
+                      setSuggestionError(
+                        'AI suggestions are unavailable. Only the description was checked.',
+                      );
+                    const fromDesc = s.filter(
+                      (x) =>
+                        local.some((y) => y.toLowerCase() === x.toLowerCase()) &&
+                        !remote.some((y) => y.toLowerCase() === x.toLowerCase()),
+                    );
+                    const found = newAllergens(s);
+                    setAi({
+                      ing: [...dr.ing, ...s],
+                      aiIng: [...dr.aiIng, ...s],
+                      descIng: [...(dr.descIng ?? []), ...fromDesc],
+                      ...proposeAllergens(found, s),
+                    });
+                    setAlgNote(
+                      [
+                        found.length
+                          ? suggestedNote(
+                              found.map((f) => f.allergen),
+                              'the suggested ingredients',
+                            )
+                          : '',
+                        ...(allergenNotes?.(s) ?? []),
+                      ]
+                        .filter(Boolean)
+                        .join(' '),
+                    );
+                  })();
                 }}
               >
-                Suggest with AI
+                Suggest
               </Btn>
             </div>
-            {tags('Ingredients', dr.ing, dr.aiIng, (t) =>
-              set({ ing: dr.ing.filter((x) => x !== t), aiIng: dr.aiIng.filter((x) => x !== t) }),
-            )}
+            {tags('Ingredients', dr.ing, dr.aiIng, (t) => {
+              setAlgNote('');
+              set({
+                ing: dr.ing.filter((x) => x !== t),
+                aiIng: dr.aiIng.filter((x) => x !== t),
+                descIng: (dr.descIng ?? []).filter((x) => x !== t),
+              });
+            })}
           </div>
           <div className="s09-list">
             <div className="s09-inrow">
@@ -530,9 +720,13 @@ export function DishFormView({
                 id="f-alg"
                 label="Allergens"
                 placeholder="Add an allergen"
-                hint="Allergens are hidden from diners until you approve them"
+                hint={algNote || 'Allergens are hidden from diners until you approve them'}
                 value={algText}
-                onChange={(e) => setAlgText(e.target.value)}
+                {...(algError && { error: algError })}
+                onChange={(e) => {
+                  setAlgText(e.target.value);
+                  setAlgError('');
+                }}
                 onKeyDown={onEnter(addAlg)}
               />
               <Btn
@@ -549,40 +743,66 @@ export function DishFormView({
                 kind="primary"
                 size="md"
                 type="button"
-                disabled={busy || !suggestAllergens}
+                disabled={busy || !(suggestAllergens || detectAllergens)}
+                aria-label="Suggest allergens"
                 onClick={() => {
                   setSuggestionError('');
-                  void suggestAllergens?.(dr.name, dr.ing)
-                    .then((items) => {
-                      if (!stillCurrent()) return;
-                      const s = items.filter((x) => !dr.alg.includes(x));
-                      if (!s.length) {
-                        // An empty AI answer is not an allergen-free claim.
-                        setSuggestionError(
-                          items.length
-                            ? 'No additional allergens were suggested. Your dish has not changed.'
-                            : 'No allergens were suggested. This does not mean the dish is allergen-free. Your dish has not changed.',
-                        );
-                        return;
-                      }
-                      setAi({ alg: [...dr.alg, ...s], aiAlg: [...dr.aiAlg, ...s] });
-                    })
-                    .catch(
-                      () =>
-                        stillCurrent() &&
-                        setSuggestionError(
-                          'AI suggestions are unavailable. Your dish has not changed.',
-                        ),
+                  setAlgNote('');
+                  void (async () => {
+                    // Ingredient names are checked without the AI service; its guesses are
+                    // added when it is on. Both stay proposals until the owner reviews them.
+                    const local = newAllergens(dr.ing).map((f) => f.allergen);
+                    let remote: string[] = [];
+                    let failed = false;
+                    if (suggestAllergens)
+                      remote = await suggestAllergens(dr.name, dr.ing).catch(() => {
+                        failed = true;
+                        return [];
+                      });
+                    if (!stillCurrent()) return;
+                    setAlgNote((allergenNotes?.(dr.ing) ?? []).join(' '));
+                    const s = [...new Set([...local, ...remote])].filter(
+                      (x) => !dr.alg.includes(x),
                     );
+                    if (!s.length) {
+                      // An empty answer is not an allergen-free claim, and a failed AI check is
+                      // always reported.
+                      setSuggestionError(
+                        failed
+                          ? 'AI suggestions are unavailable, and the ingredient names suggested nothing new. This does not mean the dish is allergen-free. Your dish has not changed.'
+                          : dr.alg.length
+                            ? 'No additional allergens were found. Your dish has not changed.'
+                            : 'No allergens were found. This does not mean the dish is allergen-free. Your dish has not changed.',
+                      );
+                      return;
+                    }
+                    if (failed)
+                      setSuggestionError(
+                        'AI suggestions are unavailable. Only the ingredient names were checked.',
+                      );
+                    // Retain known ingredient support even if the model found the same code.
+                    const wordOnly = s.filter((code) => local.includes(code));
+                    const algFrom = { ...dr.algFrom, ...sourcesOf(dr.ing, wordOnly) };
+                    setAi({ alg: [...dr.alg, ...s], aiAlg: [...dr.aiAlg, ...s], algFrom });
+                    if (wordOnly.length)
+                      setAlgNote(
+                        [
+                          suggestedNote(wordOnly, 'the ingredients'),
+                          ...(allergenNotes?.(dr.ing) ?? []),
+                        ].join(' '),
+                      );
+                  })();
                 }}
               >
-                Suggest with AI
+                Suggest
               </Btn>
             </div>
-            {tags('Allergens', dr.alg, dr.aiAlg, (t) =>
-              set({ alg: dr.alg.filter((x) => x !== t), aiAlg: dr.aiAlg.filter((x) => x !== t) }),
-            )}
+            {tags('Allergens', dr.alg, dr.aiAlg, (t) => {
+              setAlgNote('');
+              set({ alg: dr.alg.filter((x) => x !== t), aiAlg: dr.aiAlg.filter((x) => x !== t) });
+            })}
           </div>
+          <DietaryField id="f-diet" value={dr.diet} onChange={(diet) => set({ diet })} />
           <div className="pp-field">
             <label
               className={`s09-check${requireReviewBox || dr.aiUsed ? ' s09-req' : ''}`}
@@ -598,11 +818,10 @@ export function DishFormView({
                 onChange={(e) => set({ aiReviewed: e.target.checked })}
               />
               <span>
-                {/* Rania's wording; it names allergens only when AI suggested some, because
-                    ticking it confirms them. */}
+                {/* The checkbox applies to both local suggestions and AI output. */}
                 {dr.aiAlg.length
-                  ? 'I reviewed the AI-drafted text, ingredients and allergens. They are accurate.'
-                  : 'I reviewed the AI-drafted text and ingredients. They are accurate.'}
+                  ? 'I reviewed the text, ingredients and allergens. They are accurate.'
+                  : 'I reviewed the text and ingredients. They are accurate.'}
               </span>
             </label>
             {fieldErr('f-ai')}

@@ -17,8 +17,10 @@
   },
   "dependencies": {
     "@peekaplate/contracts": "workspace:*",
+    "acorn": "8.19.0",
     "hono": "4.13.13",
     "jose": "6.2.12",
+    "parse5": "8.1.1",
     "pg": "8.23.1",
     "unpdf": "1.8.1",
     "zod": "4.6.7"

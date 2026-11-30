@@ -2,6 +2,7 @@
 // approved public dish revisions: publication remains a separate trusted step.
 import { createHash } from 'node:crypto';
 import { type PublicPortion, PublicPortionSchema } from '@peekaplate/contracts';
+import { portionLayerName } from '@peekaplate/contracts/portion';
 import type { Bindings } from './index';
 
 type StoredObject = { size: number; arrayBuffer(): Promise<ArrayBuffer> };
@@ -9,12 +10,23 @@ type Bucket = NonNullable<Bindings['INGESTION_REPORTS_BUCKET']>;
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const id = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function previewKey(venueId: string, draftId: string, photoId: string, sourceHash: string) {
+export function previewKey(
+  venueId: string,
+  draftId: string,
+  photoId: string,
+  sourceHash: string,
+  composition?: { reference_photo_id?: string | undefined },
+) {
   for (const value of [venueId, draftId, photoId]) {
     if (!id.test(value)) throw new Error('invalid_identity');
   }
   if (!/^[a-f0-9]{64}$/.test(sourceHash)) throw new Error('invalid_hash');
-  return `private-portions/${venueId}/${draftId}/${photoId}/${sourceHash}`;
+  if (composition?.reference_photo_id && !id.test(composition.reference_photo_id))
+    throw new Error('invalid_reference');
+  const base = `private-portions/${venueId}/${draftId}/${photoId}/${sourceHash}`;
+  return composition
+    ? `${base}/composition-v1/${composition.reference_photo_id ?? 'generated'}`
+    : base;
 }
 
 function objectBytes(object: StoredObject | null, expectedSize: number, expectedHash: string) {
@@ -67,7 +79,8 @@ export async function readPrivatePortion(
     if (
       !parsed.success ||
       parsed.data.dish_id !== record.dish_id ||
-      parsed.data.dish_revision_id !== record.draft_revision_id
+      parsed.data.dish_revision_id !== record.draft_revision_id ||
+      (parsed.data.composition && parsed.data.composition.source_sha256 !== record.photo_sha256)
     ) {
       throw new Error('invalid_private_portion');
     }
@@ -76,15 +89,44 @@ export async function readPrivatePortion(
 }
 
 export async function privatePreviewImage(bucket: Bucket, key: string, record: PrivatePreview) {
-  if (
-    record.status !== 'needs_review' ||
-    !record.foreground_sha256 ||
-    !record.foreground_size ||
-    !bucket.get
-  )
-    return null;
-  const image = await bucket.get(`${key}/dish.webp`);
-  return objectBytes(image, record.foreground_size, record.foreground_sha256);
+  if (record.status !== 'needs_review' || !record.portion || !bucket.get) return null;
+  const portion = record.portion;
+  // Compose the exact approved layers, including the background, in renderer order.
+  // Embedded data images cannot fetch external resources or execute script in an img.
+  const images = [];
+  for (const { layer, index } of portion.layers
+    .map((layer, index) => ({ layer, index }))
+    .sort((a, b) => a.layer.depth - b.layer.depth)) {
+    const bytes = await objectBytes(
+      await bucket.get(`${key}/${portionLayerName(portion, index)}`),
+      layer.size_bytes,
+      layer.sha256,
+    );
+    const type = layer.depth === 0 ? 'image/svg+xml' : 'image/webp';
+    images.push(
+      `<image width="${portion.width}" height="${portion.height}" href="data:${type};base64,${Buffer.from(bytes).toString('base64')}"/>`,
+    );
+  }
+  return new TextEncoder().encode(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${portion.width}" height="${portion.height}" viewBox="0 0 ${portion.width} ${portion.height}">${images.join('')}</svg>`,
+  );
+}
+
+function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error('portion_processing_unavailable'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error('portion_processing_unavailable'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /** Trusted server-to-server path; no browser-controlled URL, token, or public assets. */
@@ -97,11 +139,38 @@ export async function processPrivateDishPhoto(input: {
   sourceKey: string;
   sourceHash: string;
   sourceSize: number;
+  composition?: {
+    reference_photo_id?: string | undefined;
+    referenceHash?: string;
+    referenceKey?: string;
+    referenceSize?: number;
+    useOriginalAngle?: boolean;
+  };
+  busyRetryDelaysMs?: readonly number[];
 }) {
-  const { env, bucket, venueId, draftId, photoId, sourceKey, sourceHash, sourceSize } = input;
-  const key = previewKey(venueId, draftId, photoId, sourceHash);
-  const existing = await readPrivatePortion(bucket, key);
-  if (existing?.status === 'needs_review') return existing;
+  const {
+    env,
+    bucket,
+    venueId,
+    draftId,
+    photoId,
+    sourceKey,
+    sourceHash,
+    sourceSize,
+    composition,
+    // Recheck R2 through the full 30s the disconnected request can still finish.
+    busyRetryDelaysMs = [2_000, 4_000, 6_000, 6_000, 6_000, 6_000],
+  } = input;
+  const key = previewKey(venueId, draftId, photoId, sourceHash, composition);
+  const readReady = async () => {
+    const record = await readPrivatePortion(bucket, key);
+    if (record?.status !== 'needs_review') return null;
+    if (composition?.useOriginalAngle && record.portion?.composition?.normalization !== 'original')
+      throw new Error('another_angle_already_processed');
+    return record;
+  };
+  const existing = await readReady();
+  if (existing) return existing;
   const dedicated =
     env.PORTION_SERVICE_URL !== undefined || env.PORTION_SERVICE_SECRET !== undefined;
   const serviceUrl = dedicated ? env.PORTION_SERVICE_URL : env.EXTRACTION_SERVICE_URL;
@@ -121,39 +190,76 @@ export async function processPrivateDishPhoto(input: {
     throw new Error('invalid_portion_service_url');
   }
   const photo = await objectBytes(await bucket.get(sourceKey), sourceSize, sourceHash);
+  let reference: Uint8Array | undefined;
+  if (composition?.reference_photo_id) {
+    if (!composition.referenceHash || !composition.referenceKey || !composition.referenceSize)
+      throw new Error('reference_unavailable');
+    reference = await objectBytes(
+      await bucket.get(composition.referenceKey),
+      composition.referenceSize,
+      composition.referenceHash,
+    );
+  }
+  const body = composition
+    ? JSON.stringify({
+        source: Buffer.from(photo).toString('base64'),
+        ...(composition.useOriginalAngle ? { use_original_angle: true } : {}),
+        ...(reference
+          ? {
+              reference: Buffer.from(reference).toString('base64'),
+              reference_photo_id: composition.reference_photo_id,
+            }
+          : {}),
+      })
+    : photo;
   const controller = new AbortController();
-  // Existing container startup (30s), bounded local segmentation (180s), and response delivery.
-  const timeout = setTimeout(() => controller.abort(), 220_000);
+  // Container startup, bounded normalization (90s), segmentation (180s), and delivery.
+  const timeout = setTimeout(() => controller.abort(), 320_000);
   let raw: unknown;
   try {
-    const response = await fetch(new URL(`/v1/portion-uploads/${draftId}/${photoId}`, endpoint), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${serviceSecret}`,
-        'Content-Type': 'application/octet-stream',
-      },
-      body: photo,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
-    if (!response.ok || !response.body) {
-      await response.body?.cancel();
-      throw new Error('portion_processing_unavailable');
-    }
-    const reader = response.body.getReader();
-    let size = 0;
-    const chunks: Uint8Array[] = [];
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > 300_000) throw new Error('processor_response_too_large');
-        chunks.push(value);
+    const endpointUrl = new URL(`/v1/portion-uploads/${draftId}/${photoId}`, endpoint);
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0) {
+        // Another caller's disconnect-surviving write or in-flight run may have finished during backoff.
+        const cached = await readReady();
+        if (cached) return cached;
       }
-      raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    } finally {
-      await reader.cancel().catch(() => {});
+      const response = await fetch(endpointUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${serviceSecret}`,
+          'Content-Type': composition ? 'application/json' : 'application/octet-stream',
+          ...(composition ? { 'X-Portion-Composition': '1' } : {}),
+        },
+        body,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      if (response.status === 429 && attempt < busyRetryDelaysMs.length) {
+        await response.body?.cancel();
+        await waitForRetry(busyRetryDelaysMs[attempt]!, controller.signal);
+        continue;
+      }
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new Error('portion_processing_unavailable');
+      }
+      const reader = response.body.getReader();
+      let size = 0;
+      const chunks: Uint8Array[] = [];
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > 300_000) throw new Error('processor_response_too_large');
+          chunks.push(value);
+        }
+        raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      break;
     }
   } finally {
     clearTimeout(timeout);
@@ -170,12 +276,24 @@ export async function processPrivateDishPhoto(input: {
   if (portion && (portion.dish_id !== draftId || portion.dish_revision_id !== photoId)) {
     throw new Error('portion_identity_mismatch');
   }
+  if (
+    portion &&
+    composition &&
+    (!portion.composition ||
+      portion.composition.source_sha256 !== sourceHash ||
+      portion.composition.reference_photo_id !== composition.reference_photo_id ||
+      (composition.useOriginalAngle && portion.composition.normalization !== 'original') ||
+      (composition.referenceHash &&
+        portion.composition.reference_sha256 !== composition.referenceHash))
+  ) {
+    throw new Error('composition_provenance_mismatch');
+  }
   const layers = result.layers;
   if (portion && (!layers || typeof layers !== 'object')) throw new Error('missing_layers');
   let foreground: Uint8Array | null = null;
   const privateLayers: Array<{ filename: string; bytes: Uint8Array }> = [];
   if (portion) {
-    for (const layer of portion.layers) {
+    for (const [index, layer] of portion.layers.entries()) {
       const encoded = (layers as Record<string, unknown>)[layer.url];
       if (typeof encoded !== 'string' || encoded.length > 260_000) throw new Error('missing_layer');
       const bytes = new Uint8Array(Buffer.from(encoded, 'base64'));
@@ -183,7 +301,7 @@ export async function processPrivateDishPhoto(input: {
         throw new Error('layer_integrity_failure');
       }
       if (layer.depth > 0) foreground = bytes;
-      const filename = layer.depth === 0 ? 'background.svg' : 'dish.webp';
+      const filename = portionLayerName(portion, index);
       if (privateLayers.some((item) => item.filename === filename)) {
         throw new Error('duplicate_layer');
       }
@@ -201,8 +319,14 @@ export async function processPrivateDishPhoto(input: {
           foreground_size: foreground.byteLength,
           portion,
         }
-      : { message: 'Cutout unavailable; original photo retained.' }),
+      : {
+          message: composition
+            ? 'Perspective normalization or composition unavailable; original photo retained.'
+            : 'Cutout unavailable; original photo retained.',
+        }),
   };
+  const completed = await readReady();
+  if (completed) return completed;
   for (const layer of privateLayers) {
     await bucket.put(`${key}/${layer.filename}`, layer.bytes.buffer as ArrayBuffer, {
       httpMetadata: {
@@ -224,7 +348,7 @@ export type PrivatePortionApproval = {
   approved_at: string;
 };
 
-const portionHash = (portion: PublicPortion) =>
+export const portionHash = (portion: PublicPortion) =>
   hash(new TextEncoder().encode(JSON.stringify(portion)));
 
 export async function readPrivatePortionApproval(
@@ -259,17 +383,20 @@ export async function approvePrivatePortion(
   bucket: Bucket,
   key: string,
   actorId: string,
+  expectedPortionHash?: string,
 ): Promise<PrivatePortionApproval> {
   if (!id.test(actorId)) throw new Error('invalid_actor');
   const record = await readPrivatePortion(bucket, key);
   if (!record?.portion || record.status !== 'needs_review') {
     throw new Error('portion_not_ready');
   }
+  if (expectedPortionHash !== undefined && portionHash(record.portion) !== expectedPortionHash)
+    throw new Error('stale_portion_review');
   const previous = await readPrivatePortionApproval(bucket, key, record);
   if (previous) return previous;
   if (!bucket.get) throw new Error('storage_unavailable');
-  for (const layer of record.portion.layers) {
-    const filename = layer.depth === 0 ? 'background.svg' : 'dish.webp';
+  for (const [index, layer] of record.portion.layers.entries()) {
+    const filename = portionLayerName(record.portion, index);
     await objectBytes(await bucket.get(`${key}/${filename}`), layer.size_bytes, layer.sha256);
   }
   const approval: PrivatePortionApproval = {
@@ -304,8 +431,8 @@ export async function exportApprovedPrivatePortion(
   const approval = await readPrivatePortionApproval(bucket, key, record);
   if (!approval) throw new Error('portion_not_approved');
   const layers = [];
-  for (const layer of record.portion.layers) {
-    const name = layer.depth === 0 ? 'background.svg' : 'dish.webp';
+  for (const [index, layer] of record.portion.layers.entries()) {
+    const name = portionLayerName(record.portion, index);
     const bytes = await objectBytes(
       await bucket.get(`${key}/${name}`),
       layer.size_bytes,

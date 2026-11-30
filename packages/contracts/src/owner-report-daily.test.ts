@@ -1,18 +1,23 @@
 import { expect, it } from 'vitest';
-import { OwnerReportSummarySchema } from './owner-report';
+import {
+  OWNER_REPORT_MAX_RANGE_DAYS,
+  OwnerReportRangeRequestSchema,
+  OwnerReportRangeSummarySchema,
+  OwnerReportSummarySchema,
+} from './owner-report';
 
 const missing = { value: null, status: 'MISSING' };
 const metrics = {
-  menu_sessions: missing,
-  dish_opens: missing,
-  avg_interaction_time_seconds: missing,
-  portion_previews_shown: missing,
-  verified_orders: missing,
+  menu_sessions: { ...missing },
+  dish_opens: { ...missing },
+  avg_interaction_time_seconds: { ...missing },
+  portion_previews_shown: { ...missing },
+  verified_orders: { ...missing },
 };
 const bucket = (start: string, end: string) => ({
   start_time: start,
   end_time: end,
-  opens: missing,
+  opens: { ...missing },
 });
 const summary = () => ({
   periods: {
@@ -49,4 +54,41 @@ it('rejects published totals or another visible bucket alongside a protected buc
   protectedSummary.current = structuredClone(metrics);
   Object.assign(protectedSummary.daily_opens.current[1]!.opens, { value: 15, status: 'NORMAL' });
   expect(OwnerReportSummarySchema.safeParse(protectedSummary).success).toBe(false);
+  expect(OwnerReportRangeSummarySchema.safeParse(protectedSummary).success).toBe(false);
+});
+
+it('allows a single opening in an explicit range and keeps other summary modes scoped', () => {
+  const range = summary();
+  Object.assign(range.current.dish_opens, { value: 15, status: 'NORMAL' });
+  Object.assign(range.daily_opens.current[0]!.opens, { value: 14, status: 'NORMAL' });
+  Object.assign(range.daily_opens.current[1]!.opens, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
+  expect(OwnerReportSummarySchema.safeParse(range).success).toBe(false);
+  Object.assign(range.daily_opens.current[0]!.opens, { value: null, status: 'NOT_MEASURABLE' });
+  Object.assign(range.current.dish_opens, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
+  Object.assign(range.current.portion_previews_shown, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
+  Object.assign(range.current.verified_orders, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(false);
+});
+
+it('normalizes UTC midnights and rejects invalid or oversized date ranges', () => {
+  const start_time = '2026-01-01T00:00:00Z';
+  const startMs = Date.parse(start_time);
+  const end_time = new Date(startMs + OWNER_REPORT_MAX_RANGE_DAYS * 86_400_000).toISOString();
+  expect(OwnerReportRangeRequestSchema.parse({ start_time, end_time })).toEqual({
+    start_time: '2026-01-01T00:00:00.000Z',
+    end_time,
+  });
+  for (const range of [
+    { start_time, end_time: new Date(Date.parse(end_time) + 86_400_000).toISOString() },
+    { start_time, end_time: start_time },
+    { start_time: end_time, end_time: start_time },
+    { start_time, end_time: '2026-02-30T00:00:00Z' },
+    { start_time, end_time: '2026-02-01T00:00:00.00001Z' },
+    { start_time, end_time: '2026-02-01T00:00:00-07:00' },
+  ]) {
+    expect(OwnerReportRangeRequestSchema.safeParse(range).success).toBe(false);
+  }
 });

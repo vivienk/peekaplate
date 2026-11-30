@@ -1,6 +1,7 @@
 import type { PublicPortion } from '@peekaplate/contracts';
 import { readLayer, retryDelay } from './portionAssets';
 export type PortionRenderer = {
+  image(): HTMLImageElement | undefined;
   update(x: number, y: number, durationMs?: number): void;
   dispose(): void;
 };
@@ -18,12 +19,14 @@ export async function mount(
   card.setAttribute('aria-hidden', 'true');
   const images: { image: HTMLImageElement; depth: number }[] = [];
   const urls = new Set<string>();
+  let flattened: HTMLImageElement | undefined;
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     signal.removeEventListener('abort', dispose);
     card.remove();
+    flattened?.removeAttribute('src');
     for (const { image } of images) image.removeAttribute('src');
     for (const url of urls) URL.revokeObjectURL(url);
     urls.clear();
@@ -86,11 +89,29 @@ export async function mount(
       image.alt = '';
       image.draggable = false;
       image.style.zIndex = String(rank + 1);
-      // The review viewer supplies its own gradient instead of the spatial bundle backdrop.
-      // Validate every delivered layer, but display only the cutout foregrounds.
-      if (layer.depth > 0) card.append(image);
+      // The owner and static surfaces review this same complete composition.
+      card.append(image);
       images.push({ image, depth: layer.depth });
     }
+    signal.throwIfAborted();
+    const canvas = document.createElement('canvas');
+    canvas.width = manifest.width;
+    canvas.height = manifest.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Composition unavailable');
+    for (const { image } of images) context.drawImage(image, 0, 0);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (value) => (value ? resolve(value) : reject(new Error('Composition unavailable'))),
+        'image/png',
+      ),
+    );
+    signal.throwIfAborted();
+    const flatUrl = URL.createObjectURL(blob);
+    urls.add(flatUrl);
+    flattened = new Image();
+    flattened.src = flatUrl;
+    await flattened.decode();
     signal.throwIfAborted();
     element.append(card);
     const update: PortionRenderer['update'] = (x, y, durationMs = 0) => {
@@ -102,13 +123,13 @@ export async function mount(
       const easing = durationMs === 55 ? 'linear' : 'ease-out';
       card.style.transition = `transform ${durationMs}ms ${easing}`;
       card.style.transform = `perspective(900px) rotateX(${-ny * pitch}deg) rotateY(${nx * yaw}deg)`;
-      for (const { image } of images) {
+      for (const { image, depth } of images) {
         image.style.transition = `transform ${durationMs}ms ${easing}`;
-        image.style.transform = `translate(${(yaw ? nx : 0) * 5}px, ${(pitch ? ny : 0) * 3}px)`;
+        image.style.transform = `translate(${(yaw ? nx : 0) * 5 * depth}px, ${(pitch ? ny : 0) * 3 * depth}px)`;
       }
     };
     update(0, 0);
-    return { update, dispose };
+    return { update, dispose, image: () => flattened };
   } catch (error) {
     dispose();
     throw error;

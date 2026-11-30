@@ -1,7 +1,9 @@
 // Reusable owner shell (S4-FE-03, S6-FE-14): sidebar with restaurant identity and workspace
 // navigation, a top bar and an optional AI side panel. RES-03 renders its dashboard pages inside
 // this shell. Pages the owner may not open yet stay visible but locked (aria-disabled).
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
+import { ModalDrawer } from '../owner-dashboard/drawer';
+import { Button } from '../ui';
 import { ICONS, Icon, type IconName } from './icons';
 import { OWNER_PAGE_LABELS } from './routes';
 import type { OwnerPage } from './setup';
@@ -33,6 +35,7 @@ export interface OwnerShellProps {
   lockedHint?: string;
   topbar: ReactNode;
   aside?: ReactNode;
+  mobileAiDrawer?: boolean;
   children: ReactNode;
 }
 
@@ -46,8 +49,25 @@ export function OwnerShell({
   lockedHint = 'These pages open after you publish your menu.',
   topbar,
   aside,
+  mobileAiDrawer,
   children,
 }: OwnerShellProps) {
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches,
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => {
+    if (!mobileAiDrawer) return;
+    const query = window.matchMedia('(max-width: 900px)');
+    const syncWidth = () => {
+      setNarrow(query.matches);
+      if (!query.matches) setDrawerOpen(false);
+    };
+    syncWidth();
+    query.addEventListener('change', syncWidth);
+    return () => query.removeEventListener('change', syncWidth);
+  }, [mobileAiDrawer]);
+  const drawer = mobileAiDrawer && narrow;
   const isOpen = (page: OwnerPage) => !available || available.has(page);
   const items = NAV.filter((item) => !visible || visible.has(item.id));
   const anyLocked = items.some((item) => !isOpen(item.id));
@@ -80,6 +100,7 @@ export function OwnerShell({
                   <button
                     type="button"
                     className="owner-nav__item"
+                    title={OWNER_PAGE_LABELS[item.id]}
                     aria-current={current === item.id ? 'page' : undefined}
                     aria-disabled={open ? undefined : true}
                     aria-describedby={open ? undefined : LOCKED_HINT_ID}
@@ -89,7 +110,7 @@ export function OwnerShell({
                   >
                     <span className="owner-nav__label">
                       <Icon name={item.icon} size={19} />
-                      {OWNER_PAGE_LABELS[item.id]}
+                      <span className="owner-nav__text">{OWNER_PAGE_LABELS[item.id]}</span>
                     </span>
                     {!open && <Icon name="lock" size={16} />}
                   </button>
@@ -105,12 +126,36 @@ export function OwnerShell({
         </nav>
       </aside>
       <div className="owner-main">
-        <header className="owner-topbar">{topbar}</header>
+        <header className="owner-topbar">
+          {topbar}
+          {drawer && (
+            <Button
+              className="owner-ask-ai"
+              variant="outline"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(true)}
+            >
+              Ask AI
+            </Button>
+          )}
+        </header>
         <main id="owner-content" className="owner-content" tabIndex={-1}>
           {children}
         </main>
       </div>
-      {aside}
+      {drawer
+        ? drawerOpen && (
+            <ModalDrawer label="Ask PeekaPlate AI" onClose={() => setDrawerOpen(false)}>
+              <div className="owner-ai-drawer__close">
+                <Button variant="outline" onClick={() => setDrawerOpen(false)}>
+                  Close
+                </Button>
+              </div>
+              {aside}
+            </ModalDrawer>
+          )
+        : aside}
     </div>
   );
 }

@@ -16,7 +16,7 @@
       "workers_dev": true,
       "preview_urls": false,
       "triggers": {
-        "crons": ["0 */6 * * *"]
+        "crons": ["0 */6 * * *", "*/15 * * * *"]
       },
       "vars": {
         "INGREDIENT_ARTWORK_ENABLED": "true",

@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { OwnerDishFieldsSchema } from './owner-menu';
+import {
+  AlternatePhotoSelectionSchema,
+  OwnerDishDietarySchema,
+  OwnerDishFieldsSchema,
+} from './owner-menu';
 import { PlateCalibrationSchema, ServingCountSchema } from './portion';
 import {
   type ReviewCandidate,
@@ -51,7 +55,9 @@ export const ReviewEditableFieldSchema = z.enum([
   'ingredients',
   'serving_size',
   'allergens',
+  'dietary',
   'photo_id',
+  'alternate_photo',
   'serving_count',
   'portion_calibration',
 ]);
@@ -79,7 +85,9 @@ export const CandidateCorrectedFieldsSchema = z
     ingredients: z.array(postgresText.trim().min(1).max(200)).max(100).nullable().optional(),
     serving_size: postgresText.trim().min(1).max(160).nullable().optional(),
     allergens: OwnerDishFieldsSchema.shape.allergens.removeDefault().optional(),
+    dietary: OwnerDishDietarySchema.optional(),
     photo_id: z.uuid().nullable().optional(),
+    alternate_photo: AlternatePhotoSelectionSchema.nullable().optional(),
   })
   .superRefine((fields, ctx) => {
     if (Object.values(fields).every((v) => v === undefined)) {
@@ -168,7 +176,9 @@ export const ResolvedCandidateFieldsSchema = z.strictObject({
   ingredients: z.array(postgresText).nullable(),
   serving_size: postgresText.trim().min(1).max(160).nullable().optional(),
   allergens: OwnerDishFieldsSchema.shape.allergens.removeDefault().optional(),
+  dietary: OwnerDishDietarySchema.optional(),
   photo_id: z.uuid().nullable().optional(),
+  alternate_photo: AlternatePhotoSelectionSchema.nullable().optional(),
 });
 export type ResolvedCandidateFields = z.infer<typeof ResolvedCandidateFieldsSchema>;
 
@@ -195,7 +205,9 @@ export const CandidateReviewRecordSchema = z.strictObject({
     ingredients: z.array(postgresText).nullable().optional(),
     serving_size: postgresText.trim().min(1).max(160).nullable().optional(),
     allergens: OwnerDishFieldsSchema.shape.allergens.removeDefault().optional(),
+    dietary: OwnerDishDietarySchema.optional(),
     photo_id: z.uuid().nullable().optional(),
+    alternate_photo: AlternatePhotoSelectionSchema.nullable().optional(),
   }),
   editedFields: z.array(ReviewEditableFieldSchema),
   incompleteFields: z.array(ReviewEditableFieldSchema),

@@ -5667,3 +5667,596 @@ The released owner menu URL field rendered with 16 px horizontal padding and the
 - Cause: not confirmed; cold dev-server start, not the price-options change (the test does not touch prices).
 - Prevention: rerun a single first-run timeout before treating it as a regression.
 - Also in this run: `backend/src/owner-publication.test.ts` ("uses Worker-compatible manual redirects without following a hostile Location") failed once inside the full `pnpm exec vitest run`; alone it passed 12/12 both with and without this branch's console changes. Likely load-sensitive; rerun alone before treating it as a regression.
+## 2026-11-25 2.5D portion generation timeouts
+
+```json
+{"id":"ERR-20261125-PORTION-001","status":"resolved","area":"portion-cutout-timeouts","cause":"Each disposable cutout subprocess imported rembg, which unconditionally imports pymatting and triggers Numba JIT compilation/caching of unused alpha-matting kernels (>180s at 0.5 vCPU in production, or fast cache-locator failure under --read-only), while the console aborted portion POSTs at 120s and the Worker lacked waitUntil for R2 persistence.","prevention":"Set NUMBA_DISABLE_JIT=1 and OMP_NUM_THREADS=1 in cutout.py and Dockerfile warmup; give generateDraftPortion a 240s per-call timeout with timeout-specific copy; wrap processPrivateDishPhoto in executionCtx.waitUntil.","sources":["processing/src/peekaplate_processing/cutout.py","processing/Dockerfile","backend/src/owner-menu-routes.ts","frontend/console/src/owner-menu/api.ts","frontend/console/src/owner-menu/jobs.ts","frontend/console/src/owner/OwnerMenuWorkspace.tsx"],"regression":"0.5-vCPU 4g --read-only container repro with noka-ikari-steak-ramen.png: BEFORE took 3.54s (fallback_retained/automatic_cutout_unavailable with /tmp tmpfs only) and 69.04s (ready with writable /home/extractor tmpfs); AFTER took 9.36s (ready, matching portion_bd9fdd60ac726fa6c2a7ae055f27b93c). Unit, vitest, lint, typecheck, context:check and docs:check passed."}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-25T11:19:02.122Z","exitCode":1}
+```
+
+Clarification for `ERR-20261125-PORTION-001`: both settings apply to the runtime cutout subprocess. The final change uses the existing Dockerfile and model download step.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-25T13:08:57.700Z","exitCode":1}
+```
+
+The Worker transport integration test reported SQLITE_BUSY_RECOVERY and timed out in the parallel suite. The full suite passed with `pnpm exec vitest run --maxWorkers=1` (2575 passed, 5 skipped). The source of the lock is unconfirmed.
+
+## 2026-11-26 owner review gate database fixtures
+
+The [database check on f50aba4e](https://github.com/vivienk/peekaplate/actions/runs/45947289663/job/140334842094)
+found five cases that used incomplete drafts to exercise successful verification
+or used a fresh approval to simulate previously accepted proposed ingredients.
+The [owner workspace integration tests](backend/src/owner-menu.integration.ts)
+now use ready drafts for those verification paths and seed the existing accepted
+state directly for the legacy facts test. The complete database check covers
+both these fixtures and the new rejection cases.
+
+## 2026-11-27 Screen 9 photo rights and overlapping portion retries
+
+Opening an existing draft started a generation POST while the rights checkbox was unchecked.
+Screen 9 now reads the cached preview on reopen and sends generation only after an explicit
+rights-confirmed action. The [workspace regression](tests/e2e/owner-workspace.spec.ts) covers
+reopen, replacement and saving to review. Separately, an immediate retry could exhaust its 12s
+backoff before the first request saved its result. The [transport regression](backend/src/owner-portion-preview.test.ts)
+keeps both requests active and confirms the retry reads the record written to R2 at virtual 29s.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-28T05:12:48.140Z","exitCode":1}
+```
+
+The local test database could not start because Docker's Linux engine was unavailable.
+The mixed manual and extracted dietary publication regression runs in the CI database lane.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-28T05:18:16.694Z","exitCode":1}
+```
+
+## 2026-11-29 Tripo regression environment
+
+The system Python could not import Pillow when running the Tripo regression. The project environment provides its dependencies; `cd processing && uv run python -m unittest tests.test_generate_model.TripoTransportTests` passes.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T01:32:01.742Z","exitCode":1}
+```
+
+The context check initially rejected an eleventh handoff. Removing the oldest bounded handoff allowed context refresh and `pnpm verify context:check docs:check` to pass.
+
+## 2026-11-29 Screen 9 alternate photo confirmation
+
+The initial save attempt disabled the form before moving focus to the alternate
+photo confirmation. Validate confirmation before entering the busy state so the
+required field receives focus. The [workspace browser regression](tests/e2e/owner-workspace.spec.ts)
+checks focus and confirms the alternate is neither uploaded nor approved before
+the owner confirms it.
+
+Readable camera JPEGs can carry XMP that the physical-calibration parser
+rejects. Publish the capture with its exact frame dimensions and let the viewer
+accept the swapped axes from EXIF rotation after checking its hash. The
+[owner prepare integration](backend/src/owner-prepare.integration.ts) and
+[diner browser regression](tests/e2e/portion.spec.ts) use the same synthetic
+JPEG with XMP and rotated EXIF.
+
+The local database suite's browser transport briefly collided with a parallel
+workspace test on port 5174. Run the database suite with the workspace test
+server stopped. The database migration and publication cases use the runtime
+role in both environments.
+
+## 2026-11-29 Screen 6 URL intake
+
+The structured website lookup and linked-file fallback each spent a menu-page
+hop, so an owner could import a file found two subpages away. Reuse the one
+reached source and candidate list. The [intake regression](backend/src/ingestion/intake.source.test.ts)
+failed before the fix and now proves only the original and first menu page are
+requested. The [fetcher regressions](backend/src/retrieval/security.test.ts)
+exercise the shared deadline during lookup and interrupted response bodies.
+
+## 2026-11-29 Screen 6 static website menus
+
+A supported public menu can store all dishes in a literal instead of a file or
+Schema.org entries. The URL previously returned `menu_file_link_required` in
+that case. The [HTML ingestion regression](backend/src/ingestion/html-menu.test.ts)
+checks separate inline provenance and exact evidence, and rejects inert or
+dynamic scripts. The [owner menu database regression](backend/src/owner-menu.integration.ts)
+checks private review bootstrap through the runtime role without an extraction artifact.
+
+The first local typecheck followed a backend-filtered install and could not
+resolve workspace contract dependencies. A full frozen-lockfile install
+restored those links and the backend typecheck passed.
+
+## 2026-11-29 Diner static portion images
+
+The original cutout draft placed the foreground URL directly in card markup and
+conflicted with the old browser assertion that every portion request begins on
+View Portion. The [diner browser regression](tests/e2e/portion.spec.ts) now
+requires verified static bytes for the visible foreground while keeping the
+background and renderer behind the View Portion tap. Failed angle verification
+keeps the verified legacy foreground or original photo available.
+
+The wider browser run found that photo-only pages allocated an idle image
+observer and that the first detail fallback compared the photo URLs too early.
+Create the observer only for eligible images and compare the active source at
+the failure event before retrying the card photo. Both existing regressions
+passed after correction. The PostHog withdrawal and Saved accessibility cases
+also passed when rerun with two browser workers; their first failures were
+observed during the wider eight-worker run.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:49:23.133Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-29T19:49:28.375Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-29T19:50:22.026Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:56:06.717Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T19:58:10.898Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T03:33:27.313Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:e2e:core","timestamp":"2026-11-30T03:33:28.341Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T03:38:11.609Z","exitCode":1}
+```
+
+## 2026-11-29 Published dish description at 320 px
+
+The published Breakfast Plate QA detail measured 333 px wide at a 320 px
+viewport because the unbroken photo-credit URL extended beyond its description.
+The [captured-photo browser case](tests/e2e/portion.spec.ts) reproduces the
+overflow with a synthetic credit URL. Wrap long strings within the published
+description and keep the original text intact.
+
+## 2026-11-29 Owner report dates and question availability
+
+The production question panel accepted a prior-period prompt, then declined
+because the signed report had unknown freshness. The Overview date control was
+absent because its preview callback was never connected to the API. The
+[range route tests](backend/src/owner-report-range.test.ts) and the
+[workspace browser cases](tests/e2e/owner-workspace.spec.ts) cover opt-in UTC
+date selection and safe reference renewal. A separate recorded-visits response
+can describe the available dates without claiming verified weekly coverage.
+
+## 2026-11-29 Refresh access browser assertion
+
+The merged #298 run and the first #299 run could render the restored question
+panel before the report GET reached the test interceptor. The [auth browser
+test](tests/e2e/owner-auth-provider.spec.ts) now waits for the eighth request
+instead of relying on panel visibility as a network barrier. The focused
+check passed three consecutive local runs.
+
+## 2026-11-29 Eligible historical totals hidden by a sparse UTC day
+
+Brave applied the selected UTC week and Supabase confirmed that canonical
+activity existed. One sparse opening day hid both the eligible totals and the
+chart. The [report tests](backend/src/owner-report-summary.test.ts) cover a
+one-opening day and a one-session dish inside an eligible range. Dish metrics
+begin at the production cutover. The legacy rolling report retains its daily gate.
+
+## 2026-11-30 Analytics navigation reset the range and rejected Avg time wording
+
+Leaving Overview dropped the selected range when building the report request.
+Dish Performance loaded the latest report and the AI used that reference. The
+question parser also rejected “Which dish has more avg time?” despite its
+visible Avg time column. The [workspace browser regression](tests/e2e/owner-workspace.spec.ts)
+checks the shared date selection, restaurant isolation and visible timing
+answer. The [question tests](backend/src/owner-ai/questions.test.ts) cover the
+exact wording, the measured rank and abstention when timing is unavailable.
+
+The first #306 workspace CI run still served the default report fixture for a
+“this week” question. The corrected test supplies the independently signed UTC
+week and rejects a forged count from the dashboard report. The runtime stayed
+the same.
+
+## 2026-11-30 Possessive weekly questions used Today instead
+
+Production accepted “Give me the past week’s report of dishes” but reused the
+selected Today report. The answer parser understood the wording, but the
+shared date resolver missed the possessive in the leading weekly phrase. The
+[range resolver regressions](packages/contracts/src/owner-question-period.test.ts)
+verify straight and curly apostrophes and distinguish the past seven days from
+the previous calendar week.
+The [workspace browser fixture](tests/e2e/owner-workspace.spec.ts) now pins
+its October clock and checks the separately signed weekly request.
+
+The Overview summary also withheld current Pacific timing and all UTC-range
+2.5D totals. The [production report integration](backend/src/owner-production-report.integration.ts)
+checks measured values, a pre-cutover gap and the older console response. The
+Suggested action read depended on an optional signed AI reference and rejected
+valid venue counts when dish coverage was empty. The
+[suggestion regression](frontend/console/src/owner/ReportReviewSuggestion.test.tsx)
+checks recorded venue counts and the genuinely empty case. Approval still
+requires a signed report and current publication.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:49:39.204Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T06:53:37.389Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T06:53:49.043Z","exitCode":1}
+```
+
+## 2026-11-29 Owner artwork and preview integration
+
+Hosted uploads recorded artwork placeholders but never invoked the generator.
+The new private candidate service test first failed because its module was absent;
+it now checks generated bytes remain review-only. The database integration covers
+durable duplicate claims, provider failure, tenant authorization and request caps.
+The old owner preview rendered a separate simplified menu. Browser acceptance now
+checks the actual diner cards/details inside the private draft frame, including
+authenticated photo blobs and explicit publication.
+
+Local setup observations: the default Node 24.14 is below the repository engine;
+checks use installed Node 24.22.3. The first database runner could not find Docker
+in a narrowed PATH; retain the machine PATH. Port 5174 belongs to other work;
+workspace browser checks use the optional isolated port 5186. An initial broad
+unit run exceeded existing workerd/build test timeouts under parallel load;
+focused reruns and a bounded-worker full run establish the final results.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T07:00:04.202Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T07:03:26.380Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T07:11:33.042Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:13:34.120Z","exitCode":1}
+```
+
+Owner preview review found that substituting blob URLs inside canonical portion
+manifests breaks strict HTTPS schemas on opening View Portion. Keep manifests
+canonical and map fetch transport instead; the private cutout browser regression
+now passes with zero public asset reads. Test fixtures were corrected to valid PNG
+bytes and the actual View Portion label. A database fixture uses Blob.arrayBuffer
+to satisfy the strict ArrayBuffer contract. The security-header test performs two
+production builds, so its timeout is now 30 seconds rather than five.
+Final bounded-worker Vitest run: 198 files passed, 2,805 tests passed, five skipped.
+Full database runner remains blocked by pre-existing occupied development ports;
+the isolated artwork integration run passed all ten cases.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T07:18:33.338Z","exitCode":1}
+```
+
+Context handoffs are capped at ten; removed the oldest handoff before refreshing.
+The script suite exposed an unrelated macOS /var to /private/var path alias in
+prepare-app-site.test.mjs: nested-copy rejection throws the native EINVAL instead
+of the expected /separate/ message. No app-site code is changed by this fix.
+
+## 2026-11-30 Owner preview release checks
+
+CI walkthrough scrolled to the last article, which is the hidden search duplicate
+in the shared diner renderer. Scope to visible cards and scroll back to the visible
+header. The provider-request assertion also matched the local posthog.ts module
+path; check the destination hostname instead, retaining external-request detection.
+CI PR metadata validation required three explicit contract labels; added their
+concrete descriptions to PR #305. Staging secret inventory lacks GEMINI_API_KEY;
+no usable local value or repository/environment secret is available. Live generation
+remains blocked pending secure credential provisioning and the paired release.
+
+OpenRouter probe first dispatch stopped before any step because the provider-only
+job was labelled as a staging deployment. Removed that environment from the probe;
+it has only the repository provider secret, no Cloudflare credentials and no deploy
+step. Actual deployment retains the protected staging environment and main gate.
+Local system Python certificate discovery also failed for a public model listing;
+verified the model with curl using normal certificate validation instead.
+
+Correction: labelled secret-list queries show the OpenRouter key is a staging
+environment secret, not repository-level. The provider-only probe now requires
+main plus the existing protected environment. Earlier attempts made no provider
+calls. PR #310 adds only the minimal main probe; application integration remains
+in #305. The image service consumes INGREDIENT_OPENROUTER_API_KEY so configuring
+it does not enable the existing general OpenRouter OCR cascade. Provider selection
+tests use concrete mocked name/model strings; all 52 ingredient cases pass.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T09:52:25.903Z","exitCode":1}
+```
+
+## 2026-11-30 Production scope correction
+Live production metadata confirms API release da96543a from develop and OCR host
+peekaplate-extraction-production at extraction.peekaplate.app. That OCR host
+already has OPENROUTER_API_KEY. Reuse it for ingredient images, with a dedicated
+key taking precedence; this reads an existing credential without changing OCR.
+Added a separate config for that verified live OCR service, preserving the
+portion-only host. Cancelled the waiting staging probe after the explicit scope
+correction. Production migration ownership/access remains to be supplied before
+enabling the full generation flow. Context was refreshed after concurrent edits
+caused a transient stale-fingerprint check; code/type checks had passed.
+
+Post-develop CI found an existing auth walkthrough race: the composer is enabled
+before its async report request completes. Wait for the expected request count
+with expect.poll instead of treating input enablement as report-load evidence.
+Production OCR dry-run successfully built its container without deployment.
+
+## 2026-11-29 #301 local install
+
+`pnpm install --frozen-lockfile` refused Node 24.14.0; this checkout requires
+24.16.0. A diagnostic install uses `--config.engine-strict=false`; it does not
+establish validation on the supported runtime. No dependency versions changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:35:37.018Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T06:41:54.558Z","exitCode":1}
+```
+
+## 2026-11-29 #301 verification observations
+
+Initial focused tests exposed outdated assumptions about standalone angles, a single foreground, and the 220-second deadline. Updated tests cover the new composition and retained legacy behavior. The camera's first-image selection became a real background-selection regression; it now receives a flattened composition. Python retained-photo tests caught a filename regression; original photo extensions were restored. The first full unit run passed 2800 tests but timed out in synthetic-staging-activity and console security-header build tests at five seconds under concurrent local load; isolated reruns are required. The initially reused Python environment lacked Pillow; a dedicated local test environment was installed. CairoSVG required an unavailable native library and was not added to project dependencies; the importer uses pinned resvg-py instead.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T06:48:29.156Z","exitCode":1}
+```
+
+## 2026-11-29 #301 review corrections
+
+Independent review caught the extraction host's binary-only request gate, absent angle configuration/egress, reference-change approval race, composed-path retention omissions and a 10 MB model-import source bound below the 12 MB upload contract. Corrections add the real-host composition transport, explicit opt-in angle egress, manifest tokens on preview/approval, cleanup path coverage and separate source/model bounds. Regressions exercise workerd transport, stale review rejection, generated/manual orphan cleanup and a valid original above 10 MB. Manual references no longer construct an unused angle provider.
+
+The next full unit run passed 2803 tests; script tests exposed macOS `/var` versus `/private/var` temporary-path assumptions in app-site helpers. No app-site code was changed; verification retries with a canonical temporary directory.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:52:17.624Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T06:58:22.611Z","exitCode":1}
+```
+
+The first database run overlapped browser servers, causing port conflicts and timeouts, and exposed legacy private preview/export lookup regressions. Commit c8a1f640 restores legacy lookup only for non-generation reads without a selected reference or new composition record. The approval fixture now obtains the actual manifest token, with explicit response typing. An isolated `pnpm verify test:db` rerun passed all 18 pgTAP suites and 217 integration tests, plus the local Worker smoke check. The corrected token flow also passed all three focused owner browser tests.
+
+The final script pass detected a stale PR147 ingestion fingerprint after processor changes. Regenerated `portion-fixtures.json` through `pnpm ingest:portion-fixtures` with the dedicated Python environment. The generator verified all six original transparent image bytes and unchanged visual layers; only the pipeline fingerprint, derived asset IDs and new non-composition provenance fields changed. `scripts/generate-fixture-portions.test.mjs` is the regression check.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:06:31.801Z","exitCode":1}
+```
+
+## 2026-11-30 PR304 browser review follow-up
+
+Exact-head CI fb42c779 failed the published-menu desktop/mobile tests because they still selected the renamed Show review candidate control. The test now selects Show portion preview and retains its subsequent photo-restoration and analytics assertions. The owner-workspace scenario also timed out at Complete verification in CI; it passed in isolation and in a complete 97-test local run, so no application defect was established. Its test now waits for the automatic save before explicit Continue and asserts the review heading, preventing the automatic save notice from standing in for navigation evidence.
+
+After correcting the label, the full published-flow test exposed another outdated assumption: it waited for a foreground 404 although sorted composition loading stops at the first failed background. The response waiter now recognizes any manifest layer failure and retains all original-photo fallback assertions. Both original failures were observed locally before their respective test corrections.
+
+PASS (Node 24.16.0): pnpm exec playwright test --config playwright.workspace.config.ts --workers=2 --reporter=line: 97 tests before the synchronization change. PASS after that change: the same command with --grep "records every connected owner page" --repeat-each=3: six tests. PASS: pnpm exec playwright test --config playwright.portion-published.config.ts --reporter=line: two tests, including analytics, camera, GPC and card/detail fallback.
+
+## 2026-11-30 Single-photo 2.5D review path
+
+Both #304 review lanes found that an already suitable original required a second
+upload or a configured angle provider, and the processor accepted the original
+bytes back as successful generation. A confirmed original now reuses the same
+source, records matching reference provenance and requires the same manifest
+approval. Byte-identical generated responses fall back. The workspace browser
+fixture verifies explicit recovery without another upload, alongside the photo
+rights and suggestion gates. Python model-import tests run on Linux because
+the existing model job lock uses fcntl.
+
+GitHub CI run 46453037421 exposed a fixture that returned the original bytes
+as a successful generated reference. The composition parity test now uses a
+distinct shared reference. A separate regression verifies that an unchanged
+provider response retains the original image and produces no approved layers.
+The same run found a Screen 13 test still expecting the removed static angle on
+legacy menus. It now checks the original image, logo, private asset access and
+absence of a separate angle image.
+
+## 2026-11-29 — Owner dashboard design parity
+
+The 1171px workspace regression reproduced the AI panel wrapping below the
+main content at the old 1200px breakpoint. The wider test initially used the
+report-only input label against an onboarding fixture; its common input locator
+now checks the composer in either state. The live workspace keeps independent
+columns from 1100px and scrolls the AI body while retaining the composer.
+The focused desktop and long-name cases passed after the correction.
+The first dependency install used Node 24.14 and was rejected by the engine
+constraint; the frozen install passed under Node 24.16.0 without dependency edits.
+
+Context refresh rejected an overlong console summary; it was condensed to the
+existing 1000-character bound before refresh and verification.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:44:11.273Z","exitCode":1}
+```
+
+The broad check passed lint, types and 2,815 unit tests, then the packaging
+script assertion hit macOS /var versus /private/var aliases. Its source uses
+realpath for the source and resolve for the destination. With canonical
+TMPDIR=/private/tmp, `pnpm verify test context:check docs:check` passed all
+2,815 unit tests (five skipped), 122 script tests, context and documentation
+checks. Seven focused workspace browser cases and the normal console build
+also passed. No packaging source or runtime behavior was changed.
+
+## 2026-11-30 — Live chat presentation validation
+
+The first type check found an unsupported info icon in the owner icon map; the
+chat now uses the existing dashboard info icon with scoped mask styling. The new
+browser fixture initially waited for Menu before selecting one of two restaurants;
+it now selects the restaurant first. A concurrent task owns port 5174, so local
+workspace browser verification routes that origin to this checkout on port 5184
+using a temporary test-only upstream adapter. Production auth origins are unchanged.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T08:28:08.303Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T08:30:54.934Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T08:31:32.514Z","exitCode":1}
+```
+
+Review found an abstained unusable-evidence response could receive a positive
+chat badge. The new browser assertions failed before the fix; all abstentions
+now remain unverified, and both targeted browser cases pass. The expanded
+13-case browser run also passed before this final correction.
+The full check passed lint/types but had two runtime test failures (security
+header timeout and workerd SQLite lock/timeout); both files passed independently
+with one worker (14 tests). The other 2,867 tests passed, five skipped. All 122
+script tests passed. A context check detected the final source change before
+refresh, and lint detected temporary test-adapter formatting; adapters were
+removed from the checkout before final static verification.
+
+Reconciliation reproduced the PR172 layout mismatch at 1171px and the
+missing mobile Ask AI entry. The live shell uses the reference rail, panel
+width and existing drawer. A mobile browser run also found Escape could miss
+the drawer after the focused Send button became disabled. The shared drawer
+now handles Escape while open, and the regression checks focus return, reply
+retention and a visible composer.
+A second review found that widening the viewport removes the drawer's
+opener. The drawer now returns focus to the main content when the opener
+has left the DOM. The same browser test reproduces focus loss before the fix
+and checks that the answer persists in the desktop panel.
+
+GitHub CI run 46467684111 found the FirstDashboard navigation-order test was
+still extracting bare text from the old label markup. The assertion now reads
+the labeled spans used by the responsive rail and still checks the full order.
+The same run found two mobile workspace scenarios still using the inline
+composer. They now open the Ask AI drawer on mobile and close it before
+continuing to another owner screen.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T16:55:54.445Z","exitCode":1}
+```
+
+## 2026-11-30 — PR 309 integration verification
+
+Initial typecheck was blocked by pnpm rejecting a symlinked node_modules task-state directory.
+Installed this worktree's frozen dependencies locally before rerunning verification. PR 309's
+duplicate generation table and paid-call retry path were replaced by #305's durable reservations;
+regressions cover shared upload/scheduler claims, failed-attempt budgets and approval replay.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T16:57:14.911Z","exitCode":2}
+```
+
+The first focused database run passed 11 cases and exposed an invalid manual-draft test fixture:
+it cleared job_id but left extracted provenance. The fixture now sets manual origin and evidence
+fields together; the database constraint was preserved.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T16:59:31.982Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T17:00:18.637Z","exitCode":1}
+```
+
+The full database run passed 229 cases; the scheduler regression incorrectly assumed its fixture
+was the only queued venue. It now prioritizes its own venue and asserts one paid call for that
+specific ingredient while allowing other queued fixtures to be processed. The unrelated synthetic
+activity unit test timed out under parallel load and passed all three cases in a focused rerun.
+
+## 2026-11-30 — artwork polling and revocation browser regression
+
+CI run 46469028191 passed 103 workspace browser cases but the revocation case timed out clicking
+a button already removed by an in-flight artwork authorization read. The fixture now revokes on
+the explicit menu reload request, preserving the assertion that revoked private state disappears.
+Application revocation behavior is unchanged.
+
+The manual-only artwork browser scenario reproduced a vanished Review control
+after an empty list and one transient read failure. The same read-only polling
+now resumes after transient failures and stops on authorization loss or a
+disabled endpoint. The regression also checks that a broken preview cannot
+be approved and that the next valid image decodes. The OCR browser fixtures
+now supply named ingredients and assert the editable proposed values in S09.
+
+## 2026-11-30 — private preview and candidate decisions
+
+The production owner console was restored to the previous reviewed build after
+the shared S13 renderer was found to send a private ingredient label in a public
+artwork lookup. The synthetic iframe regression captures the lookup before the
+fix and verifies zero artwork requests once only published menus can poll.
+Candidate review database tests cover rejection during approval upload, exact
+preview matching, and idempotent approval replay. The legacy replay test now
+selects the exact artwork stream label, keeping other fixtures' events separate.
+
+## 2026-11-30 — reviewed ingredient generation eligibility
+
+Signed-in production acceptance showed an empty candidate list although reviewed
+ingredients were present in the published menu. Generation read only original
+draft ingredients and required an ingestion-time placeholder. Four database
+regressions reproduced omitted review corrections, ignored empty/null clears,
+and legacy drafts without placeholders. The claim now reads the active
+tenant/job/candidate correction and reserves directly from eligible labels.
+The initial synthetic review fixture required the canonical source hash prefix;
+it was corrected before reproducing all four behavioral failures.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T20:09:48.496Z","exitCode":1}
+```
+
+The first full local script check hit the existing macOS /var versus /private/var
+temporary-directory alias in prepare-app-site overlap validation. Re-running with
+TMPDIR=/private/tmp passed all 123 script tests and 2,888 unit tests; no product
+code change was needed for that environment-specific check.

@@ -104,8 +104,7 @@
 .pp-menu-preview__badge {
   padding-inline-start: var(--pp-space-8);
 }
-.pp-menu-preview__label.is-live,
-.pp-menu-preview__badge.is-live {
+.pp-menu-preview__label.is-live {
   background: var(--pp-color-success-50);
   color: var(--pp-color-success-900);
 }
@@ -202,6 +201,38 @@
   font-weight: var(--pp-font-weight-semibold);
 }
 
+/* Right-hand column: the QR card above the link card, 24 apart, in the panel's former width. */
+.pp-menu-preview__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pp-space-24);
+  flex: 1 1 20rem;
+  max-inline-size: 462px;
+}
+.pp-menu-preview__side > .pp-menu-preview__panel {
+  flex: none;
+  max-inline-size: none;
+}
+/* QR card: same panel surface; the code sits beside its helper text and wraps on narrow screens. */
+.pp-menu-preview__qr-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pp-space-24);
+}
+.pp-menu-preview__qr-code {
+  flex: none;
+  inline-size: 128px;
+  block-size: 128px;
+  border-radius: var(--pp-radius-12);
+}
+/* Dark modules on white: scanners need high contrast, so the code keeps these in every theme. */
+.pp-menu-preview__qr-bg {
+  fill: var(--pp-color-white);
+}
+.pp-menu-preview__qr-fg {
+  fill: var(--pp-color-gray-900);
+}
+
 /* Publish Confirmation: 600 wide, padding 80 × 48, radius 24, title then buttons 48 apart. */
 .pp-menu-preview__dialog {
   inline-size: calc(100% - 2 * var(--pp-space-16));
@@ -258,7 +289,8 @@
   .pp-menu-preview {
     padding-inline: var(--pp-space-16);
   }
-  .pp-menu-preview__url-row {
+  .pp-menu-preview__url-row,
+  .pp-menu-preview__qr-row {
     flex-wrap: wrap;
   }
 }
@@ -271,101 +303,8 @@
   background: transparent;
 }
 
-/* Draft menu in the phone, before publishing: the diner's dark menu look (Menu_Default copy in
- * 3123:12808): Neutral/800 surface, light text, orange prices, pill category tabs. Scrolls. */
+/* Draft and published previews use the same full-width diner document. */
 .pp-menu-preview__screen {
   block-size: 100%;
-  overflow-y: auto;
-  padding: var(--pp-space-24) var(--pp-space-16);
-  color: var(--pp-color-neutral-50);
-  box-sizing: border-box;
-}
-.pp-menu-preview__screen h2 {
-  margin: 0 0 var(--pp-space-16);
-  color: var(--pp-color-neutral-50);
-  font-size: var(--pp-font-size-h5);
-  line-height: var(--pp-line-height-h5);
-  letter-spacing: 0.15em;
-  text-align: center;
-  text-transform: uppercase;
-}
-.pp-draft-menu__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--pp-space-8);
-  margin-bottom: var(--pp-space-24);
-}
-.pp-draft-menu__tab {
-  padding: var(--pp-space-4) var(--pp-space-12);
-  border: 1px solid var(--pp-color-neutral-600);
-  border-radius: var(--pp-radius-full);
-  background: transparent;
-  color: var(--pp-color-neutral-50);
-  font: inherit;
-  font-size: var(--pp-font-size-paragraph-2);
-  cursor: pointer;
-}
-.pp-draft-menu__tab[aria-pressed="true"] {
-  background: var(--pp-color-neutral-50);
-  color: var(--pp-color-neutral-900);
-}
-.pp-draft-menu__tab:focus-visible {
-  outline: 2px solid var(--pp-color-orange-500);
-  outline-offset: 2px;
-}
-.pp-draft-menu__section + .pp-draft-menu__section {
-  margin-top: var(--pp-space-24);
-}
-.pp-draft-menu__section > h3 {
-  margin: 0 0 var(--pp-space-12);
-  color: var(--pp-color-neutral-300);
-  font-size: var(--pp-font-size-small);
-  line-height: var(--pp-line-height-small);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.pp-draft-menu__dish {
-  display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr);
-  gap: var(--pp-space-12);
-  align-items: center;
-  padding-block: var(--pp-space-12);
-}
-.pp-draft-menu__dish img,
-.pp-draft-menu__no-photo {
-  inline-size: 7rem;
-  block-size: 7rem;
-  object-fit: cover;
-  border-radius: var(--pp-radius-full);
-}
-/* Text-only dish (no photo yet): an empty circle, like the diner's missing-image box. */
-.pp-draft-menu__no-photo {
-  display: block;
-  background: var(--pp-color-neutral-700);
-}
-.pp-draft-menu__dish h4 {
-  margin: 0;
-  color: var(--pp-color-neutral-50);
-  font-size: var(--pp-font-size-paragraph-1);
-  line-height: var(--pp-line-height-paragraph-1);
-  font-weight: var(--pp-font-weight-bold);
-}
-.pp-draft-menu__price {
-  margin: var(--pp-space-2) 0 0;
-  color: var(--pp-color-orange-500);
-  font-weight: var(--pp-font-weight-semibold);
-}
-.pp-draft-menu__dish details {
-  margin-top: var(--pp-space-4);
-  color: var(--pp-color-neutral-200);
-  font-size: var(--pp-font-size-small);
-}
-.pp-draft-menu__dish details p {
-  margin: var(--pp-space-4) 0 0;
-}
-.pp-draft-menu__missing {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--pp-color-neutral-300);
-  font-size: var(--pp-font-size-paragraph-2);
+  overflow: hidden;
 }

@@ -19,7 +19,7 @@ import {
 } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import type { DishDraftRow } from './ingestion/repository';
-import { reopenApprovedDraft } from './owner-menu';
+import { reopenApprovedDraft, resolveApprovedAlternatePhoto } from './owner-menu';
 
 export type CandidateReviewEvent = {
   id: string;
@@ -89,6 +89,7 @@ export class ReviewCommandError extends Error {
       | 'extraction_conflict'
       | 'invalid_candidate'
       | 'portion_calibration_mismatch'
+      | 'alternate_photo_mismatch'
       | 'artifact_required'
       | 'artifact_not_found'
       | 'artifact_mismatch'
@@ -154,7 +155,11 @@ export function resolveEffectiveFields(
       corrected.ingredients !== undefined ? corrected.ingredients : candidate.original.ingredients,
     ...(corrected.serving_size !== undefined ? { serving_size: corrected.serving_size } : {}),
     ...(corrected.allergens !== undefined ? { allergens: corrected.allergens } : {}),
+    ...(corrected.dietary !== undefined ? { dietary: corrected.dietary } : {}),
     ...(corrected.photo_id !== undefined ? { photo_id: corrected.photo_id } : {}),
+    ...(corrected.alternate_photo !== undefined
+      ? { alternate_photo: corrected.alternate_photo }
+      : {}),
   });
 }
 
@@ -708,6 +713,13 @@ export async function saveCandidateReviewCommand(
         ),
       );
       if (
+        input.corrected?.alternate_photo === undefined &&
+        correctedFields.alternate_photo != null &&
+        correctedFields.photo_id !== priorCorrected.photo_id
+      ) {
+        correctedFields.alternate_photo = null;
+      }
+      if (
         input.corrected?.portion_calibration === undefined &&
         priorCorrected.portion_calibration != null &&
         !incompleteFields.includes('portion_calibration') &&
@@ -751,6 +763,23 @@ export async function saveCandidateReviewCommand(
       publishable: false,
     });
 
+    const alternate = reviewRecord.corrected.alternate_photo;
+    if (alternate) {
+      const linkedDraft = linkedDrafts.length === 1 ? linkedDrafts[0] : undefined;
+      if (
+        !linkedDraft ||
+        !(await resolveApprovedAlternatePhoto(
+          client,
+          venueId,
+          linkedDraft.id,
+          reviewRecord.corrected.photo_id,
+          alternate,
+          'draft',
+        ))
+      ) {
+        throw new ReviewCommandError('alternate_photo_mismatch', 409);
+      }
+    }
     const measured = reviewRecord.corrected.portion_calibration;
     if (measured) {
       const selectedPhoto = reviewRecord.corrected.photo_id;

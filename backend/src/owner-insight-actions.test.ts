@@ -53,6 +53,7 @@ const createInput: CreateOwnerInsightActionRequest = {
   category: 'description_update',
   note: 'Check the current description',
 };
+const descriptionReview = { ...createInput, insightKey: 'description-review:10:20' };
 
 function authorizationResponses(permission = 'owner'): Response[] {
   return [
@@ -91,6 +92,80 @@ describe('owner insight action authorization', () => {
 });
 
 describe('owner insight action creation', () => {
+  it('serializes a new description-review plan with publication and replays the saved receipt', async () => {
+    const currentAction = { ...action, insightKey: descriptionReview.insightKey };
+    const client = new ScriptedClient([
+      ...authorizationResponses(),
+      { rows: [] }, // command lock
+      { rows: [] }, // no receipt
+      { rows: [] }, // publication lock
+      { rows: [{}], rowCount: 1 }, // current published revision
+      { rows: [currentAction], rowCount: 1 },
+    ]);
+    const result = await createOwnerInsightAction(
+      client as never,
+      actorId,
+      venueId,
+      descriptionReview,
+    );
+    expect(result).toEqual({ schemaVersion: 1, action: currentAction });
+    const receiptIndex = client.queries.findIndex(({ text }) =>
+      text.includes('FROM app_private.es_command'),
+    );
+    const lockIndex = client.queries.findIndex(
+      ({ text, values }) =>
+        text.includes('pg_advisory_xact_lock') &&
+        values?.[0] === `menu-publication:${venueId}:${menuId}`,
+    );
+    const publicationIndex = client.queries.findIndex(({ text }) =>
+      text.includes('FROM app_private.menu_publication_current'),
+    );
+    const insertIndex = client.queries.findIndex(({ text }) =>
+      text.includes('INSERT INTO app_private.owner_insight_action_current'),
+    );
+    expect(receiptIndex).toBeLessThan(lockIndex);
+    expect(lockIndex).toBeLessThan(publicationIndex);
+    expect(publicationIndex).toBeLessThan(insertIndex);
+    expect(client.queries[publicationIndex]?.values).toEqual([venueId, menuId, menuRevisionId]);
+
+    const receipt = client.queries.find(({ text }) =>
+      text.includes('INSERT INTO app_private.es_command'),
+    );
+    const retry = new ScriptedClient([
+      ...authorizationResponses(),
+      { rows: [] }, // command lock
+      receiptLookup(String(receipt?.values?.[6]), result),
+    ]);
+    await expect(
+      createOwnerInsightAction(retry as never, actorId, venueId, descriptionReview),
+    ).resolves.toEqual(result);
+    expect(
+      retry.queries.some(({ text }) => text.includes('app_private.menu_publication_current')),
+    ).toBe(false);
+    expect(retry.queries.some(({ text }) => text.includes('INSERT INTO'))).toBe(false);
+    expect(retry.queries.at(-1)?.text).toBe('COMMIT');
+  });
+
+  it('rejects description-review plans when the target revision was withdrawn or replaced', async () => {
+    const client = new ScriptedClient([
+      ...authorizationResponses(),
+      { rows: [] }, // command lock
+      { rows: [] }, // no receipt
+      { rows: [] }, // publication lock
+      { rows: [], rowCount: 0 }, // no current published match
+    ]);
+    await expect(
+      createOwnerInsightAction(client as never, actorId, venueId, descriptionReview),
+    ).rejects.toMatchObject({ code: 'menu_revision_not_found', status: 404 });
+    const publication = client.queries.find(({ text }) =>
+      text.includes('FROM app_private.menu_publication_current'),
+    );
+    expect(publication?.text).toContain("publication.status = 'published'");
+    expect(publication?.text).toContain('approval.menu_revision_id = $3');
+    expect(client.queries.some(({ text }) => text.includes('INSERT INTO'))).toBe(false);
+    expect(client.queries.at(-1)?.text).toBe('ROLLBACK');
+  });
+
   it('checks the exact venue revision, inserts the action and records its receipt', async () => {
     const client = new ScriptedClient([
       ...authorizationResponses(),

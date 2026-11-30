@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { MenuPreview, type MenuPreviewProps } from './MenuPreview';
+import { qrPath } from './MenuQrCode';
 
 const render = (props: Partial<MenuPreviewProps> = {}) =>
   renderToStaticMarkup(
@@ -57,7 +58,8 @@ describe('S13 menu preview states', () => {
   it('published: the returned link, read-only, with Copy Link and Go to dashboard', () => {
     const html = render({ publishedUrl: 'https://peekaplate.app/diner/ember-stone' });
     expect(html).toContain('Your menu is live');
-    expect(html).toContain('Live — Published');
+    expect(html).toContain('>Live<');
+    expect(html).not.toContain('Published');
     expect(html).toContain('value="https://peekaplate.app/diner/ember-stone"');
     expect(html).toContain('readOnly=""');
     expect(html).toContain('Copy Link');
@@ -65,10 +67,38 @@ describe('S13 menu preview states', () => {
     expect(html).not.toContain('Publish Menu');
   });
 
+  it('published: a QR card for the same link sits above the link card', () => {
+    const url = 'https://diner.peekaplate.app/diner/ember-stone';
+    const html = render({ publishedUrl: url });
+    expect(html).toContain('Scan to open your menu');
+    expect(html).toContain('aria-label="QR code for your menu link"');
+    expect(html).toContain(`d="${qrPath(url).d}"`);
+    expect(html.indexOf('Scan to open your menu')).toBeLessThan(html.indexOf('Your menu link'));
+  });
+
+  it('shows no QR code before publishing or while the link is missing', () => {
+    expect(render()).not.toContain('Scan to open your menu');
+    expect(render({ preparing: true, dinerUrl: null })).not.toContain('pp-menu-preview__qr');
+    expect(render({ published: true, publishedUrl: null, onRetryLink: vi.fn() })).not.toContain(
+      'Scan to open your menu',
+    );
+  });
+
   it('published but the link could not be read: offers Get diner link, never Publish', () => {
     const html = render({ published: true, publishedUrl: null, onRetryLink: vi.fn() });
     expect(html).toContain('Your menu is live');
     expect(html).toContain('Get diner link');
     expect(html).not.toContain('Publish Menu');
+  });
+});
+
+describe('S13 menu QR code', () => {
+  it('draws a square code with a 4-module quiet zone that changes with the link', () => {
+    const a = qrPath('https://diner.peekaplate.app/diner/ember-stone');
+    const b = qrPath('https://diner.peekaplate.app/diner/noka-ramen');
+    // The smallest QR code is 21 modules wide; every size adds 4, plus 4 quiet modules per side.
+    expect((a.size - 8 - 21) % 4).toBe(0);
+    expect(a.d).toMatch(/^M4 4h1v1h-1z/); // the top-left finder pattern starts at the quiet zone
+    expect(a.d).not.toBe(b.d);
   });
 });

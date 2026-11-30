@@ -9,6 +9,7 @@
   "minify": true,
   "send_metrics": false,
   "account_id": "51eda1917fd22a9478808a82d2980741",
+  "triggers": { "crons": ["*/15 * * * *"] },
   "queues": {
     "producers": [
       {
