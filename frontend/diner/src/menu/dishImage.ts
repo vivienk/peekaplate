@@ -28,20 +28,7 @@ export function createDishImageScope() {
   const controller = new AbortController();
   const { signal } = controller;
   const pending = new Map<Element, () => void>();
-  const observer =
-    typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver(
-          (entries) => {
-            for (const entry of entries) {
-              if (!entry.isIntersecting || entry.target.closest('[hidden]')) continue;
-              observer?.unobserve(entry.target);
-              pending.get(entry.target)?.();
-              pending.delete(entry.target);
-            }
-          },
-          { rootMargin: '120px' },
-        )
-      : undefined;
+  let observer: IntersectionObserver | undefined;
 
   function mount(
     original: HTMLElement | null,
@@ -66,14 +53,15 @@ export function createDishImageScope() {
     };
     if (original instanceof HTMLImageElement) {
       const image = original;
-      let card = detail && dish.images?.card.url !== photo?.url ? dish.images?.card : undefined;
+      const card = detail ? dish.images?.card : undefined;
+      let triedCard = false;
       const failed = () => {
-        if (card) {
+        if (!triedCard && card && image.getAttribute('src') !== card.url) {
+          triedCard = true;
           image.width = card.width;
           image.height = card.height;
           image.alt = card.alt;
           image.src = card.url;
-          card = undefined;
           setBusy(true);
           return;
         }
@@ -124,7 +112,7 @@ export function createDishImageScope() {
           ? ''
           : visual.kind === 'cutout'
             ? (photo?.alt ?? dish.name)
-            : `${dish.name} — ${visual.asset.geometry_is_estimated ? 'reviewed three-quarter view' : 'three-quarter photograph'}`;
+              : `${dish.name} — ${visual.asset.geometry_is_estimated ? 'reviewed AI-estimated three-quarter view' : 'three-quarter photograph'}`;
         image.width = image.naturalWidth;
         image.height = image.naturalHeight;
         if (cutout) {
@@ -153,11 +141,22 @@ export function createDishImageScope() {
     };
     // Keep the original photo visible until verification completes. Hidden duplicate cards
     // and offscreen list entries do not start network requests.
-    if (detail) void start();
-    else if (observer) {
+    if (detail || typeof IntersectionObserver === 'undefined') void start();
+    else {
+      observer ??= new IntersectionObserver(
+        (entries, current) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting || entry.target.closest('[hidden]')) continue;
+            current.unobserve(entry.target);
+            pending.get(entry.target)?.();
+            pending.delete(entry.target);
+          }
+        },
+        { rootMargin: '120px' },
+      );
       pending.set(host, () => void start());
       observer.observe(host);
-    } else void start();
+    }
   }
 
   return {

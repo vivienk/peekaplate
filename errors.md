@@ -5774,6 +5774,14 @@ requires verified static bytes for the visible foreground while keeping the
 background and renderer behind the View Portion tap. Failed angle verification
 keeps the verified legacy foreground or original photo available.
 
+The wider browser run found that photo-only pages allocated an idle image
+observer and that the first detail fallback compared the photo URLs too early.
+Create the observer only for eligible images and compare the active source at
+the failure event before retrying the card photo. Both existing regressions
+passed after correction. The PostHog withdrawal and Saved accessibility cases
+also passed when rerun with two browser workers; their first failures were
+observed during the wider eight-worker run.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:49:23.133Z","exitCode":2}
@@ -5797,4 +5805,14 @@ keeps the verified legacy foreground or original photo available.
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T19:58:10.898Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T03:33:27.313Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:e2e:core","timestamp":"2026-11-30T03:33:28.341Z","exitCode":1}
 ```

@@ -129,7 +129,8 @@ test('production tracks standalone menu views and portions, with phone preview, 
   );
   let failLayers = false;
   await context.route('https://assets.example.test/public/prepared-assets/**', (route) => {
-    if (failLayers) return route.fulfill({ status: 404 });
+    if (failLayers)
+      return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
     const layer = images.findIndex((image) =>
       route
         .request()
