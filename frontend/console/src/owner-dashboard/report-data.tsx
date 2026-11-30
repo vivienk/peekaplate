@@ -41,7 +41,8 @@ function show(cell: Cell, kind: Kind) {
   }
   const v = cell.value ?? 0;
   if (kind === 'rate') return `${Math.round(v * 1000) / 10}%`;
-  if (kind === 'seconds') return `${v} s`;
+  if (kind === 'seconds')
+    return `${v.toLocaleString('en-US', { maximumFractionDigits: 2 })} s`;
   return v.toLocaleString('en-US');
 }
 

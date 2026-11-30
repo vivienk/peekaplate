@@ -120,3 +120,34 @@ it('keeps an isolated first value visible without marking the unavailable final 
   expect(html).toContain('<circle cx="38"');
   expect(html).not.toContain('<circle cx="622"');
 });
+
+it.each([
+  { values: [0, 0], expected: [0, 1] },
+  { values: [null, null], expected: [0, 1] },
+  { values: [0, 1], expected: [0, 1, 2] },
+  { values: [1, 2], expected: [0, 1.25, 2.5] },
+  { values: [2, 4], expected: [0, 2, 5] },
+  { values: [12, 20], expected: [0, 12, 25] },
+])('renders unique Y-axis ticks for $values', ({ values, expected }) => {
+  const html = renderToStaticMarkup(
+    <LineChart
+      labels={['A', 'B']}
+      series={[
+        {
+          name: 'Observed',
+          color: 'orange',
+          values,
+        },
+      ]}
+    />,
+  );
+
+const ticks = Array.from(
+  html.matchAll(/<text\b[^>]*\bx="30"[^>]*text-anchor="end"[^>]*>([\d.]+)<\/text>/g),
+  (match) => Number(match[1]),
+);
+
+  expect(ticks).toEqual(expected);
+  expect(new Set(ticks).size).toBe(ticks.length);
+  expect(html).not.toMatch(/NaN|Infinity/);
+});

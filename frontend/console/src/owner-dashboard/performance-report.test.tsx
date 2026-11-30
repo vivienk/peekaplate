@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { Overview } from './pages';
 import { ReportView } from './report-data';
 import { UNEEZA_REPORT } from './uneeza-report';
+import { HBars } from './ui';
 
 const REPORT = OwnerDishReportSchema.parse(UNEEZA_REPORT);
 
@@ -70,8 +71,12 @@ describe('authored performance presentation with report API data', () => {
         }}
       />,
     );
-    expect(page).toContain('Nov 23, 12:00 AM PST');
-    expect(page).toContain('Nov 23, 9:15 PM PST');
+    expect(page).toContain(
+      'Current period: Nov 23, 12:00 AM PST – Nov 23, 9:15 PM PST',
+    );
+    expect(page).toContain(
+      'Previous period: Nov 22, 12:00 AM PST – Nov 23, 12:00 AM PST',
+    );
     expect(page).toContain('Today so far');
     expect(page).toContain('Yesterday');
     expect(page).toContain('Menu sessions</span><div class="v num">1</div>');
@@ -82,7 +87,9 @@ describe('authored performance presentation with report API data', () => {
     );
     expect(performance).toContain('previous completed San Francisco day');
     expect(performance).not.toContain('least ten eligible visits');
-    expect(performance).toContain('Nov 22, 12:00 AM PST');
+    expect(performance).toContain(
+      'Nov 22, 12:00 AM PST – Nov 23, 12:00 AM PST (end exclusive)',
+    );
     expect(performance).toContain('2.5D previews');
     expect(performance).toContain('Single-session dish: Open rate 1');
     expect(performance).not.toContain('Nov 23, 9:15 PM PST');
@@ -172,4 +179,67 @@ describe('authored performance presentation with report API data', () => {
     expect(markup).not.toContain('0 of 0 dishes');
     expect(markup).not.toContain('View as table');
   });
+});
+
+it.each([
+  { value: 54.992, expected: '54.99 s' },
+  { value: 15.529411764705882, expected: '15.53 s' },
+  { value: 12.75, expected: '12.75 s' },
+  { value: 0, expected: '0 s' },
+])('formats interaction time $value as $expected', ({ value, expected }) => {
+  const report = structuredClone(REPORT);
+
+  for (const dish of report.dishes) {
+    dish.metrics.avg_interaction_time_seconds = {
+      value,
+      status: value === 0 ? 'VALID_ZERO' : 'NORMAL',
+    };
+  }
+
+  const page = renderToStaticMarkup(
+    <ReportView
+      state={{ kind: 'ready', report }}
+      presentation="performance"
+    />,
+  );
+
+  expect(page).toContain(expected);
+
+  for (const dish of report.dishes) {
+    expect(dish.metrics.avg_interaction_time_seconds.value).toBe(value);
+  }
+});
+
+it('formats interaction time chart labels without changing bar widths', () => {
+  const value = 54.992;
+
+  const page = renderToStaticMarkup(
+    <HBars
+      legend={false}
+      max={100}
+      segs={[{ name: 'Avg time', color: 'orange' }]}
+      rows={[
+        {
+          id: 'test-dish',
+          label: 'Test dish',
+          vals: [value],
+          text: '54.99 s',
+        },
+      ]}
+      formatValue={(v) =>
+        `${v.toLocaleString('en-US', {
+          maximumFractionDigits: 2,
+        })} s`
+      }
+    />,
+  );
+
+  expect(page).toContain(
+    'aria-label="Test dish: Avg time 54.99 s"',
+  );
+  expect(page).toContain(
+    'title="Test dish: Avg time 54.99 s"',
+  );
+  expect(page).toContain(`width:${(100 * value) / 100}%`);
+  expect(page).not.toContain('Avg time 54.992');
 });

@@ -80,7 +80,7 @@ function overviewMetric(summary: OverviewSummary | undefined, key: OverviewMetri
     withUnit = true,
   ) => {
     if ((cell?.status === 'NORMAL' || cell?.status === 'VALID_ZERO') && cell.value !== null)
-      return `${key === 'avg_interaction_time_seconds' ? cell.value : cell.value.toLocaleString('en-US')}${withUnit && key === 'avg_interaction_time_seconds' ? ' s' : ''}`;
+      return `${key === 'avg_interaction_time_seconds' ? cell.value.toLocaleString('en-US', { maximumFractionDigits: 2 }) : cell.value.toLocaleString('en-US')}${withUnit && key === 'avg_interaction_time_seconds' ? ' s' : ''}`;
     switch (cell?.status) {
       case 'SUPPRESSED':
         return 'Not enough visits yet';
@@ -254,7 +254,7 @@ export function Overview({
         <h1>{live ? 'How your menu did this period' : 'How your menu did this week'}</h1>
         {live?.reportRefresh}
       </div>
-      {empty && (
+      {(Boolean(live?.summary) || empty) && (
         <Note icon="info">
           {live
             ? live.summary
@@ -1638,6 +1638,11 @@ export function LivePerf({
       >
         <HBars
           legend={false}
+          formatValue={(value) =>
+            column[2] === 'seconds'
+              ? `${value.toLocaleString('en-US', { maximumFractionDigits: 2 })} s`
+              : String(value)
+          }
           max={
             column[2] === 'rate'
               ? 1

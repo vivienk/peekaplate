@@ -891,7 +891,7 @@ function reportPeriod(window: { start_time: string; end_time: string }, pacific 
     return `${formatOwnerReportTime(window.start_time, OWNER_REPORT_TIME_ZONE)} – ${formatOwnerReportTime(window.end_time, OWNER_REPORT_TIME_ZONE)}`;
   const start = new Date(window.start_time);
   if (Date.parse(window.end_time) - start.getTime() === 300_000) {
-    return `${window.start_time.slice(0, 10)} · ${window.start_time.slice(11, 16)}–${window.end_time.slice(11, 16)} UTC`;
+    return `${formatOwnerReportTime(window.start_time)} – ${formatOwnerReportTime(window.end_time)}`;
   }
   const end = new Date(Math.max(start.getTime(), new Date(window.end_time).getTime() - 1));
   return PERIOD_FORMAT.formatRange(start, end);
@@ -911,13 +911,39 @@ const EXACT_FORMAT = new Intl.DateTimeFormat('en-US', {
 export function periodPair(
   report: { start_time: string; end_time: string },
   analysis: { start: string; end: string },
+  pacific = false,
 ): { report: string; analysis: string } {
-  const analysisWindow = { start_time: analysis.start, end_time: analysis.end };
-  const byDate = { report: reportPeriod(report), analysis: reportPeriod(analysisWindow) };
+  const analysisWindow = {
+    start_time: analysis.start,
+    end_time: analysis.end,
+  };
+
+  const byDate = {
+    report: reportPeriod(report, pacific),
+    analysis: reportPeriod(analysisWindow, pacific),
+  };
+
   if (byDate.report !== byDate.analysis) return byDate;
+
+  const formatter = pacific
+    ? new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZone: OWNER_REPORT_TIME_ZONE,
+        timeZoneName: 'short',
+      })
+    : EXACT_FORMAT;
+
   const exact = (window: { start_time: string; end_time: string }) =>
-    `${EXACT_FORMAT.format(new Date(window.start_time))} – ${EXACT_FORMAT.format(new Date(window.end_time))}`;
-  return { report: exact(report), analysis: exact(analysisWindow) };
+    `${formatter.format(new Date(window.start_time))} – ${formatter.format(new Date(window.end_time))}`;
+
+  return {
+    report: exact(report),
+    analysis: exact(analysisWindow),
+  };
 }
 // The analysis reads its own server snapshot. Its suggestion is shown only when that snapshot
 // covers exactly the report period on screen (compared as instants, so "…07:00:00Z" and
@@ -1107,6 +1133,9 @@ function LiveAiPanel({
                 const periods = periodPair(
                   report.report_metadata.date_window,
                   shown.result.timeWindow,
+                  isOwnerProductionCalendarVersion(
+                    report.report_metadata.calculation_version,
+                  ),
                 );
                 return (
                   <p>
@@ -1145,10 +1174,15 @@ function LiveAiPanel({
               )}
               <p className="owner-muted">
                 Analysis evidence period:{' '}
-                {reportPeriod({
-                  start_time: shown.result.timeWindow.start,
-                  end_time: shown.result.timeWindow.end,
-                })}
+                {reportPeriod(
+                  {
+                    start_time: shown.result.timeWindow.start,
+                    end_time: shown.result.timeWindow.end,
+                  },
+                  isOwnerProductionCalendarVersion(
+                    report.report_metadata.calculation_version,
+                  ),
+                )}
               </p>
               <p className="owner-muted">
                 {shown.result.source === 'production'
