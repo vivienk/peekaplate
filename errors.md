@@ -6243,3 +6243,13 @@ and legacy drafts without placeholders. The claim now reads the active
 tenant/job/candidate correction and reserves directly from eligible labels.
 The initial synthetic review fixture required the canonical source hash prefix;
 it was corrected before reproducing all four behavioral failures.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T20:09:48.496Z","exitCode":1}
+```
+
+The first full local script check hit the existing macOS /var versus /private/var
+temporary-directory alias in prepare-app-site overlap validation. Re-running with
+TMPDIR=/private/tmp passed all 123 script tests and 2,888 unit tests; no product
+code change was needed for that environment-specific check.
