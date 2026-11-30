@@ -6281,6 +6281,10 @@ both users' tokens. A returning owner was therefore denied by the actor match
 before the sign-out step. The fixture now returns the second owner only for
 that owner's token, so the test exercises the actual session switch.
 
+The browser's test-only Vite relay could finish a static asset after the
+confirmation test navigated away. It ignores the cancelled subresource route
+while preserving document errors and the confirmation assertions.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T21:53:18.488Z","exitCode":1}

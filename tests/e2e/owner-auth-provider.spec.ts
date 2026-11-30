@@ -9,9 +9,19 @@ import {
 const origin = 'http://127.0.0.1:5174';
 const productionOrigin = 'https://peekaplate.app';
 async function serveConsole(route: Route) {
-  const { pathname, search } = new URL(route.request().url());
+  const request = route.request();
+  const { pathname, search } = new URL(request.url());
   const response = await route.fetch({ url: `${origin}${pathname}${search}` });
-  await route.fulfill({ response });
+  try {
+    await route.fulfill({ response });
+  } catch (error) {
+    // A page change can cancel a pending Vite asset after its local fetch returns.
+    if (
+      request.isNavigationRequest() ||
+      !(error instanceof Error && error.message.includes('Route is already handled!'))
+    )
+      throw error;
+  }
 }
 
 test.afterEach(async ({ page }, { status }) => {
