@@ -884,6 +884,7 @@ async function preparedPublication(
     linkFailure: false,
     prepares: 0,
     previewPhotoReads: 0,
+    missingPortionLayer: false,
     previewPhotoAuth: [] as string[],
     publicPhotoReads: 0,
     prepareFailure: false as false | 'unavailable' | 'menu_not_verified' | 'not_found',
@@ -907,6 +908,8 @@ async function preparedPublication(
         });
       state.previewPhotoReads += 1;
       state.previewPhotoAuth.push(route.request().headers().authorization ?? '');
+      if (state.missingPortionLayer && new URL(route.request().url()).pathname.includes(id(14)))
+        return route.fulfill({ headers, status: 404, json: { error: 'not_found' } });
       return route.fulfill({
         headers,
         contentType: 'image/png',
@@ -1139,6 +1142,23 @@ test('private cutout-only preview opens the same interactive renderer without pu
   await expect(diner.locator('.pp-portion__status')).toContainText('Drag to tilt');
   expect(state.previewPhotoReads).toBe(4);
   expect(state.publicPhotoReads).toBe(0);
+});
+
+test('private preview keeps the original when a reviewed portion layer is unavailable', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  const state = await preparedPublication(context, true, 'cutout');
+  state.missingPortionLayer = true;
+  await signIn(page);
+  await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
+  const diner = page.frameLocator('iframe[title="Draft diner menu"]');
+  await expect(diner.getByRole('img', { name: 'Labelled synthetic test image' })).toBeVisible();
+  await expect(page.getByText(/A portion preview could not be verified/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publish Menu', exact: true })).toBeDisabled();
+  expect(state.publicPhotoReads).toBe(0);
+  expect(state.publishes).toHaveLength(0);
 });
 
 for (const width of [1440, 390]) {

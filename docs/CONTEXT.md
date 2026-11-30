@@ -93,7 +93,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "ae87f55e61201f477b382a2587422070647949111abba921b3dd7b4ad95392b7"
+      "sourceFingerprint": "4de4a15e74ab5185e16083ab5af6c48e4ae2704ec456805bfc4f994715f2e5be"
     },
     {
       "id": "tokens",
@@ -298,7 +298,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "85ba9039313854d7f7bc8e522625abad01da5f0da5376b91cee23fb9222befc9"
+      "sourceFingerprint": "3dfb791dd761260eee41209253242f20c2b462d532b6d8d32e0cdf4270d4fc08"
     },
     {
       "id": "console",
@@ -508,7 +508,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19659b880a2aba6a1b6873f35effb6c3697918ba31e07d55672e25f1b33c4292"
+      "sourceFingerprint": "7afa9de16b2f8d0e431f7becc7208b9b320c8c341c1e24e7be94bdb1c8429aca"
     },
     {
       "id": "backend",
@@ -802,7 +802,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "fdd13d496bff9bf60871a74370c2c29effaaf319c39550b153ed82fa7862c38a"
+      "sourceFingerprint": "a4d42ce77beab77d882d5889467c277d8cfba53e06fb6366aa4bb773ff952022"
     },
     {
       "id": "database",
@@ -965,7 +965,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "553eac4a5bdf2b16d57bba8ab70253bfd9f6d06b8d706bc6c60355578e9f77d3"
+      "sourceFingerprint": "ba2cfa5effd7f7021698ff1bcb235e064596e4e88d36da6a94dbf1e8f06674c9"
     },
     {
       "id": "agents",
@@ -1180,7 +1180,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "e1c940e7811b890b56f12abac98844f5c5562f1a086f31978101e76311c394ed"
+      "sourceFingerprint": "cf7f6756b9f6d7d565216411a27c1fa255b1e9e7ce9630d004cb55405e4bffaa"
     },
     {
       "id": "assets",
