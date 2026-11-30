@@ -807,7 +807,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "600e5ce4f931b3a33306fb8c45bdc75398de778fd63e2342e75104c942ad1da1"
+      "sourceFingerprint": "1bd57a42128274435da3884463f484362e8e45276ced8f342f3d2e23733f5b36"
     },
     {
       "id": "agents",
@@ -976,7 +976,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/src/peekaplate_processing/plate_calibration.py",
         "processing/tests/test_portion_ingestion.py",
         "processing/src/peekaplate_processing/prepare_assets.py",
-        "processing/src/peekaplate_processing/portion_service.py"
+        "processing/src/peekaplate_processing/portion_service.py",
+        "processing/src/peekaplate_processing/ingredient_openrouter.py",
+        "processing/tests/test_ingredient_openrouter.py",
+        "scripts/probe-ingredient-openrouter.py"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -985,7 +988,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "fd41228df151286869d202dd15b548f77068d2338481f1441a001dda0113fe9e"
+      "sourceFingerprint": "656ad370952447130e1a4b5507d99486afef17c4e32bca128e3656254e4a8ab4"
     },
     {
       "id": "assets",
@@ -1020,6 +1023,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "processing"
+      ],
+      "summary": "Add a manual one-call synthetic OpenRouter ingredient-image probe on protected main. Uses the staging environment provider secret and existing artwork validation; no deployment, tenant access or approval.",
+      "files": [
+        "scripts/probe-ingredient-openrouter.py",
+        ".github/workflows/deploy-extraction-staging.yml"
+      ],
+      "next": "Run the explicit probe operation at the reviewed main SHA; application integration remains in PR #305."
+    },
     {
       "date": "2026-11-15",
       "modules": [
@@ -1154,14 +1169,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the pinned staging release and capture an authorized synthetic request with its safe diagnostic. Historical provider status remains unknown."
-    },
-    {
-      "date": "2026-11-18",
-      "modules": [
-        "console"
-      ],
-      "summary": "Name-only restaurant entry reuses auth branding and existing authenticated creation. Continue opens the setup dashboard; S05 stays separate. Retry command identity, quota and actor cancellation remain unchanged.",
-      "next": "Run owner workspace browser regression and verify the staged name-entry layout before release."
     }
   ]
 }
