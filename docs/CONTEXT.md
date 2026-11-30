@@ -20,6 +20,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/fixtures/observation.v2/fixtures.json",
         "packages/contracts/fixtures/observation.v2/README.md",
         "packages/contracts/src/owner-report.ts",
+        "packages/contracts/src/owner-question-period.ts",
+        "packages/contracts/src/owner-question-period.test.ts",
         "packages/contracts/src/owner-report.test.ts",
         "packages/contracts/src/review-candidates.ts",
         "packages/contracts/src/review-candidates.test.ts",
@@ -90,7 +92,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "be83ae28bb5bbc44568e9a7ce450ae7d9b00ffaa7c8d4b97d26040505093c2b5"
+      "sourceFingerprint": "ae87f55e61201f477b382a2587422070647949111abba921b3dd7b4ad95392b7"
     },
     {
       "id": "tokens",
@@ -300,7 +302,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, S05-S13 and dashboards; upload review generates private ingredient art. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Overview range requests require an advertised API capability and validate the returned dates. The owner question composer keeps drafts editable during reference renewal and responds to greetings without report data. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. S09 reviews suggestions before 2.5D saves and rechecks allergen support on ingredient edits. The correction command retains description dismissals. Typed allergen aliases identify stored codes. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 reuses the diner draft renderer and verifies published link/QR. Staging and local keep their existing entry and confirmation steps.",
+      "summary": "Console reuses merged auth, owner shell, onboarding and dashboard components. KPI and dish views show validated values or gaps. Analytics pages share one date selection per owner and restaurant. The question panel keeps drafts, replies and pending requests across navigation and uses the same signed report. Suggested action offers a description review based on recorded activity and saves only on explicit approval. San Francisco day reports retry transient failures. S09 keeps serving count, photo measurements and two dietary labels, reviews suggestions before 2.5D saves, rechecks allergen support on ingredient edits, and preserves dismissals. Typed allergen aliases match stored codes. Production confirmation returns to sign-in. S05 creates the first restaurant. S13 shares the diner renderer and verifies its URL/QR. Upload review generates private ingredient art. Staging and local retain their entry and confirmation steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -473,6 +475,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/menu-snapshot.test.ts",
         "frontend/console/src/owner/owner-actions-api.ts",
         "frontend/console/src/owner/owner-actions-api.test.ts",
+        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.test.tsx",
         "frontend/console/src/owner-dashboard/live-pages.test.tsx",
         "frontend/console/src/owner-menu/dish-assistance-api.test.ts",
         "docs/owner-flow-retest.md",
@@ -503,7 +507,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "73038e8b35a9551643faddfd9e775a5ace1543139639257d3639eb71356462fa"
+      "sourceFingerprint": "07f6d2cde4f069593f849ea83136bc970a88049e76a04f75d86301db19f76a46"
     },
     {
       "id": "backend",
@@ -796,7 +800,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "23aaf35967678a3aa32dbed4a207a4de58be3bc4ab6607615247a89ea4e52a47"
+      "sourceFingerprint": "75b53a50a88a9bda66d1051b0777d617df8ff0491456dac0daa5500b04d7f1b9"
     },
     {
       "id": "database",
@@ -959,7 +963,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "3d6e9fad4f5899f2530f635889441653be73dd74a681a09337f8419f78a16675"
+      "sourceFingerprint": "6ccb2dba4a6dc49cd2974c1a4cedf2f2eb02ccec48685f847f528e32d0838ed1"
     },
     {
       "id": "agents",
@@ -1212,7 +1216,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Overview and descriptive signed question replies bind the exact selected and effective periods. Unknown freshness stays visible.",
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Updated consoles receive measured current-day timing and verified range 2.5D totals for complete eligible periods. Possessive weekly dish summaries use their own signed UTC reports. Suggested action can use validated previous-period counts with an explicit label, and published Dish Performance never substitutes drafts for measured rows. Unknown freshness stays visible.",
       "files": [
         "backend/src/owner-report-posthog.ts",
         "backend/src/owner-report-posthog.test.ts",

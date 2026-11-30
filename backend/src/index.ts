@@ -57,6 +57,7 @@ import {
   WithdrawMenuSchema,
 } from '@peekaplate/contracts';
 import {
+  OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_MAX_RANGE_DAYS,
   OWNER_REPORT_RANGE_VERSION,
   OwnerDishReportSchema,
@@ -1430,8 +1431,8 @@ export function createApp(services: Dependencies = dependencies) {
     '/venues/:venueId/owner-insight-actions',
     cors({
       origin: (origin, c) => ownerConsoleOrigin(origin, c.env),
-      allowMethods: ['GET', 'OPTIONS'],
-      allowHeaders: ['Authorization'],
+      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      allowHeaders: ['Authorization', 'Content-Type'],
       maxAge: 86400,
     }),
   );
@@ -1645,19 +1646,31 @@ export function createApp(services: Dependencies = dependencies) {
       (source !== 'production' ||
         (env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true' &&
           c.req.query('displayActions') === 'true'));
+    const showSummaryMetrics = source === 'production' && c.req.query('summaryMetrics') === 'true';
+    const showRangePortions =
+      range && showSummaryMetrics && env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true';
     let responseReport = report;
-    if (!showDisplayActions) {
+    if (!showDisplayActions || (source === 'production' && !showSummaryMetrics)) {
       const legacy = OwnerDishReportSchema.parse(report);
       const missing = { value: null, status: 'MISSING' } as const;
+      const portions =
+        showDisplayActions || showRangePortions ? {} : { portion_previews_shown: missing };
+      const timing =
+        !showSummaryMetrics &&
+        legacy.report_metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION
+          ? { avg_interaction_time_seconds: missing }
+          : {};
       responseReport = {
         ...legacy,
-        dishes: legacy.dishes.map(({ display_actions: _, ...dish }) => dish),
+        dishes: showDisplayActions
+          ? legacy.dishes
+          : legacy.dishes.map(({ display_actions: _, ...dish }) => dish),
         ...(legacy.summary
           ? {
               summary: {
                 ...legacy.summary,
-                current: { ...legacy.summary.current, portion_previews_shown: missing },
-                baseline: { ...legacy.summary.baseline, portion_previews_shown: missing },
+                current: { ...legacy.summary.current, ...portions, ...timing },
+                baseline: { ...legacy.summary.baseline, ...portions },
               },
             }
           : {}),
@@ -1978,11 +1991,14 @@ export function createApp(services: Dependencies = dependencies) {
   });
 
   app.post('/venues/:venueId/owner-insight-actions', async (c) => {
+    const env = c.env ?? {};
+    if (env.APP_ENV === 'production' && !ownerWorkflowAvailable(env))
+      return c.json({ error: 'not_found' }, 404);
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer \S+$/i.test(authorization)) {
       return c.json({ error: 'unauthorized' }, 401);
     }
-    const actorId = await services.verify(authorization, c.env ?? {});
+    const actorId = await services.verify(authorization, env);
     const scope = VenueScopeSchema.safeParse(c.req.param());
     if (!scope.success) return c.json({ error: 'invalid_request' }, 400);
     if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('Content-Type') ?? '')) {
@@ -1999,12 +2015,7 @@ export function createApp(services: Dependencies = dependencies) {
     if (!parsed.success) return c.json({ error: 'invalid_request' }, 400);
     if (!services.createOwnerAction) throw new AuthUnavailableError();
 
-    const result = await services.createOwnerAction(
-      actorId,
-      scope.data.venueId,
-      parsed.data,
-      c.env ?? {},
-    );
+    const result = await services.createOwnerAction(actorId, scope.data.venueId, parsed.data, env);
     return c.json(result, 201);
   });
 
