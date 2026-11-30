@@ -178,8 +178,8 @@ export function unsupportedAllergenNotes(ingredients: readonly string[]): string
     const ingredient = ingredients.find((item) => {
       const name = wordsOf(item);
       const unqualified = name
-        .replace(/\b(?:gluten|shellfish) free\b/g, '')
-        .replace(/\b(?:no|without|sans) (?:gluten|shellfish)\b/g, '')
+        .replace(EXPLICIT_FREE, '')
+        .replace(EXPLICIT_WITHOUT, '')
         .replace(/\bcrustacean shellfish\b/g, '');
       return words.test(unqualified);
     });
@@ -237,28 +237,28 @@ const RULED_OUT_ALIASES: Readonly<Record<string, readonly AllergenCode[]>> = {
   shellfish: ['crustacean shellfish'],
 };
 const ANIMAL: readonly AllergenCode[] = ['milk', 'egg', 'fish', 'crustacean shellfish'];
-function ruledOut(words: string): Set<AllergenCode> {
+const EXCLUSION_TERM = '(?:crustacean shellfish|tree nuts?|[a-z]+)';
+const EXCLUSION_LIST = '(' + EXCLUSION_TERM + '(?: (?:and|or|nor) ' + EXCLUSION_TERM + ')*)';
+const EXPLICIT_FREE = new RegExp('\\b' + EXCLUSION_LIST + ' free\\b', 'g');
+const EXPLICIT_WITHOUT = new RegExp(
+  '\\b(?:no|non|without|sans|zero|free of) ' + EXCLUSION_LIST + '\\b',
+  'g',
+);
+function excludedTerms(words: string): Set<string> {
+  const matches = [...words.matchAll(EXPLICIT_FREE), ...words.matchAll(EXPLICIT_WITHOUT)];
+  return new Set(matches.flatMap((match) => (match[1] ?? '').split(/ (?:and|or|nor) /)));
+}
+
+function ruledOut(words: string, excluded: ReadonlySet<string>): Set<AllergenCode> {
   const out = new Set<AllergenCode>(/\bvegan\b/.test(words) ? ANIMAL : []);
-  const named = [
-    ...[...words.matchAll(/\b([a-z]+(?: (?:and|or|nor) [a-z]+)+) free\b/g)].map(
-      (match) => match[1] ?? '',
-    ),
-    ...[...words.matchAll(/\b((?:crustacean shellfish|tree nuts?|[a-z]+)) free\b/g)].map(
-      (m) => m[1] ?? '',
-    ),
-    ...[
-      ...words.matchAll(
-        /\b(?:no|non|without|sans|zero) ((?:crustacean shellfish|tree nuts?|[a-z]+))\b/g,
-      ),
-    ].map((m) => m[1] ?? ''),
-  ];
-  for (const phrase of named)
-    for (const word of [phrase, ...phrase.split(' ')]) {
-      for (const code of RULED_OUT_ALIASES[word] ?? []) out.add(code);
-      for (const [code, pattern] of ALLERGEN_WORDS) if (pattern.test(word)) out.add(code);
-      const code = allergenFromLabel(word);
-      if (code) out.add(code);
+  for (const term of excluded) {
+    if (Object.hasOwn(RULED_OUT_ALIASES, term)) {
+      for (const code of RULED_OUT_ALIASES[term] ?? []) out.add(code);
     }
+    for (const [code, pattern] of ALLERGEN_WORDS) if (pattern.test(term)) out.add(code);
+    const code = allergenFromLabel(term);
+    if (code) out.add(code);
+  }
   return out;
 }
 
@@ -267,14 +267,14 @@ export function allergensFromIngredients(
   ingredients: readonly string[],
 ): { allergen: AllergenCode; ingredient: string }[] {
   const found: { allergen: AllergenCode; ingredient: string }[] = [];
+  const candidates = ingredients.map((ingredient) => {
+    const words = wordsOf(ingredient);
+    const excluded = excludedTerms(words);
+    return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+  });
   for (const [allergen, pattern] of ALLERGEN_WORDS) {
-    const ingredient = ingredients.find((item) => {
-      const words = wordsOf(item);
-      if (
-        allergen === 'wheat' &&
-        /\b(?:gluten free|(?:no|without|sans) gluten)\b/.test(words) &&
-        !/\b(?:wheat|spelt)\b/.test(words)
-      )
+    const match = candidates.find(({ words, excluded, excludedCodes }) => {
+      if (allergen === 'wheat' && excluded.has('gluten') && !/\b(?:wheat|spelt)\b/.test(words))
         return false;
       if (
         allergen === 'milk' &&
@@ -284,9 +284,9 @@ export function allergensFromIngredients(
         !/\b(?:whey|milk protein)\b/.test(words)
       )
         return false;
-      return pattern.test(words) && !ruledOut(words).has(allergen);
+      return pattern.test(words) && !excludedCodes.has(allergen);
     });
-    if (ingredient) found.push({ allergen, ingredient });
+    if (match) found.push({ allergen, ingredient: match.ingredient });
   }
   return found;
 }

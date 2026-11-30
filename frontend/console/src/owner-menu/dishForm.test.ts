@@ -192,6 +192,13 @@ describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
     expect(codes(['egg-free mayo'])).toEqual([]);
     expect(codes(['Egg and dairy free mayo'])).toEqual([]);
     expect(codes(['Milk or egg free glaze'])).toEqual([]);
+    expect(codes(['Egg and tree nuts free mayo'])).toEqual([]);
+    expect(codes(['Egg or crustacean shellfish free glaze'])).toEqual([]);
+    expect(codes(['Gluten and dairy free bread'])).toEqual([]);
+    expect(codes(['Mayo without egg or dairy'])).toEqual([]);
+    expect(codes(['Gluten and dairy free wheat starch'])).toEqual(['wheat']);
+    expect(codes(['Egg and dairy free tahini'])).toEqual(['sesame']);
+    expect(codes(['Constructor-free tahini'])).toEqual(['sesame']);
     expect(codes(['Gluten free bread', 'Dairy-free cheese', 'No nuts', 'Vegan mayo'])).toEqual([]);
     expect(codes(['Rice_flour', 'Oat / milk'])).toEqual([]);
   });
