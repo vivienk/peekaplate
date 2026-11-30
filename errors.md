@@ -5856,6 +5856,16 @@ chart. The [report tests](backend/src/owner-report-summary.test.ts) cover a
 one-opening day and a one-session dish inside an eligible range. Dish metrics
 begin at the production cutover. The legacy rolling report retains its daily gate.
 
+## 2026-11-30 Analytics navigation reset the range and rejected Avg time wording
+
+Leaving Overview dropped the selected range when building the report request.
+Dish Performance loaded the latest report and the AI used that reference. The
+question parser also rejected “Which dish has more avg time?” despite its
+visible Avg time column. The [workspace browser regression](tests/e2e/owner-workspace.spec.ts)
+checks the shared date selection, restaurant isolation and visible timing
+answer. The [question tests](backend/src/owner-ai/questions.test.ts) cover the
+exact wording, the measured rank and abstention when timing is unavailable.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}
