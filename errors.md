@@ -5911,3 +5911,29 @@ browser fixture initially waited for Menu before selecting one of two restaurant
 it now selects the restaurant first. A concurrent task owns port 5174, so local
 workspace browser verification routes that origin to this checkout on port 5184
 using a temporary test-only upstream adapter. Production auth origins are unchanged.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T08:28:08.303Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T08:30:54.934Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T08:31:32.514Z","exitCode":1}
+```
+
+Review found an abstained unusable-evidence response could receive a positive
+chat badge. The new browser assertions failed before the fix; all abstentions
+now remain unverified, and both targeted browser cases pass. The expanded
+13-case browser run also passed before this final correction.
+The full check passed lint/types but had two runtime test failures (security
+header timeout and workerd SQLite lock/timeout); both files passed independently
+with one worker (14 tests). The other 2,867 tests passed, five skipped. All 122
+script tests passed. A context check detected the final source change before
+refresh, and lint detected temporary test-adapter formatting; adapters were
+removed from the checkout before final static verification.

@@ -1157,6 +1157,7 @@ function reportAnswerEvidence(
   if (result.status === 'abstained' && result.reason === 'unsupported_question') {
     return { kind: 'unsupported' };
   }
+  if (result.status === 'abstained') return { kind: 'unverified' };
   const metadata = report.report_metadata;
   const dishWindow = metadata.date_window;
   if (result.status === 'reported') {

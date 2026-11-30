@@ -2667,6 +2667,9 @@ test('the AI answer and requested chart use the displayed report values, includi
 
   await askReportQuestion(panel, 'What was the engagement rate for Bowl?');
   await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
+  await expect(panel.getByText('Unknown', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText(/Values checked against/)).toHaveCount(0);
   await expect(chart).toHaveCount(0);
   await expect(panel.getByText('0%', { exact: true })).toHaveCount(0);
 
@@ -2732,6 +2735,9 @@ test('the AI chart shows recorded dish values with unknown freshness and rejects
   );
   await askReportQuestion(panel, chartQuestion);
   await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
+  await expect(panel.getByText('Unknown', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText(/Values checked against/)).toHaveCount(0);
   await expect(chart).toHaveCount(0);
 });
 
