@@ -2,7 +2,7 @@
   "source_pr": 147,
   "source_commit": "d8e186b450845f5f6035eb32ab1858d9c7a7a3ce",
   "preview_only": true,
-  "pipeline_sha256": "70608a8ac74a1198f64ab6236dab37ca66cd42a75a5d71fe0e94b4813e9664a9",
+  "pipeline_sha256": "049f3edaae5abbc8609d387219ce374d19ef225eede80bc2fc14eb174d8fd065",
   "background": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"640\"></svg>",
   "entries": [
     {
@@ -158,7 +158,7 @@
   ],
   "ingestions": [
     {
-      "asset_id": "portion_128dda3cf28e520d0421bab2855c07e6",
+      "asset_id": "portion_17f5f1474653b4c495ac8612509668ec",
       "provenance": {
         "recipe": "photo-to-portion-v3",
         "dish_id": "a1000000-0000-4000-8000-000000000001",
@@ -167,6 +167,8 @@
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
@@ -180,7 +182,7 @@
       }
     },
     {
-      "asset_id": "portion_040a75fdc9f771f85608089edbb51718",
+      "asset_id": "portion_567584328eac16518995fa2ac29111a5",
       "provenance": {
         "recipe": "photo-to-portion-v3",
         "dish_id": "a1000000-0000-4000-8000-000000000002",
@@ -189,6 +191,8 @@
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
@@ -202,7 +206,7 @@
       }
     },
     {
-      "asset_id": "portion_4856426930ae063176894afeb43130bf",
+      "asset_id": "portion_1d2eb13b65f77d97a420b2c15c56b3ad",
       "provenance": {
         "recipe": "photo-to-portion-v3",
         "dish_id": "a1000000-0000-4000-8000-000000000003",
@@ -211,6 +215,8 @@
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
@@ -224,7 +230,7 @@
       }
     },
     {
-      "asset_id": "portion_dea1e1d3656098c382dcb18d864a3984",
+      "asset_id": "portion_b03254487b6aff49e35eb55f8f84fed4",
       "provenance": {
         "recipe": "photo-to-portion-v3",
         "dish_id": "a1000000-0000-4000-8000-000000000004",
@@ -233,6 +239,8 @@
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
@@ -246,7 +254,7 @@
       }
     },
     {
-      "asset_id": "portion_7b405f6db2dcba5c2ad51f21120698b4",
+      "asset_id": "portion_1594c72e308cf6ab719214de3adb8158",
       "provenance": {
         "recipe": "photo-to-portion-v3",
         "dish_id": "a1000000-0000-4000-8000-000000000005",
@@ -255,6 +263,8 @@
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
@@ -268,7 +278,7 @@
       }
     },
     {
-      "asset_id": "portion_9ed354079f4ac980c93c5c72bb60a91c",
+      "asset_id": "portion_d2f75908fac58e9b09aa9a8b1f00c79d",
       "provenance": {
         "recipe": "photo-to-portion-v3",
         "dish_id": "a1000000-0000-4000-8000-000000000006",
@@ -277,6 +287,8 @@
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,

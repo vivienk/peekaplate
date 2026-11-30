@@ -37,6 +37,21 @@ python -m peekaplate_processing.generate_model prepare --help
 
 Select `approved_composition` in the existing model preparation/service request. It feeds the flattened reference into the existing Tripo submission/resume/GLB-validation path, retaining approved manifest/reference hashes. Model publication accepts `approved_composition` only with matching trusted approval evidence. The existing model schema permits Tripo and Meshy; an unattended Meshy generation client is not implemented by this change. No live model generation is claimed.
 
+## Local verification
+
+Commands ran through `rtk proxy` with Node 24.16.0 and pnpm 11.25.0. Evidence is synthetic/local, not hosted acceptance.
+
+- PASS: `TMPDIR=/private/tmp pnpm check` — lint, type checking, 2,807 unit tests (five skipped), 122 script tests, context and documentation checks. Canonical temporary directory avoids macOS `/var` symlink assumptions in existing app-site tests.
+- PASS: `pnpm verify build` — console/diner production builds and backend dry-run bundle. No deployment occurred.
+- PASS: `pnpm verify test:db` — all 18 pgTAP suites, 217 PostgreSQL integration tests and local Worker smoke check. Run separately from Playwright to avoid shared-port conflicts.
+- PASS: `pnpm exec playwright test tests/e2e/portion.spec.ts --workers=2 --reporter=line` — 68 diner browser tests.
+- PASS: `pnpm exec playwright test --config playwright.workspace.config.ts --grep '2.5D|photo-rights' --workers=1 --reporter=line` — three owner upload/review browser tests.
+- PASS: Python unittest suites `test_portion_ingestion.py` (15), `test_portion_service.py` (4), `test_approved_composition.py` (6), `test_generate_model.py` (25), `test_model_service.py` (16), using the dedicated service environment and `PYTHONPATH=processing/src`.
+- PASS: Independent architecture/correctness reviews of implementation at `7ce7b8b4`; bounded architecture review of legacy compatibility correction at `c8a1f640` found no remaining findings.
+- NOT RUN: entire `pnpm verify test:e2e` matrix, live angle/model provider calls, physical-device acceptance and production deployment.
+
+PR147 fixture export was regenerated using the existing ingestion tool; all six original transparent image bytes and visual layers remain unchanged. The local 390px diner screenshot is a synthetic orange-disc fixture and establishes layout only, not realistic dish quality.
+
 ## Acceptance still required
 
 - Configure and validate the private angle provider's model, privacy, idempotency and spend controls.

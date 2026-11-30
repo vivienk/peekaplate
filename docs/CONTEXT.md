@@ -294,7 +294,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a99b2661e324775d05b880ca9dd8bbd608c249a08d557fbc3fec0e4ee9e7fae9"
+      "sourceFingerprint": "dd55a79851654e7bd97525391b8f4dbabcb235f967db2b43d3c12c7282244659"
     },
     {
       "id": "console",
@@ -1159,7 +1159,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "98be330838f3683c121bdd0c59ceb50c2c037ac52c1e71b17a86a6716c1b68aa"
+      "sourceFingerprint": "4b3ad501cd4b0285793b3cc905ff9c216c958f744f9902fc6f98321212b32d28"
     },
     {
       "id": "assets",
@@ -1363,12 +1363,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "diner",
         "processing"
       ],
-      "summary": "Issue 301 unified composition follow-up implemented locally. Synthetic tests and browser regression verification are in progress; no real provider run or deployment. Meshy generation remains a gap.",
+      "summary": "Issue 301 unified composition follow-up implemented locally. Independent pinned code review completed; 68 diner and 3 owner browser regressions pass with synthetic fixtures. Final repository/database verification is being recorded in the implementation evidence; no real provider run or deployment. Meshy generation remains a gap.",
       "files": [
         "docs/unified-portion-composition.md",
         "docs/adr/0021-approved-estimated-composition.md"
       ],
-      "next": "Finish pinned review and regression checks; obtain real image, provider configuration and hosted release authorization before acceptance."
+      "next": "Review draft implementation evidence; obtain real image, provider configuration and hosted release authorization before acceptance."
     }
   ]
 }

@@ -5888,3 +5888,17 @@ The next full unit run passed 2803 tests; script tests exposed macOS `/var` vers
 ```json
 {"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:52:17.624Z","exitCode":2}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T06:58:22.611Z","exitCode":1}
+```
+
+The first database run overlapped browser servers, causing port conflicts and timeouts, and exposed legacy private preview/export lookup regressions. Commit c8a1f640 restores legacy lookup only for non-generation reads without a selected reference or new composition record. The approval fixture now obtains the actual manifest token, with explicit response typing. An isolated `pnpm verify test:db` rerun passed all 18 pgTAP suites and 217 integration tests, plus the local Worker smoke check. The corrected token flow also passed all three focused owner browser tests.
+
+The final script pass detected a stale PR147 ingestion fingerprint after processor changes. Regenerated `portion-fixtures.json` through `pnpm ingest:portion-fixtures` with the dedicated Python environment. The generator verified all six original transparent image bytes and unchanged visual layers; only the pipeline fingerprint, derived asset IDs and new non-composition provenance fields changed. `scripts/generate-fixture-portions.test.mjs` is the regression check.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:06:31.801Z","exitCode":1}
+```
