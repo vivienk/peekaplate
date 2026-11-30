@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Bindings } from './index';
 import { generateNextCandidate } from './ingredient-artwork-generation';
 
@@ -31,28 +31,36 @@ function environment() {
   return { env, bucket };
 }
 
+type Logged = { stage: string; reason: string; httpStatus?: number };
+
 describe('generateNextCandidate provider failure', () => {
-  const failures: Array<[string, () => Promise<Response>]> = [
+  afterEach(() => vi.restoreAllMocks());
+
+  const failures: Array<[string, () => Promise<Response>, Logged]> = [
     [
       'an HTTP error from the extraction service',
       async () => new Response('boom', { status: 500 }),
+      { stage: 'request', reason: 'generation_failed', httpStatus: 500 },
     ],
     [
       'a network failure',
       async () => {
         throw new Error('connection reset');
       },
+      { stage: 'request', reason: 'unexpected_error' },
     ],
     [
       'a candidate for a different label',
       async () =>
         new Response(JSON.stringify({ label: 'onion', status: 'needs_review' }), { status: 200 }),
+      { stage: 'validate', reason: 'wrong_candidate', httpStatus: 200 },
     ],
   ];
 
   it.each(failures)(
-    'marks the reservation failed and stores nothing after %s',
-    async (_name, respond) => {
+    'marks the reservation failed, logs a safe reason and stores nothing after %s',
+    async (_name, respond, expected) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       const db = database();
       const { env, bucket } = environment();
       const fetcher = vi.fn(respond);
@@ -70,6 +78,17 @@ describe('generateNextCandidate provider failure', () => {
 
       // No candidate object is written.
       expect(bucket.put).not.toHaveBeenCalled();
+
+      // The cause is logged once as a fixed reason code, with no label, secret or provider text.
+      expect(log).toHaveBeenCalledTimes(1);
+      const logged = String(log.mock.calls[0]?.[0]);
+      expect(JSON.parse(logged)).toEqual({
+        event: 'ingredient_artwork_generation_failed',
+        reservationId,
+        ...expected,
+      });
+      for (const sensitive of ['synthetic-secret', 'cheese', 'boom', 'connection reset'])
+        expect(logged).not.toContain(sensitive);
 
       // The reservation ends as failed, never needs_review.
       const updates = db.query.mock.calls.filter(([sql]) =>

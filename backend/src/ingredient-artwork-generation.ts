@@ -103,6 +103,24 @@ export async function claimCandidate(
   });
 }
 
+// Failure reasons are fixed codes. Never log the provider body, label, URL or any secret.
+const KNOWN_FAILURES = new Set([
+  'generation_failed',
+  'oversized_candidate',
+  'wrong_candidate',
+  'invalid_candidate',
+  'candidate_already_exists',
+]);
+function failureReason(error: unknown): string {
+  if (error instanceof Error) {
+    if (KNOWN_FAILURES.has(error.message)) return error.message;
+    if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'timeout';
+    if (error.name === 'ZodError') return 'invalid_candidate';
+    if (error instanceof SyntaxError) return 'invalid_response';
+  }
+  return 'unexpected_error';
+}
+
 export async function generateNextCandidate(
   client: Client,
   actor: string | null,
@@ -119,6 +137,9 @@ export async function generateNextCandidate(
     throw new IngestionError('artwork_generation_unavailable', 503);
   const row = await claimCandidate(client, actor, venue, job);
   if (!row) return false;
+  // Where the attempt stopped, and the provider's HTTP status, for the failure log only.
+  let stage = 'request';
+  let httpStatus: number | undefined;
   try {
     const response = await fetcher(endpoint, {
       method: 'POST',
@@ -130,7 +151,9 @@ export async function generateNextCandidate(
       },
       body: JSON.stringify({ label: row.label }),
     });
+    httpStatus = response.status;
     if (!response.ok || !response.body) throw new Error('generation_failed');
+    stage = 'read';
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -145,6 +168,7 @@ export async function generateNextCandidate(
     } finally {
       await reader.cancel();
     }
+    stage = 'validate';
     const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if (raw.label !== row.label || raw.status !== 'needs_review')
       throw new Error('wrong_candidate');
@@ -158,6 +182,7 @@ export async function generateNextCandidate(
     });
     if (approval.status !== 'approved') throw new Error('invalid_candidate');
     reviewedPng(approval);
+    stage = 'store';
     if (
       (await bucket.put(artworkCandidateKey(venue, row.id), JSON.stringify(approval), {
         onlyIf: { etagDoesNotMatch: '*' },
@@ -171,7 +196,16 @@ export async function generateNextCandidate(
         [venue, row.id],
       );
     });
-  } catch {
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'ingredient_artwork_generation_failed',
+        reservationId: row.id,
+        stage,
+        reason: failureReason(error),
+        ...(httpStatus === undefined ? {} : { httpStatus }),
+      }),
+    );
     await generationTransaction(client, actor, venue, async () => {
       await client.query(
         `UPDATE app_private.ingredient_artwork_generation SET status='failed'
