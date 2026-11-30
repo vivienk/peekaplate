@@ -1,4 +1,7 @@
-import { OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE } from '@peekaplate/contracts/owner-analysis';
+import {
+  OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
+  OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
+} from '@peekaplate/contracts/owner-analysis';
 import {
   OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
@@ -6,6 +9,7 @@ import {
   type OwnerDishReport,
   OwnerDishReportSchema,
   type OwnerReportRangeRequest,
+  ownerCompletedUtcWeek,
 } from '@peekaplate/contracts/owner-report';
 import { decodeJwt, SignJWT } from 'jose';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -468,6 +472,143 @@ it('re-reads the signed range across a cutoff and abstains while completeness is
   delete s.env.OWNER_REPORT_DATE_RANGES_ENABLED;
   expect((await s.ask(token, question)).status).toBe(409);
   expect(s.readOwnerReport).not.toHaveBeenCalled();
+  expect(s.provider).not.toHaveBeenCalled();
+});
+
+it('answers the past-week dish-report prompt from the signed range and states what is available', async () => {
+  const s = setup('production');
+  const signedAt = new Date('2026-11-30T05:58:00.000Z');
+  s.advance(signedAt.getTime() - start);
+  s.env.OWNER_REPORT_DATE_RANGES_ENABLED = 'true';
+  const current = ownerCompletedUtcWeek('last-week', signedAt);
+  const dayMs = 86_400_000;
+  const iso = (time: number) => new Date(time).toISOString();
+  const baseline = {
+    start_time: iso(Date.parse(current.start_time) - 7 * dayMs),
+    end_time: current.start_time,
+  };
+  const report = rangeReport();
+  const buckets = (startDay: string) =>
+    Array.from({ length: 7 }, (_, index) => ({
+      start_time: iso(Date.parse(startDay) + index * dayMs),
+      end_time: iso(Date.parse(startDay) + (index + 1) * dayMs),
+      opens: { value: null, status: 'NOT_MEASURABLE' as const },
+    }));
+  report.report_metadata.generated_at = current.end_time;
+  const postCutover = '2026-11-25T08:35:00.000Z';
+  report.report_metadata.date_window = {
+    ...current,
+    start_time: postCutover,
+    duration_hours: Math.floor(
+      (Date.parse(current.end_time) - Date.parse(postCutover)) / 3_600_000,
+    ),
+  };
+  report.dishes[0]!.metrics.active_sessions = { value: 1, status: 'NORMAL' };
+  const summary = report.summary!;
+  summary.periods = { current, baseline };
+  summary.current.menu_sessions = { value: 92, status: 'NORMAL' };
+  summary.current.dish_opens = { value: 293, status: 'NORMAL' };
+  summary.daily_opens = {
+    current: buckets(current.start_time),
+    baseline: buckets(baseline.start_time),
+  };
+  const question = { question: 'give past week’s report of dishes?' };
+  const getReference = async (range = current) => {
+    s.readOwnerReport.mockResolvedValue(OwnerDishReportSchema.parse(report));
+    const response = await s.get(true, range);
+    expect(response.status).toBe(200);
+    return response.headers.get(OWNER_REPORT_REFERENCE_HEADER) ?? undefined;
+  };
+  let token = await getReference();
+  const askRecorded = async (prompt = question.question) => {
+    const response = await s.ask(
+      token,
+      { question: prompt },
+      owner,
+      productionOrigin,
+      LOCAL_AI_VENUE,
+      OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
+    );
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect(await askRecorded()).toMatchObject({
+    status: 'reported_week',
+    timeWindow: { start: current.start_time, end: current.end_time },
+    menu_sessions: 92,
+    dish_opens: 293,
+    dishWindow: { start: postCutover, end: current.end_time },
+    points: [
+      { label: report.dishes[0]!.name, value: report.dishes[0]!.metrics.active_sessions.value },
+    ],
+  });
+  expect(await askRecorded('Give last week’s report of dishes.')).toMatchObject({
+    status: 'reported_week',
+    timeWindow: { start: current.start_time, end: current.end_time },
+  });
+  expect(await askRecorded('What were restaurant visits last week as a chart?')).toMatchObject({
+    status: 'reported_metric',
+    chart: true,
+    metric: 'menu_sessions',
+    timeWindow: { start: current.start_time, end: current.end_time },
+    points: [{ label: 'Current period', value: 92 }],
+  });
+  const dishName = report.dishes[0]!.name;
+  expect(await askRecorded(`How many visits did ${dishName} get last week?`)).toMatchObject({
+    status: 'reported_metric',
+    metric: 'active_sessions',
+    timeWindow: { start: postCutover, end: current.end_time },
+    points: [{ label: dishName, value: 1 }],
+  });
+  expect(await askRecorded('How many restaurant visits in the last 7 days?')).toMatchObject({
+    status: 'abstained',
+    reason: 'unsupported_question',
+  });
+  expect(await (await s.ask(token, question)).json()).toMatchObject({ status: 'abstained' });
+  report.dishes = [];
+  report.report_metadata.coverage = { total_dishes_monitored: 0, measurable_dishes_count: 0 };
+  report.report_metadata.report_status = 'EMPTY';
+  token = await getReference();
+  expect(await askRecorded()).toMatchObject({
+    status: 'reported_week',
+    dish_opens: 293,
+    points: [],
+  });
+  s.advance(61_000);
+  const expired = await s.ask(
+    token,
+    question,
+    owner,
+    productionOrigin,
+    LOCAL_AI_VENUE,
+    OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
+  );
+  expect(expired.status).toBe(409);
+
+  const rolling = ownerCompletedUtcWeek('last-7', signedAt);
+  const rollingBaseline = iso(Date.parse(rolling.start_time) - 7 * dayMs);
+  report.report_metadata.generated_at = rolling.end_time;
+  report.report_metadata.date_window = {
+    ...rolling,
+    duration_hours: 168,
+  };
+  summary.periods = {
+    current: rolling,
+    baseline: { start_time: rollingBaseline, end_time: rolling.start_time },
+  };
+  summary.daily_opens = {
+    current: buckets(rolling.start_time),
+    baseline: buckets(rollingBaseline),
+  };
+  token = await getReference(rolling);
+  expect(await askRecorded('Give last week’s report of dishes.')).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+  expect(await askRecorded()).toMatchObject({
+    status: 'reported_week',
+    timeWindow: { start: rolling.start_time, end: rolling.end_time },
+  });
   expect(s.provider).not.toHaveBeenCalled();
 });
 

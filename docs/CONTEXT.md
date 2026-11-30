@@ -82,7 +82,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/src/portion-angle.test.ts",
         "packages/contracts/src/portion-model.ts",
         "packages/contracts/src/portion-model.test.ts",
-        "docs/adr/0021-approved-estimated-composition.md"
+        "docs/adr/0022-approved-estimated-composition.md"
       ],
       "adrs": [
         "docs/adr/0003-intent-evidence.md",
@@ -91,7 +91,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "7badb2249d9195ee9723e56fa98b8629dbe86c3e0227b8c503fb62e4acb5b94d"
+      "sourceFingerprint": "c22a6499d6da5e5b6ae85c2adad0b7a92a72b5000b5090c5e6ce668b13d297e5"
     },
     {
       "id": "tokens",
@@ -496,7 +496,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "1cd4111fe8f1e3174aedd4454bf35953e6339e4e09d20d0a4411b18ba27f9b24"
+      "sourceFingerprint": "0fa4792705432515e2043a9e3e31c9598d55f48bac1ea7bba513d37781b9619e"
     },
     {
       "id": "backend",
@@ -786,7 +786,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "3eac85246b1030d2fbe0ece838aad05ae15a7d238aed4b65a23352ab2cd7a78b"
+      "sourceFingerprint": "46664cfea9939fb9abc54c9d498793f78ce80c592be3c0052600c8c9f83ad087"
     },
     {
       "id": "database",
@@ -850,7 +850,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "f3fb934e485e360859e55493cd4cded77eca12c47b62a207554a0a8f78d3ea59"
+      "sourceFingerprint": "8eb2986af31eb70aec7dc5e7e48783a87f9907f541eb208c5a937824188a512b"
     },
     {
       "id": "measurement",
@@ -949,7 +949,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "33a1c504ca7a3ed226ba7d64f8873004796d61fa152a92d515900b2aa2a758ec"
+      "sourceFingerprint": "258a7cc61462d47f8b02831d8b6f5e57c55b3c8b22255350a6d3a0da23601afe"
     },
     {
       "id": "agents",
@@ -1159,7 +1159,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "4b3ad501cd4b0285793b3cc905ff9c216c958f744f9902fc6f98321212b32d28"
+      "sourceFingerprint": "76c31b7efbf2360348f69ad62a6694fa1521a00fa28508c77b58a67d0b75383b"
     },
     {
       "id": "assets",
@@ -1194,6 +1194,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
+    {
+      "date": "2026-11-29",
+      "modules": [
+        "backend",
+        "console",
+        "contracts"
+      ],
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Overview and descriptive signed question replies bind the exact selected and effective periods. Unknown freshness stays visible.",
+      "files": [
+        "backend/src/owner-report-posthog.ts",
+        "backend/src/owner-report-posthog.test.ts",
+        "backend/src/owner-production-report.integration.ts",
+        "backend/src/owner-report-range.ts",
+        "frontend/console/src/owner-dashboard/report-api.ts"
+      ],
+      "next": "Use the redacted failure category to diagnose unavailable cutoffs. Historical range activation needs date-range disclosure review and hosted evidence. Numeric AI needs a trusted checkpoint for the signed range."
+    },
     {
       "date": "2026-11-29",
       "modules": [
@@ -1299,25 +1316,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Release the compatible questions API before enabling its console entry. Verify an eligible single-dish event in the actual report window and confirm source completeness for the exact venue and signed window before recording successful production answers."
     },
     {
-      "date": "2026-11-24",
-      "modules": [
-        "backend",
-        "console"
-      ],
-      "summary": "S7-RES-09 keeps automatic checks separate from owner decisions. Manual verification and approval share required-field and proposed-fact checks. Owner-prepared menu commands verify the stored bundle and match its dish revisions to current active verified drafts. Screen 9 dietary selections and clears follow the same verified draft and approved revision path.",
-      "files": [
-        "backend/src/owner-menu.ts",
-        "backend/src/owner-prepare.ts",
-        "backend/src/publication-command.ts",
-        "backend/src/s7-res-09-owner-review-gate.integration.ts",
-        "frontend/console/src/onboarding/MenuProcessing.tsx",
-        "frontend/console/src/owner/review/reviewDishes.ts",
-        "docs/s7-res-09-owner-review-gate.md",
-        "backend/src/owner-prepare.integration.ts"
-      ],
-      "next": "Review exact-snapshot and concurrent draft behavior before authorized staging verification."
-    },
-    {
       "date": "2026-11-27",
       "modules": [
         "diner"
@@ -1366,7 +1364,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "summary": "Issue 301 unified composition follow-up implemented locally. Independent pinned code review completed; 68 diner and 3 owner browser regressions pass with synthetic fixtures. Final repository/database verification is being recorded in the implementation evidence; no real provider run or deployment. Meshy generation remains a gap.",
       "files": [
         "docs/unified-portion-composition.md",
-        "docs/adr/0021-approved-estimated-composition.md"
+        "docs/adr/0022-approved-estimated-composition.md"
       ],
       "next": "Review draft implementation evidence; obtain real image, provider configuration and hosted release authorization before acceptance."
     }

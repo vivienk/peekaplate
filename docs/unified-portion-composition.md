@@ -39,9 +39,9 @@ Select `approved_composition` in the existing model preparation/service request.
 
 ## Local verification
 
-Commands ran through `rtk proxy` with Node 24.16.0 and pnpm 11.25.0. Evidence is synthetic/local, not hosted acceptance.
+Commands ran through `rtk proxy` with Node 24.16.0 and pnpm 11.25.0. Evidence is synthetic/local, not hosted acceptance. Repository checks were repeated after integrating develop at 2a70b6cf; database, browser and Python results below were recorded before that integration. Merge conflicts were confined to the context index and ADR list; this ADR is now numbered 0022.
 
-- PASS: `TMPDIR=/private/tmp pnpm check` — lint, type checking, 2,807 unit tests (five skipped), 122 script tests, context and documentation checks. Canonical temporary directory avoids macOS `/var` symlink assumptions in existing app-site tests.
+- PASS: `TMPDIR=/private/tmp pnpm check` — lint, type checking, 2,822 unit tests (five skipped), 122 script tests, context and documentation checks. Canonical temporary directory avoids macOS `/var` symlink assumptions in existing app-site tests.
 - PASS: `pnpm verify build` — console/diner production builds and backend dry-run bundle. No deployment occurred.
 - PASS: `pnpm verify test:db` — all 18 pgTAP suites, 217 PostgreSQL integration tests and local Worker smoke check. Run separately from Playwright to avoid shared-port conflicts.
 - PASS: `pnpm exec playwright test tests/e2e/portion.spec.ts --workers=2 --reporter=line` — 68 diner browser tests.

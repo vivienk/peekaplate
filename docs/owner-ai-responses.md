@@ -54,6 +54,16 @@ metrics. If the date range capability is enabled, selecting a range on Overview
 first loads the requested UTC report. Its reference binds the requested dates and
 the effective settled window. Freshness remains unknown without an authoritative
 checkpoint for the exact range.
+On Overview, asking for the past week’s dish report can describe the restaurant
+totals and up to 20 measurable dish-visit rows from the signed **Last week** or
+**Last 7 days** UTC range. The reply prints the effective dates and indicates
+unknown freshness. Dish rows show their effective dates when the selected week
+crosses the cutover. A reply with only restaurant totals identifies which dish
+evidence is unavailable. The same opt-in permits descriptive metric, comparison
+and chart replies from visible cells when freshness is unknown. Stale, hidden,
+mismatched and unsupported evidence continues to produce an abstention.
+Existing clients keep their response types. The console opts in with
+`application/vnd.peekaplate.recorded-report+json`.
 The signed reference also preserves whether display-action counts were visible
 on the report. A question cannot enable counts hidden by the report settings.
 It does not send questions, dish names or report data to an external provider.
