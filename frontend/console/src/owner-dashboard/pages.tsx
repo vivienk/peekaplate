@@ -222,6 +222,7 @@ export function Overview({
   onDateRangeReset,
   liveRange,
   rangeMaxDays,
+  suggestedAction,
 }: {
   go: (p: Page) => void;
   sim: { scn: Scenario };
@@ -235,6 +236,7 @@ export function Overview({
   onDateRangeReset?: () => void;
   liveRange?: DateRange | null;
   rangeMaxDays?: number | undefined;
+  suggestedAction?: ReactNode;
 }) {
   const [dateRange, setDateRange] = useState<DateRange>(() => presetRange('last-7', new Date()));
   const empty = !!live || sim.scn === 'empty';
@@ -379,6 +381,7 @@ export function Overview({
         </div>
       )}
       <div className="stack">
+        {suggestedAction}
         {dayTotals && (
           <ChartCard
             title="Dish opens by day"
@@ -607,11 +610,15 @@ export function Report({
   acts,
   setAct,
   live,
+  dateFilter,
+  suggestedAction,
 }: {
   go: (p: Page) => void;
   acts: Acts;
   setAct: SetAct;
   live?: LiveDashboardInput;
+  dateFilter?: ReactNode;
+  suggestedAction?: ReactNode;
 }) {
   const [why, setWhy] = useState(false);
   const [mode, setMode] = useState<'view' | 'edit'>('view');
@@ -636,7 +643,7 @@ export function Report({
         >
           Back to Dashboard
         </Btn>
-        <div className="rpt-title">
+        <div className="rpt-title pagehead__row">
           <div>
             <span
               className="eyebrow"
@@ -648,6 +655,9 @@ export function Report({
             </span>
             <h1>Menu activity report</h1>
           </div>
+          {dateFilter}
+        </div>
+        <div className="row">
           <Btn
             kind="outlined"
             size="md"
@@ -657,8 +667,8 @@ export function Report({
           >
             Why am I seeing this?
           </Btn>
+          {live?.reportRefresh}
         </div>
-        {live?.reportRefresh}
         {why &&
           (live ? (
             <div className="ins-box" role="region" aria-label="Why am I seeing this?">
@@ -736,95 +746,99 @@ export function Report({
           </>
         )}
       </section>
-      <section
-        className={`card rpt-act${a.status === 'dismissed' ? ' dismissed' : ''}`}
-        aria-labelledby="ra-h"
-      >
-        <div className="row" style={{ gap: 10 }}>
-          <h2 id="ra-h">
-            <Icon n="spark" s={17} /> Suggested action
-          </h2>
-          <span className={`lab ${live ? 'st' : st[1]}`}>
-            <span className="dot" />
-            {live ? 'No suggestion available' : st[0]}
-          </span>
-        </div>
-        {live ? (
-          <p className="rpt-rec">No validated suggested action is available here.</p>
-        ) : mode === 'edit' ? (
-          <div className="field">
-            <label htmlFor="rep-ed">Edit the wording</label>
-            <textarea id="rep-ed" value={t} onChange={(e) => setT(e.target.value)} />
-            <div className="row">
-              <Btn
-                kind="primary"
-                size="md"
-                type="button"
-                onClick={() => {
-                  set({ text: t });
-                  setMode('view');
-                }}
-              >
-                Save wording
-              </Btn>
-              <Btn
-                kind="outlined"
-                size="md"
-                type="button"
-                onClick={() => {
-                  setT(a.text);
-                  setMode('view');
-                }}
-              >
-                Cancel
-              </Btn>
-            </div>
+      {suggestedAction ?? (
+        <section
+          className={`card rpt-act${a.status === 'dismissed' ? ' dismissed' : ''}`}
+          aria-labelledby="ra-h"
+        >
+          <div className="row" style={{ gap: 10 }}>
+            <h2 id="ra-h">
+              <Icon n="spark" s={17} /> Suggested action
+            </h2>
+            <span className={`lab ${live ? 'st' : st[1]}`}>
+              <span className="dot" />
+              {live ? 'No suggestion available' : st[0]}
+            </span>
           </div>
-        ) : (
-          <>
-            <p className="rpt-rec">{a.text}</p>
-            <p className="rpt-why">
-              <b>Why:</b> Avocado Toast had 298 detail views and 47 comparison participations,
-              third-highest on both, but no sample order record. Without one, the report cannot show
-              any ordered quantity for it.
-            </p>
-            {a.status === 'suggested' ? (
+          {live ? (
+            <p className="rpt-rec">No validated suggested action is available here.</p>
+          ) : mode === 'edit' ? (
+            <div className="field">
+              <label htmlFor="rep-ed">Edit the wording</label>
+              <textarea id="rep-ed" value={t} onChange={(e) => setT(e.target.value)} />
               <div className="row">
-                <Btn
-                  kind="outlined"
-                  size="md"
-                  icon="edit"
-                  type="button"
-                  onClick={() => setMode('edit')}
-                >
-                  Edit wording
-                </Btn>
                 <Btn
                   kind="primary"
                   size="md"
-                  icon="check"
                   type="button"
-                  onClick={() => set({ status: 'approved' })}
+                  onClick={() => {
+                    set({ text: t });
+                    setMode('view');
+                  }}
                 >
-                  Approve
+                  Save wording
                 </Btn>
-                <Btn kind="text" type="button" onClick={() => set({ status: 'dismissed' })}>
-                  Dismiss
+                <Btn
+                  kind="outlined"
+                  size="md"
+                  type="button"
+                  onClick={() => {
+                    setT(a.text);
+                    setMode('view');
+                  }}
+                >
+                  Cancel
                 </Btn>
               </div>
-            ) : (
-              <div className="row">
-                <span className="muted">
-                  {a.status === 'approved' ? 'Approved. Nothing is sent to diners.' : 'Dismissed.'}
-                </span>
-                <Btn kind="text" type="button" onClick={() => set({ status: 'suggested' })}>
-                  Undo
-                </Btn>
-              </div>
-            )}
-          </>
-        )}
-      </section>
+            </div>
+          ) : (
+            <>
+              <p className="rpt-rec">{a.text}</p>
+              <p className="rpt-why">
+                <b>Why:</b> Avocado Toast had 298 detail views and 47 comparison participations,
+                third-highest on both, but no sample order record. Without one, the report cannot
+                show any ordered quantity for it.
+              </p>
+              {a.status === 'suggested' ? (
+                <div className="row">
+                  <Btn
+                    kind="outlined"
+                    size="md"
+                    icon="edit"
+                    type="button"
+                    onClick={() => setMode('edit')}
+                  >
+                    Edit wording
+                  </Btn>
+                  <Btn
+                    kind="primary"
+                    size="md"
+                    icon="check"
+                    type="button"
+                    onClick={() => set({ status: 'approved' })}
+                  >
+                    Approve
+                  </Btn>
+                  <Btn kind="text" type="button" onClick={() => set({ status: 'dismissed' })}>
+                    Dismiss
+                  </Btn>
+                </div>
+              ) : (
+                <div className="row">
+                  <span className="muted">
+                    {a.status === 'approved'
+                      ? 'Approved. Nothing is sent to diners.'
+                      : 'Dismissed.'}
+                  </span>
+                  <Btn kind="text" type="button" onClick={() => set({ status: 'suggested' })}>
+                    Undo
+                  </Btn>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }
@@ -1513,7 +1527,6 @@ function PerfFrame({
   summary,
   table,
   notice,
-  headerAction,
   q,
   setQ,
   tab,
@@ -1522,12 +1535,11 @@ function PerfFrame({
   action,
   body,
 }: {
-  period: string;
-  description: ReactNode;
+  period?: string;
+  description?: ReactNode;
   summary: ReactNode;
   table: ReactNode;
   notice?: ReactNode;
-  headerAction?: ReactNode;
   q: string;
   setQ: (value: string) => void;
   tab: string;
@@ -1538,12 +1550,13 @@ function PerfFrame({
 }) {
   return (
     <div className="performance-page stack">
-      <div className="pagehead">
-        <span className="eyebrow">Dish performance · {period}</span>
-        <h1>What diners did with each dish</h1>
-        <p className="lede">{description}</p>
-        {headerAction}
-      </div>
+      {period && (
+        <div className="pagehead">
+          <span className="eyebrow">Dish performance · {period}</span>
+          <h1>What diners did with each dish</h1>
+          <p className="lede">{description}</p>
+        </div>
+      )}
       {notice}
       <section className="card" aria-labelledby="ad-h">
         <div className="card-h">
@@ -1603,19 +1616,15 @@ function PerfFrame({
 
 export function LivePerf({
   report,
-  period,
   summary,
   notice,
-  headerAction,
   columns,
   display,
   savedMenu = [],
 }: {
   report: OwnerDishReport;
-  period: string;
   summary: ReactNode;
   notice: ReactNode;
-  headerAction?: ReactNode;
   columns: [
     keyof OwnerDishReport['dishes'][number]['metrics'],
     string,
@@ -1711,8 +1720,6 @@ export function LivePerf({
     );
   return (
     <PerfFrame
-      period={period}
-      description="Review visits, open rates and engagement by dish. Verified orders need linked order records."
       summary={
         <>
           {report.dishes.length
@@ -1722,7 +1729,6 @@ export function LivePerf({
         </>
       }
       notice={notice}
-      headerAction={headerAction}
       q={q}
       setQ={setQ}
       tab={tab}

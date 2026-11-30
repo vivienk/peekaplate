@@ -20,6 +20,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/fixtures/observation.v2/fixtures.json",
         "packages/contracts/fixtures/observation.v2/README.md",
         "packages/contracts/src/owner-report.ts",
+        "packages/contracts/src/owner-question-period.ts",
+        "packages/contracts/src/owner-question-period.test.ts",
         "packages/contracts/src/owner-report.test.ts",
         "packages/contracts/src/review-candidates.ts",
         "packages/contracts/src/review-candidates.test.ts",
@@ -90,7 +92,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "20156f17ce92bfe17f4794fdad94fa5f1df3a68550a5b9a1d0e0d481620e5acb"
+      "sourceFingerprint": "26cec6af1f35bafdb4ce73f4508cd1f115c58ccc6969fe16ed53f7d62f3a8347"
     },
     {
       "id": "tokens",
@@ -298,7 +300,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboard components. Live shell follows PR172 styling with a persistent AI composer from 1100px. KPI cards and LineChart retain validated values and gaps. Empty performance lists saved dishes with unavailable cells. Overview ranges require an advertised capability and matching returned dates. Question drafts survive reference renewal; greetings work without reports. San Francisco day reports retry transient failures. S09 separates people counts and photo-bound measurements, allows two dietary labels, reviews suggestions before 2.5D saves and rechecks allergens on ingredient edits. Corrections retain description dismissals and resolve allergen aliases. Production email confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies share URLs and shows published QR codes. Staging/local retain their entry and confirmation steps.",
+      "summary": "Console reuses merged auth, owner shell, onboarding and dashboard components. KPI and dish views show validated values or gaps. Analytics pages share one date selection per owner and restaurant. The question panel keeps drafts, replies and pending requests across navigation and uses the same signed report. Suggested action offers a description review based on recorded activity and saves only on explicit approval. San Francisco day reports retry transient failures. S09 keeps serving count, photo measurements and two dietary labels, reviews suggestions before 2.5D saves, rechecks allergen support on ingredient edits, and preserves dismissals. Typed allergen aliases match stored codes. Production confirmation returns to sign-in. S05 creates the first restaurant. S13 verifies its diner URL and shows its QR code. Staging and local retain their entry and confirmation steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -471,6 +473,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/menu-snapshot.test.ts",
         "frontend/console/src/owner/owner-actions-api.ts",
         "frontend/console/src/owner/owner-actions-api.test.ts",
+        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.test.tsx",
         "frontend/console/src/owner-dashboard/live-pages.test.tsx",
         "frontend/console/src/owner-menu/dish-assistance-api.test.ts",
         "docs/owner-flow-retest.md",
@@ -495,7 +499,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "1739130903616c1fff96d331a62f3b817a59f0e8fe90148f85aa5025819f3b07"
+      "sourceFingerprint": "a1943d3f2c35f976d6ff1c6e5a4e927a0f9a50999172f56a2a3c8af2f194318d"
     },
     {
       "id": "backend",
@@ -785,7 +789,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "367b534368e2d80b2fa705e8b4580ea9bb2cc5e2ecd84e3c521e38704cf36d1e"
+      "sourceFingerprint": "aae1d8e5d54693aff5f4cf663b4baab809cbfeb80b1e776f9faef8ac7d405c51"
     },
     {
       "id": "database",
@@ -948,7 +952,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "6b61309eed670644f925109d7dd78ec76126e775ffa4922a09a7f56d0fb1be35"
+      "sourceFingerprint": "d2c70deca8b2a906b8f3c90bcd5d139bfced6fbbb271243908049bfad7d1595d"
     },
     {
       "id": "agents",

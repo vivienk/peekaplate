@@ -90,6 +90,11 @@ it.each([
     points: [{ label: 'Current period', value: 30 }],
   },
   {
+    question: 'How many menu visits did we record?',
+    metric: 'menu_sessions',
+    points: [{ label: 'Current period', value: 30 }],
+  },
+  {
     question: 'How many dish opens in the previous period?',
     metric: 'dish_opens',
     points: [{ label: 'Previous period', value: 15 }],
@@ -132,6 +137,14 @@ it.each([
   },
   {
     question: 'Which dish got the most visits in this report?',
+    metric: 'active_sessions',
+    points: [
+      { label: 'Avocado Toast', value: 20 },
+      { label: 'Garden Salad', value: 20 },
+    ],
+  },
+  {
+    question: 'What was the most popular dish in this report?',
     metric: 'active_sessions',
     points: [
       { label: 'Avocado Toast', value: 20 },
@@ -398,6 +411,56 @@ it('handles interaction duration and timing coverage without converting the stor
     points: [{ label: 'Avocado Toast', value: 1 }],
     chart: true,
   });
+});
+
+it.each([
+  ['Which dish has more avg time?', 'Garden Salad', 27.25],
+  ['Which dish had the highest average time interacting?', 'Garden Salad', 27.25],
+  ['Which dish has the longest average interaction time?', 'Garden Salad', 27.25],
+  ['Which dish has the shortest avg time?', 'Avocado Toast', 15],
+  ['What is the average time for Garden Salad?', 'Garden Salad', 27.25],
+])('answers the displayed Avg time metric for %s', (question, label, value) => {
+  const snapshot = historicalReport();
+  snapshot.dishes[1]!.metrics.avg_interaction_time_seconds = { status: 'NORMAL', value: 27.25 };
+  expect(ask(question, snapshot, false, true)).toMatchObject({
+    status: 'reported_metric',
+    metric: 'avg_interaction_time_seconds',
+    points: [{ label, value }],
+    timeWindow: {
+      start: snapshot.report_metadata.date_window.start_time,
+      end: snapshot.report_metadata.date_window.end_time,
+    },
+  });
+});
+
+it('preserves ties and rejects unavailable evidence or ambiguous time in Avg time rankings', () => {
+  const snapshot = historicalReport();
+  const question = 'Which dish has more avg time?';
+  expect(ask(question, snapshot, false, true)).toMatchObject({
+    status: 'reported_metric',
+    points: [
+      { label: 'Avocado Toast', value: 15 },
+      { label: 'Garden Salad', value: 15 },
+    ],
+  });
+  snapshot.dishes[1]!.metrics.avg_interaction_time_seconds = {
+    status: 'NOT_MEASURABLE',
+    value: null,
+  };
+  expect(ask(question, snapshot, false, true)).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+  for (const unsupported of [
+    'Which dish has more time?',
+    'Which dish has the longest save rate?',
+    'Which dish has more avg time yesterday?',
+  ]) {
+    expect(ask(unsupported, snapshot, false, true)).toMatchObject({
+      status: 'abstained',
+      reason: 'unsupported_question',
+    });
+  }
 });
 
 it('refuses unavailable display action counts without manufacturing a zero', () => {
