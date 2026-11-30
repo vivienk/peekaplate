@@ -41,8 +41,9 @@ export function IngredientArtwork({
     };
     const pollPending = async () => {
       try {
-        if ((await refresh()) && !controller.signal.aborted)
-          poll = setTimeout(() => void pollPending(), 3000);
+        const generating = await refresh();
+        if (!controller.signal.aborted)
+          poll = setTimeout(() => void pollPending(), generating ? 3000 : 30000);
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403)) {
@@ -101,6 +102,7 @@ export function IngredientArtwork({
       setBusy(false);
     }
   };
+  if (!jobIds && candidates.length === 0) return null;
   return (
     <section aria-label="Ingredient illustrations" className="card">
       <h2>Ingredient illustrations</h2>

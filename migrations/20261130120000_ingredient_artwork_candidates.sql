@@ -27,8 +27,12 @@ CREATE POLICY ingredient_artwork_queue_tenant_scope ON app_private.ingredient_ar
 GRANT SELECT, INSERT, DELETE ON app_private.ingredient_artwork_queue TO peekaplate_runtime;
 GRANT UPDATE (requested_at) ON app_private.ingredient_artwork_queue TO peekaplate_runtime;
 
+-- Existing extracted placeholders also enter the background queue at rollout.
+INSERT INTO app_private.ingredient_artwork_queue (tenant_id)
+SELECT DISTINCT tenant_id FROM app_private.ingredient_artwork_placeholder;
+
 -- The scheduled job has no signed-in actor. It may list queued venue ids and count today's
--- candidates (for the spend cap) through these two functions only, owned by a role that cannot
+-- reservations (for the spend cap) through these two functions only, owned by a role that cannot
 -- bypass RLS and sees nothing else. Every other read and write runs per tenant as usual.
 CREATE ROLE peekaplate_artwork_scheduler NOLOGIN NOINHERIT
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;

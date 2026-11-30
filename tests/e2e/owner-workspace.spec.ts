@@ -5297,26 +5297,30 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
   expect(state.verificationCommands).toHaveLength(1);
 });
 
-for (const alreadyRunning of [false, true]) {
-  test(`uploaded menu generates private ingredient candidates and waits for owner approval (already running: ${alreadyRunning})`, async ({
+for (const mode of ['new', 'running', 'manual']) {
+  const alreadyRunning = mode !== 'new';
+  const manual = mode === 'manual';
+  test(`uploaded menu generates private ingredient candidates and waits for owner approval (${mode})`, async ({
     context,
     page,
   }) => {
     const state = await fixture(context);
-    state.jobs[venue.venueId] = [
-      {
-        id: JOB,
-        source_type: 'pdf',
-        status: 'complete',
-        attempt_count: 1,
-        max_attempts: 3,
-        error_code: null,
-        draft_count: 1,
-        created_at: '2026-11-29T00:00:00Z',
-        started_at: '2026-11-29T00:00:01Z',
-        finished_at: '2026-11-29T00:00:02Z',
-      },
-    ];
+    state.jobs[venue.venueId] = manual
+      ? []
+      : [
+          {
+            id: JOB,
+            source_type: 'pdf',
+            status: 'complete',
+            attempt_count: 1,
+            max_attempts: 3,
+            error_code: null,
+            draft_count: 1,
+            created_at: '2026-11-29T00:00:00Z',
+            started_at: '2026-11-29T00:00:01Z',
+            finished_at: '2026-11-29T00:00:02Z',
+          },
+        ];
     const candidateId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     let generated = alreadyRunning,
       approved = false,
@@ -5381,6 +5385,6 @@ for (const alreadyRunning of [false, true]) {
     await page.getByRole('button', { name: 'Approve illustration' }).click();
     await expect(page.getByText('coconut — approved')).toBeVisible();
     expect(approvals).toBe(1);
-    expect(generationCalls).toBe(alreadyRunning ? 1 : 2);
+    expect(generationCalls).toBe(manual ? 0 : alreadyRunning ? 1 : 2);
   });
 }

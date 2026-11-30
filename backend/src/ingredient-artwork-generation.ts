@@ -16,7 +16,12 @@ type Row = {
 const key = (venue: string, id: string) => `private-ingredient-candidates/${venue}/${id}.json`;
 // Scheduled generation has no browser actor; authority comes from the internal scheduler.
 // Keep this transaction private to the generation module, never an HTTP actor fallback.
-async function generationTransaction<T>(client: Client, actor: string | null, venue: string, work: () => Promise<T>) {
+async function generationTransaction<T>(
+  client: Client,
+  actor: string | null,
+  venue: string,
+  work: () => Promise<T>,
+) {
   if (actor !== null) return withOwnerMenuTransaction(client, actor, venue, work);
   await client.query('BEGIN');
   try {
@@ -33,22 +38,31 @@ const bucketFor = (env: Bindings) => env.INGREDIENT_ARTWORK_BUCKET ?? env.INGEST
 
 // These durable limits are independent of OCR's provider budget. Every attempted image counts,
 // including crashes/timeouts. Never reissue an uncertain provider request automatically.
-export async function claimCandidate(client: Client, actor: string | null, venue: string, job: string | null) {
+export async function claimCandidate(
+  client: Client,
+  actor: string | null,
+  venue: string,
+  job: string | null,
+) {
   return generationTransaction(client, actor, venue, async () => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
       `icon-generation:${venue}`,
     ]);
     if (job !== null) {
-    const owned = await client.query(
-      `SELECT id FROM app_private.menu_ingestion_jobs WHERE tenant_id=$1 AND id=$2
+      const owned = await client.query(
+        `SELECT id FROM app_private.menu_ingestion_jobs WHERE tenant_id=$1 AND id=$2
        AND status IN ('complete','incomplete')`,
-      [venue, job],
-    );
-    if (!owned.rows.length) throw new IngestionError('job_not_ready', 409);
+        [venue, job],
+      );
+      if (!owned.rows.length) throw new IngestionError('job_not_ready', 409);
     }
     // Serialize the shared global budget across upload and scheduler claims.
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('icon-generation:global', 0))");
-    const total = await client.query<{count: number}>('SELECT app_private.ingredient_artwork_attempts_today() AS count');
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('icon-generation:global', 0))",
+    );
+    const total = await client.query<{ count: number }>(
+      'SELECT app_private.ingredient_artwork_attempts_today() AS count',
+    );
     if ((total.rows[0]?.count ?? 200) >= 200) return null;
     const budget = await client.query<{ per_job: number; per_day: number }>(
       `SELECT count(*) FILTER (WHERE job_id=$2)::int AS per_job,

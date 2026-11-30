@@ -6092,3 +6092,24 @@ provider response retains the original image and produces no approved layers.
 The same run found a Screen 13 test still expecting the removed static angle on
 legacy menus. It now checks the original image, logo, private asset access and
 absence of a separate angle image.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T16:55:54.445Z","exitCode":1}
+```
+
+## 2026-11-30 — PR 309 integration verification
+
+Initial typecheck was blocked by pnpm rejecting a symlinked node_modules task-state directory.
+Installed this worktree's frozen dependencies locally before rerunning verification. PR 309's
+duplicate generation table and paid-call retry path were replaced by #305's durable reservations;
+regressions cover shared upload/scheduler claims, failed-attempt budgets and approval replay.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T16:57:14.911Z","exitCode":2}
+```
+
+The first focused database run passed 11 cases and exposed an invalid manual-draft test fixture:
+it cleared job_id but left extracted provenance. The fixture now sets manual origin and evidence
+fields together; the database constraint was preserved.
