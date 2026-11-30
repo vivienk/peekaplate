@@ -1,6 +1,6 @@
 import sadIcon from '../assets/icons/ui/sad-01.svg';
 import { saveHeartMarkup, toastAreaMarkup } from '../save/screens';
-import { selectDishImage } from './dishImage';
+import { createDishImageScope, dishPhoto } from './dishImage';
 import { allergenIcon, dietaryIcon, ingredientIcon } from './icons';
 import { navButtonMarkup } from './navButton';
 import { bindPortionPreview } from './portionPreview';
@@ -108,17 +108,10 @@ export function renderDishDetail(
   fromCompare = false,
   onPortionShown?: () => void,
 ): () => void {
-  const image = dish.images?.detail ?? dish.images?.card;
+  const image = dishPhoto(dish, 'detail');
   const imageMarkup = image
     ? `<img class="pp-detail__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" />`
     : `<div class="pp-detail__image pp-detail__image--missing" aria-hidden="true"></div>`;
-  // The hero shows an approved cutout beside the unchanged photo, which View Portion keeps using
-  // for loading, Show original photo and fallback. CSS hides the photo only outside the preview.
-  const hero = selectDishImage(dish, 'detail');
-  const cutout = hero?.kind === 'cutout' ? hero : null;
-  const cutoutMarkup = cutout
-    ? `<img class="pp-detail__cutout pp-dish-image--cutout" src="${escapeHtml(cutout.src)}" alt="${escapeHtml(cutout.alt)}" width="${cutout.width}" height="${cutout.height}" />`
-    : '';
 
   const hasAllergens = dish.allergens.length > 0;
   const hasDietary = dish.dietary.length > 0;
@@ -134,8 +127,8 @@ export function renderDishDetail(
       ${toastAreaMarkup()}
       ${notice ? `<p class="pp-notice">${escapeHtml(notice)}</p>` : ''}
 
-      <div class="pp-detail__image-wrap${cutout ? ' pp-detail__image-wrap--cutout pp-detail__image-wrap--cutout-pending' : ''}">
-        ${cutoutMarkup}${imageMarkup}
+      <div class="pp-detail__image-wrap">
+        ${imageMarkup}
       </div>
 
       <p class="pp-portion__status pp-notice" role="status" hidden></p>
@@ -208,58 +201,14 @@ export function renderDishDetail(
   }
   container.querySelector<HTMLElement>('.pp-detail__title')?.focus();
 
-  const imageWrap = container.querySelector<HTMLElement>('.pp-detail__image-wrap');
-  const detailImg = imageWrap?.querySelector<HTMLImageElement>('img.pp-detail__image');
-  if (imageWrap && detailImg) {
-    // Dish data and controls are ready while the photo is still loading.
-    const startLoading = () => {
-      imageWrap.setAttribute('aria-busy', 'true');
-    };
-    const finishLoading = () => {
-      imageWrap.removeAttribute('aria-busy');
-    };
-    let triedCard = false;
-    const handleFailure = () => {
-      finishLoading();
-      const cardFallback = dish.images?.card;
-      if (!triedCard && cardFallback && detailImg.getAttribute('src') !== cardFallback.url) {
-        triedCard = true;
-        detailImg.src = cardFallback.url;
-        detailImg.alt = cardFallback.alt;
-        return;
-      }
-      const missing = document.createElement('div');
-      missing.className = 'pp-detail__image pp-detail__image--missing';
-      missing.setAttribute('aria-hidden', 'true');
-      detailImg.replaceWith(missing);
-    };
-    detailImg.addEventListener('load', finishLoading, { once: true });
-    detailImg.addEventListener('error', handleFailure);
-    if (!detailImg.complete) {
-      startLoading();
-    } else if (detailImg.naturalWidth === 0) {
-      handleFailure();
-    }
-  }
-  const cutoutImg = imageWrap?.querySelector<HTMLImageElement>('img.pp-detail__cutout');
-  if (imageWrap && cutoutImg) {
-    // The skeleton stays until the visible cutout loads; the hidden photo then no longer keeps the
-    // hero busy. View Portion owns aria-busy while it is open.
-    const cutoutLoaded = () => {
-      imageWrap.classList.remove('pp-detail__image-wrap--cutout-pending');
-      if (!imageWrap.closest('.pp-detail--preview')) imageWrap.removeAttribute('aria-busy');
-    };
-    // A cutout that cannot load reveals the photo (or its missing placeholder) as before.
-    const dropCutout = () => {
-      imageWrap.classList.remove(
-        'pp-detail__image-wrap--cutout',
-        'pp-detail__image-wrap--cutout-pending',
-      );
-      cutoutImg.remove();
-    };
-    cutoutImg.addEventListener('load', cutoutLoaded, { once: true });
-    cutoutImg.addEventListener('error', dropCutout, { once: true });
-    if (cutoutImg.complete) (cutoutImg.naturalWidth === 0 ? dropCutout : cutoutLoaded)();
-  }
-  return bindPortionPreview(container, dish, onPortionShown);
+  const images = createDishImageScope();
+  images.mount(container.querySelector('.pp-detail__image'), dish, {
+    surface: 'detail',
+    missingClass: 'pp-detail__image--missing',
+  });
+  const stopPortion = bindPortionPreview(container, dish, onPortionShown);
+  return () => {
+    stopPortion();
+    images.stop();
+  };
 }

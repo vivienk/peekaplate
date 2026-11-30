@@ -27,6 +27,7 @@ import './dishEditor.css';
 export type DishEditorProps = {
   value: DishForm;
   photo?: ReactNode;
+  alternatePhoto?: ReactNode;
   photoUrl?: string | null;
   calibrationPhoto?: CalibrationPhoto;
   photoPending?: boolean;
@@ -65,6 +66,7 @@ export type DishEditorProps = {
 export function DishEditor({
   value,
   photo,
+  alternatePhoto,
   photoUrl,
   calibrationPhoto,
   photoPending = false,
@@ -236,6 +238,7 @@ export function DishEditor({
         imageFor={() => photoUrl ?? (value.photoId ? 'private-photo' : null)}
         onSelectPhoto={() => {}}
         photo={photo}
+        alternatePhoto={alternatePhoto}
         currency={pilotPriceCurrency(value.priceCurrency)}
         allowZeroPrice
         requireReviewBox={Boolean(onReviewConfirmedChange)}

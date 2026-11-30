@@ -44,6 +44,7 @@ export function DishFormView({
   sourceNote,
   evidence,
   photo,
+  alternatePhoto,
   portionCalibrationControl,
   portionReview,
   onApprovePortion,
@@ -74,6 +75,7 @@ export function DishFormView({
   sourceNote?: ReactNode;
   evidence?: ReactNode;
   photo?: ReactNode;
+  alternatePhoto?: ReactNode;
   portionCalibrationControl?: ReactNode;
   /** Private owner-only preview, never public publication evidence. */
   portionReview?: {
@@ -291,6 +293,7 @@ export function DishFormView({
                     {fieldErr('f-rights')}
                   </div>
                 )}
+                {alternatePhoto}
               </section>
               <section className="card s09-sidecard s09-sidecard--25d" aria-labelledby="s09-25d">
                 <h2 id="s09-25d">2.5D preview</h2>

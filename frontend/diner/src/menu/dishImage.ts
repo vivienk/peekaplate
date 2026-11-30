@@ -1,31 +1,184 @@
-import type { CompleteDish } from './types';
+import type { CompleteDish, MenuImage } from './types';
 
-export type DishImage = {
-  src: string;
-  width: number;
-  height: number;
-  alt: string;
-  kind: 'cutout' | 'photo';
-};
+type Surface = 'card' | 'detail';
 
-// The approved, revision-bound 2.5D portion's positive-depth layer is a transparent cutout of the
-// captured photo. The viewer stacks every positive-depth layer, so one <img> is faithful only when
-// there is exactly one; otherwise, or without a published portion, the photo stays. Review-only
-// preview portions are never used. Alt text always comes from the photo, else the dish name.
-export function selectDishImage(dish: CompleteDish, use: 'card' | 'detail'): DishImage | null {
-  const photo = use === 'detail' ? (dish.images?.detail ?? dish.images?.card) : dish.images?.card;
-  const foreground = dish.portion?.layers.filter((layer) => layer.depth > 0) ?? [];
-  const cutout = foreground.length === 1 ? foreground[0] : undefined;
-  if (dish.portion && cutout?.url) {
-    return {
-      src: cutout.url,
-      width: dish.portion.width,
-      height: dish.portion.height,
-      alt: photo?.alt ?? dish.name,
-      kind: 'cutout',
+export function dishPhoto(dish: CompleteDish, surface: Surface): MenuImage | undefined {
+  return surface === 'detail' ? (dish.images?.detail ?? dish.images?.card) : dish.images?.card;
+}
+
+export function approvedDishImages(dish: CompleteDish) {
+  const matchesRevision = (asset: { dish_id: string; dish_revision_id: string }) =>
+    asset.dish_id === dish.dishId && asset.dish_revision_id === dish.dishRevisionId;
+  const angle = dish.angledPortion;
+  const portion = dish.portion;
+  const foreground =
+    portion?.layers.length === 2 && portion.layers.some((layer) => layer.depth === 0)
+      ? portion.layers.find((layer) => layer.depth > 0)
+      : undefined;
+
+  return {
+    angle: angle && matchesRevision(angle) ? angle : undefined,
+    legacy: portion && foreground && matchesRevision(portion) ? { portion, foreground } : undefined,
+  };
+}
+
+type ImageOptions = { surface?: Surface; decorative?: boolean; missingClass?: string };
+
+export function createDishImageScope() {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const pending = new Map<Element, () => void>();
+  const observer =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting || entry.target.closest('[hidden]')) continue;
+              observer?.unobserve(entry.target);
+              pending.get(entry.target)?.();
+              pending.delete(entry.target);
+            }
+          },
+          { rootMargin: '120px' },
+        )
+      : undefined;
+
+  function mount(
+    original: HTMLElement | null,
+    dish: CompleteDish,
+    {
+      surface = 'card',
+      decorative = false,
+      missingClass = 'pp-card__image--missing',
+    }: ImageOptions = {},
+  ) {
+    const host = original?.parentElement;
+    if (!host || !original) return;
+    const detail = surface === 'detail';
+    const baseClass = original.className;
+    let fallback = original;
+    const photo = dishPhoto(dish, surface);
+    const setBusy = (busy: boolean) => {
+      if (!detail || host.closest('.pp-detail--preview')) return;
+      if (busy && !host.classList.contains('pp-detail__image-wrap--static'))
+        host.setAttribute('aria-busy', 'true');
+      else host.removeAttribute('aria-busy');
     };
+    if (original instanceof HTMLImageElement) {
+      const image = original;
+      let card = detail && dish.images?.card.url !== photo?.url ? dish.images?.card : undefined;
+      const failed = () => {
+        if (card) {
+          image.width = card.width;
+          image.height = card.height;
+          image.alt = card.alt;
+          image.src = card.url;
+          card = undefined;
+          setBusy(true);
+          return;
+        }
+        setBusy(false);
+        fallback = document.createElement('span');
+        fallback.className = `${baseClass} ${missingClass}`;
+        fallback.setAttribute('aria-hidden', 'true');
+        image.replaceWith(fallback);
+      };
+      image.addEventListener('load', () => setBusy(false), { signal });
+      image.addEventListener('error', failed, { signal });
+      if (image.complete && image.naturalWidth === 0) failed();
+      else setBusy(!image.complete);
+    }
+
+    const { angle, legacy } = approvedDishImages(dish);
+    if (!angle && !legacy) return;
+
+    const show = async (
+      visual:
+        | { kind: 'angle'; asset: NonNullable<typeof angle> }
+        | { kind: 'cutout'; asset: NonNullable<typeof legacy> },
+    ): Promise<boolean> => {
+      const request = new AbortController();
+      const cancel = () => request.abort();
+      const timeout = setTimeout(cancel, 6000);
+      signal.addEventListener('abort', cancel, { once: true });
+      let retained = false;
+      try {
+        const cutout = visual.kind === 'cutout';
+        const loaded =
+          visual.kind === 'cutout'
+            ? await loadLegacy(visual.asset, request.signal)
+            : await (await import('./approvedAngle')).loadApprovedAngle(
+                visual.asset,
+                request.signal,
+              );
+        if (signal.aborted || !fallback.isConnected) {
+          loaded.dispose();
+          return false;
+        }
+        const { image } = loaded;
+        image.className = detail
+          ? 'pp-detail__static-image'
+          : baseClass.replace(missingClass, '').trim();
+        image.dataset.dishImage = visual.kind;
+        image.alt = decorative
+          ? ''
+          : visual.kind === 'cutout'
+            ? (photo?.alt ?? dish.name)
+            : `${dish.name} — ${visual.asset.geometry_is_estimated ? 'reviewed three-quarter view' : 'three-quarter photograph'}`;
+        image.width = image.naturalWidth;
+        image.height = image.naturalHeight;
+        if (cutout) {
+          image.classList.add('pp-dish-image--cutout');
+          if (host.classList.contains('pp-card__media'))
+            host.classList.add('pp-card__media--cutout');
+        }
+        if (detail) {
+          host.classList.add('pp-detail__image-wrap--static');
+          host.append(image);
+          setBusy(false);
+        } else fallback.replaceWith(image);
+        retained = true;
+        return true;
+      } catch {
+        return false;
+      } finally {
+        clearTimeout(timeout);
+        if (!retained) signal.removeEventListener('abort', cancel);
+      }
+    };
+    const start = async () => {
+      if (signal.aborted) return;
+      if (angle && (await show({ kind: 'angle', asset: angle }))) return;
+      if (!signal.aborted && legacy) await show({ kind: 'cutout', asset: legacy });
+    };
+    // Keep the original photo visible until verification completes. Hidden duplicate cards
+    // and offscreen list entries do not start network requests.
+    if (detail) void start();
+    else if (observer) {
+      pending.set(host, () => void start());
+      observer.observe(host);
+    }
   }
-  return photo
-    ? { src: photo.url, width: photo.width, height: photo.height, alt: photo.alt, kind: 'photo' }
-    : null;
+
+  return {
+    mount,
+    stop() {
+      observer?.disconnect();
+      pending.clear();
+      controller.abort();
+    },
+  };
+}
+
+async function loadLegacy(
+  { foreground, portion }: NonNullable<ReturnType<typeof approvedDishImages>['legacy']>,
+  signal: AbortSignal,
+) {
+  const [{ readLayer }, { decodeVerifiedImage }] = await Promise.all([
+    import('./portionAssets'),
+    import('./verifiedImage'),
+  ]);
+  const blob = await readLayer(foreground, signal);
+  if (!['image/png', 'image/webp'].includes(blob.type)) throw new Error('Unsupported cutout type');
+  return decodeVerifiedImage(blob, portion, signal);
 }

@@ -7,7 +7,8 @@ import { authorizeStaffVenue } from './staff-venue';
 
 export { CommandError } from './command-error';
 
-export type CreateDishRevisionInput = CreateDishRevision & Pick<DishRevision, 'dishId'>;
+export type CreateDishRevisionInput = Omit<CreateDishRevision, 'facts'> &
+  Pick<DishRevision, 'dishId' | 'facts'>;
 export type DishRevisionResult = DishRevision;
 
 export type DishEvent = {

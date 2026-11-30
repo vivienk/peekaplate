@@ -28,6 +28,14 @@ Use the production extraction config with its production-only custom domain, con
 
 The API's menu OCR transport still uses `EXTRACTION_SERVICE_*`. Preserve its active settings, existing production Hyperdrive, queues, auth and routes during the API update. Do not bring staging keys or bind the portion-only credential to OCR. Before expanding this host to OCR, verify a separate approved source-signing setup, production provider configuration and the bounded image-only upload flow. Exercise S09 generation and approval on the five-dish QA restaurant, republish via S13, and confirm the same public diner URL renders the revision-bound portion after reload.
 
+For captured three-quarter photos, release the compatible diner first, the API
+second and the owner console third. Record the active version of each before
+rollout. Exercise Screen 9 with two captured photos of one QA dish, verify it,
+publish through Screen 13 and switch between the photo and interactive 2.5D on
+the returned diner URL. Once a capture is published, keep a compatible diner and
+API available during rollback. Restore the QA publication to a compatible
+revision before reverting to code that predates the capture schema.
+
 ## Tracking and reporting boundary
 
 The additive diner events keep `dish_activity_checkpoint` for elapsed time, use `dish_portion_opened` only when a portion renders, and retain `dish_compared` for displayed comparison evidence. A result can render the anchor and two other dishes. Pair rows share a comparison ID, so count distinct IDs to measure completed Compare actions. The canonical ingest route derives venue and publication from its signed menu token. It does not use a browser venue field or a PostHog project ID as tenant authority.

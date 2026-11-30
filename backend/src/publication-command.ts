@@ -9,7 +9,12 @@ import {
   type WithdrawMenu,
 } from '@peekaplate/contracts';
 import type { Client } from 'pg';
-import { ownerMenuId, type PreparedStorage, verifyPublishedSnapshot } from './owner-prepare';
+import {
+  currentCapturedAnglesAvailable,
+  ownerMenuId,
+  type PreparedStorage,
+  verifyPublishedSnapshot,
+} from './owner-prepare';
 import { assignRestaurantLink } from './restaurant-link';
 
 export type ApproveMenuRevisionInput = ApproveMenuRevision & { menuId: string };
@@ -226,7 +231,10 @@ async function assertCurrentOwnerSnapshot(
   );
   if (
     current.rows.length !== prepared.size ||
-    current.rows.some((row) => !row.ready || !prepared.delete(`${row.dish_id}:${row.revision_id}`))
+    current.rows.some(
+      (row) => !row.ready || !prepared.delete(`${row.dish_id}:${row.revision_id}`),
+    ) ||
+    !(await currentCapturedAnglesAvailable(client, storage, snapshot.content, snapshot.origin))
   ) {
     throw new PublicationCommandError('menu_not_verified', 409);
   }

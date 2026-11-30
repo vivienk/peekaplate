@@ -5722,3 +5722,79 @@ The system Python could not import Pillow when running the Tripo regression. The
 ```
 
 The context check initially rejected an eleventh handoff. Removing the oldest bounded handoff allowed context refresh and `pnpm verify context:check docs:check` to pass.
+
+## 2026-11-29 Screen 9 alternate photo confirmation
+
+The initial save attempt disabled the form before moving focus to the alternate
+photo confirmation. Validate confirmation before entering the busy state so the
+required field receives focus. The [workspace browser regression](tests/e2e/owner-workspace.spec.ts)
+checks focus and confirms the alternate is neither uploaded nor approved before
+the owner confirms it.
+
+Readable camera JPEGs can carry XMP that the physical-calibration parser
+rejects. Publish the capture with its exact frame dimensions and let the viewer
+accept the swapped axes from EXIF rotation after checking its hash. The
+[owner prepare integration](backend/src/owner-prepare.integration.ts) and
+[diner browser regression](tests/e2e/portion.spec.ts) use the same synthetic
+JPEG with XMP and rotated EXIF.
+
+The local database suite's browser transport briefly collided with a parallel
+workspace test on port 5174. Run the database suite with the workspace test
+server stopped. The database migration and publication cases use the runtime
+role in both environments.
+
+## 2026-11-29 Screen 6 URL intake
+
+The structured website lookup and linked-file fallback each spent a menu-page
+hop, so an owner could import a file found two subpages away. Reuse the one
+reached source and candidate list. The [intake regression](backend/src/ingestion/intake.source.test.ts)
+failed before the fix and now proves only the original and first menu page are
+requested. The [fetcher regressions](backend/src/retrieval/security.test.ts)
+exercise the shared deadline during lookup and interrupted response bodies.
+
+## 2026-11-29 Screen 6 static website menus
+
+A supported public menu can store all dishes in a literal instead of a file or
+Schema.org entries. The URL previously returned `menu_file_link_required` in
+that case. The [HTML ingestion regression](backend/src/ingestion/html-menu.test.ts)
+checks separate inline provenance and exact evidence, and rejects inert or
+dynamic scripts. The [owner menu database regression](backend/src/owner-menu.integration.ts)
+checks private review bootstrap through the runtime role without an extraction artifact.
+
+The first local typecheck followed a backend-filtered install and could not
+resolve workspace contract dependencies. A full frozen-lockfile install
+restored those links and the backend typecheck passed.
+
+## 2026-11-29 Diner static portion images
+
+The original cutout draft placed the foreground URL directly in card markup and
+conflicted with the old browser assertion that every portion request begins on
+View Portion. The [diner browser regression](tests/e2e/portion.spec.ts) now
+requires verified static bytes for the visible foreground while keeping the
+background and renderer behind the View Portion tap. Failed angle verification
+keeps the verified legacy foreground or original photo available.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:49:23.133Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-29T19:49:28.375Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-29T19:50:22.026Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:56:06.717Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T19:58:10.898Z","exitCode":1}
+```

@@ -204,7 +204,7 @@ test('production tracks standalone menu views and portions, with phone preview, 
   const card = page.locator(`.pp-card[data-dish-id="${dish.dish_id}"]`).first();
   const cardImage = card.locator('img.pp-card__image');
   await expect(cardImage).toHaveClass(/pp-dish-image--cutout/);
-  await expect(cardImage).toHaveAttribute('src', dish.portion.layers[1].url);
+  await expect(cardImage).toHaveAttribute('src', /^blob:/);
   await expect
     .poll(() => cardImage.evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBe(64);
@@ -214,15 +214,14 @@ test('production tracks standalone menu views and portions, with phone preview, 
   await snapshot('menu');
   await page.locator('.pp-card__open').first().click();
   const heroWrap = page.locator('.pp-detail__image-wrap');
-  await expect(page.locator('img.pp-detail__cutout')).toBeVisible();
+  await expect(page.locator('img.pp-detail__static-image[data-dish-image="cutout"]')).toBeVisible();
   await expect(page.locator('img.pp-detail__image')).toBeHidden();
-  await expect(heroWrap).not.toHaveClass(/cutout-pending/);
   await expect(heroWrap).not.toHaveAttribute('aria-busy', 'true');
   await snapshot('detail');
   expect(cameraChunks).toEqual([]);
   await page.getByRole('button', { name: 'View Portion', exact: true }).click();
   await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
-  await expect(page.locator('img.pp-detail__cutout')).toBeHidden();
+  await expect(page.locator('img.pp-detail__static-image')).toBeHidden();
   await expect.poll(() => portionEvents().length, { timeout: 10_000 }).toBe(1);
   expect(portionEvents()[0]).toMatchObject({
     publication_revision_id: publicationId,
@@ -284,7 +283,7 @@ test('production tracks standalone menu views and portions, with phone preview, 
   await expect(page.locator('img.pp-detail__cutout')).toBeHidden();
   await page.getByRole('button', { name: 'Show review candidate', exact: true }).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('img.pp-detail__cutout')).toBeVisible();
+  await expect(page.locator('img.pp-detail__static-image')).toBeVisible();
   await expect(page.locator('img.pp-detail__image')).toBeHidden();
   await page.getByRole('button', { name: 'Back to menu', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Analytics preferences' })).toHaveCount(0);
@@ -313,7 +312,7 @@ test('production tracks standalone menu views and portions, with phone preview, 
   await expect(photoCard.locator('img.pp-card__image')).not.toHaveClass(/cutout/);
   await expect(photoCard.locator('.pp-card__media')).not.toHaveClass(/cutout/);
   await photoCard.locator('.pp-card__open').click();
-  await expect(page.locator('img.pp-detail__cutout')).toHaveCount(0);
+  await expect(page.locator('img.pp-detail__static-image')).toHaveCount(0);
   await expect(page.locator('img.pp-detail__image')).toBeVisible();
   await expect(page.locator('.pp-detail__image-wrap')).not.toHaveClass(/cutout/);
 });

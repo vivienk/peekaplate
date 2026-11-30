@@ -359,7 +359,7 @@ main:has(> .pp-compare) {
   background: transparent;
 }
 
-.pp-dish-image--cutout {
+img.pp-dish-image--cutout {
   object-fit: contain;
   background: transparent;
   border-radius: 0;
@@ -881,23 +881,18 @@ main:has(> .pp-compare) {
   filter: none;
 }
 
-.pp-detail__cutout {
+.pp-detail__static-image {
   width: 100%;
   max-width: 320px;
   height: auto;
   aspect-ratio: 1 / 1;
+  object-fit: contain;
 }
 
-/* Outside View Portion the cutout replaces the photo; the preview keeps using the photo. */
-.pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--cutout > .pp-detail__image,
-.pp-detail--preview .pp-detail__cutout {
+/* View Portion keeps its own approved assets and the original photo. */
+.pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--static > .pp-detail__image,
+.pp-detail--preview .pp-detail__static-image {
   display: none;
-}
-
-.pp-detail:not(.pp-detail--preview)
-  .pp-detail__image-wrap--cutout:not(.pp-detail__image-wrap--cutout-pending)[aria-busy="true"] {
-  background: none;
-  animation: none;
 }
 
 .pp-detail__section {
@@ -2136,7 +2131,8 @@ main:has(> .pp-compare) {
 .pp-local3d button[hidden] {
   display: none;
 }
-.pp-detail__image-wrap[data-model3d="true"] .pp-portion__css {
+.pp-detail__image-wrap[data-model3d="true"] .pp-portion__css,
+.pp-detail__image-wrap[data-angled-portion="true"] .pp-portion__css {
   visibility: hidden;
 }
 
@@ -2445,8 +2441,7 @@ main:has(> .pp-compare) {
 }
 
 /* The photo placeholder leaves the loaded dish information and controls available. */
-.pp-detail__image-wrap[aria-busy="true"],
-.pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--cutout-pending {
+.pp-detail__image-wrap[aria-busy="true"] {
   background:
     linear-gradient(#3a3d46, #3a3d46) center / min(320px, 100%) min(320px, 100%) no-repeat;
   animation: pp-skeleton-pulse 1.2s ease-in-out infinite;
@@ -2463,8 +2458,7 @@ main:has(> .pp-compare) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pp-detail__image-wrap[aria-busy="true"],
-  .pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--cutout-pending {
+  .pp-detail__image-wrap[aria-busy="true"] {
     animation: none;
   }
 }
