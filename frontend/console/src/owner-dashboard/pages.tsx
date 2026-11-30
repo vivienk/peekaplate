@@ -274,7 +274,7 @@ export function Overview({
   );
   const sorted = bySort('open');
   return (
-    <div className="stack">
+    <div className="stack owner-overview">
       <div className="pagehead">
         <span className="eyebrow">Overview · {live ? live.restaurantName : REST.period}</span>
         <div className="pagehead__row">

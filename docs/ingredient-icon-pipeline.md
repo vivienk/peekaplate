@@ -54,6 +54,13 @@ aborts requests and stops refreshing. Fixture screens never mount this network
 controller. Food facts, allergen notes, publication hashes and tracking identities
 are not changed by decorative artwork updates.
 
+Private Screen 13 previews keep bundled icons and ingredient text. Only a published
+menu makes public artwork requests. This keeps draft labels out of public request URLs.
+
+Generated candidate approvals use the existing review command with the exact private
+preview. Approval and rejection serialize on the candidate row. A stale decision
+returns a conflict, and a successful approval retains its original command receipt.
+
 ### One-time setup
 
 1. Apply `migrations/20261113020000_ingredient_artwork.sql` through the normal
