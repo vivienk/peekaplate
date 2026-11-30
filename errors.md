@@ -5853,8 +5853,8 @@ check passed three consecutive local runs.
 Brave applied the selected UTC week and Supabase confirmed that canonical
 activity existed. One sparse opening day hid both the eligible totals and the
 chart. The [report tests](backend/src/owner-report-summary.test.ts) cover a
-one-opening day inside an eligible range. The range keeps protected dish and
-timing data withheld, and the legacy rolling report retains its daily gate.
+one-opening day and a one-session dish inside an eligible range. Dish metrics
+begin at the production cutover. The legacy rolling report retains its daily gate.
 
 <!-- automatic observation; not root cause -->
 ```json

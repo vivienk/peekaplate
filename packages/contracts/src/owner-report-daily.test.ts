@@ -57,14 +57,17 @@ it('rejects published totals or another visible bucket alongside a protected buc
   expect(OwnerReportRangeSummarySchema.safeParse(protectedSummary).success).toBe(false);
 });
 
-it('allows a small daily opening count in a range without permitting a small period total', () => {
+it('allows a single opening in an explicit range and keeps other summary modes scoped', () => {
   const range = summary();
   Object.assign(range.current.dish_opens, { value: 15, status: 'NORMAL' });
   Object.assign(range.daily_opens.current[0]!.opens, { value: 14, status: 'NORMAL' });
   Object.assign(range.daily_opens.current[1]!.opens, { value: 1, status: 'NORMAL' });
   expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
   expect(OwnerReportSummarySchema.safeParse(range).success).toBe(false);
+  Object.assign(range.daily_opens.current[0]!.opens, { value: null, status: 'NOT_MEASURABLE' });
   Object.assign(range.current.dish_opens, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
+  Object.assign(range.current.portion_previews_shown, { value: 1, status: 'NORMAL' });
   expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(false);
 });
 

@@ -14,6 +14,7 @@ import {
   OWNER_REPORT_RANGE_VERSION,
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
+  visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 import {
   type FormEvent,
@@ -1030,6 +1031,31 @@ type AnswerEvidence =
   | { kind: 'unverified' }
   | { kind: 'unsupported' };
 
+function recordedDishPointsMatch(
+  result: Extract<OwnerReportQuestionResult, { status: 'reported_metric' }>,
+  report: OwnerDishReport,
+): boolean {
+  const { metric, points } = result;
+  if (
+    report.report_metadata.report_status !== 'NORMAL' ||
+    !samePeriod(report.report_metadata.date_window, result.timeWindow) ||
+    metric === 'dish_opens' ||
+    metric === 'menu_sessions' ||
+    new Set(points.map(({ label }) => label)).size !== points.length
+  )
+    return false;
+  return points.every(({ label, value }) => {
+    const matches = report.dishes.filter((dish) => dish.name === label);
+    const [dish] = matches;
+    if (matches.length !== 1 || dish?.evidence_state !== 'NORMAL') return false;
+    const cell =
+      metric === 'portion_previews_shown' || metric === 'comparisons_started'
+        ? dish.display_actions?.[metric]
+        : dish.metrics[metric];
+    return (cell?.status === 'NORMAL' || cell?.status === 'VALID_ZERO') && cell.value === value;
+  });
+}
+
 function reportAnswerEvidence(
   result: OwnerReportQuestionResult,
   report: OwnerDishReport,
@@ -1064,10 +1090,27 @@ function reportAnswerEvidence(
   }
   const summary = report.summary;
   const overview = result.overview;
+  const metadata = report.report_metadata;
+  if (
+    result.status === 'reported_metric' &&
+    (metadata.report_status === 'ERROR' ||
+      metadata.report_status === 'STALE' ||
+      metadata.freshness.is_stale === true)
+  )
+    return { kind: 'unverified' };
   if (!overview) {
-    return samePeriod(displayedWindow, result.timeWindow)
-      ? { kind: 'verified', window: displayedWindow }
-      : { kind: 'mismatch', periods: periodPair(displayedWindow, result.timeWindow) };
+    const window =
+      result.status === 'reported_metric' &&
+      metadata.calculation_version === OWNER_REPORT_RANGE_VERSION
+        ? metadata.date_window
+        : displayedWindow;
+    if (!samePeriod(window, result.timeWindow)) {
+      return { kind: 'mismatch', periods: periodPair(window, result.timeWindow) };
+    }
+    if (result.status === 'reported_metric' && !recordedDishPointsMatch(result, report)) {
+      return { kind: 'unverified' };
+    }
+    return { kind: 'verified', window };
   }
   if (!summary) return { kind: 'unverified' };
   const period = overview.period === 'baseline' ? 'baseline' : 'current';
@@ -1082,30 +1125,60 @@ function reportAnswerEvidence(
       return { kind: 'mismatch', periods: periodPair(baseline, overview.baselineWindow) };
     }
   }
-  if (result.status === 'answered') {
+  if (result.status === 'answered' || result.status === 'reported_metric') {
     const { metric } = result;
     if (metric !== 'dish_opens' && metric !== 'menu_sessions') return { kind: 'unverified' };
-    const counts = [summary[period][metric]];
-    if (baseline) counts.push(summary.baseline[metric]);
+    const periods: ReadonlyArray<'current' | 'baseline'> = baseline
+      ? ['current', 'baseline']
+      : [period];
     if (
-      report.report_metadata.freshness.is_stale !== false ||
-      result.points.length !== counts.length ||
-      !counts.every(
-        (count, index) =>
-          (count.status === 'NORMAL' || count.status === 'VALID_ZERO') &&
-          result.points[index]?.value === count.value,
-      )
+      (result.status === 'answered' && metadata.freshness.is_stale !== false) ||
+      result.points.length !== periods.length ||
+      !periods.every((key, index) => {
+        const point = result.points[index];
+        const label = key === 'current' ? 'Current period' : 'Previous period';
+        return (
+          point?.value === visibleOwnerReportCount(summary[key][metric]) &&
+          (result.status === 'answered' || point.label === label)
+        );
+      })
     ) {
       return { kind: 'unverified' };
     }
+  }
+  if (result.status === 'reported_week') {
+    if (
+      metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
+      metadata.report_status === 'ERROR' ||
+      metadata.report_status === 'STALE' ||
+      metadata.freshness.is_stale === true ||
+      (result.dishWindow && !samePeriod(metadata.date_window, result.dishWindow)) ||
+      (result.points.length > 0 && (!result.dishWindow || metadata.report_status !== 'NORMAL')) ||
+      result.menu_sessions !== visibleOwnerReportCount(summary.current.menu_sessions) ||
+      result.dish_opens !== visibleOwnerReportCount(summary.current.dish_opens) ||
+      !result.points.every(({ label, value }) =>
+        report.dishes.some(
+          (dish) =>
+            dish.name === label &&
+            dish.evidence_state === 'NORMAL' &&
+            visibleOwnerReportCount(dish.metrics.active_sessions) === value,
+        ),
+      )
+    )
+      return { kind: 'unverified' };
   }
   return baseline ? { kind: 'verified', window, baseline } : { kind: 'verified', window };
 }
 
 function ReportAnswer({
   answer,
+  title,
 }: {
-  answer: Extract<OwnerReportQuestionResult, { status: 'answered' | 'reported' }>;
+  answer: Pick<
+    Extract<OwnerReportQuestionResult, { status: 'answered' }>,
+    'metric' | 'points' | 'chart'
+  >;
+  title?: string;
 }) {
   const caption = useId();
   const [label, kind] = reportQuestionMetrics[answer.metric];
@@ -1127,7 +1200,7 @@ function ReportAnswer({
   );
   return (
     <>
-      <h3>{label}</h3>
+      <h3>{title ?? label}</h3>
       {answer.chart ? (
         <figure className="owner-ai__chart" aria-labelledby={caption}>
           <figcaption id={caption} className="owner-visually-hidden">
@@ -1138,6 +1211,55 @@ function ReportAnswer({
       ) : (
         points
       )}
+    </>
+  );
+}
+
+function RecordedWeekAnswer({
+  answer,
+  unknownFreshness,
+}: {
+  answer: Extract<OwnerReportQuestionResult, { status: 'reported_week' }>;
+  unknownFreshness: boolean;
+}) {
+  const totals = [
+    ...(answer.menu_sessions === null
+      ? []
+      : [{ label: 'Menu sessions', value: answer.menu_sessions }]),
+    ...(answer.dish_opens === null ? [] : [{ label: 'Dish opens', value: answer.dish_opens }]),
+  ];
+  return (
+    <>
+      {totals.length > 0 && (
+        <ReportAnswer
+          title="Recorded restaurant activity"
+          answer={{ metric: 'menu_sessions', points: totals, chart: false }}
+        />
+      )}
+      {answer.points.length > 0 ? (
+        <>
+          <ReportAnswer
+            title="Recorded dish visits"
+            answer={{ metric: 'active_sessions', points: answer.points, chart: false }}
+          />
+          {answer.dishWindow &&
+            !samePeriod(
+              { start_time: answer.dishWindow.start, end_time: answer.dishWindow.end },
+              answer.timeWindow,
+            ) && (
+              <p className="owner-muted">
+                Dish visits period:{' '}
+                {reportTimePeriod(
+                  { start_time: answer.dishWindow.start, end_time: answer.dishWindow.end },
+                  false,
+                )}
+              </p>
+            )}
+        </>
+      ) : (
+        <p>Dish-level visits are unavailable for these dates.</p>
+      )}
+      {unknownFreshness && <p>Report freshness hasn’t been verified.</p>}
     </>
   );
 }
@@ -1249,13 +1371,15 @@ function LiveAiPanel({
   const evidence =
     result && report && window ? reportAnswerEvidence(result, report, window) : undefined;
   const overview = result?.overview;
+  const clippedDishAnswer =
+    ranged && periodsDiffer && result?.status === 'reported_metric' && !overview;
   const otherDishAnswer =
     result &&
     !overview &&
     dishWindow &&
     differentDishWindow &&
     samePeriod(dishWindow, result.timeWindow);
-  let answerPeriodLabel = 'Answer period';
+  let answerPeriodLabel = clippedDishAnswer ? 'Dish activity period' : 'Answer period';
   if (overview) {
     answerPeriodLabel =
       overview.period === 'baseline' ? 'Previous Overview period' : 'Current Overview period';
@@ -1341,7 +1465,7 @@ function LiveAiPanel({
         data-ai-state={referenceExpired ? 'reference_error' : (reply?.kind ?? 'empty')}
         aria-live="polite"
       >
-        {differentDishWindow && (
+        {differentDishWindow && !ranged && (
           <div>
             <p>Dish Performance uses a different report period.</p>
             <Button variant="outline" onClick={onOpenDishPerformance}>
@@ -1404,7 +1528,7 @@ function LiveAiPanel({
                 <p>
                   The answer covers {evidence.periods.analysis}. The displayed report covers{' '}
                   {evidence.periods.report}.{' '}
-                  {otherDishAnswer
+                  {otherDishAnswer && !ranged
                     ? 'Ask from Dish Performance for this period.'
                     : 'Reload the report before asking again.'}
                 </p>
@@ -1420,11 +1544,25 @@ function LiveAiPanel({
             )}
             {evidence.kind === 'verified' && (
               <>
-                {result.status === 'answered' || result.status === 'reported' ? (
+                {result.status === 'reported_week' ? (
+                  <RecordedWeekAnswer
+                    answer={result}
+                    unknownFreshness={report?.report_metadata.freshness.is_stale === null}
+                  />
+                ) : result.status === 'answered' ||
+                  result.status === 'reported' ||
+                  result.status === 'reported_metric' ? (
                   <ReportAnswer answer={result} />
                 ) : (
                   <p>
                     There is not enough verified evidence in this report to answer that question.
+                  </p>
+                )}
+                {result.status === 'reported_metric' && (
+                  <p>
+                    These values were recorded in this report.
+                    {report?.report_metadata.freshness.is_stale === null &&
+                      ' Report freshness hasn’t been verified.'}
                   </p>
                 )}
                 {result.status === 'reported' && (
@@ -1437,7 +1575,7 @@ function LiveAiPanel({
                 )}
                 <p className="owner-muted">
                   {answerPeriodLabel}:{' '}
-                  {result.status === 'reported'
+                  {result.status === 'reported' || clippedDishAnswer
                     ? reportTimePeriod(evidence.window, timeZoneIsPacific)
                     : reportPeriod(evidence.window, timeZoneIsPacific, ranged)}
                 </p>

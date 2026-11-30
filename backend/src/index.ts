@@ -1624,11 +1624,13 @@ export function createApp(services: Dependencies = dependencies) {
       : await services.readOwnerReport(actorId, venueId, now, env, source);
     if (resolved) {
       const parsed = OwnerDishReportSchema.parse(report);
-      const { calculation_version: version, date_window: window } = parsed.report_metadata;
+      const { calculation_version: version } = parsed.report_metadata;
+      const window = parsed.summary?.periods.current;
       if (
         parsed.venue_id !== venueId ||
         parsed.source !== source ||
         version !== OWNER_REPORT_RANGE_VERSION ||
+        !window ||
         window.start_time !== resolved.start.toISOString() ||
         window.end_time !== resolved.end.toISOString()
       ) {

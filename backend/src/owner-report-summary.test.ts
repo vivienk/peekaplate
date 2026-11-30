@@ -201,10 +201,11 @@ describe('owner report summary', () => {
     ]);
     expect(report.summary?.baseline.avg_interaction_time_seconds.status).toBe('MISSING');
     const afterCutover = await runRange(asOf, new Date('2026-11-07T08:00:00Z'));
-    expect(afterCutover.summary?.current.avg_interaction_time_seconds.status).toBe('SUPPRESSED');
+    expect(afterCutover.summary?.current.avg_interaction_time_seconds.value).toBe(12);
     expect(afterCutover.summary?.baseline.avg_interaction_time_seconds.value).toBe(12);
     const spanningCutover = await runRange(asOf, new Date('2026-11-08T08:00:00Z'));
     expect(spanningCutover.summary?.baseline.avg_interaction_time_seconds.status).toBe('MISSING');
+    expect(spanningCutover.summary?.current.avg_interaction_time_seconds.value).toBe(12);
     const [sql, parameters] = query.mock.calls.find(([sql]) => sql.includes('owner_summary.v1'))!;
     expect(sql).toContain("canonical.source_environment='production'");
     expect(parameters).toEqual([venue, start, end, new Date('2026-11-17T00:00:00Z'), '[]', '[]']);
@@ -215,6 +216,112 @@ describe('owner report summary', () => {
       new Date('2026-11-12T00:00:00Z'),
       end,
     );
+  });
+  it('keeps both venue windows and measures eligible dish activity only after the production cutover', async () => {
+    const start = new Date('2026-11-10T00:00:00Z');
+    const end = new Date('2026-11-11T00:00:00Z');
+    const baselineStart = new Date('2026-11-09T00:00:00Z');
+    const cutover = new Date('2026-11-10T12:00:00Z');
+    const singleSession = (period: string, start: Date, end: Date) =>
+      row(period, {
+        menu_sessions: 1,
+        dish_opens: 1,
+        open_sessions: 1,
+        timed_sessions: 1,
+        has_small_dish: true,
+        has_small_timed_dish: true,
+        daily_buckets: [
+          { start_time: start.toISOString(), end_time: end.toISOString(), opens: 1, sessions: 1 },
+        ],
+      });
+    let exposedSessions = 1;
+    const query = vi.fn(async (sql: string, _parameters?: unknown[]) => ({
+      rows: sql.includes('staff_membership')
+        ? [{ permission: 'owner' }]
+        : sql.includes('owner_summary.v1')
+          ? [singleSession('current', start, end), singleSession('baseline', baselineStart, start)]
+          : sql.includes('filtered_observations AS')
+            ? [
+                {
+                  dish_id: '00000000-0000-4000-8000-000000000321',
+                  dish_name: 'Test Dish',
+                  total_sessions: exposedSessions,
+                  exposed_open_sessions: exposedSessions,
+                  open_eligible_sessions: 1,
+                  engaged_sessions: 1,
+                  saved_sessions: 0,
+                  timed_sessions: 1,
+                  total_openings: 1,
+                  timed_openings: 1,
+                  average_active_seconds: 12,
+                },
+              ]
+            : [],
+    }));
+    const runRange = async (productionDishLiveStart: Date) =>
+      OwnerDishReportSchema.parse(
+        await readOwnerReport({ query } as unknown as Client, 'actor', venue, now, 'production', {
+          dateRange: { start, end, asOf: now },
+          productionDishLiveStart,
+          productionPublications: {
+            storage: { get: vi.fn(), put: vi.fn() },
+            origin: 'https://api.peekaplate.app',
+          },
+          readTodayEvents: vi.fn(async () => []),
+        }),
+      );
+    const report = await runRange(cutover);
+    expect(report.report_metadata.date_window).toEqual({
+      start_time: cutover.toISOString(),
+      end_time: end.toISOString(),
+      duration_hours: 12,
+    });
+    expect(report.dishes[0]?.metrics).toEqual({
+      active_sessions: { status: 'NORMAL', value: 1 },
+      open_rate: { status: 'NORMAL', value: 1 },
+      engagement_rate: { status: 'NORMAL', value: 1 },
+      save_rate: { status: 'VALID_ZERO', value: 0 },
+      avg_interaction_time_seconds: { status: 'NORMAL', value: 12 },
+      timing_coverage: { status: 'NORMAL', value: 1 },
+    });
+    expect(report.summary?.periods).toEqual({
+      current: { start_time: start.toISOString(), end_time: end.toISOString() },
+      baseline: { start_time: baselineStart.toISOString(), end_time: start.toISOString() },
+    });
+    const missing = { value: null, status: 'MISSING' };
+    for (const period of ['current', 'baseline'] as const) {
+      expect(report.summary?.[period]).toEqual({
+        menu_sessions: { status: 'NORMAL', value: 1 },
+        dish_opens: { status: 'NORMAL', value: 1 },
+        avg_interaction_time_seconds: missing,
+        portion_previews_shown: missing,
+        verified_orders: missing,
+      });
+      expect(report.summary?.daily_opens?.[period].map((bucket) => bucket.opens.value)).toEqual([
+        1,
+      ]);
+    }
+    expect(
+      query.mock.calls.find(([sql]) => sql.includes('filtered_observations AS'))?.[1]?.slice(0, 3),
+    ).toEqual([venue, cutover, end]);
+    expect(
+      query.mock.calls
+        .find(([sql]) => sql.includes('SELECT DISTINCT obs.authorized_publication_id'))?.[1]
+        ?.slice(0, 3),
+    ).toEqual([venue, baselineStart, end]);
+    exposedSessions = 0;
+    const directOpen = await runRange(cutover);
+    expect(directOpen.dishes[0]?.metrics).toMatchObject({
+      active_sessions: { status: 'VALID_ZERO', value: 0 },
+      open_rate: { status: 'NOT_MEASURABLE', value: null },
+      avg_interaction_time_seconds: { status: 'NORMAL', value: 12 },
+    });
+    query.mockClear();
+    const beforeCutover = await runRange(end);
+    expect(beforeCutover.dishes).toEqual([]);
+    expect(beforeCutover.report_metadata.report_status).toBe('EMPTY');
+    expect(beforeCutover.summary?.current.dish_opens.value).toBe(1);
+    expect(query.mock.calls.some(([sql]) => sql.includes('filtered_observations AS'))).toBe(false);
   });
   it('checks owner membership before summary access', async () => {
     await expect(run(undefined, 'viewer')).rejects.toMatchObject({ code: 'forbidden' });

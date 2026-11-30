@@ -1,4 +1,5 @@
 import {
+  OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
   OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
   OwnerReportQuestionRequestSchema,
   OwnerReportQuestionResultSchema,
@@ -32,7 +33,11 @@ export function createOwnerReportQuestionClient(options: {
       credentials: 'omit',
       cache: 'no-store',
       headers: {
-        Accept: `application/json, ${OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE}`,
+        Accept: [
+          'application/json',
+          OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
+          OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
+        ].join(', '),
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
         'X-Owner-Report-Ref': reportReference,
