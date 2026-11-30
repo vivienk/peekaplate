@@ -510,7 +510,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8ab6b0a89055eb8a0e842975aa3da71553d314d2f433ae8f71670c1c311bdcbd"
+      "sourceFingerprint": "d0b1f550bfcf64f052d8ff697c28bc8de229176fae68b3036df8dad075baabb9"
     },
     {
       "id": "backend",
@@ -1384,7 +1384,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "Suggest allergens checks added ingredients, the current description, and unsubmitted ingredient/allergen inputs. Inputs stay intact; proposals require review. Description support participates in stale-proposal pruning and async results are discarded after pending text changes.",
+      "summary": "Suggest allergens checks added ingredients, the current description, and unsubmitted ingredient/allergen inputs. Inputs stay intact; proposals require review. Description support participates in stale-proposal pruning; pending-input edits remove unsupported unreviewed proposals. Phrase-scoped matching preserves joined exclusions. Async results are discarded after pending text changes.",
       "files": [
         "frontend/console/src/owner-dashboard/DishFormView.tsx",
         "frontend/console/src/owner-menu/DishEditor.tsx",

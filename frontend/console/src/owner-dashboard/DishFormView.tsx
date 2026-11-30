@@ -118,6 +118,11 @@ export function DishFormView({
   const [algText, setAlgText] = useState('');
   const pendingText = useRef({ ingText, algText });
   pendingText.current = { ingText, algText };
+  const pendingAllergens = useRef(new Set<string>());
+  pendingAllergens.current = new Set(
+    [...pendingAllergens.current].filter((code) => dr.aiAlg.includes(code)),
+  );
+
   const [algError, setAlgError] = useState('');
   const [ingError, setIngError] = useState('');
   const [suggestionError, setSuggestionError] = useState('');
@@ -225,6 +230,28 @@ export function DishFormView({
         if (codes.includes(f.allergen))
           sources[f.allergen] = [...(sources[f.allergen] ?? []), item];
     return sources;
+  };
+  const changePendingText = (field: 'ingText' | 'algText', text: string) => {
+    const next = { ...pendingText.current, [field]: text };
+    pendingText.current = next;
+    if (field === 'ingText') setIngText(text);
+    else setAlgText(text);
+    const supported = new Set(
+      (detectAllergens?.([...dr.ing, dr.desc, next.ingText, next.algText]) ?? []).map(
+        (match) => match.allergen,
+      ),
+    );
+    const stale = new Set(
+      [...pendingAllergens.current].filter(
+        (code) => dr.aiAlg.includes(code) && !supported.has(code),
+      ),
+    );
+    if (!stale.size) return;
+    setAlgNote('');
+    set({
+      alg: dr.alg.filter((code) => !stale.has(code)),
+      aiAlg: dr.aiAlg.filter((code) => !stale.has(code)),
+    });
   };
   const proposeAllergens = (
     found: { allergen: string }[],
@@ -623,7 +650,7 @@ export function DishFormView({
                 value={ingText}
                 {...(ingError ? { error: ingError } : errOf('f-ing'))}
                 onChange={(e) => {
-                  setIngText(e.target.value);
+                  changePendingText('ingText', e.target.value);
                   setIngError('');
                 }}
                 onKeyDown={onEnter(addIng)}
@@ -726,7 +753,7 @@ export function DishFormView({
                 value={algText}
                 {...(algError && { error: algError })}
                 onChange={(e) => {
-                  setAlgText(e.target.value);
+                  changePendingText('algText', e.target.value);
                   setAlgError('');
                 }}
                 onKeyDown={onEnter(addAlg)}
@@ -794,6 +821,10 @@ export function DishFormView({
                     // Retain known ingredient support even if the model found the same code.
                     const wordOnly = s.filter((code) => local.includes(code));
                     const algFrom = { ...dr.algFrom, ...sourcesOf(savedSources, wordOnly) };
+                    for (const match of detectAllergens?.([ingText, algText]) ?? [])
+                      if (wordOnly.includes(match.allergen))
+                        pendingAllergens.current.add(match.allergen);
+
                     setAi({ alg: [...dr.alg, ...s], aiAlg: [...dr.aiAlg, ...s], algFrom });
                     if (wordOnly.length)
                       setAlgNote(

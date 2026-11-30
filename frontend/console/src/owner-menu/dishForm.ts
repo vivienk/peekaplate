@@ -267,10 +267,30 @@ export function allergensFromIngredients(
   ingredients: readonly string[],
 ): { allergen: AllergenCode; ingredient: string }[] {
   const found: { allergen: AllergenCode; ingredient: string }[] = [];
-  const candidates = ingredients.map((ingredient) => {
-    const words = wordsOf(ingredient);
-    const excluded = excludedTerms(words);
-    return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+  const candidates = ingredients.flatMap((ingredient) => {
+    const text = wordsOf(ingredient);
+    // Keep joined exclusions intact ("egg and dairy free", "without egg or dairy")
+    // while separating qualifiers from unrelated ingredient phrases.
+    const exclusions = [...text.matchAll(EXPLICIT_FREE), ...text.matchAll(EXPLICIT_WITHOUT)];
+    const boundaries = [
+      ...text.matchAll(/[,;.!?]+|\b(?:with|and|plus|alongside|served on|topped with)\b/g),
+    ].filter(
+      (boundary) =>
+        !exclusions.some(
+          (span) => boundary.index >= span.index && boundary.index < span.index + span[0].length,
+        ),
+    );
+    const phrases: string[] = [];
+    let start = 0;
+    for (const boundary of boundaries) {
+      phrases.push(text.slice(start, boundary.index));
+      start = boundary.index + boundary[0].length;
+    }
+    phrases.push(text.slice(start));
+    return phrases.map((words) => {
+      const excluded = excludedTerms(words);
+      return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+    });
   });
   for (const [allergen, pattern] of ALLERGEN_WORDS) {
     const match = candidates.find(({ words, excluded, excludedCodes }) => {

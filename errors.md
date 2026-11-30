@@ -6195,3 +6195,9 @@ the summary was shortened before refreshing its fingerprint.
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:48:01.202Z","exitCode":1}
 ```
+
+November 30 PR312 review regressions: the new matcher test reproduced missing
+fish in “Salmon with vegan mayo”; the new browser case reproduced shellfish
+remaining after unsubmitted Shrimp was replaced with Rice. Scope qualifiers
+to phrases while preserving joined exclusions, and invalidate pending-source
+proposals on edits while retaining other support and reviewed declarations.

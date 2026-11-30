@@ -182,6 +182,17 @@ describe('allergensFromIngredients', () => {
   });
 });
 
+describe('allergen qualifiers in descriptions', () => {
+  it('scopes qualifiers to their ingredient phrase', () => {
+    const codes = (text: string) => allergensFromIngredients([text]).map((f) => f.allergen);
+    expect(codes('Salmon with vegan mayo')).toEqual(['fish']);
+    expect(codes('Porridge with oat milk and butter')).toEqual(['milk']);
+    expect(codes('Vegan mayo, salmon and cheddar cheese')).toEqual(['milk', 'fish']);
+    expect(codes('Egg and dairy free mayo with sesame')).toEqual(['sesame']);
+    expect(codes('Mayo without egg or dairy with salmon')).toEqual(['fish']);
+  });
+});
+
 describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
   const codes = (items: string[]) => allergensFromIngredients(items).map((f) => f.allergen);
 
