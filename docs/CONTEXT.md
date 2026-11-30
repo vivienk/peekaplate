@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant. Questions persist across navigation. Chat summaries and UTC daily opening charts use the dates asked and verify signed values, gaps and zeroes. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review. S13 shares the diner renderer.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Signed owner checks share a request and reuse the same confirmed token for up to five minutes. Workspace code loads separately. Analytics shares dates per owner/restaurant. Chat persists across routes and validates requested report values, gaps and zeroes. KPIs preserve gaps. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require approval, ingredient edits recheck allergens and dismissals persist. One photo starts composition after rights review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code and shares the diner renderer. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -511,7 +511,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "390afb817db536fd1bdbe28cfb75ef2bce53036124d9fafb87dbfe888d373f4e"
+      "sourceFingerprint": "d58eef7961c13f99a57d75d7577ebe705744f934db1c899258163efe2b0f1348"
     },
     {
       "id": "backend",

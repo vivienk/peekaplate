@@ -6266,3 +6266,26 @@ The first full local script check hit the existing macOS /var versus /private/va
 temporary-directory alias in prepare-app-site overlap validation. Re-running with
 TMPDIR=/private/tmp passed all 123 script tests and 2,888 unit tests; no product
 code change was needed for that environment-specific check.
+
+## 2026-11-30 — owner sign-in and refresh verification
+
+The sign-in service and workspace each verified the same token, and overlapping
+reads after the reuse window each started a provider check. The auth regression
+tests reproduced two checks on sign-in and four through the revalidation case.
+The corrected runtime shares one actor-bound result and drops it when the
+session changes. The workspace browser test also counts one check on fresh
+sign-in and one on reload.
+
+The cross-tab password-reset browser fixture returned the switched owner for
+both users' tokens. A returning owner was therefore denied by the actor match
+before the sign-out step. The fixture now returns the second owner only for
+that owner's token, so the test exercises the actual session switch.
+
+The browser's test-only Vite relay could finish a static asset after the
+confirmation test navigated away. It ignores the cancelled subresource route
+while preserving document errors and the confirmation assertions.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T21:53:18.488Z","exitCode":1}
+```
