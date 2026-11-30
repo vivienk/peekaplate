@@ -2,6 +2,7 @@ import {
   type OwnerReportQuestionResult,
   OwnerReportQuestionResultSchema,
 } from '@peekaplate/contracts/owner-analysis';
+import { resolveOwnerQuestionPeriod } from '@peekaplate/contracts/owner-question-period';
 import {
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_RANGE_VERSION,
@@ -43,7 +44,7 @@ const windowSuffix =
   / (?:in|for|during) (?:(?:this|the) (?:report|window|period)|the (?:current|displayed) (?:report|window|period))$/;
 const reportContextSuffix = / (?:in|for|during) (?:this|the) report$/;
 const openingCount =
-  /^(?:(?:total|restaurant wide|restaurant) )?(?:(?:dish )?(?:opens|openings|open(?:ing)? counts?)|times (?:(?:the )?dishes were|were (?:the )?dishes) opened)$/;
+  /^(?:(?:total|restaurant wide|restaurant) )?(?:(?:dish )?(?:opens|openings|open(?:ing)? counts?)|times (?:(?:the )?dishes were|were (?:the )?dishes) opened)(?: (?:were|are) (?:recorded|logged))?$/;
 const restaurantVisits =
   /^(?:restaurant(?: wide)? visits|menu (?:sessions|visits))(?: (?:were there|are there|did we (?:have|record|see|get)))?$/;
 const implicitCurrentWindow = / this (?:report|window|period)$/;
@@ -326,6 +327,88 @@ const toTimeWindow = (period: { start_time: string; end_time: string }) => ({
 const usablePeriod = (window: ReturnType<typeof toTimeWindow>, now: Date) =>
   Date.parse(window.start) < Date.parse(window.end) && Date.parse(window.end) <= now.getTime();
 
+function datedAnalysisQuestion(question: string) {
+  const subject = normalize(question)
+    .replace(chartRequestPrefix, '')
+    .replace(
+      /^(?:please )?(?:(?:give|show|make|draw|create|generate|provide)(?: me)? )?(?:an? |the )?/,
+      '',
+    )
+    .replace(reportContextSuffix, '');
+  if (
+    /^line (?:chart|graph)$/.test(subject) ||
+    /^(?:line (?:chart|graph) (?:of |for )?|(?:daily |day by day )?(?:trend|breakdown) (?:of |for |in ))(?:restaurant wide )?(?:dish )?(?:opens|openings)$/.test(
+      subject,
+    ) ||
+    /^(?:restaurant wide )?(?:dish )?(?:opens|openings) (?:over time|by day|(?:as|in) (?:a )?line (?:chart|graph))$/.test(
+      subject,
+    )
+  )
+    return 'reported_trend';
+  if (
+    /^(?:analysis report|(?:menu|restaurant|activity|performance) (?:analysis|report|summary)|(?:summary|analysis|report) of (?:my |our |the )?(?:menu|restaurant|activity|performance|report)|summari[sz]e (?:my |our |the )?(?:menu|activity|report)|analy[sz]e (?:my |our |the )?(?:menu|activity|performance|report)|how did (?:my|our|the) menu perform)$/.test(
+      subject,
+    )
+  )
+    return 'reported_period';
+  return null;
+}
+
+function readDatedAnalysis(
+  report: OwnerDishReport,
+  question: string,
+  now: Date,
+  base: Pick<Refusal, 'schemaVersion' | 'venueId' | 'source' | 'reportSnapshot' | 'timeWindow'>,
+): OwnerReportQuestionResult | null {
+  const requested = resolveOwnerQuestionPeriod(question, now);
+  const status = datedAnalysisQuestion(requested?.kind === 'range' ? requested.question : question);
+  if (!status) return null;
+  const { summary, report_metadata: metadata } = report;
+  const decline = () =>
+    OwnerReportQuestionResultSchema.parse({
+      ...base,
+      status: 'abstained',
+      reason: 'unusable_evidence',
+    });
+  if (
+    !summary ||
+    metadata.report_status === 'ERROR' ||
+    metadata.report_status === 'STALE' ||
+    metadata.freshness.is_stale === true ||
+    Date.parse(metadata.generated_at) > now.getTime()
+  )
+    return decline();
+  const timeWindow = toTimeWindow(summary.periods.current);
+  if (!usablePeriod(timeWindow, now) || requested?.kind === 'invalid') return decline();
+  if (
+    requested?.kind === 'range' &&
+    (Date.parse(timeWindow.start) !== Date.parse(requested.range.start_time) ||
+      (Date.parse(requested.range.end_time) <= now.getTime()
+        ? Date.parse(timeWindow.end) !== Date.parse(requested.range.end_time)
+        : Date.parse(timeWindow.end) > Date.parse(requested.range.end_time)))
+  )
+    return decline();
+  const scope = { ...base, timeWindow, overview: { period: 'current' } } as const;
+  const days = summary.daily_opens?.current;
+  if (
+    status === 'reported_trend' &&
+    (metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
+      !days?.some(({ opens }) => visibleOwnerReportCount(opens) !== null))
+  )
+    return decline();
+  if (
+    status === 'reported_period' &&
+    !Object.values(summary.current).some(({ value }) => value !== null)
+  )
+    return decline();
+  const result =
+    status === 'reported_trend'
+      ? { ...scope, status, days }
+      : { ...scope, status, metrics: summary.current };
+  const parsed = OwnerReportQuestionResultSchema.safeParse(result);
+  return parsed.success ? parsed.data : decline();
+}
+
 function reportedWeek(
   report: OwnerDishReport,
   now: Date,
@@ -445,6 +528,7 @@ export function answerOwnerReportQuestion(
   displayActionsAllowed = false,
   includeReported = false,
   includeRecordedReport = false,
+  includeDatedAnalysis = false,
 ): OwnerReportQuestionResult {
   const metadata = report.report_metadata;
   const timeWindow = toTimeWindow(metadata.date_window);
@@ -457,6 +541,10 @@ export function answerOwnerReportQuestion(
   } as const;
   const abstain = (reason: Refusal['reason']) =>
     OwnerReportQuestionResultSchema.parse({ ...base, status: 'abstained', reason });
+  if (includeDatedAnalysis) {
+    const dated = readDatedAnalysis(report, question, now, base);
+    if (dated) return dated;
+  }
   let parts = questionParts(question);
   const weeklyReport =
     includeRecordedReport &&

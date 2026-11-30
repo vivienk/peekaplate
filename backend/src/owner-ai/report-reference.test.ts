@@ -273,7 +273,7 @@ function setup(
       },
       env,
     );
-  async function preflight(endpoint = 'analysis') {
+  async function preflight(endpoint = 'analysis', headers: string = OWNER_REPORT_REFERENCE_HEADER) {
     return worker.request(
       `${baseUrl}${venuePath}/ai/${endpoint}`,
       {
@@ -281,7 +281,7 @@ function setup(
         headers: {
           Origin: reportOrigin,
           'Access-Control-Request-Method': 'POST',
-          'Access-Control-Request-Headers': OWNER_REPORT_REFERENCE_HEADER,
+          'Access-Control-Request-Headers': headers,
         },
       },
       env,
@@ -619,12 +619,16 @@ it('answers and charts the original authorized #272 dish window across its next 
   delete s.env.OWNER_AI_OPENAI_API_KEY;
   delete s.env.OWNER_AI_OPENAI_PROJECT_ID;
 
-  const preflight = await s.preflight('questions');
+  const preflight = await s.preflight(
+    'questions',
+    `accept, authorization, content-type, ${OWNER_REPORT_REFERENCE_HEADER}`,
+  );
   expect(preflight.status).toBe(204);
   expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(productionOrigin);
   expect(preflight.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain(
     OWNER_REPORT_REFERENCE_HEADER.toLowerCase(),
   );
+  expect(preflight.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain('accept');
 
   const report = await s.get();
   expect(report.status).toBe(200);

@@ -4777,7 +4777,10 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const datedReference = 'signed-analytics-question-date-reference';
   const datedQuestion = 'How many openings on 2026-10-20?';
   const normalizedDatedQuestion = 'How many openings';
+  const analysisQuestion = 'Give me an analysis report';
+  const trendQuestion = 'Give me a line graph of dish openings';
   const datedOpens = 7;
+  let trendOpens = datedOpens;
   const { preparedMenu } = await preparedPublication(context);
   const publishedMenu = { ...preparedMenu, publishedRevisionId: preparedMenu.menuRevisionId };
   const privatePlan = 'Review the lunch descriptions with our kitchen team.';
@@ -4833,6 +4836,11 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     end_time: date(last),
   });
   const missing = { value: null, status: 'MISSING' as const };
+  const trendDays = [
+    { ...window(18, 19), opens: normal(datedOpens) },
+    { ...window(19, 20), opens: missing },
+    { ...window(20, 21), opens: { value: 0, status: 'VALID_ZERO' as const } },
+  ];
   const metrics = (sessions: number, opens = 32) => ({
     menu_sessions: normal(sessions),
     dish_opens: normal(opens),
@@ -4849,8 +4857,9 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     const report = { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] };
     if (!start) return route.fulfill({ headers, json: report });
     const first = Number(start.slice(8, 10));
-    const dated = first === 20;
-    const days = dated ? 1 : 2;
+    const trend = first === 18;
+    const dated = first === 20 || trend;
+    const days = trend ? 3 : dated ? 1 : 2;
     const last = first + days;
     if (dated) {
       expect(report.venue_id).toBe(venue.venueId);
@@ -4884,13 +4893,15 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
             current: dated ? metrics(19, datedOpens) : metrics(wait ? 41 : 63),
             baseline: metrics(27),
             daily_opens: {
-              current: Array.from({ length: days }, (_, offset) => ({
-                ...window(first + offset, first + offset + 1),
-                opens: normal(dated ? datedOpens : 16),
-              })),
+              current: trend
+                ? trendDays
+                : Array.from({ length: days }, (_, offset) => ({
+                    ...window(first + offset, first + offset + 1),
+                    opens: normal(dated ? datedOpens : 16),
+                  })),
               baseline: Array.from({ length: days }, (_, offset) => ({
                 ...window(first - days + offset, first - days + offset + 1),
-                opens: normal(32 / days),
+                opens: normal(Math.floor(32 / days)),
               })),
             },
           },
@@ -4903,6 +4914,30 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   await context.route(`${api}/api/v1/venues/${venue.venueId}/ai/questions`, async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     const prompt = route.request().postDataJSON().question;
+    if (prompt === analysisQuestion || prompt === trendQuestion) {
+      expect(route.request().headers().accept).toContain(
+        'application/vnd.peekaplate.dated-analysis+json',
+      );
+      expect(route.request().headers()['x-owner-report-ref']).toBe(datedReference);
+      await route.fulfill({
+        headers,
+        json: {
+          schemaVersion: 'owner-report-question.v1',
+          venueId: venue.venueId,
+          source: UNEEZA_REPORT.source,
+          reportSnapshot: 'a'.repeat(64),
+          timeWindow: { start: date(prompt === trendQuestion ? 18 : 20), end: date(21) },
+          overview: { period: 'current' },
+          ...(prompt === analysisQuestion
+            ? { status: 'reported_period', metrics: metrics(19, datedOpens) }
+            : {
+                status: 'reported_trend',
+                days: [{ ...trendDays[0], opens: normal(trendOpens) }, ...trendDays.slice(1)],
+              }),
+        },
+      });
+      return;
+    }
     const dated = prompt === normalizedDatedQuestion;
     expect([question, averageQuestion, normalizedDatedQuestion]).toContain(prompt);
     expect(route.request().headers()['x-owner-report-ref']).toBe(
@@ -5112,6 +5147,40 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await expect(latest).toBeVisible();
     await expect(card.locator('.v')).toHaveText('Unavailable');
+
+    await page.clock.setFixedTime(new Date('2026-10-21T12:00:00.000Z'));
+    await askReportQuestion(panel, analysisQuestion + ' for yesterday');
+    await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
+    await expect(panel.getByRole('listitem').filter({ hasText: 'Dish opens' })).toContainText('7');
+    await expect(panel.getByRole('listitem').filter({ hasText: 'Verified orders' })).toContainText(
+      'Unavailable',
+    );
+    await expect(requestedPeriod).toBeVisible();
+    await expect(latest).toBeVisible();
+    await nav.getByRole('button', { name: 'Menu', exact: true }).click();
+    await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
+    await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
+    const line = panel.getByRole('img', {
+      name: 'Daily dish openings. Unavailable days are shown as gaps.',
+    });
+    await expect(line).toBeVisible();
+    await panel.getByText('Daily values', { exact: true }).click();
+    const dailyValue = (date: string) =>
+      panel
+        .getByRole('listitem')
+        .filter({ hasText: date + ' UTC' })
+        .locator('strong');
+    await expect(dailyValue('2026-10-18')).toHaveText('7');
+    await expect(dailyValue('2026-10-19')).toHaveText('Unavailable');
+    await expect(dailyValue('2026-10-20')).toHaveText('0');
+    trendOpens += 1;
+    await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
+    await expect(
+      panel.getByText(
+        'There is not enough verified evidence in this report to answer that question.',
+      ),
+    ).toBeVisible();
+    await expect(line).toHaveCount(0);
   } finally {
     delayed.resolve();
   }

@@ -50,6 +50,7 @@ import {
   useOwnerReport,
 } from '../owner-dashboard/report-data';
 import { formatOwnerReportValue } from '../owner-dashboard/report-format';
+import { LineChart } from '../owner-dashboard/ui';
 import { createOwnerMenuClient, newCommandId, OwnerMenuApiError } from '../owner-menu/api';
 import { Button, Input } from '../ui';
 import { FirstDashboardAside, FirstDashboardTopbar } from './FirstDashboard';
@@ -1108,7 +1109,7 @@ function reportQuestionGuidance(question: string, canSelectDates: boolean): stri
   const help = /^(?:help|what can i ask(?: you)?(?: about)?|what can you do)$/.test(message);
   if (greeting || help) {
     const dates = canSelectDates
-      ? ' Use the date filter on an analytics page to ask about another period.'
+      ? ' Ask about other dates directly. Try “Give me an analysis report for yesterday” or “Show dish openings by day for the last 7 days.”'
       : '';
     return `${greeting ? 'Hi! ' : ''}Ask about this report. Try “How many openings?” or “Which dish had the most visits?”${dates}`;
   }
@@ -1239,6 +1240,22 @@ function reportAnswerEvidence(
   const window = summary.periods[period];
   if (!samePeriod(window, result.timeWindow)) {
     return { kind: 'mismatch', periods: periodPair(window, result.timeWindow, pacific) };
+  }
+  if (result.status === 'reported_period' || result.status === 'reported_trend') {
+    if (
+      metadata.report_status === 'ERROR' ||
+      metadata.report_status === 'STALE' ||
+      metadata.freshness.is_stale === true ||
+      (result.status === 'reported_trend' &&
+        metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION)
+    )
+      return { kind: 'unverified' };
+    const actual = result.status === 'reported_period' ? result.metrics : result.days;
+    const expected =
+      result.status === 'reported_period' ? summary.current : summary.daily_opens?.current;
+    return expected && canonicalJson(actual) === canonicalJson(expected)
+      ? { kind: 'verified', window }
+      : { kind: 'unverified' };
   }
   let baseline: Period | undefined;
   if (overview.period === 'compare') {
@@ -1382,6 +1399,76 @@ function RecordedWeekAnswer({
         <p>Dish-level visits are unavailable for these dates.</p>
       )}
       {unknownFreshness && <p>Report freshness hasn’t been verified.</p>}
+    </>
+  );
+}
+
+function RecordedPeriodAnswer({
+  answer,
+}: {
+  answer: Extract<OwnerReportQuestionResult, { status: 'reported_period' | 'reported_trend' }>;
+}) {
+  if (answer.status === 'reported_trend') {
+    const days = answer.days.map(({ start_time, opens }) => ({
+      date: start_time.slice(0, 10),
+      value: visibleOwnerReportCount(opens),
+    }));
+    return (
+      <>
+        <h3>Dish openings by UTC day</h3>
+        <LineChart
+          labels={days.map(({ date }) => date.slice(5))}
+          series={[
+            { name: 'Dish opens', color: 'var(--c1)', values: days.map(({ value }) => value) },
+          ]}
+          h={165}
+          maxAxisLabels={4}
+          desc="Daily dish openings. Unavailable days are shown as gaps."
+        />
+        {days.filter(({ value }) => value !== null).length === 1 && (
+          <p>One day has a measurable count. More data is needed to show a trend.</p>
+        )}
+        <details>
+          <summary>Daily values</summary>
+          <ul className="owner-ai__values">
+            {days.map(({ date, value }) => (
+              <li key={date}>
+                <span>{date} UTC</span>
+                <strong>
+                  {value === null ? 'Unavailable' : formatOwnerReportValue(value, 'count')}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </details>
+      </>
+    );
+  }
+  const {
+    menu_sessions,
+    dish_opens,
+    avg_interaction_time_seconds,
+    portion_previews_shown,
+    verified_orders,
+  } = answer.metrics;
+  const metrics = [
+    ['Menu sessions', menu_sessions.value, 'count'],
+    ['Dish opens', dish_opens.value, 'count'],
+    ['Average interaction time', avg_interaction_time_seconds.value, 'seconds'],
+    ['2.5D previews', portion_previews_shown.value, 'count'],
+    ['Verified orders', verified_orders.value, 'count'],
+  ] as const;
+  return (
+    <>
+      <h3>Menu activity report</h3>
+      <ul className="owner-ai__values">
+        {metrics.map(([label, value, kind]) => (
+          <li key={label}>
+            <span>{label}</span>
+            <strong>{value === null ? 'Unavailable' : formatOwnerReportValue(value, kind)}</strong>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
@@ -1535,11 +1622,14 @@ function useOwnerReportQuestion({
         }
         const today = new Date(now);
         today.setUTCHours(0, 0, 0, 0);
+        const requestedStart = Date.parse(period.range.start_time);
         const requestedEnd = Date.parse(period.range.end_time);
         if (
           read.kind !== 'ready' ||
           !read.reference ||
           !read.report.summary ||
+          Date.parse(read.report.summary.periods.current.start_time) !== requestedStart ||
+          Date.parse(read.report.summary.periods.current.end_time) > requestedEnd ||
           (requestedEnd <= today.getTime() &&
             Date.parse(read.report.summary.periods.current.end_time) !== requestedEnd)
         ) {
@@ -1854,7 +1944,14 @@ function LiveAiPanel({
             )}
             {evidence.kind === 'verified' && (
               <>
-                {result.status === 'reported_week' ? (
+                {result.status === 'reported_period' || result.status === 'reported_trend' ? (
+                  <>
+                    <RecordedPeriodAnswer answer={result} />
+                    {answerReport?.report_metadata.freshness.is_stale === null && (
+                      <p>Report freshness hasn’t been verified.</p>
+                    )}
+                  </>
+                ) : result.status === 'reported_week' ? (
                   <RecordedWeekAnswer
                     answer={result}
                     unknownFreshness={answerReport?.report_metadata.freshness.is_stale === null}

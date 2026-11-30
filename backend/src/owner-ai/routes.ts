@@ -1,4 +1,5 @@
 import {
+  OWNER_REPORT_DATED_ANALYSIS_MEDIA_TYPE,
   OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
   OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
   OwnerAnalysisRequestSchema,
@@ -65,7 +66,12 @@ export function registerOwnerAnalysisRoutes(
       cors({
         origin: (origin, c) => allowedOrigin(origin, c.env ?? {}),
         allowMethods: ['POST', 'OPTIONS'],
-        allowHeaders: ['Authorization', 'Content-Type', OWNER_REPORT_REFERENCE_HEADER],
+        allowHeaders: [
+          'Authorization',
+          'Content-Type',
+          OWNER_REPORT_REFERENCE_HEADER,
+          ...(path === questionPath ? ['Accept'] : []),
+        ],
         maxAge: 600,
       }),
       bodyLimit({
@@ -200,6 +206,7 @@ export function registerOwnerAnalysisRoutes(
           displayActionsAllowed,
           accepts.includes(OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE),
           accepts.includes(OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE),
+          accepts.includes(OWNER_REPORT_DATED_ANALYSIS_MEDIA_TYPE),
         ),
       );
     }
