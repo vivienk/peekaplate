@@ -48,6 +48,7 @@ import {
 import {
   approvePrivatePortion,
   exportApprovedPrivatePortion,
+  portionHash,
   previewKey,
   privatePreviewImage,
   processPrivateDishPhoto,
@@ -359,7 +360,13 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
       const record = await pending;
       const approval = await readPrivatePortionApproval(scope.bucket, scope.key, record);
       c.header('Cache-Control', 'no-store');
-      return c.json({ portionReview: { ...record, approved: Boolean(approval) } });
+      return c.json({
+        portionReview: {
+          ...record,
+          reviewToken: record.portion ? portionHash(record.portion) : null,
+          approved: Boolean(approval),
+        },
+      });
     } catch {
       return c.json({ error: 'portion_processing_unavailable' }, 503);
     }
@@ -371,13 +378,30 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     c.header('Cache-Control', 'no-store');
     if (!record) return c.json({ error: 'not_found' }, 404);
     const approval = await readPrivatePortionApproval(scope.bucket, scope.key, record);
-    return c.json({ portionReview: { ...record, approved: Boolean(approval) } });
+    return c.json({
+      portionReview: {
+        ...record,
+        reviewToken: record.portion ? portionHash(record.portion) : null,
+        approved: Boolean(approval),
+      },
+    });
   });
 
   app.post('/venues/:venueId/drafts/:draftId/photos/:photoId/portion/approve', async (c) => {
     const scope = await portionScope(c);
     try {
-      const approval = await approvePrivatePortion(scope.bucket, scope.key, scope.actor);
+      const input = (await json(c)) as { expectedPortionSha256?: unknown };
+      if (
+        typeof input?.expectedPortionSha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(input.expectedPortionSha256)
+      )
+        return c.json({ error: 'stale_portion_review' }, 409);
+      const approval = await approvePrivatePortion(
+        scope.bucket,
+        scope.key,
+        scope.actor,
+        input.expectedPortionSha256,
+      );
       c.header('Cache-Control', 'no-store');
       return c.json({ approved: true, approvedAt: approval.approved_at });
     } catch {
@@ -442,6 +466,8 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const scope = await portionScope(c);
     const record = await readPrivatePortion(scope.bucket, scope.key);
     if (!record) return c.json({ error: 'not_found' }, 404);
+    if (!record.portion || c.req.query('review') !== portionHash(record.portion))
+      return c.json({ error: 'stale_portion_review' }, 409);
     const image = await privatePreviewImage(scope.bucket, scope.key, record);
     if (!image) return c.json({ error: 'not_found' }, 404);
     c.header('Content-Type', 'image/svg+xml');

@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 from PIL import Image
 from .generate_model import read, digest, atomic, MAX_IMAGE_BYTES, MAX_JSON_BYTES
 from .errors import ExtractionError
+from .sources import MAX_SOURCE_BYTES
 
 
 def import_composition(export_path, original_path, root):
@@ -22,7 +23,7 @@ def import_composition(export_path, original_path, root):
     value = json.loads(raw)
     portion, approval = value['portion'], value['approval']
     encoded = json.dumps(portion, separators=(',', ':'), ensure_ascii=False).encode()
-    original = read(original_path, MAX_IMAGE_BYTES)
+    original = read(original_path, MAX_SOURCE_BYTES)
     composition = portion.get('composition')
     if (value.get('publicationEligible') is not False or approval.get('status') != 'approved'
             or approval.get('schema_version') != 1 or approval['portion_sha256'] != digest(encoded)
@@ -81,6 +82,8 @@ def import_composition(export_path, original_path, root):
         fallback_buffer = io.BytesIO()
         photo.convert('RGB').save(fallback_buffer, format='JPEG', quality=95)
         fallback = fallback_buffer.getvalue()
+    if len(fallback) > MAX_IMAGE_BYTES or len(image) > MAX_IMAGE_BYTES:
+        raise ExtractionError('Model reference or fallback exceeds delivery budget')
     asset_id = 'review_' + digest(raw)[:32]
     directory = Path(root) / asset_id
     directory.mkdir(parents=True, exist_ok=False)

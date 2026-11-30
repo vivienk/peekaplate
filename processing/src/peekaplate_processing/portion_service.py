@@ -57,7 +57,9 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
                         if not source_bytes or len(source_bytes) > MAX_SOURCE_BYTES:
                             raise ValueError('Invalid source')
                         from peekaplate_processing.angle_normalization import configured_provider, CachedAngleProvider
-                        options = {'normalize_angle': True, 'angle_provider': CachedAngleProvider(configured_provider(), root / 'angle-cache')}
+                        options = {'normalize_angle': True}
+                        if not payload.get('reference'):
+                            options['angle_provider'] = CachedAngleProvider(configured_provider(), root / 'angle-cache')
                         if payload.get('reference'):
                             reference_bytes = base64.b64decode(payload['reference'], validate=True)
                             if not reference_bytes or len(reference_bytes) > MAX_SOURCE_BYTES:

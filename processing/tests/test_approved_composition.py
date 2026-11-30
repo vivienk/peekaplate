@@ -53,6 +53,17 @@ class ApprovedCompositionTests(unittest.TestCase):
         self.assertFalse(job['publication']['eligible'])
         self.assertIsNone(job['task_id'])
 
+    def test_valid_original_above_model_input_limit_can_be_verified(self):
+        original = self.photo.read_bytes() + b'\0' * 10_000_001
+        self.photo.write_bytes(original)
+        original_hash = digest(original)
+        self.export['portion']['composition']['source_sha256'] = original_hash
+        self.export['approval']['source_sha256'] = original_hash
+        self.export['approval']['portion_sha256'] = digest(json.dumps(self.export['portion'], separators=(',', ':')).encode())
+        directory, manifest = self.run_import()
+        self.assertLess((directory / 'fallback.jpg').stat().st_size, 10_000_000)
+        self.assertEqual(manifest['provenance']['source_photo_sha256'], original_hash)
+
     def test_changed_layers_cannot_inherit_approval(self):
         self.export['portion']['layers'][1]['depth'] = 0.5
         with self.assertRaises(ExtractionError):

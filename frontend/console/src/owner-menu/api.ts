@@ -248,7 +248,16 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
     record.draft_revision_id !== photoId
   )
     throw new Error('portion review identity');
-  return { status: record.status, approved: record.approved === true };
+  if (
+    record.status === 'needs_review' &&
+    (typeof record.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(record.reviewToken))
+  )
+    throw new Error('portion review token');
+  return {
+    status: record.status,
+    approved: record.approved === true,
+    reviewToken: typeof record.reviewToken === 'string' ? record.reviewToken : undefined,
+  };
 }
 
 export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
@@ -578,24 +587,38 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         throw error;
       }
     },
-    async approveDraftPortion(venueId: string, draftId: string, photoId: string) {
+    async approveDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+    ) {
       return request(
         venuePath(
           venueId,
           `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/approve`,
         ),
-        { method: 'POST' },
+        {
+          method: 'POST',
+          body: JSON.stringify({ expectedPortionSha256: reviewToken }),
+          headers: { 'Content-Type': 'application/json' },
+        },
         (body) => {
           if (field(body, 'approved') !== true) throw new Error('portion approval');
           return true;
         },
       );
     },
-    async readDraftPortionImage(venueId: string, draftId: string, photoId: string): Promise<Blob> {
+    async readDraftPortionImage(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+    ): Promise<Blob> {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}`,
         ),
         { method: 'GET', blob: true },
         (body) => {

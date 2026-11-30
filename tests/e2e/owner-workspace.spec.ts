@@ -3548,6 +3548,7 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
       return route.fulfill({
         json: {
           portionReview: {
+            reviewToken: 'b'.repeat(64),
             status: generations === 1 ? 'failed' : 'needs_review',
             dish_id: id,
             draft_revision_id: photoId,
@@ -3649,6 +3650,7 @@ test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmati
       return route.fulfill({
         json: {
           portionReview: {
+            reviewToken: 'b'.repeat(64),
             status: 'needs_review',
             dish_id: draftId,
             draft_revision_id: photoId,
@@ -3846,6 +3848,7 @@ test('Screen 9 people count stays separate from a saved 28 cm plate and clears c
         : route.fulfill({
             json: {
               portionReview: {
+                reviewToken: 'b'.repeat(64),
                 status: 'failed',
                 dish_id: draft.id,
                 draft_revision_id: photoId,
@@ -4542,6 +4545,7 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
     return route.fulfill({
       json: {
         portionReview: {
+          reviewToken: 'b'.repeat(64),
           status: 'needs_review',
           dish_id: parts[draftIdx + 1],
           draft_revision_id: parts[draftIdx + 3],

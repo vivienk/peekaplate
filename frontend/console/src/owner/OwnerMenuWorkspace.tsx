@@ -284,6 +284,7 @@ export function OwnerMenuWorkspace({
         previewUrl?: string;
         message?: string;
         approved?: boolean;
+        reviewToken?: string;
       }
     | undefined
   >(undefined);
@@ -671,10 +672,21 @@ export function OwnerMenuWorkspace({
           });
           return;
         }
-        const blob = await active.client.readDraftPortionImage(venueId, draftId, photoId);
+        if (!result.reviewToken) throw new Error('portion_review_unavailable');
+        const blob = await active.client.readDraftPortionImage(
+          venueId,
+          draftId,
+          photoId,
+          result.reviewToken,
+        );
         if (disposed || !current(active)) return;
         previewUrl = URL.createObjectURL(blob);
-        setPortionReview({ status: 'needs_review', previewUrl, approved: result.approved });
+        setPortionReview({
+          status: 'needs_review',
+          previewUrl,
+          approved: result.approved,
+          reviewToken: result.reviewToken,
+        });
       })
       .catch((reason: unknown) => {
         if (!disposed && current(active)) {
@@ -1506,11 +1518,17 @@ export function OwnerMenuWorkspace({
               !photoId ||
               pendingPhoto ||
               pendingAlternatePhoto ||
-              portionReview?.status !== 'needs_review'
+              portionReview?.status !== 'needs_review' ||
+              !portionReview.reviewToken
             )
               return;
             void run(async (active) => {
-              await active.client.approveDraftPortion(venueId, id, photoId);
+              await active.client.approveDraftPortion(
+                venueId,
+                id,
+                photoId,
+                portionReview!.reviewToken!,
+              );
               if (current(active)) {
                 setPortionReview((previous) =>
                   previous?.status === 'needs_review' ? { ...previous, approved: true } : previous,

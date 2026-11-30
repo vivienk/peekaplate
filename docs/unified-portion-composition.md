@@ -8,19 +8,19 @@ Screen 9 starts processing one selected upload after photo-rights confirmation a
 
 The authenticated backend resolves the active original and optional verified reference inside the venue/draft scope. It sends those exact hash-verified bytes to the existing portion service. Both manual and generated references enter `ingest_dish_photo` before segmentation. Normalized output includes source/reference hashes and estimated-geometry provenance, plus a transparent foreground and a composited shadow background. Missing normalization cannot pass as successful cutout-only 2.5D.
 
-New private records use `composition-v1/generated` or `composition-v1/<reference-photo-id>` below the existing photo-hash prefix. Legacy records remain separate. A new reference does not inherit the old approval. Preview, approval and export verify every layer. Screen 9 displays a flattened SVG of the actual sorted layers. Approval binds the complete manifest hash; publication still independently requires current approved dish/photo facts and the existing signed bundle boundary.
+New private records use `composition-v1/generated` or `composition-v1/<reference-photo-id>` below the existing photo-hash prefix. Legacy records remain separate. A new reference does not inherit the old approval. Preview, approval and export verify every layer. Screen 9 displays a flattened SVG of the actual sorted layers. The image request and approval carry the exact manifest review token, so another tab cannot approve a newly selected unseen reference. Approval binds the complete manifest hash; publication still independently requires current approved dish/photo facts and the existing signed bundle boundary.
 
 Original-photo calibration is not attached to normalized geometry. A serving count never scales estimated geometry. Historic legacy portions retain their original calibration rules.
 
 ## Configurable angle provider
 
-Set `PORTION_ANGLE_SERVICE_URL` and `PORTION_ANGLE_SERVICE_TOKEN` only on the private processing service. No default public provider, credentials or cloud generation are assumed. The configured HTTPS service must implement:
+Set `PORTION_ANGLE_SERVICE_URL` and `PORTION_ANGLE_SERVICE_TOKEN` on the private extraction/portion host. With both configured, it explicitly forwards only these angle settings and enables container egress even in portion-only mode; unrelated OCR credentials remain excluded. No default public provider, credentials or cloud generation are assumed. The configured HTTPS service must implement:
 
 - POST raw source image bytes, with Bearer authorization, `Idempotency-Key` and `X-Angle-Instruction` headers.
 - Return HTTP 200 with exactly one PNG, JPEG or WebP image, at most 12 MB. Redirects and unsupported/oversized images fail closed.
 - Enforce durable idempotency and tenant/account spend limits before any upstream model submission. This private adapter does not replace provider spend controls.
 
-The local private `angle-cache` records submission before calling the provider. A successful retry reuses verified bytes. Failed/ambiguous submissions require operator reconciliation and are not automatically resubmitted. Deploy this cache on durable private storage; the upstream idempotency/spend gate remains required across service replacement. HTTP normalization timeout is 90 seconds; processing/backend/client deadlines include segmentation. Cache and source images must remain tenant-private and follow existing retention policy.
+The local private `angle-cache` records submission before calling the provider. A successful retry reuses verified bytes. Failed/ambiguous submissions require operator reconciliation and are not automatically resubmitted. The existing container cache lives in ephemeral `/tmp`; deploy durable private storage where supported, and the upstream idempotency/spend gate remains required across service replacement. HTTP normalization timeout is 90 seconds; processing/backend/client deadlines include segmentation. Cache and source images must remain tenant-private and follow existing retention policy.
 
 No configuration returns an explicit original-photo fallback. Manual references work without an angle provider.
 

@@ -336,7 +336,7 @@ export type PrivatePortionApproval = {
   approved_at: string;
 };
 
-const portionHash = (portion: PublicPortion) =>
+export const portionHash = (portion: PublicPortion) =>
   hash(new TextEncoder().encode(JSON.stringify(portion)));
 
 export async function readPrivatePortionApproval(
@@ -371,12 +371,15 @@ export async function approvePrivatePortion(
   bucket: Bucket,
   key: string,
   actorId: string,
+  expectedPortionHash?: string,
 ): Promise<PrivatePortionApproval> {
   if (!id.test(actorId)) throw new Error('invalid_actor');
   const record = await readPrivatePortion(bucket, key);
   if (!record?.portion || record.status !== 'needs_review') {
     throw new Error('portion_not_ready');
   }
+  if (expectedPortionHash !== undefined && portionHash(record.portion) !== expectedPortionHash)
+    throw new Error('stale_portion_review');
   const previous = await readPrivatePortionApproval(bucket, key, record);
   if (previous) return previous;
   if (!bucket.get) throw new Error('storage_unavailable');

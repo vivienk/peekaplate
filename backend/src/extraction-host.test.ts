@@ -308,6 +308,28 @@ describe('direct Container startup', () => {
     });
   });
 
+  it('opts the portion-only container into only the configured angle service', async () => {
+    const { actor, container } = runtime(false, {
+      APP_ENV: 'production',
+      EXTRACTION_PRODUCTION_PORTION_ONLY: 'true',
+      EXTRACTION_SOURCE_ORIGIN: 'https://extraction.peekaplate.app',
+      PORTION_ANGLE_SERVICE_URL: 'https://angle.example.test/normalize',
+      PORTION_ANGLE_SERVICE_TOKEN: 'synthetic-angle-token',
+      MENU_AI_API_KEY: 'must-not-be-forwarded',
+    });
+    expect((await actor.fetch(new Request('https://host.invalid/health'))).status).toBe(200);
+    expect(container.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enableInternet: true,
+        env: expect.objectContaining({
+          PORTION_ANGLE_SERVICE_URL: 'https://angle.example.test/normalize',
+          PORTION_ANGLE_SERVICE_TOKEN: 'synthetic-angle-token',
+        }),
+      }),
+    );
+    expect(actor.envVars.MENU_AI_API_KEY).toBeUndefined();
+  });
+
   it('forwards only configured provider settings without logging credentials', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

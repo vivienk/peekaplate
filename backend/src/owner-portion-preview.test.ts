@@ -360,11 +360,20 @@ describe('private portion service transport', () => {
     await processPrivateDishPhoto({ ...input, composition: {} });
     const before = await app.request(url, { headers }, input.env);
     expect(before.status).toBe(200);
-    await expect(before.json()).resolves.toMatchObject({
+    const beforeBody = await before.json();
+    expect(beforeBody).toMatchObject({
       portionReview: { status: 'needs_review', approved: false },
     });
 
-    const approval = await app.request(`${url}/approve`, { method: 'POST', headers }, input.env);
+    const approval = await app.request(
+      `${url}/approve`,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedPortionSha256: beforeBody.portionReview.reviewToken }),
+      },
+      input.env,
+    );
     expect(approval.status).toBe(200);
     const after = await app.request(url, { headers }, input.env);
     expect(after.status).toBe(200);
@@ -469,4 +478,31 @@ describe('composed portion review', () => {
     );
     expect(input.bucket.put).not.toHaveBeenCalled();
   });
+});
+
+it('rejects approval of a composition the owner did not preview', async () => {
+  const input = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+  input.env.INGESTION_REPORTS_BUCKET = input.bucket;
+  const payload = readyPayload();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(payload)),
+  );
+  await processPrivateDishPhoto({ ...input, composition: {} });
+  const app = portionApp();
+  const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+  const headers = { Authorization: 'Bearer staff-token', 'Content-Type': 'application/json' };
+  const stale = await app.request(
+    `${url}/approve`,
+    { method: 'POST', headers, body: JSON.stringify({ expectedPortionSha256: 'f'.repeat(64) }) },
+    input.env,
+  );
+  expect(stale.status).toBe(409);
+  expect(
+    (await app.request(`${url}/image?review=${'f'.repeat(64)}`, { headers }, input.env)).status,
+  ).toBe(409);
+  expect(input.bucket.put).not.toHaveBeenCalledWith(
+    expect.stringContaining('/approval.json'),
+    expect.anything(),
+  );
 });

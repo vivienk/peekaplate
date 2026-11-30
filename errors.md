@@ -5872,3 +5872,19 @@ establish validation on the supported runtime. No dependency versions changed.
 ## 2026-11-29 #301 verification observations
 
 Initial focused tests exposed outdated assumptions about standalone angles, a single foreground, and the 220-second deadline. Updated tests cover the new composition and retained legacy behavior. The camera's first-image selection became a real background-selection regression; it now receives a flattened composition. Python retained-photo tests caught a filename regression; original photo extensions were restored. The first full unit run passed 2800 tests but timed out in synthetic-staging-activity and console security-header build tests at five seconds under concurrent local load; isolated reruns are required. The initially reused Python environment lacked Pillow; a dedicated local test environment was installed. CairoSVG required an unavailable native library and was not added to project dependencies; the importer uses pinned resvg-py instead.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T06:48:29.156Z","exitCode":1}
+```
+
+## 2026-11-29 #301 review corrections
+
+Independent review caught the extraction host's binary-only request gate, absent angle configuration/egress, reference-change approval race, composed-path retention omissions and a 10 MB model-import source bound below the 12 MB upload contract. Corrections add the real-host composition transport, explicit opt-in angle egress, manifest tokens on preview/approval, cleanup path coverage and separate source/model bounds. Regressions exercise workerd transport, stale review rejection, generated/manual orphan cleanup and a valid original above 10 MB. Manual references no longer construct an unused angle provider.
+
+The next full unit run passed 2803 tests; script tests exposed macOS `/var` versus `/private/var` temporary-path assumptions in app-site helpers. No app-site code was changed; verification retries with a canonical temporary directory.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:52:17.624Z","exitCode":2}
+```
