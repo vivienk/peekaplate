@@ -786,7 +786,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/bundle-producer/approved-visuals.test.ts",
         "backend/src/ingredient-artwork-generation.ts",
         "backend/src/ingredient-artwork-generation.integration.ts",
-        "migrations/20261130010000_ingredient_artwork_generation.sql"
+        "migrations/20261130010000_ingredient_artwork_generation.sql",
+        "backend/wrangler.ocr.production.jsonc"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -800,7 +801,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "75b53a50a88a9bda66d1051b0777d617df8ff0491456dac0daa5500b04d7f1b9"
+      "sourceFingerprint": "5ef1a0efa3d3c037b6db387e4b6d48943cfc5571cf53e93ed8613cd1bcf4c581"
     },
     {
       "id": "database",
@@ -963,7 +964,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "6ccb2dba4a6dc49cd2974c1a4cedf2f2eb02ccec48685f847f528e32d0838ed1"
+      "sourceFingerprint": "553eac4a5bdf2b16d57bba8ab70253bfd9f6d06b8d706bc6c60355578e9f77d3"
     },
     {
       "id": "agents",
@@ -1174,7 +1175,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "c0abfca0f3160a1beb4f241ba59ee6e04b281d4177c29bf2f52d6f61aaf471ce"
+      "sourceFingerprint": "e1c940e7811b890b56f12abac98844f5c5562f1a086f31978101e76311c394ed"
     },
     {
       "id": "assets",

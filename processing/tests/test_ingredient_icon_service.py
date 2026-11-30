@@ -38,9 +38,12 @@ class IngredientIconServiceTest(unittest.TestCase):
                 generate_candidate("coconut")
             factory.assert_called_once_with("synthetic")
 
-    def test_general_ocr_openrouter_key_does_not_select_image_provider(self):
-        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "ocr-only"}, clear=True), \
+    def test_existing_production_openrouter_key_is_reused(self):
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "existing-production"}, clear=True), \
                 patch("peekaplate_processing.ingredient_icon_service.OpenRouterImageProvider") as factory:
-            with self.assertRaises(ValueError):
+            factory.return_value.name = "openrouter"
+            factory.return_value.model = "google/gemini-3.1-flash-image"
+            factory.return_value.generate.side_effect = RuntimeError("stop before network")
+            with self.assertRaises(RuntimeError):
                 generate_candidate("coconut")
-            factory.assert_not_called()
+            factory.assert_called_once_with("existing-production")

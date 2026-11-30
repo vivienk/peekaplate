@@ -5994,3 +5994,19 @@ calls. PR #310 adds only the minimal main probe; application integration remains
 in #305. The image service consumes INGREDIENT_OPENROUTER_API_KEY so configuring
 it does not enable the existing general OpenRouter OCR cascade. Provider selection
 tests use concrete mocked name/model strings; all 52 ingredient cases pass.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T09:52:25.903Z","exitCode":1}
+```
+
+## 2026-11-30 Production scope correction
+Live production metadata confirms API release da96543a from develop and OCR host
+peekaplate-extraction-production at extraction.peekaplate.app. That OCR host
+already has OPENROUTER_API_KEY. Reuse it for ingredient images, with a dedicated
+key taking precedence; this reads an existing credential without changing OCR.
+Added a separate config for that verified live OCR service, preserving the
+portion-only host. Cancelled the waiting staging probe after the explicit scope
+correction. Production migration ownership/access remains to be supplied before
+enabling the full generation flow. Context was refreshed after concurrent edits
+caused a transient stale-fingerprint check; code/type checks had passed.

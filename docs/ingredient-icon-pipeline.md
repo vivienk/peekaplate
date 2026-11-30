@@ -488,11 +488,11 @@ policy; they are intentionally excluded from the public artwork orphan collector
 
 ### OpenRouter provider
 
-When INGREDIENT_OPENROUTER_API_KEY is set on the extraction service, ingredient candidates
+Ingredient candidates use INGREDIENT_OPENROUTER_API_KEY when set, otherwise the
+existing OPENROUTER_API_KEY on the extraction service. They
 use OpenRouter's fixed google/gemini-3.1-flash-image model through the image API.
 A request asks for one 512-resolution square image, inline bytes only, with no
-automatic retries. Direct Gemini remains available when only GEMINI_API_KEY is
-configured. Provider/model provenance stays exact; image validation and explicit
+automatic retries. Direct Gemini remains available when neither OpenRouter key is configured. Provider/model provenance stays exact; image validation and explicit
 owner approval remain required. There is no fallback paid call after a failure.
 
 The staging extraction workflow copies the staging-environment OPENROUTER_API_KEY secret
@@ -505,3 +505,23 @@ bytes and a credential-free result. A passing provider probe is not proof of the
 deployed owner upload path.
 
 Reference: [OpenRouter image API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation).
+
+### Develop and production rollout
+
+The target is the develop integration branch and the live production owner flow,
+not the staging test. The production extraction Worker peekaplate-extraction-production
+already has OPENROUTER_API_KEY and serves extraction.peekaplate.app with OCR enabled.
+The checked-in wrangler.ocr.production.jsonc represents that service separately
+from the portion-only Worker. Reuse its current credentials; do not copy staging
+secrets or deploy the portion-only template over OCR. A dedicated ingredient key
+can override the existing OpenRouter key without changing OCR configuration.
+
+Before enabling INGREDIENT_ARTWORK_ENABLED on the live API, apply
+20261130010000_ingredient_artwork_generation.sql using the existing production
+migration owner and verify prior artwork migrations. Deploy the reviewed extraction
+service, API and console from the release revision while preserving live production
+Hyperdrive, queues, variables and secrets. The repository API template does not
+contain the live Hyperdrive binding and is not a safe direct production deployment.
+Verify multiple distinct extracted ingredients through generate/review/approve
+and the unchanged publication gate; a coconut-only provider probe does not establish
+that acceptance. The earlier staging probe was cancelled after the scope correction.
