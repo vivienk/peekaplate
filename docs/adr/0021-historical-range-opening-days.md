@@ -11,6 +11,12 @@ that period within the approved production dish reporting cutover. Timing
 for a full period that starts before the cutover remains unavailable. Every
 rate still uses its original denominator, and missing evidence remains a gap.
 
+The 2.5D Overview total uses canonical rendered-preview events with a
+verified publication and dish revision. Current and previous totals each
+require an entire eligible window after cutover. A total can show one
+recorded preview. Range dish rows retain their existing metric set. A new
+console requests the expanded summary so older open tabs stay compatible.
+
 Owner authorization, publication and provenance checks, and explicit date
 boundaries continue to apply. Range freshness remains unknown. The signed
 report binds both the requested Overview dates and the effective dish dates.

@@ -57,6 +57,7 @@ import {
   WithdrawMenuSchema,
 } from '@peekaplate/contracts';
 import {
+  OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_MAX_RANGE_DAYS,
   OWNER_REPORT_RANGE_VERSION,
   OwnerDishReportSchema,
@@ -1645,19 +1646,31 @@ export function createApp(services: Dependencies = dependencies) {
       (source !== 'production' ||
         (env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true' &&
           c.req.query('displayActions') === 'true'));
+    const showSummaryMetrics = source === 'production' && c.req.query('summaryMetrics') === 'true';
+    const showRangePortions =
+      range && showSummaryMetrics && env.OWNER_REPORT_DISPLAY_ACTIONS_ENABLED === 'true';
     let responseReport = report;
-    if (!showDisplayActions) {
+    if (!showDisplayActions || (source === 'production' && !showSummaryMetrics)) {
       const legacy = OwnerDishReportSchema.parse(report);
       const missing = { value: null, status: 'MISSING' } as const;
+      const portions =
+        showDisplayActions || showRangePortions ? {} : { portion_previews_shown: missing };
+      const timing =
+        !showSummaryMetrics &&
+        legacy.report_metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION
+          ? { avg_interaction_time_seconds: missing }
+          : {};
       responseReport = {
         ...legacy,
-        dishes: legacy.dishes.map(({ display_actions: _, ...dish }) => dish),
+        dishes: showDisplayActions
+          ? legacy.dishes
+          : legacy.dishes.map(({ display_actions: _, ...dish }) => dish),
         ...(legacy.summary
           ? {
               summary: {
                 ...legacy.summary,
-                current: { ...legacy.summary.current, portion_previews_shown: missing },
-                baseline: { ...legacy.summary.baseline, portion_previews_shown: missing },
+                current: { ...legacy.summary.current, ...portions, ...timing },
+                baseline: { ...legacy.summary.baseline, ...portions },
               },
             }
           : {}),

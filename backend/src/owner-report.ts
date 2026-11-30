@@ -21,7 +21,10 @@ import {
   readBatchedOwnerReport,
   readDailyOwnerReport,
 } from './owner-report-batches';
-import { readOwnerReportDisplayActions } from './owner-report-display-actions';
+import {
+  readOwnerReportDisplayActions,
+  readOwnerReportRangePortionTotals,
+} from './owner-report-display-actions';
 import {
   liveEvidenceParameters,
   type OwnerReportLiveEvidence,
@@ -287,7 +290,7 @@ async function measureReport(
         ])
       ).rows
     : [];
-  const summary =
+  let summary =
     options.includeSummary || dateRange
       ? await readOwnerReportSummary(
           client,
@@ -301,8 +304,25 @@ async function measureReport(
           day?.settledBaseline,
           Boolean(dateRange),
           rangeDishCutover,
+          productionToday && durationMs > 0 && dishStart.getTime() === windowStart.getTime(),
         )
       : undefined;
+  if (summary && dateRange && rangeDishCutover && liveEvidence && options.includeDisplayActions) {
+    const portions = await readOwnerReportRangePortionTotals(
+      client,
+      venueId,
+      windowStart,
+      now,
+      baselineStart,
+      rangeDishCutover,
+      liveEvidence,
+    );
+    summary = {
+      ...summary,
+      current: { ...summary.current, portion_previews_shown: portions.current },
+      baseline: { ...summary.baseline, portion_previews_shown: portions.baseline },
+    };
+  }
   const complete =
     !dateRange &&
     source === 'synthetic' &&
