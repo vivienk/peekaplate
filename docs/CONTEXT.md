@@ -338,6 +338,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/ui.tsx",
         "frontend/console/src/owner-dashboard/pages.tsx",
         "frontend/console/src/owner-dashboard/report-data.tsx",
+        "frontend/console/src/owner-dashboard/report-format.ts",
         "tests/e2e/owner-report-api.spec.ts",
         "frontend/console/src/owner-dashboard/App.tsx",
         "frontend/console/src/owner-dashboard/ai-preview/AiRecommendationPreview.tsx",
@@ -510,7 +511,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "bb5a165e82d4e9ff94c9f0894c66c78dced5e653649ee686fc1ad71e64260ade"
+      "sourceFingerprint": "0d1509540149e3e083e6917cf74684d10e05c789fcab2bbff1d60e85e90d5ba3"
     },
     {
       "id": "backend",

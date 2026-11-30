@@ -33,6 +33,7 @@ import {
 } from './data';
 import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
 import { DateRangeFilter } from './date-range-filter';
+import { formatOwnerReportSeconds } from './report-format';
 import {
   Btn,
   ChartCard,
@@ -83,8 +84,11 @@ function overviewMetric(summary: OverviewSummary | undefined, key: OverviewMetri
     cell: OverviewSummary['current'][OverviewMetric] | undefined,
     withUnit = true,
   ) => {
-    if ((cell?.status === 'NORMAL' || cell?.status === 'VALID_ZERO') && cell.value !== null)
-      return `${key === 'avg_interaction_time_seconds' ? cell.value : cell.value.toLocaleString('en-US')}${withUnit && key === 'avg_interaction_time_seconds' ? ' s' : ''}`;
+    if ((cell?.status === 'NORMAL' || cell?.status === 'VALID_ZERO') && cell.value !== null) {
+      return key === 'avg_interaction_time_seconds'
+        ? formatOwnerReportSeconds(cell.value, withUnit)
+        : cell.value.toLocaleString('en-US');
+    }
     switch (cell?.status) {
       case 'SUPPRESSED':
         return 'Not enough visits yet';
@@ -1690,6 +1694,7 @@ export function LivePerf({
       >
         <HBars
           legend={false}
+          formatValue={column[2] === 'seconds' ? formatOwnerReportSeconds : String}
           max={
             column[2] === 'rate'
               ? 1

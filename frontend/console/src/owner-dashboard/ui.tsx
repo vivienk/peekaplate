@@ -143,7 +143,9 @@ export function LineChart({
       : labels.map((_, index) => index);
   const x = (i: number) => L + (W - L - R) * (n === 1 ? 0.5 : i / (n - 1));
   const y = (v: number) => Tp + (h - Tp - B) * (1 - (v - min) / (max - min));
-  const ticks = [0, 0.5, 1].map((f) => Math.round(max * f));
+  const ticks = Number.isInteger(max)
+    ? [...new Set([0, Math.floor(max / 2), max])]
+    : [0, max / 2, max];
   const at = (s: Series, i: number) => s.values[i] ?? null;
   const move = (e: MouseEvent<SVGSVGElement>) => {
     if (!ref.current) return;
@@ -341,11 +343,13 @@ export function HBars({
   segs,
   max,
   legend = true,
+  formatValue = (value: number) => String(value),
 }: {
   rows: BarRow[];
   segs: Segment[];
   max?: number;
   legend?: boolean;
+  formatValue?: (value: number) => string;
 }) {
   const total = (r: BarRow) => r.vals.reduce((a, b) => a + b, 0);
   const mx = max || Math.max(...rows.map(total));
@@ -365,7 +369,7 @@ export function HBars({
                 aria-label={
                   r.none
                     ? `${r.label}: ${r.none}`
-                    : `${r.label}: ${r.vals.map((v, i) => `${segs[i]?.name} ${v}`).join(', ')}`
+                    : `${r.label}: ${r.vals.map((v, i) => `${segs[i]?.name} ${formatValue(v)}`).join(', ')}`
                 }
               >
                 {!r.none &&
@@ -374,7 +378,7 @@ export function HBars({
                       key={i}
                       className="hb-seg"
                       style={{ width: `${(100 * v) / mx}%`, background: segs[i]?.color }}
-                      title={`${r.label}: ${segs[i]?.name} ${v}`}
+                      title={`${r.label}: ${segs[i]?.name} ${formatValue(v)}`}
                     />
                   ))}
               </span>

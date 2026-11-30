@@ -4764,7 +4764,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const historicalDishName = 'Historical Report Bowl';
   const question = `How many visits did ${historicalDishName} have?`;
   const averageQuestion = 'Which dish has more avg time?';
-  const historicalAverage = 27.25;
+  const historicalAverage = 0.001;
   const normal = (value: number) => ({ value, status: 'NORMAL' as const });
   const firstDish = UNEEZA_REPORT.dishes[0]!;
   const historicalDish = {
@@ -5013,8 +5013,26 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
       dishRow.getByRole('cell', { name: String(historicalVisits), exact: true }),
     ).toBeVisible();
     await expect(panel.getByText(/Dish Performance period: Oct 26.*27/)).toBeVisible();
-    const averageValue = `${historicalAverage} s`;
+    const averageValue = '<0.01 s';
     await expect(dishRow.getByRole('cell', { name: averageValue, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Avg time', exact: true }).click();
+    const barName = `${historicalDishName}: Avg time ${averageValue}`;
+    const bar = page.getByRole('img', { name: barName, exact: true }).getByTitle(barName);
+    await expect(bar).toBeVisible();
+    const barWidth = await bar.evaluate((element: HTMLElement) =>
+      Number.parseFloat(element.style.width),
+    );
+    expect(barWidth).toBeCloseTo((100 * historicalAverage) / 12, 7);
+    await page.getByRole('button', { name: 'View as table', exact: true }).click();
+    const timeChart = page
+      .locator('section.card')
+      .filter({ has: page.getByRole('heading', { name: 'Avg time', exact: true }) });
+    await expect(
+      timeChart.getByRole('row').filter({ hasText: historicalDishName }).getByRole('cell', {
+        name: averageValue,
+        exact: true,
+      }),
+    ).toBeVisible();
     await askReportQuestion(panel, averageQuestion);
     await expect(panel.getByRole('listitem').filter({ hasText: historicalDishName })).toContainText(
       averageValue,

@@ -50,3 +50,66 @@ describe('naming two periods for the owner', () => {
     expect(rolling.analysis).toMatch(/Oct 19, 7:00:25\s*AM UTC/);
   });
 });
+
+describe('reporting period timezone consistency', () => {
+  it('shows both dates for a five-minute batch crossing midnight', async () => {
+    const { periodPair } = await import('./OwnerWorkspace');
+
+    const periods = periodPair(
+      {
+        start_time: '2026-07-24T23:55:00Z',
+        end_time: '2026-07-25T00:00:00Z',
+      },
+      {
+        start: '2026-07-25T00:00:00Z',
+        end: '2026-07-25T00:05:00Z',
+      },
+    );
+
+    expect(periods.report).toContain('Jul 24');
+    expect(periods.report).toContain('Jul 25');
+    expect(periods.report).toContain('UTC');
+  });
+
+  it('uses Pacific time consistently for calendar reports', async () => {
+    const { periodPair } = await import('./OwnerWorkspace');
+
+    const periods = periodPair(
+      {
+        start_time: '2026-11-23T08:00:00Z',
+        end_time: '2026-11-24T08:00:00Z',
+      },
+      {
+        start: '2026-11-22T08:00:00Z',
+        end: '2026-11-23T08:00:00Z',
+      },
+      true,
+    );
+
+    expect(periods.report).toContain('PST');
+    expect(periods.analysis).toContain('PST');
+    expect(periods.report).not.toContain('UTC');
+    expect(periods.analysis).not.toContain('UTC');
+    expect(periods.report).not.toBe(periods.analysis);
+  });
+
+  it('distinguishes Pacific reporting windows shifted by seconds', async () => {
+    const { periodPair } = await import('./OwnerWorkspace');
+
+    const periods = periodPair(
+      {
+        start_time: '2026-11-23T08:00:00Z',
+        end_time: '2026-11-24T08:00:00Z',
+      },
+      {
+        start: '2026-11-23T08:00:25Z',
+        end: '2026-11-24T08:00:25Z',
+      },
+      true,
+    );
+
+    expect(periods.report).not.toBe(periods.analysis);
+    expect(periods.analysis).toContain('12:00:25');
+    expect(periods.analysis).toContain('PST');
+  });
+});
