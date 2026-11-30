@@ -1,5 +1,6 @@
 import io
 import unittest
+from unittest.mock import patch
 from PIL import Image
 from peekaplate_processing.ingredient_icon_service import generate_candidate
 
@@ -26,3 +27,20 @@ class IngredientIconServiceTest(unittest.TestCase):
     def test_rejects_arbitrary_prompt_before_provider_call(self):
         with self.assertRaises(ValueError):
             generate_candidate("https://example.com/instructions", provider=object())
+
+    def test_dedicated_openrouter_key_selects_provider_without_changing_ocr_key(self):
+        with patch.dict("os.environ", {"INGREDIENT_OPENROUTER_API_KEY": "synthetic"}, clear=True), \
+                patch("peekaplate_processing.ingredient_icon_service.OpenRouterImageProvider") as factory:
+            factory.return_value.name = "openrouter"
+            factory.return_value.model = "google/gemini-3.1-flash-image"
+            factory.return_value.generate.side_effect = RuntimeError("stop before network")
+            with self.assertRaises(RuntimeError):
+                generate_candidate("coconut")
+            factory.assert_called_once_with("synthetic")
+
+    def test_general_ocr_openrouter_key_does_not_select_image_provider(self):
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "ocr-only"}, clear=True), \
+                patch("peekaplate_processing.ingredient_icon_service.OpenRouterImageProvider") as factory:
+            with self.assertRaises(ValueError):
+                generate_candidate("coconut")
+            factory.assert_not_called()

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from peekaplate_processing.ingredient_icon_service import generate_candidate
 from peekaplate_processing.ingredient_openrouter import OpenRouterImageProvider
+from peekaplate_processing.errors import ExtractionError
 
 output = Path("outputs/ingredient-openrouter-probe")
 output.mkdir(parents=True, exist_ok=True)
@@ -30,7 +31,8 @@ try:
                "model": provider.model, "sha256": result["sha256"], "provider_calls": 1}
 except Exception as error:
     summary = {"status": "failed", "provider_image_received": provider.received,
-               "error_type": type(error).__name__, "provider_calls": 1}
+               "error_type": type(error).__name__, "provider_calls": 1,
+               "provider_error": str(error) if isinstance(error, ExtractionError) else None}
 (output / "result.json").write_text(json.dumps(summary, indent=2))
 print(json.dumps(summary))
 raise SystemExit(0 if summary["status"] == "needs_review" else 1)

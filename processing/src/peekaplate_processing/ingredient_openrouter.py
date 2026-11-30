@@ -45,6 +45,8 @@ class OpenRouterImageProvider:
             if not 0 < len(data) <= 1_000_000:
                 raise ValueError("Invalid image size")
             return data
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError,
+        except HTTPError as error:
+            raise ExtractionError(f"OpenRouter image request failed (HTTP {error.code})") from None
+        except (URLError, TimeoutError, OSError, ValueError, KeyError,
                 TypeError, RecursionError):
             raise ExtractionError("OpenRouter image request failed or returned invalid data") from None

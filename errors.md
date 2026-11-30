@@ -5951,3 +5951,11 @@ it has only the repository provider secret, no Cloudflare credentials and no dep
 step. Actual deployment retains the protected staging environment and main gate.
 Local system Python certificate discovery also failed for a public model listing;
 verified the model with curl using normal certificate validation instead.
+
+Correction: labelled secret-list queries show the OpenRouter key is a staging
+environment secret, not repository-level. The provider-only probe now requires
+main plus the existing protected environment. Earlier attempts made no provider
+calls. PR #310 adds only the minimal main probe; application integration remains
+in #305. The image service consumes INGREDIENT_OPENROUTER_API_KEY so configuring
+it does not enable the existing general OpenRouter OCR cascade. Provider selection
+tests use concrete mocked name/model strings; all 52 ingredient cases pass.
