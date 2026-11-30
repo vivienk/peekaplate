@@ -25,6 +25,19 @@ export const OwnerReportRangeRequestSchema = z
   );
 export type OwnerReportRangeRequest = z.infer<typeof OwnerReportRangeRequestSchema>;
 
+/** The Overview's completed-week presets. Both end before the current UTC day. */
+export function ownerCompletedUtcWeek(
+  preset: 'last-week' | 'last-7',
+  now: Date,
+): OwnerReportRangeRequest {
+  const end = new Date(Math.floor(now.getTime() / UTC_DAY_MS) * UTC_DAY_MS);
+  if (preset === 'last-week') end.setUTCDate(end.getUTCDate() - end.getUTCDay());
+  return {
+    start_time: new Date(end.getTime() - 7 * UTC_DAY_MS).toISOString(),
+    end_time: end.toISOString(),
+  };
+}
+
 const MetricStatusSchema = z.enum([
   'NORMAL',
   'VALID_ZERO',
@@ -45,6 +58,12 @@ const valueMatchesStatus = (data: MetricValue) => {
 };
 const VALUE_MESSAGE = 'Value must be null unless status is NORMAL, and exactly 0 for VALID_ZERO';
 const shows = (status: string) => status === 'NORMAL' || status === 'VALID_ZERO';
+
+export function visibleOwnerReportCount(cell: MetricValue): number | null {
+  return shows(cell.status) && cell.value !== null && Number.isSafeInteger(cell.value)
+    ? cell.value
+    : null;
+}
 
 const metric = (value: z.ZodNumber) =>
   z
@@ -86,17 +105,26 @@ const summaryCount = (allowSmallCounts: boolean) =>
       (cell.value !== null && cell.value >= PRIVACY_FLOOR_SESSIONS),
     { message: 'A visible summary count must meet the ten-session floor' },
   );
-const summaryMetrics = (allowSmallCounts: boolean, allowSmallPortions: boolean) =>
+const summaryMetrics = (
+  allowSmallCounts: boolean,
+  allowSmallPortions: boolean,
+  includePortions: boolean,
+) =>
   z.strictObject({
     menu_sessions: summaryCount(allowSmallCounts),
     dish_opens: summaryCount(allowSmallCounts),
     avg_interaction_time_seconds: metric(averageValue()),
-    portion_previews_shown: allowSmallCounts
+    portion_previews_shown: includePortions
       ? summaryCount(allowSmallPortions)
       : unavailableSummaryMetric,
     verified_orders: unavailableSummaryMetric,
   });
-function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false, maxBuckets = 2) {
+function summarySchema(
+  allowSmallCounts: boolean,
+  allowSmallPortions = false,
+  maxBuckets = 2,
+  includePortions = allowSmallCounts,
+) {
   const buckets = z
     .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
     .min(1)
@@ -104,8 +132,8 @@ function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false, ma
   return z
     .strictObject({
       periods: z.strictObject({ current: summaryWindow, baseline: summaryWindow }),
-      current: summaryMetrics(allowSmallCounts, allowSmallPortions),
-      baseline: summaryMetrics(allowSmallCounts, allowSmallPortions),
+      current: summaryMetrics(allowSmallCounts, allowSmallPortions, includePortions),
+      baseline: summaryMetrics(allowSmallCounts, allowSmallPortions, includePortions),
       daily_opens: z
         .strictObject({
           current: buckets,
@@ -155,9 +183,10 @@ function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false, ma
 }
 export const OwnerReportSummarySchema = summarySchema(false);
 export const OwnerReportRangeSummarySchema = summarySchema(
-  false,
+  true,
   false,
   OWNER_REPORT_MAX_RANGE_DAYS,
+  false,
 );
 export const ProductionBatchSummarySchema = summarySchema(true);
 export const ProductionDaySummarySchema = summarySchema(true, true);
@@ -353,7 +382,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
         day ||
         (report.source === 'production' &&
           metadata.calculation_version === OWNER_PRODUCTION_BATCH_VERSION);
-      const minimumSessions = day ? 1 : PRIVACY_FLOOR_SESSIONS;
+      const minimumSessions = day || range ? 1 : PRIVACY_FLOOR_SESSIONS;
       for (const [index, dish] of report.dishes.entries()) {
         const path = ['dishes', index] as const;
         const sessions = dish.metrics.active_sessions;
@@ -364,7 +393,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
             message: 'Normal active sessions must be positive and meet the report minimum',
           });
         }
-        if (!day && sessions.status === 'VALID_ZERO') {
+        if (!day && !range && sessions.status === 'VALID_ZERO') {
           ctx.addIssue({
             code: 'custom',
             path: [...path, 'metrics', 'active_sessions', 'status'],
@@ -451,7 +480,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
         ctx.addIssue({
           code: 'custom',
           path: ['summary'],
-          message: 'Range totals and buckets must meet the privacy floor',
+          message: 'Range totals and buckets must meet the range disclosure rules',
         });
       if (!batch && !range && !OwnerReportSummarySchema.safeParse(summary).success)
         ctx.addIssue({
@@ -485,9 +514,10 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
         : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
       const dishPeriod = day && !today ? baseline : current;
       const dishStart = at(window.start_time);
-      const validDishStart = today
-        ? dishStart >= start && dishStart <= end
-        : at(dishPeriod.start_time) === dishStart;
+      const validDishStart =
+        today || range
+          ? dishStart >= start && dishStart <= end
+          : at(dishPeriod.start_time) === dishStart;
       const validRange =
         !range ||
         (start % UTC_DAY_MS === 0 &&
@@ -548,7 +578,9 @@ export type InternalOwnerDishReport = z.infer<typeof InternalOwnerDishReportSche
 // cohort counts can never be sent to an owner.
 export function toOwnerReport(internal: unknown): OwnerDishReport {
   const report = InternalOwnerDishReportSchema.parse(internal);
-  const day = isProductionDay(report);
+  const singleSession =
+    isProductionDay(report) ||
+    report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
   return OwnerDishReportSchema.parse({
     ...report,
     dishes: report.dishes.map((dish) => {
@@ -570,7 +602,7 @@ export function toOwnerReport(internal: unknown): OwnerDishReport {
         metrics: Object.fromEntries(
           Object.entries(dish.metrics).map(([name, { value, status }]) => [
             name,
-            !day &&
+            !singleSession &&
             (hideTimingRelatedMetrics || hideSmallOpenedCohort) &&
             timingRelatedMetrics.has(name)
               ? { value: null, status: 'SUPPRESSED' }
