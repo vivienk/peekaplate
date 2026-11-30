@@ -360,7 +360,7 @@ describe('private portion service transport', () => {
     await processPrivateDishPhoto({ ...input, composition: {} });
     const before = await app.request(url, { headers }, input.env);
     expect(before.status).toBe(200);
-    const beforeBody = await before.json();
+    const beforeBody = (await before.json()) as { portionReview: { reviewToken: string } };
     expect(beforeBody).toMatchObject({
       portionReview: { status: 'needs_review', approved: false },
     });
