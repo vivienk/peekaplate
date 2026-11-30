@@ -680,8 +680,9 @@ export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource
       container.querySelector('.pp-detail__back')?.setAttribute('aria-label', 'Back to Saved');
     }
     const state = saveState;
+    // This anonymous request includes ingredient labels, so only published menus may use it.
     const stopArtwork =
-      menu.source !== 'fixture' && menu.venueId !== 'draft' && import.meta.env.VITE_PUBLIC_API_URL
+      menu.source === 'published' && import.meta.env.VITE_PUBLIC_API_URL
         ? mountLiveArtwork(container, dish, {
             apiBase: import.meta.env.VITE_PUBLIC_API_URL,
             venueId: menu.venueId,

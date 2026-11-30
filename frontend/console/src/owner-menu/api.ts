@@ -380,9 +380,9 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         },
       );
     },
-    async reviewArtwork(venueId: string, approval: ArtworkCommand) {
+    async approveArtworkCandidate(venueId: string, id: string, approval: ArtworkCommand) {
       return request(
-        venuePath(venueId, '/ingredient-icons/review'),
+        venuePath(venueId, `/ingredient-icons/candidates/${encodeURIComponent(id)}/approve`),
         json('POST', approval),
         (body) => ArtworkStateSchema.parse((body as { state: unknown }).state),
       );

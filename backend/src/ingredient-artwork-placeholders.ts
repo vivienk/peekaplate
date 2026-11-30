@@ -18,6 +18,7 @@ export const MAX_PLACEHOLDER_LABELS = 500;
  */
 export function placeholderLabels(
   drafts: ReadonlyArray<{ ingredients?: readonly unknown[] | null | undefined }>,
+  limit = MAX_PLACEHOLDER_LABELS,
 ): string[] {
   const labels = new Set<string>();
   for (const draft of drafts) {
@@ -26,7 +27,7 @@ export function placeholderLabels(
       const label = artworkLabel(name);
       if (!ArtworkLabelSchema.safeParse(label).success) continue;
       labels.add(label);
-      if (labels.size >= MAX_PLACEHOLDER_LABELS) return [...labels];
+      if (labels.size >= limit) return [...labels];
     }
   }
   return [...labels];

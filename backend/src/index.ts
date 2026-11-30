@@ -1395,7 +1395,10 @@ export function createApp(services: Dependencies = dependencies) {
     onError: (c) => c.json({ error: 'body_too_large' }, 413),
   });
   app.use('/venues/*', async (c, next) => {
-    if (c.req.method === 'POST' && /^\/venues\/[^/]+\/ingredient-icons\/review$/.test(c.req.path))
+    if (
+      c.req.method === 'POST' &&
+      /^\/venues\/[^/]+\/ingredient-icons\/(?:review|candidates\/[^/]+\/approve)$/.test(c.req.path)
+    )
       return artworkLimit(c, next);
     if (
       c.req.method === 'PUT' &&

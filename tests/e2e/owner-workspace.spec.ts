@@ -1127,6 +1127,30 @@ test('private preview loads the logo and original for legacy angle-only menus', 
   expect(state.publishes).toHaveLength(0);
 });
 
+test('private draft ingredients display bundled artwork without public artwork requests', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await preparedPublication(context, true);
+  const artworkRequests: string[] = [];
+  await context.route('**/public/venues/*/ingredient-icons**', async (route) => {
+    artworkRequests.push(route.request().url());
+    await route.abort();
+  });
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
+  const diner = page.frameLocator('iframe[title="Draft diner menu"]');
+  await diner.getByRole('button', { name: 'Open Synthetic Garden Soup' }).click();
+  const ingredient = diner.getByRole('group', { name: 'Coconut', exact: true });
+  await expect(ingredient.getByText('Coconut', { exact: true })).toBeVisible();
+  const icon = ingredient.locator('img');
+  await expect(icon).toBeVisible();
+  await expect.poll(() => icon.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+  expect(artworkRequests).toEqual([]);
+});
+
 test('private cutout-only preview opens the same interactive renderer without public asset reads', async ({
   context,
   page,
@@ -5385,7 +5409,7 @@ for (const mode of ['new', 'running', 'manual']) {
           manual && ++previewReads === 1 ? { ...approval, pngBase64: 'eA==' } : approval;
         return route.fulfill({ json: { ...candidate, approval: preview } });
       }
-      if (path.endsWith('/review')) {
+      if (path.endsWith(`/candidates/${candidateId}/approve`)) {
         expect(route.request().postDataJSON()).toEqual(approval);
         approvals++;
         approved = true;

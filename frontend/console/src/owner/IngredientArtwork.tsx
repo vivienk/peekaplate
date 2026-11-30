@@ -165,7 +165,7 @@ export function IngredientArtwork({
             onClick={() =>
               void act(async () => {
                 if (!client || !selected.approval) return;
-                await client.reviewArtwork(venueId, selected.approval);
+                await client.approveArtworkCandidate(venueId, selected.id, selected.approval);
                 setCandidates(await client.artworkCandidates(venueId));
                 setSelected(null);
               })

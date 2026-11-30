@@ -209,6 +209,31 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     ]);
     expect(claims.filter(Boolean)).toHaveLength(1);
   });
+  it.each(['upload', 'background'] as const)(
+    '%s claims an active ingredient beyond 500 already-current or reserved labels',
+    async (mode) => {
+      const current = Array.from(
+        { length: 499 },
+        (_, i) => `spice ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}`,
+      );
+      const { venue, job } = await seed([...current, 'reserved', 'cardamom']);
+      await admin.query(
+        `INSERT INTO app_private.ingredient_artwork_current (tenant_id,label,stream_id,version,status)
+        SELECT $1, label, gen_random_uuid(), 1, 'revoked' FROM unnest($2::text[]) label`,
+        [venue, current],
+      );
+      await admin.query(
+        `INSERT INTO app_private.ingredient_artwork_generation
+        (tenant_id,label,id,job_id,status,expected_version)
+        VALUES($1,'reserved',gen_random_uuid(),$2,'failed',0)`,
+        [venue, job],
+      );
+      const upload = mode === 'upload';
+      const claim = () => claimCandidate(db, upload ? actor : null, venue, upload ? job : null);
+      expect(await claim()).toMatchObject({ label: 'cardamom' });
+      expect(await claim()).toBeNull();
+    },
+  );
   it('a background timeout consumes a reservation and cannot retry automatically', async () => {
     const { venue, job } = await seed(['paprika']);
     const provider = vi.fn(async () => {
