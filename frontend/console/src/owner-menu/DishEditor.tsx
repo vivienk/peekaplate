@@ -12,7 +12,9 @@ import type { MenuItem } from '../owner-dashboard/data';
 import {
   allergenFromLabel,
   allergenOutcome,
+  allergensFromIngredients,
   type DishForm,
+  ingredientsFromDescription,
   invalidateChangedCalibration,
   pilotPriceCurrency,
   STAFF_ALLERGY_LINE,
@@ -209,6 +211,8 @@ export function DishEditor({
         }}
         {...(suggestIngredients && { suggestIngredients })}
         {...(suggestAllergens && { suggestAllergens })}
+        detectAllergens={allergensFromIngredients}
+        ingredientsInDescription={ingredientsFromDescription}
         {...(draftDescription && { draftDescription })}
         categories={categories}
         {...(onAddCategory && { onAddCategory })}

@@ -125,6 +125,55 @@ export function allergenFromLabel(text: string): AllergenCode | null {
 export const SUPPORTED_ALLERGENS_HINT =
   'Use milk, egg, fish, crustacean shellfish, nuts, peanut, wheat, soy or sesame.';
 
+// Ingredient names that contain a supported allergen (Jeffin, Nov 30). A plain word match, no AI.
+// Matches are proposals only: the owner reviews them, and no match never means allergen-free.
+// Plant "milks", butters and flours name their real source first, so they are excluded here and
+// matched by that source instead (almond milk → nuts, soy milk → soy). Generic "shellfish" and
+// "gluten" stay unmapped for the same reason as ALLERGEN_ALIASES.
+const PLANT =
+  '(?<!\\b(?:coconut|oat|rice|soy|soya|almond|cashew|peanut|nut|seed|sunflower|apple|cocoa|cacao|shea|hemp|vegan|plant[- ]based) )';
+const ALLERGEN_WORDS: ReadonlyArray<readonly [AllergenCode, RegExp]> = [
+  [
+    'milk',
+    new RegExp(
+      `${PLANT}\\b(?:milk|cream|butter|buttermilk|cheeses?|yogh?urts?|ghee|paneer|mozzarella|parmesan|cheddar|feta|ricotta|mascarpone|brie|gouda|halloumi|burrata|whey)\\b`,
+      'i',
+    ),
+  ],
+  ['egg', /\b(?:eggs?|egg yolks?|mayonnaise|mayo|aioli|meringue)\b/i],
+  [
+    'fish',
+    /\b(?:fish|salmon|tuna|cod|anchov(?:y|ies)|sardines?|mackerel|trout|tilapia|halibut|haddock|snapper|sea bass|swordfish|catfish)\b/i,
+  ],
+  [
+    'crustacean shellfish',
+    /\b(?:shrimps?|prawns?|crabs?|lobsters?|crayfish|crawfish|langoustines?|scampi)\b/i,
+  ],
+  [
+    'nuts',
+    /\b(?:tree nuts?|almonds?|cashews?|walnuts?|pecans?|pistachios?|hazelnuts?|macadamias?|brazil nuts?|pine nuts?|praline|marzipan)\b/i,
+  ],
+  ['peanut', /\b(?:peanuts?|groundnuts?)\b/i],
+  [
+    'wheat',
+    /(?<!\b(?:rice|corn|almond|coconut|chickpea|gram|oat|buckwheat|potato|tapioca|cassava) )\b(?:wheat|flour|breads?|breadcrumbs?|panko|pasta|spaghetti|couscous|semolina|seitan|bulgur|sourdough|brioche|croutons?|baguette|naan|pita)\b/i,
+  ],
+  ['soy', /\b(?:soy|soya|soybeans?|tofu|edamame|tempeh|miso)\b/i],
+  ['sesame', /\b(?:sesame|tahini)\b/i],
+];
+
+/** Each supported allergen that an ingredient name contains, with the first ingredient naming it. */
+export function allergensFromIngredients(
+  ingredients: readonly string[],
+): { allergen: AllergenCode; ingredient: string }[] {
+  const found: { allergen: AllergenCode; ingredient: string }[] = [];
+  for (const [allergen, words] of ALLERGEN_WORDS) {
+    const ingredient = ingredients.find((item) => words.test(item.normalize('NFKC')));
+    if (ingredient) found.push({ allergen, ingredient });
+  }
+  return found;
+}
+
 // Ingredients named in a dish's own description (Jeffin, Nov 29): the menu scan sometimes lists
 // only some of them. A plain text split, no AI. Ignore a whole clause if it contains a negation,
 // a choice, or a priced add-on, since the qualifier can apply to multiple joined ingredients.

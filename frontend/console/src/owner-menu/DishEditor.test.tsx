@@ -471,4 +471,73 @@ describe('live Screen 9 on the authored #172 presentation', () => {
   it('disables editable descendants while an existing save is running', () => {
     expect(render({ busy: true })).toContain('<fieldset disabled=""');
   });
+
+  it('enables both Suggest buttons without the AI service', () => {
+    captured.buttons = [];
+    render();
+    for (const label of ['Suggest ingredients', 'Suggest allergens'])
+      expect(captured.buttons.find((b) => b['aria-label'] === label)?.disabled).toBe(false);
+  });
+
+  it('proposes allergens named by ingredients without the AI service and requires review', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Cheddar cheese', 'Shrimp', 'Coconut milk'] },
+      },
+      onChange,
+    });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest allergens')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'proposed', items: ['milk', 'crustacean shellfish'] },
+        aiAlg: ['milk', 'crustacean shellfish'],
+        aiUsed: true,
+      }),
+    );
+  });
+
+  it('adds description ingredients and the allergens they name without the AI service', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        description: 'Smashed avocado, poached egg and feta on sourdough',
+        ingredients: { status: 'confirmed', items: ['Avocado'] },
+      },
+      onChange,
+    });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest ingredients')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ingredients: {
+          status: 'proposed',
+          items: ['Avocado', 'poached egg', 'feta', 'sourdough'],
+        },
+        allergens: { status: 'proposed', items: ['milk', 'egg', 'wheat'] },
+        aiUsed: true,
+      }),
+    );
+  });
+
+  it('does not repeat an allergen the dish already lists and never claims allergen-free', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Butter', 'Rice'] },
+        allergens: { status: 'confirmed', items: ['milk'] },
+      },
+      onChange,
+    });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest allergens')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });

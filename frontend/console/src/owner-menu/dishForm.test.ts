@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   allergenFromLabel,
   allergenOutcome,
+  allergensFromIngredients,
   approvalIssues,
   approveCommand,
   approveSavedReviewCommand,
@@ -137,6 +138,42 @@ describe('dishFromReviewItem', () => {
     const form = dishFromReviewItem(EXTRACTION_ID, edited);
     expect(form.ingredients.items).toEqual(['Basil pesto']);
     expect(form.aiIng).toBeUndefined();
+  });
+});
+
+describe('allergensFromIngredients', () => {
+  const codes = (items: string[]) => allergensFromIngredients(items).map((f) => f.allergen);
+
+  it('finds each supported allergen an ingredient names, with the first ingredient naming it', () => {
+    expect(
+      allergensFromIngredients(['Cheddar cheese', 'Butter', 'Shrimp', 'Soy sauce', 'Sesame seeds']),
+    ).toEqual([
+      { allergen: 'milk', ingredient: 'Cheddar cheese' },
+      { allergen: 'crustacean shellfish', ingredient: 'Shrimp' },
+      { allergen: 'soy', ingredient: 'Soy sauce' },
+      { allergen: 'sesame', ingredient: 'Sesame seeds' },
+    ]);
+    expect(
+      codes(['Poached eggs', 'Mayo', 'Salmon', 'Toasted almonds', 'Peanuts', 'Sourdough bread']),
+    ).toEqual(['egg', 'fish', 'nuts', 'peanut', 'wheat']);
+  });
+
+  it('matches plant milks, butters and flours by their real source only', () => {
+    expect(codes(['Coconut milk', 'Oat milk', 'Rice flour', 'Corn flour'])).toEqual([]);
+    expect(codes(['Almond milk'])).toEqual(['nuts']);
+    expect(codes(['Soy milk'])).toEqual(['soy']);
+    expect(codes(['Peanut butter'])).toEqual(['peanut']);
+  });
+
+  it('does not match words that only contain an allergen name', () => {
+    expect(
+      codes(['Eggplant', 'Coconut', 'Nutmeg', 'Butternut squash', 'Codium', 'Crabapple']),
+    ).toEqual([]);
+  });
+
+  it('leaves generic shellfish and gluten unmapped and finds nothing in an empty list', () => {
+    expect(codes(['Shellfish', 'Gluten'])).toEqual([]);
+    expect(codes([])).toEqual([]);
   });
 });
 
