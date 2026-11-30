@@ -6276,6 +6276,11 @@ The corrected runtime shares one actor-bound result and drops it when the
 session changes. The workspace browser test also counts one check on fresh
 sign-in and one on reload.
 
+The cross-tab password-reset browser fixture returned the switched owner for
+both users' tokens. A returning owner was therefore denied by the actor match
+before the sign-out step. The fixture now returns the second owner only for
+that owner's token, so the test exercises the actual session switch.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T21:53:18.488Z","exitCode":1}

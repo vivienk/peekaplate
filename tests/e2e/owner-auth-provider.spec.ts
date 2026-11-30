@@ -56,7 +56,8 @@ async function provider(
     const path = new URL(request.url()).pathname.split('/').at(-1)!;
     const body = request.postDataJSON() as Record<string, unknown> | null;
     calls.push({ url: request.url(), body });
-    const answer = overrides[`${path}:${body?.auth_code}`] ??
+    const answer = overrides[`${path}:${request.headers().authorization}`] ??
+      overrides[`${path}:${body?.auth_code}`] ??
       overrides[`${path}:${request.method()}`] ??
       overrides[path] ?? {
         body:
@@ -1158,7 +1159,7 @@ test('a concurrent account switch cannot redirect an in-flight reset to another 
   };
   const otherCalls = await provider(other, {
     token: { body: { ...session, user: ownerB, access_token: 'synthetic-owner-b' } },
-    user: { body: ownerB },
+    'user:Bearer synthetic-owner-b': { body: ownerB },
   });
   await other.goto(`${origin}/owner-auth.html`);
   await other.getByRole('button', { name: 'Sign out', exact: true }).click();
