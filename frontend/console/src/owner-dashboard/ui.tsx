@@ -111,12 +111,14 @@ export function LineChart({
   h = 230,
   unit = '',
   desc,
+  maxAxisLabels,
 }: {
   labels: string[];
   series: Series[];
   h?: number;
   unit?: string;
   desc?: string;
+  maxAxisLabels?: number;
 }) {
   const W = 640;
   const L = 38;
@@ -132,9 +134,18 @@ export function LineChart({
   const max = niceMax(peak > 0 ? peak * 1.05 : 1);
   const min = 0;
   const n = labels.length;
+  const tickLimit = Math.max(2, maxAxisLabels ?? n);
+  const axisTicks =
+    n > tickLimit
+      ? Array.from({ length: tickLimit }, (_, index) =>
+          Math.round((index * (n - 1)) / (tickLimit - 1)),
+        )
+      : labels.map((_, index) => index);
   const x = (i: number) => L + (W - L - R) * (n === 1 ? 0.5 : i / (n - 1));
   const y = (v: number) => Tp + (h - Tp - B) * (1 - (v - min) / (max - min));
-  const ticks = [0, 0.5, 1].map((f) => Math.round(max * f));
+  const ticks = Number.isInteger(max)
+    ? [...new Set([0, Math.floor(max / 2), max])]
+    : [0, max / 2, max];
   const at = (s: Series, i: number) => s.values[i] ?? null;
   const move = (e: MouseEvent<SVGSVGElement>) => {
     if (!ref.current) return;
@@ -183,14 +194,14 @@ export function LineChart({
             </text>
           </g>
         ))}
-        {labels.map((l, i) => (
+        {axisTicks.map((i) => (
           <text
-            key={l}
+            key={i}
             x={x(i)}
             y={h - 6}
             textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}
           >
-            {l}
+            {labels[i]}
           </text>
         ))}
         {series.map((s) => (
@@ -332,11 +343,13 @@ export function HBars({
   segs,
   max,
   legend = true,
+  formatValue = (value: number) => String(value),
 }: {
   rows: BarRow[];
   segs: Segment[];
   max?: number;
   legend?: boolean;
+  formatValue?: (value: number) => string;
 }) {
   const total = (r: BarRow) => r.vals.reduce((a, b) => a + b, 0);
   const mx = max || Math.max(...rows.map(total));
@@ -356,7 +369,7 @@ export function HBars({
                 aria-label={
                   r.none
                     ? `${r.label}: ${r.none}`
-                    : `${r.label}: ${r.vals.map((v, i) => `${segs[i]?.name} ${v}`).join(', ')}`
+                    : `${r.label}: ${r.vals.map((v, i) => `${segs[i]?.name} ${formatValue(v)}`).join(', ')}`
                 }
               >
                 {!r.none &&
@@ -365,7 +378,7 @@ export function HBars({
                       key={i}
                       className="hb-seg"
                       style={{ width: `${(100 * v) / mx}%`, background: segs[i]?.color }}
-                      title={`${r.label}: ${segs[i]?.name} ${v}`}
+                      title={`${r.label}: ${segs[i]?.name} ${formatValue(v)}`}
                     />
                   ))}
               </span>

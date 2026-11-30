@@ -3,6 +3,7 @@
 // text is never parsed as markup. Copy and look are provisional until the Figma Saved frames are
 // applied.
 import savedEmptyIcon from '../assets/icons/ui/dish.svg';
+import { createDishImageScope, dishPhoto } from '../menu/dishImage';
 import { BACK_ICON } from '../menu/navButton';
 import { formatPrice } from '../menu/price';
 import type { CompleteDish, Menu } from '../menu/types';
@@ -75,6 +76,7 @@ export function renderSavedScreen(
 
   const stopToasts = mountToastArea(toastArea, saveState);
   let stopHearts: (() => void)[] = [];
+  let images = createDishImageScope();
 
   function heart(item: SavedItem): HTMLButtonElement {
     const button = el('button', 'pp-saved__save');
@@ -105,18 +107,21 @@ export function renderSavedScreen(
     const open = el('button', 'pp-saved__open');
     open.type = 'button';
     // A dish without an image gets the menu card's empty image box (DIN-01), so rows line up.
-    if (dish.images) {
+    const photo = dishPhoto(dish, 'card');
+    if (photo) {
       const image = el('img', 'pp-saved__image');
-      image.src = dish.images.card.url;
-      image.alt = dish.images.card.alt;
-      image.width = dish.images.card.width;
-      image.height = dish.images.card.height;
+      image.loading = 'lazy';
+      image.src = photo.url;
+      image.alt = photo.alt;
+      image.width = photo.width;
+      image.height = photo.height;
       open.append(image);
     } else {
       const missing = el('span', 'pp-saved__image pp-card__image--missing');
       missing.setAttribute('aria-hidden', 'true');
       open.append(missing);
     }
+    images.mount(open.querySelector('.pp-saved__image'), dish);
     // As Figma's DishCard_Saved (691:7715): category, name, then the price in orange.
     const text = el('span', 'pp-saved__text');
     text.append(
@@ -139,6 +144,8 @@ export function renderSavedScreen(
     );
     for (const stop of stopHearts) stop();
     stopHearts = [];
+    images.stop();
+    images = createDishImageScope();
     notice.hidden = saveState.mode() !== 'session-only';
     const items = savedItems(saveState, menu);
     if (items.length === 0) {
@@ -192,6 +199,7 @@ export function renderSavedScreen(
 
   return () => {
     stop();
+    images.stop();
     for (const stopHeart of stopHearts) stopHeart();
     stopToasts();
     container.replaceChildren();

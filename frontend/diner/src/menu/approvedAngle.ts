@@ -1,14 +1,12 @@
 import type { PublicAngledPortionV1 } from '@peekaplate/contracts';
+import { menuAssetUrl } from './privateAssetTransport';
+import { decodeVerifiedImage } from './verifiedImage';
 
 // Display only server-approved angle renders from the immutable signed menu.
 // An AI-inferred three-quarter view is visual guidance, not photo evidence.
-export async function mountApprovedAngle(
-  stage: HTMLElement,
-  angled: PublicAngledPortionV1,
-  signal: AbortSignal,
-): Promise<() => void> {
+export async function loadApprovedAngle(angled: PublicAngledPortionV1, signal: AbortSignal) {
   signal.throwIfAborted();
-  const response = await fetch(angled.url, {
+  const response = await fetch(menuAssetUrl(angled.url), {
     signal,
     credentials: 'omit',
     redirect: 'error',
@@ -37,9 +35,21 @@ export async function mountApprovedAngle(
     value.toString(16).padStart(2, '0'),
   ).join('');
   if (hash !== angled.sha256) throw new Error('Angled preview hash mismatch');
-  signal.throwIfAborted();
-  const url = URL.createObjectURL(new Blob([bytes], { type: angled.mime_type }));
-  const image = new Image();
+  // Captures sign the original frame dimensions. EXIF may rotate it after decoding.
+  return decodeVerifiedImage(
+    new Blob([bytes], { type: angled.mime_type }),
+    angled,
+    signal,
+    !angled.geometry_is_estimated,
+  );
+}
+
+export async function mountApprovedAngle(
+  stage: HTMLElement,
+  angled: PublicAngledPortionV1,
+  signal: AbortSignal,
+): Promise<() => void> {
+  const { image, dispose } = await loadApprovedAngle(angled, signal);
   image.className = 'pp-portion__approved-angle';
   image.alt = angled.geometry_is_estimated
     ? 'Reviewed, AI-estimated three-quarter view of this dish'
@@ -47,31 +57,7 @@ export async function mountApprovedAngle(
   image.draggable = false;
   image.style.cssText =
     'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;pointer-events:none;';
-  let disposed = false;
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    image.remove();
-    image.removeAttribute('src');
-    URL.revokeObjectURL(url);
-    signal.removeEventListener('abort', dispose);
-  };
-  signal.addEventListener('abort', dispose, { once: true });
-  try {
-    image.src = url;
-    await image.decode();
-    signal.throwIfAborted();
-    const exact = image.naturalWidth === angled.width && image.naturalHeight === angled.height;
-    // Captures sign the original frame dimensions. EXIF may rotate it after decoding.
-    const rotatedCapture =
-      !angled.geometry_is_estimated &&
-      image.naturalWidth === angled.height &&
-      image.naturalHeight === angled.width;
-    if (!exact && !rotatedCapture) throw new Error('Angled preview dimensions mismatch');
-    stage.append(image);
-    return dispose;
-  } catch (error) {
-    dispose();
-    throw error;
-  }
+  signal.throwIfAborted();
+  stage.append(image);
+  return dispose;
 }

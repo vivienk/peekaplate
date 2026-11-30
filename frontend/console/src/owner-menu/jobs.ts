@@ -85,6 +85,18 @@ const ERROR_COPY: Record<string, string> = {
     'The extraction limit has been reached. Add dishes manually or contact your administrator.',
   menu_file_link_required:
     'That page is not a single menu file. Paste a direct link to the PDF or image instead.',
+  invalid_source_url: 'Enter a valid public web address starting with http:// or https://.',
+  ssrf_destination_prohibited:
+    'This web address cannot be accessed. Use a public restaurant website or menu file URL.',
+  url_access_denied:
+    'We could not access that link because the website blocked or restricted it. Check that it is public, or upload a PDF or photos instead.',
+  url_fetch_timeout:
+    'The website took too long to respond. Try again, or upload a PDF or photos instead.',
+  url_fetch_failed:
+    'We could not load that web address. Check the link and try again, or upload a PDF or photos instead.',
+  url_source_too_large: 'That page or file is too large. Try a smaller menu file or upload photos.',
+  invalid_upload_format: 'The file could not be read as a valid PDF, JPEG, or PNG.',
+  body_too_large: 'Each file must be 12 MB or smaller.',
   pdf_page_limit: 'This PDF has more than 10 pages. Upload a shorter PDF or a few photos.',
   invalid_pdf: 'This PDF could not be read. Try another file or add the dishes by hand.',
   file_too_large: 'Each file must be 12 MB or smaller.',

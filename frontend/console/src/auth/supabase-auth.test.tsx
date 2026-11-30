@@ -101,8 +101,7 @@ describe('reusing a token the provider just confirmed', () => {
     expect(await runtime.accessTokenFor(user.id)).toBe(session.access_token);
     expect(await runtime.accessTokenFor(user.id)).toBe(session.access_token);
     expect(await runtime.signedInOwner()).not.toBeNull();
-    // signedInOwner always asks; the two API tokens did not.
-    expect(userChecks(calls)).toBe(1 + 0 + 1);
+    expect(userChecks(calls)).toBe(1);
   });
 
   it('never reuses it for another owner or after sign-out', async () => {
@@ -125,6 +124,27 @@ describe('reusing a token the provider just confirmed', () => {
     expect(await runtime.accessTokenFor(user.id)).toBe(session.access_token);
     vi.setSystemTime(Date.now() + 2_000);
     expect(await runtime.accessTokenFor(user.id)).toBeNull();
+    expect(userChecks(calls)).toBe(2);
+  });
+
+  it('shares revalidation between the workspace and overlapping API requests', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { runtime, calls } = fixture([
+      { body: session },
+      { body: user },
+      { body: user },
+      { body: user },
+      { body: user },
+    ]);
+    await runtime.service.signIn({ email: user.email, password: 'synthetic-password' });
+    vi.setSystemTime(Date.now() + VERIFIED_TOKEN_REUSE_MS + 1_000);
+    const [owner, first, second] = await Promise.all([
+      runtime.signedInOwner(),
+      runtime.accessTokenFor(user.id),
+      runtime.accessTokenFor(user.id),
+    ]);
+    expect(owner?.id).toBe(user.id);
+    expect([first, second]).toEqual([session.access_token, session.access_token]);
     expect(userChecks(calls)).toBe(2);
   });
 });

@@ -14,6 +14,7 @@ const cameraJpeg = Buffer.from(
   'base64',
 );
 type Mode =
+  | 'multilayer'
   | 'valid'
   | 'missing'
   | 'wrong-dish'
@@ -32,6 +33,10 @@ type Mode =
   | 'angle-broken-cutout'
   | 'angle-broken'
   | 'captured-angle'
+  | 'captured-hash'
+  | 'captured-dimensions'
+  | 'captured-failed'
+  | 'mixed-static'
   | 'model-cutout';
 async function openMenu(page: Page, mode: Mode = 'valid') {
   const model = mode === 'model-cutout' ? portalTestGLB(true) : undefined;
@@ -57,7 +62,12 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           geometry_is_estimated: true,
         };
       }
-      if (mode === 'captured-angle' && dish.images) {
+      if (
+        dish.images &&
+        (mode.startsWith('captured-') || (mode === 'mixed-static' && dish.name === 'Charred Leeks'))
+      ) {
+        if (mode === 'captured-angle' && dish.name === 'Charred Leeks')
+          dish.description = `Photo credit: https://example.test/${'licence'.repeat(13)}/terms`;
         const sourcePhotoId = '55555555-5555-4555-8555-555555555555';
         const capturedPhotoId = '66666666-6666-4666-8666-666666666666';
         const photoBase = `https://assets.example.test/capture-angle/${dish.dish_id}`;
@@ -71,10 +81,10 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           owner_approval_id: capturedPhotoId,
           captured_photo_id: capturedPhotoId,
           url: `${photoBase}/${capturedPhotoId}/${hash(cameraJpeg)}`,
-          sha256: hash(cameraJpeg),
+          sha256: mode === 'captured-hash' ? 'f'.repeat(64) : hash(cameraJpeg),
           size_bytes: cameraJpeg.length,
           mime_type: 'image/jpeg',
-          width: 80,
+          width: mode === 'captured-dimensions' ? 81 : 80,
           height: 40,
           angle: 'three_quarter',
           geometry_is_estimated: false,
@@ -101,7 +111,12 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           continue;
         }
       }
-      const dishImages = dish.name === 'Roast Chicken' ? [images[0]!, blue] : images;
+      const dishImages =
+        mode === 'multilayer'
+          ? [images[0]!, images[1]!, blue]
+          : dish.name === 'Roast Chicken'
+            ? [images[0]!, blue]
+            : images;
       if (mode === 'measured-serving' || mode === 'mismatched-serving')
         dish.serving_count = dish.name === 'Roast Chicken' ? 2 : 1;
       if (mode === 'measured-without-count') delete dish.serving_count;
@@ -115,7 +130,7 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           url: `https://assets.example.test/${dish.dish_id}/${depth}.png`,
           sha256: mode === 'hash' ? 'f'.repeat(64) : hash(bytes),
           size_bytes: bytes.length,
-          depth,
+          depth: mode === 'multilayer' ? depth / 2 : depth,
         })),
       };
       if (
@@ -196,8 +211,9 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     route.fulfill({ contentType: 'application/json', body: bytes }),
   );
   await page.route('https://assets.example.test/**', async (route) => {
-    if (mode === 'captured-angle' && route.request().url().includes('/capture-angle/')) {
+    if (route.request().url().includes('/capture-angle/')) {
       const capture = route.request().url().endsWith(hash(cameraJpeg));
+      if (capture && mode === 'captured-failed') return route.fulfill({ status: 404 });
       return route.fulfill({
         contentType: capture ? 'image/jpeg' : 'image/png',
         body: capture ? cameraJpeg : images[0]!,
@@ -224,7 +240,7 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
         contentType: 'image/svg+xml',
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80"><rect x="1" y="1" width="318" height="78" rx="8" fill="#f8ead5"/><text x="160" y="49" text-anchor="middle" font-family="sans-serif" font-size="28" fill="#33291e">SYNTHETIC LOGO</text></svg>',
       });
-    const layer = /\/([01])\.png$/.exec(route.request().url());
+    const layer = /\/([012])\.png$/.exec(route.request().url());
     if (layer && mode === 'slow') await new Promise((resolve) => setTimeout(resolve, 9000));
     if (
       (layer && (mode === 'broken' || mode === 'angle-broken-cutout')) ||
@@ -235,7 +251,10 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     await route.fulfill({
       contentType: 'image/png',
       body:
-        layer?.[1] === '1' && route.request().url().includes('000000000150')
+        layer?.[1] === '2' ||
+        (mode !== 'multilayer' &&
+          layer?.[1] === '1' &&
+          route.request().url().includes('000000000150'))
           ? blue
           : images[layer ? Number(layer[1]) : 0]!,
       headers: { 'Access-Control-Allow-Origin': '*' },
@@ -263,20 +282,14 @@ async function openPortion(page: Page, keepPortal = false) {
   }
 }
 
-test('approved angle renders without requiring a cutout manifest', async ({ page }) => {
+test('an angle alone falls back to the original photo without a separate mode', async ({
+  page,
+}) => {
   await openMenu(page, 'angle-only');
   await openPortion(page);
-  await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
-  await expect(page.locator('.pp-portion__css')).toHaveCount(0);
-  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
-  await expect(page.locator('.pp-portion__status')).toContainText(
-    'AI-estimated three-quarter view',
-  );
-  await page.getByText('Preview controls', { exact: true }).click();
-  await page.getByRole('button', { name: 'Show original photo' }).click();
-  await expect(page.locator('.pp-portion__approved-angle')).toBeHidden();
-  await page.getByRole('button', { name: 'Show portion preview' }).click();
-  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
+  await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'fallback');
+  await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
+  await expect(page.locator('.pp-portion__status')).toContainText('Showing photo instead');
 });
 
 test('invalid approved angle keeps the original photograph without cutout', async ({ page }) => {
@@ -288,13 +301,13 @@ test('invalid approved angle keeps the original photograph without cutout', asyn
   await expect(page.locator('.pp-portion__status')).toContainText('Showing photo instead');
 });
 
-test('a failed cutout leaves the independently approved angle available', async ({ page }) => {
+test('a failed composition retains the original rather than a separate angle viewer', async ({
+  page,
+}) => {
   await openMenu(page, 'angle-broken-cutout');
   await openPortion(page);
-  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
-  await expect(page.locator('.pp-portion__status')).toContainText(
-    'AI-estimated three-quarter view',
-  );
+  await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
+  await expect(page.locator('.pp-portion__status')).toContainText('Showing photo instead');
 });
 
 test('a legacy approved cutout works without AbortSignal.any', async ({ page }) => {
@@ -302,9 +315,18 @@ test('a legacy approved cutout works without AbortSignal.any', async ({ page }) 
     Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
   });
   await openMenu(page);
+  await expect(page.locator('.pp-card__image[data-dish-image="cutout"]').first()).toBeVisible();
   await openPortion(page);
   await expect(page.locator('.pp-portion__css')).toBeVisible();
   await expect(page.locator('.pp-portion__status')).toContainText('Drag to tilt the plate');
+});
+
+test('a static card still loads its verified image without IntersectionObserver', async ({
+  page,
+}) => {
+  await page.addInitScript(() => Reflect.deleteProperty(window, 'IntersectionObserver'));
+  await openMenu(page);
+  await expect(page.locator('.pp-card__image[data-dish-image="cutout"]').first()).toBeVisible();
 });
 
 test('a published model context loss returns to the verified cutout', async ({ page }) => {
@@ -319,24 +341,72 @@ test('a published model context loss returns to the verified cutout', async ({ p
   await expect(page.locator('.pp-portion__status')).toContainText('3D unavailable');
 });
 
-test('a captured three-quarter photo leaves its interactive cutout available', async ({ page }) => {
+test('a captured angle does not create a separate viewing mode', async ({ page }) => {
   await openMenu(page, 'captured-angle');
   await openPortion(page);
-  const photo = page.getByRole('img', { name: /Owner-approved three-quarter/ });
-  await expect(photo).toBeVisible();
-  await expect(photo).toHaveJSProperty('naturalWidth', 40);
-  await expect(photo).toHaveJSProperty('naturalHeight', 80);
-  await expect(page.locator('.pp-portion__status')).toContainText('three-quarter photograph');
-  await page.getByText('Preview controls', { exact: true }).click();
-  await page.getByRole('button', { name: 'Show interactive 2.5D' }).click();
   await expect(page.locator('.pp-portion__css')).toBeVisible();
-  await expect(page.locator('.pp-portion__approved-angle')).toBeHidden();
-  const stage = page.getByRole('group', { name: /portion preview/ });
-  await stage.focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.locator('.pp-portion__status')).toContainText('Drag to tilt the plate');
-  await page.getByRole('button', { name: 'Show three-quarter photo' }).click();
-  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
+  await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Show three-quarter photo' })).toHaveCount(0);
+});
+
+for (const mode of ['captured-hash', 'captured-dimensions', 'captured-failed'] as const) {
+  test(`static image falls to the verified cutout when the angle fails (${mode})`, async ({
+    page,
+  }) => {
+    await openMenu(page, mode);
+    await expect(page.locator('.pp-card__image[data-dish-image="cutout"]').first()).toBeVisible();
+    await expect(page.locator('[data-dish-image="angle"]')).toHaveCount(0);
+  });
+}
+
+test('Saved and both Compare screens show the same verified static image', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await openMenu(page, 'mixed-static');
+  await page.getByRole('button', { name: 'Save Charred Leeks', exact: true }).click();
+  await page.getByRole('button', { name: /^Saved dishes/ }).click();
+  await expect(page.locator('.pp-saved__image[data-dish-image="cutout"]')).toBeVisible();
+  await page.locator('.pp-saved__open').click();
+  await page.locator('.pp-detail__compare').click();
+  await expect(page.locator('.pp-picker__kept-image[data-dish-image="cutout"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Compare with Roast Chicken', exact: true }).click();
+  await page.locator('.pp-picker__confirm').click();
+  const angle = page.locator('.pp-compare__image[data-dish-image="cutout"]').first();
+  const cutout = page.locator('.pp-compare__image[data-dish-image="cutout"]').last();
+  await expect(angle).toBeVisible();
+  await expect(angle).toHaveClass(/cutout/);
+  await expect(cutout).toBeVisible();
+  await expect(cutout).toHaveCSS('box-shadow', 'none');
+  await expect(cutout).toHaveCSS('filter', /drop-shadow/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('leaving Detail releases its static image while the original remains usable in old bundles', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const revoked: string[] = [];
+    Object.assign(window, { revokedDishImageUrls: revoked });
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (url) => {
+      revoked.push(url);
+      revoke(url);
+    };
+  });
+  await openMenu(page, 'captured-angle');
+  await page.locator('.pp-card__open').first().click();
+  const verified = page.locator('.pp-detail__static-image[data-dish-image="cutout"]');
+  await expect(verified).toHaveAttribute('src', /^blob:/);
+  const src = await verified.getAttribute('src');
+  await page.getByRole('button', { name: 'Back to menu', exact: true }).click();
+  expect(
+    await page.evaluate(
+      () => (window as Window & { revokedDishImageUrls?: string[] }).revokedDishImageUrls,
+    ),
+  ).toContain(src);
+  await openMenu(page, 'missing');
+  await page.locator('.pp-card__open').first().click();
+  await expect(page.locator('.pp-detail__static-image')).toHaveCount(0);
+  await expect(page.locator('img.pp-detail__image')).toBeVisible();
 });
 
 test('an angle loading independently does not hide the original photograph', async ({ page }) => {
@@ -356,7 +426,7 @@ test('an angle loading independently does not hide the original photograph', asy
   } finally {
     releaseAngle();
   }
-  await expect(page.locator('.pp-portion__approved-angle')).toBeVisible();
+  await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
 });
 
 test('closing a portion preview preserves the Saved return label and destination', async ({
@@ -401,12 +471,17 @@ test('menu → dish-specific 2.5D → detail → another dish, with focus and br
   });
   const content = await openMenu(page);
   await page.locator('.pp-card__open').first().click();
-  expect(requested).toEqual([]);
+  await expect(page.locator('.pp-detail__static-image[data-dish-image="cutout"]')).toBeVisible();
+  const selected = content.categories[0].dishes[0].dish_id;
+  expect(requested.some((url) => url.endsWith(`/${selected}/1.png`))).toBe(true);
+  expect(requested.filter((url) => /portionRenderer/.test(url))).toEqual([]);
+  requested.length = 0;
   await page.getByRole('button', { name: 'View Portion', exact: true }).click();
   await expect(page.locator('.pp-portion__status')).toContainText('Drag to tilt the plate');
   await expect(page.locator('.pp-portion__css')).toHaveCount(1);
-  expect(requested.filter((url) => /\/[01]\.png$/.test(url))).toHaveLength(2);
-  expect(requested.some((url) => url.includes(content.categories[0].dishes[0].dish_id))).toBe(true);
+  expect(
+    requested.filter((url) => url.includes(selected) && /\/[01]\.png$/.test(url)),
+  ).toHaveLength(2);
   const stage = page.getByRole('group', { name: 'Charred Leeks portion preview' });
   await stage.evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
@@ -588,9 +663,12 @@ for (const state of ['loading', 'ready', 'fallback', 'failed'] as const) {
 }
 
 test('PR25 transient layer failure retries once and recovers', async ({ page }) => {
-  await openMenu(page);
+  const content = await openMenu(page);
+  const dish = content.categories[0].dishes[0].dish_id;
+  await page.locator('.pp-card__open').first().click();
+  await expect(page.locator('.pp-detail__static-image[data-dish-image="cutout"]')).toBeVisible();
   let attempts = 0;
-  await page.route('https://assets.example.test/**/1.png', (route) => {
+  await page.route(`https://assets.example.test/${dish}/1.png`, (route) => {
     attempts++;
     return attempts === 1
       ? route.fulfill({ status: 503 })
@@ -600,7 +678,7 @@ test('PR25 transient layer failure retries once and recovers', async ({ page }) 
           headers: { 'Access-Control-Allow-Origin': '*' },
         });
   });
-  await openPortion(page);
+  await page.getByRole('button', { name: 'View Portion', exact: true }).click();
   await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
   expect(attempts).toBe(2);
 });
@@ -691,9 +769,9 @@ test('Figma shell retains PR25 movement and expandable compare/reset controls', 
   await expect(card).toBeHidden();
   await expect(page.locator('img.pp-detail__image')).toBeVisible();
   await expect(
-    page.getByRole('button', { name: 'Show review candidate', exact: true }),
+    page.getByRole('button', { name: 'Show portion preview', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Show review candidate', exact: true }).click();
+  await page.getByRole('button', { name: 'Show portion preview', exact: true }).click();
   await expect(card).toBeVisible();
   await expect(page.locator('.pp-portion__status')).toContainText('shared sample cutout');
   await stage.press('ArrowLeft');
@@ -776,17 +854,20 @@ test('local review renders the exact original PNGs and switches without adding h
     await selector.selectOption(variant);
     await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
     const asset = metadata.variants[variant];
-    const rendered = await page.locator('.pp-portion__css img').evaluate(async (element) => {
-      const image = element as HTMLImageElement;
-      const bytes = await (await fetch(image.src)).arrayBuffer();
-      return {
-        width: image.naturalWidth,
-        height: image.naturalHeight,
-        sha256: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
-          b.toString(16).padStart(2, '0'),
-        ).join(''),
-      };
-    });
+    const rendered = await page
+      .locator('.pp-portion__css img')
+      .last()
+      .evaluate(async (element) => {
+        const image = element as HTMLImageElement;
+        const bytes = await (await fetch(image.src)).arrayBuffer();
+        return {
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+          sha256: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
+            b.toString(16).padStart(2, '0'),
+          ).join(''),
+        };
+      });
     expect(rendered).toEqual({ width: asset.width, height: asset.height, sha256: asset.sha256 });
     expect(hash(readFileSync(`${root}${asset.filename}`))).toBe(asset.sha256);
     expect(await page.evaluate(() => history.length)).toBe(length);
@@ -1250,10 +1331,10 @@ test('2.5D opens the camera portal automatically and Back keeps the preview usab
   await page.getByRole('button', { name: 'Back to preview', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('Preview controls', { exact: true })).toBeFocused();
-  await expect(page.locator('.pp-portion__css img')).toBeVisible();
+  await expect(page.locator('.pp-portion__css img').last()).toBeVisible();
   await page.getByText('Preview controls', { exact: true }).click();
   await page.getByLabel('Preview image (local review only)').selectOption('cutout');
-  await expect(page.locator('.pp-portion__css img')).toBeVisible();
+  await expect(page.locator('.pp-portion__css img').last()).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
@@ -1299,6 +1380,7 @@ for (const name of [
     const expected = hash(readFileSync(`frontend/diner/src/menu/fixture-assets/${slug}.webp`));
     const actual = await page
       .locator('.pp-portion__css img')
+      .last()
       .evaluate(async (img: HTMLImageElement) => {
         const bytes = await (await fetch(img.src)).arrayBuffer();
         return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
@@ -1400,7 +1482,7 @@ for (const matched of [true, false]) {
       );
       await page.getByText('Preview controls', { exact: true }).click();
       await page.getByRole('button', { name: 'Show original photo', exact: true }).click();
-      await page.getByRole('button', { name: 'Show review candidate', exact: true }).click();
+      await page.getByRole('button', { name: 'Show portion preview', exact: true }).click();
       await expect(page.locator('.pp-portion__status')).toContainText(
         'Approximate 2.5D preview — not actual size.',
       );
@@ -1464,4 +1546,18 @@ test('published physical serving size enables table AR when people served is unk
   await portal.getByText('Adjust view', { exact: true }).click();
   await portal.getByRole('button', { name: 'Place measured size on table', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).measuredArRequested)).toBe(true);
+});
+
+test('multilayer static and interactive views use every approved layer', async ({ page }) => {
+  await openMenu(page, 'multilayer');
+  await expect(page.locator('.pp-card__image[data-dish-image="cutout"]').first()).toBeVisible();
+  await openPortion(page);
+  const layers = page.locator('.pp-portion__css img');
+  await expect(layers).toHaveCount(3);
+  await page.getByRole('group', { name: /portion preview/ }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect
+    .poll(async () => layers.nth(1).evaluate((image) => image.style.transform))
+    .not.toBe(await layers.nth(2).evaluate((image) => image.style.transform));
+  await expect(page.locator('.pp-portion__approved-angle')).toHaveCount(0);
 });

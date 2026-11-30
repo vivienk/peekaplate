@@ -42,13 +42,12 @@ function hasSavedSession(url: string): boolean {
 }
 const workspaceModule =
   config && runtime && !isCallback && hasSavedSession(config.url)
-    ? import('../owner/OwnerWorkspace')
+    ? import('../owner/OwnerWorkspace').catch(() => null)
     : null;
-const OwnerWorkspace = lazy(() =>
-  (workspaceModule ?? import('../owner/OwnerWorkspace')).then((module) => ({
-    default: module.OwnerWorkspace,
-  })),
-);
+const OwnerWorkspace = lazy(async () => {
+  const module = (await workspaceModule) ?? (await import('../owner/OwnerWorkspace'));
+  return { default: module.OwnerWorkspace };
+});
 const configuredApi = readWorkspaceApiBase(import.meta.env.VITE_PUBLIC_API_URL);
 const productionApi = configuredApi === PRODUCTION_OWNER_API_ORIGIN;
 const apiBase = production === productionApi ? configuredApi : null;

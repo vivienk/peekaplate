@@ -35,6 +35,8 @@ export type ApprovedVisualEvidence = {
   sourcePhotoSha256: string;
   angleSha256?: string;
   modelSha256?: string;
+  portionSha256?: string;
+  referenceSha256?: string;
 };
 
 type VisualInput = {
@@ -47,7 +49,9 @@ type VisualInput = {
   model?: {
     bytes: Uint8Array;
     provider: 'tripo' | 'meshy';
-    generationInput: 'source_photo' | 'approved_angle';
+    generationInput: 'source_photo' | 'approved_angle' | 'approved_composition';
+    sourcePortionSha256?: string;
+    sourceReferenceSha256?: string;
     sourceAngleSha256?: string;
   };
 };
@@ -205,6 +209,15 @@ export function prepareReviewedVisuals(
     ) {
       throw new Error('Generated GLB must match exact approved angled bytes');
     }
+    if (
+      input.model.generationInput === 'approved_composition' &&
+      (!approval.portionSha256 ||
+        !approval.referenceSha256 ||
+        input.model.sourcePortionSha256 !== approval.portionSha256 ||
+        input.model.sourceReferenceSha256 !== approval.referenceSha256)
+    ) {
+      throw new Error('Generated GLB must match the approved composition and flattened reference');
+    }
     const file = makeFile('model', input.model.bytes, 'glb');
     model = PublicPortionModelV1Schema.parse({
       schema_version: 1,
@@ -213,6 +226,12 @@ export function prepareReviewedVisuals(
       source_photo_sha256: expected.photoSha256,
       ...(input.model.sourceAngleSha256
         ? { source_angle_sha256: input.model.sourceAngleSha256 }
+        : {}),
+      ...(input.model.sourcePortionSha256
+        ? { source_portion_sha256: input.model.sourcePortionSha256 }
+        : {}),
+      ...(input.model.sourceReferenceSha256
+        ? { source_reference_sha256: input.model.sourceReferenceSha256 }
         : {}),
       generation_input: input.model.generationInput,
       owner_approval_id: approval.approvalId,

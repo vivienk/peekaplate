@@ -405,6 +405,7 @@ describe('timeouts', () => {
   it('reads the saved portion and approval without requesting generation', async () => {
     const record = {
       status: 'needs_review',
+      reviewToken: 'b'.repeat(64),
       dish_id: JOB,
       draft_revision_id: JOB,
       approved: true,
@@ -418,6 +419,7 @@ describe('timeouts', () => {
 
     await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toEqual({
       status: 'needs_review',
+      reviewToken: 'b'.repeat(64),
       approved: true,
     });
     await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toBeNull();
