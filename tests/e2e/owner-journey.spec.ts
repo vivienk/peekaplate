@@ -5,7 +5,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     const destinations: string[] = [];
     page.on('request', (request) => {
-      if (/supabase|workers\.dev|posthog|openai|ocr\.space/.test(request.url()))
+      if (/supabase|workers\.dev|posthog|openai|ocr\.space/.test(new URL(request.url()).hostname))
         destinations.push(request.url());
     });
     const shot = async (name: string) => {
@@ -66,11 +66,9 @@ for (const width of [1440, 390]) {
     ).toContainText('Ember & Stone');
     await shot('s13-preview');
     const phone = page.frameLocator('iframe[title="Draft diner menu"]').locator('body');
-    await phone.locator('article').last().scrollIntoViewIfNeeded();
-    await expect(phone.locator('article').last()).toBeInViewport();
-    await phone
-      .getByRole('heading', { name: 'Ember & Stone', exact: true })
-      .scrollIntoViewIfNeeded();
+    await phone.locator('.pp-card:visible').last().scrollIntoViewIfNeeded();
+    await expect(phone.locator('.pp-card:visible').last()).toBeInViewport();
+    await phone.locator('.pp-header').scrollIntoViewIfNeeded();
     await page.getByRole('button', { name: 'Publish Menu', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Publish your menu?' })).toBeVisible();
     await shot('s13-confirmation');

@@ -5933,3 +5933,14 @@ Context handoffs are capped at ten; removed the oldest handoff before refreshing
 The script suite exposed an unrelated macOS /var to /private/var path alias in
 prepare-app-site.test.mjs: nested-copy rejection throws the native EINVAL instead
 of the expected /separate/ message. No app-site code is changed by this fix.
+
+## 2026-11-30 Owner preview release checks
+
+CI walkthrough scrolled to the last article, which is the hidden search duplicate
+in the shared diner renderer. Scope to visible cards and scroll back to the visible
+header. The provider-request assertion also matched the local posthog.ts module
+path; check the destination hostname instead, retaining external-request detection.
+CI PR metadata validation required three explicit contract labels; added their
+concrete descriptions to PR #305. Staging secret inventory lacks GEMINI_API_KEY;
+no usable local value or repository/environment secret is available. Live generation
+remains blocked pending secure credential provisioning and the paired release.
