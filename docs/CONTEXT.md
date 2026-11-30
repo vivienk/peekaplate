@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review. S13 shares the diner renderer. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions. Single-photo 2.5D generation supplies the three-quarter angle automatically; no manual-angle controls remain.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. One rights-confirmed photo automatically generates a three-quarter 2.5D reference; no manual-angle controls remain.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -511,12 +511,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "0d1509540149e3e083e6917cf74684d10e05c789fcab2bbff1d60e85e90d5ba3"
+      "sourceFingerprint": "a854c9ea97d21f0bdb60769572520a8e274dca3b1cf2fc6774ce80e7dec041fe"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Bounded private ingredient artwork generation uses authenticated tenant authority. Private angle generation uses durable spend receipts, daily limits and seven-day R2 caching; owner acceptance remains separate.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Private ingredient generation uses tenant authority and active review corrections, honors explicit clears, and needs no legacy placeholders.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -810,7 +810,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "78f1459e4bfc27c9c5144625339785945d7e1ad52c097d323bf15066534df763"
+      "sourceFingerprint": "2ba33247863377352029de2c42853f1587a57bc88ca78464d6125f9b2ccd077d"
     },
     {
       "id": "database",
@@ -1188,7 +1188,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "a281d7d29c6a6e13ea52f4ab318bb2e610e309cdc1c6af05505c0e8352cb4e3e"
+      "sourceFingerprint": "a622b7dff63ee1f499ba956b465f1725f3251cb80af165ab91815140675421a8"
     },
     {
       "id": "assets",
@@ -1223,21 +1223,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-25",
-      "modules": [
-        "contracts",
-        "backend",
-        "processing"
-      ],
-      "summary": "Restore the prepared-page dimensions symbol and document the bundle producer's exact-byte output rule and six-field handoff retry comparison.",
-      "files": [
-        "docs/review-candidates.md",
-        "docs/s4-res-bundle-producer.md",
-        "qa-reports/S4-RES-test-plan.md"
-      ],
-      "next": "Use the linked CLI admission regression to verify retries against pre-diagnostics handoffs."
-    },
     {
       "date": "2026-11-25",
       "modules": [
@@ -1364,6 +1349,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/OwnerWorkspace.tsx"
       ],
       "next": "Verify chat, scope invalidation and responsive accessibility before review and production promotion."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Live acceptance found that reviewed ingredient corrections were omitted from generation eligibility. Claims now use the active review for the matching tenant/job/candidate and can process older drafts without placeholder rows. Ingredient facts, artwork approvals and published menus remain unchanged.",
+      "files": [
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts"
+      ],
+      "next": "Run database regressions, independent review and live provider acceptance before enabling background generation."
     },
     {
       "date": "2026-11-30",

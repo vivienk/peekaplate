@@ -109,6 +109,46 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     ]);
     expect(claims.filter(Boolean)).toHaveLength(1);
   });
+  it.each([{ ingredients: ['chickpea'] }, { ingredients: [] }, { ingredients: null }])(
+    'uses active reviewed ingredients including explicit clears: $ingredients',
+    async ({ ingredients }) => {
+      const { venue, job } = await seed(['obsolete']);
+      const extraction = `review-${crypto.randomUUID()}`;
+      await admin.query(
+        `INSERT INTO app_private.extraction_review_session
+      (tenant_id,extraction_id,schema_version,pipeline_version,extraction_status,source_id,source_sha256,job_id,payload,created_by)
+      VALUES($1,$2,2,'3','complete','sha256:' || $3,$3,$4,'{}',$5)`,
+        [venue, extraction, 'a'.repeat(64), job, actor],
+      );
+      await admin.query(
+        'UPDATE app_private.menu_ingestion_jobs SET active_review_extraction_id=$2 WHERE id=$1',
+        [job, extraction],
+      );
+      await admin.query(
+        `INSERT INTO app_private.candidate_review_current
+      (tenant_id,extraction_id,candidate_id,stream_id,version,revision_id,review_status,corrected_fields,edited_fields,incomplete_fields,reviewed_by)
+      VALUES($1,$2,'synthetic',$3,1,$4,'corrected',$5,'{ingredients}','{}',$6)`,
+        [
+          venue,
+          extraction,
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+          JSON.stringify({ ingredients }),
+          actor,
+        ],
+      );
+      const result = await claimCandidate(db, actor, venue, job);
+      if (ingredients?.length) expect(result).toMatchObject({ label: 'chickpea' });
+      else expect(result).toBeNull();
+    },
+  );
+  it('can generate existing draft labels without an ingestion-time placeholder', async () => {
+    const { venue, job } = await seed(['lentil']);
+    await admin.query('DELETE FROM app_private.ingredient_artwork_placeholder WHERE tenant_id=$1', [
+      venue,
+    ]);
+    expect(await claimCandidate(db, actor, venue, job)).toMatchObject({ label: 'lentil' });
+  });
   it('rejects viewer and cross-tenant jobs before any provider call', async () => {
     const one = await seed(),
       two = await seed();

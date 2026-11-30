@@ -71,9 +71,16 @@ export async function claimCandidate(
     );
     if ((budget.rows[0]?.per_job ?? 0) >= 20 || (budget.rows[0]?.per_day ?? 0) >= 40) return null;
     const drafts = await client.query<{ ingredients: unknown[] | null }>(
-      `SELECT ingredients FROM app_private.dish_drafts WHERE tenant_id=$1 AND ($2::uuid IS NULL OR job_id=$2)
-       AND (job_id IS NULL OR EXISTS (SELECT 1 FROM app_private.menu_ingestion_jobs j WHERE j.tenant_id=$1 AND j.id=job_id AND j.status IN ('complete','incomplete')))
-       AND removed_at IS NULL AND review_status NOT IN ('rejected','superseded')`,
+      `SELECT CASE WHEN r.corrected_fields ? 'ingredients'
+                   THEN r.corrected_fields->'ingredients' ELSE d.ingredients END AS ingredients
+       FROM app_private.dish_drafts d
+       LEFT JOIN app_private.menu_ingestion_jobs j ON j.tenant_id=d.tenant_id AND j.id=d.job_id
+       LEFT JOIN app_private.candidate_review_current r ON r.tenant_id=d.tenant_id
+        AND r.extraction_id=j.active_review_extraction_id AND r.candidate_id=COALESCE(d.candidate_id,d.draft_id)
+       WHERE d.tenant_id=$1 AND ($2::uuid IS NULL OR d.job_id=$2)
+       AND (d.job_id IS NULL OR j.status IN ('complete','incomplete'))
+       AND d.removed_at IS NULL AND d.review_status NOT IN ('rejected','superseded')
+       AND (r.review_status IS NULL OR r.review_status <> 'rejected')`,
       [venue, job],
     );
     // Apply the claim limit after filtering out current artwork and existing reservations.
@@ -82,13 +89,13 @@ export async function claimCandidate(
     const result = await client.query<Row>(
       `INSERT INTO app_private.ingredient_artwork_generation
        (tenant_id, label, id, job_id, status, expected_version)
-       SELECT p.tenant_id, p.label, $3, $2, 'generating', COALESCE(c.version, 0)
-       FROM app_private.ingredient_artwork_placeholder p
-       LEFT JOIN app_private.ingredient_artwork_current c ON c.tenant_id=p.tenant_id AND c.label=p.label
-       WHERE p.tenant_id=$1 AND p.label=ANY($4::text[]) AND c.label IS NULL
+       SELECT $1, p.label, $3, $2, 'generating', COALESCE(c.version, 0)
+       FROM unnest($4::text[]) AS p(label)
+       LEFT JOIN app_private.ingredient_artwork_current c ON c.tenant_id=$1 AND c.label=p.label
+       WHERE c.label IS NULL
        AND NOT EXISTS (SELECT 1 FROM app_private.ingredient_artwork_generation g
-                       WHERE g.tenant_id=p.tenant_id AND g.label=p.label)
-       ORDER BY p.created_at, p.label LIMIT 1
+                       WHERE g.tenant_id=$1 AND g.label=p.label)
+       ORDER BY p.label LIMIT 1
        ON CONFLICT DO NOTHING RETURNING id,label,status,expected_version`,
       [venue, job, randomUUID(), labels],
     );
