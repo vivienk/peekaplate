@@ -54,15 +54,15 @@ jobs:
           secret_file="$(mktemp)"
           trap 'rm -f "$secret_file"' EXIT
           chmod 600 "$secret_file"
-          node -e 'process.stdout.write(JSON.stringify({OPENROUTER_API_KEY:process.env.OPENROUTER_API_KEY}))' > "$secret_file"
+          node -e 'process.stdout.write(JSON.stringify({INGREDIENT_OPENROUTER_API_KEY:process.env.OPENROUTER_API_KEY}))' > "$secret_file"
           pnpm exec wrangler deploy --config wrangler.extraction.jsonc --secrets-file "$secret_file"
 
   probe-openrouter:
-    if: inputs.operation == 'probe-openrouter'
+    if: inputs.operation == 'probe-openrouter' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Provider-only probe uses a repository secret; it is not a deployment.
-    # No Cloudflare credential or staging environment access is available here.
+    # The provider key is scoped to this protected environment.
+    environment: staging
     steps:
       - name: Check requested revision
         env:

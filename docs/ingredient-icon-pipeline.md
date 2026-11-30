@@ -488,17 +488,17 @@ policy; they are intentionally excluded from the public artwork orphan collector
 
 ### OpenRouter provider
 
-When OPENROUTER_API_KEY is set on the extraction service, ingredient candidates
+When INGREDIENT_OPENROUTER_API_KEY is set on the extraction service, ingredient candidates
 use OpenRouter's fixed google/gemini-3.1-flash-image model through the image API.
 A request asks for one 512-resolution square image, inline bytes only, with no
 automatic retries. Direct Gemini remains available when only GEMINI_API_KEY is
 configured. Provider/model provenance stays exact; image validation and explicit
 owner approval remain required. There is no fallback paid call after a failure.
 
-The staging extraction workflow copies the repository OPENROUTER_API_KEY secret
-into the Worker using a temporary mode-600 secrets file during the existing
-reviewed-main deployment. The secret already belongs to the container environment
-allowlist. The workflow's explicit probe-openrouter operation checks an exact SHA
+The staging extraction workflow copies the staging-environment OPENROUTER_API_KEY secret
+into the Worker as INGREDIENT_OPENROUTER_API_KEY using a temporary mode-600 secrets file during the existing
+reviewed-main deployment. The dedicated secret belongs to the container environment
+allowlist and does not enable additional OCR providers. The workflow's explicit probe-openrouter operation runs only on protected main, checks an exact SHA
 and makes one synthetic coconut request using that secret in Actions; it neither
 deploys nor accesses a tenant. Its short-lived artifact contains synthetic image
 bytes and a credential-free result. A passing provider probe is not proof of the

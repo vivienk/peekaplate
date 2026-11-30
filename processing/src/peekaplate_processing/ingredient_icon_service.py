@@ -16,8 +16,8 @@ def generate_candidate(label, *, provider=None):
             or label != " ".join(unicodedata.normalize("NFKC", label).lower().split())
             or any(not (char.isalpha() or char in " '-") for char in label)):
         raise ValueError("Invalid ingredient label")
-    provider = provider or (OpenRouterImageProvider(os.environ["OPENROUTER_API_KEY"])
-                            if os.environ.get("OPENROUTER_API_KEY")
+    provider = provider or (OpenRouterImageProvider(os.environ["INGREDIENT_OPENROUTER_API_KEY"])
+                            if os.environ.get("INGREDIENT_OPENROUTER_API_KEY")
                             else GeminiImageProvider(os.environ.get("GEMINI_API_KEY")))
     request = generation_request(label, provider=provider.name, model=provider.model)
     data = provider.generate(request)
