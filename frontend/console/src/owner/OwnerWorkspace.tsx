@@ -45,11 +45,11 @@ import { Actions, type LiveMenuRow, Overview, type Page, Report } from '../owner
 import { fetchOwnerReport, type ReportState } from '../owner-dashboard/report-api';
 import {
   formatOwnerReportTime,
-  formatOwnerReportValue,
   OWNER_REPORT_STATE_TEXT,
   ReportView,
   useOwnerReport,
 } from '../owner-dashboard/report-data';
+import { formatOwnerReportValue } from '../owner-dashboard/report-format';
 import { createOwnerMenuClient, newCommandId, OwnerMenuApiError } from '../owner-menu/api';
 import { Button, Input } from '../ui';
 import { FirstDashboardAside, FirstDashboardTopbar } from './FirstDashboard';
@@ -1019,7 +1019,7 @@ function reportPeriod(
   if (pacific || partialDay) return reportTimePeriod(window, pacific);
   const start = new Date(window.start_time);
   if (Date.parse(window.end_time) - start.getTime() === 300_000) {
-    return `${window.start_time.slice(0, 10)} · ${window.start_time.slice(11, 16)}–${window.end_time.slice(11, 16)} UTC`;
+    return `${formatOwnerReportTime(window.start_time)} – ${formatOwnerReportTime(window.end_time)}`;
   }
   const end = new Date(Math.max(start.getTime(), new Date(window.end_time).getTime() - 1));
   return PERIOD_FORMAT.formatRange(start, end);
@@ -1038,13 +1038,39 @@ const EXACT_FORMAT = new Intl.DateTimeFormat('en-US', {
 export function periodPair(
   report: { start_time: string; end_time: string },
   analysis: { start: string; end: string },
+  pacific = false,
 ): { report: string; analysis: string } {
-  const analysisWindow = { start_time: analysis.start, end_time: analysis.end };
-  const byDate = { report: reportPeriod(report), analysis: reportPeriod(analysisWindow) };
+  const analysisWindow = {
+    start_time: analysis.start,
+    end_time: analysis.end,
+  };
+
+  const byDate = {
+    report: reportPeriod(report, pacific),
+    analysis: reportPeriod(analysisWindow, pacific),
+  };
+
   if (byDate.report !== byDate.analysis) return byDate;
+
+  const formatter = pacific
+    ? new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZone: OWNER_REPORT_TIME_ZONE,
+        timeZoneName: 'short',
+      })
+    : EXACT_FORMAT;
+
   const exact = (window: { start_time: string; end_time: string }) =>
-    `${EXACT_FORMAT.format(new Date(window.start_time))} – ${EXACT_FORMAT.format(new Date(window.end_time))}`;
-  return { report: exact(report), analysis: exact(analysisWindow) };
+    `${formatter.format(new Date(window.start_time))} – ${formatter.format(new Date(window.end_time))}`;
+
+  return {
+    report: exact(report),
+    analysis: exact(analysisWindow),
+  };
 }
 // Show answers only for the exact report period on screen, compared as instants.
 export function samePeriod(
@@ -1165,9 +1191,10 @@ function reportAnswerEvidence(
   if (result.status === 'abstained') return { kind: 'unverified' };
   const metadata = report.report_metadata;
   const dishWindow = metadata.date_window;
+  const pacific = isOwnerProductionCalendarVersion(metadata.calculation_version);
   if (result.status === 'reported') {
     if (!samePeriod(dishWindow, result.timeWindow)) {
-      return { kind: 'mismatch', periods: periodPair(dishWindow, result.timeWindow) };
+      return { kind: 'mismatch', periods: periodPair(dishWindow, result.timeWindow, pacific) };
     }
     if (report.report_metadata.freshness.is_stale === true) return { kind: 'unverified' };
     const ranked = report.dishes
@@ -1200,7 +1227,7 @@ function reportAnswerEvidence(
     return { kind: 'unverified' };
   if (!overview) {
     if (!samePeriod(dishWindow, result.timeWindow)) {
-      return { kind: 'mismatch', periods: periodPair(dishWindow, result.timeWindow) };
+      return { kind: 'mismatch', periods: periodPair(dishWindow, result.timeWindow, pacific) };
     }
     if (result.status === 'reported_metric' && !recordedDishPointsMatch(result, report)) {
       return { kind: 'unverified' };
@@ -1211,13 +1238,13 @@ function reportAnswerEvidence(
   const period = overview.period === 'baseline' ? 'baseline' : 'current';
   const window = summary.periods[period];
   if (!samePeriod(window, result.timeWindow)) {
-    return { kind: 'mismatch', periods: periodPair(window, result.timeWindow) };
+    return { kind: 'mismatch', periods: periodPair(window, result.timeWindow, pacific) };
   }
   let baseline: Period | undefined;
   if (overview.period === 'compare') {
     baseline = summary.periods.baseline;
     if (!samePeriod(baseline, overview.baselineWindow)) {
-      return { kind: 'mismatch', periods: periodPair(baseline, overview.baselineWindow) };
+      return { kind: 'mismatch', periods: periodPair(baseline, overview.baselineWindow, pacific) };
     }
   }
   if (result.status === 'answered' || result.status === 'reported_metric') {
