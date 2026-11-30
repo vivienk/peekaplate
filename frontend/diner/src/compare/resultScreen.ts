@@ -139,7 +139,7 @@ export function renderCompareResult(
   if (!view) return null;
 
   container.innerHTML = `
-    <div class="pp-compare" data-dish-count="${view.length}">
+    <div class="pp-compare">
       <header class="pp-detail__topbar pp-compare__topbar">
         ${navButtonMarkup('back', 'pp-detail__back pp-compare__close', 'Close compare')}
         <h1 class="pp-detail__title" tabindex="-1">Compare</h1>
