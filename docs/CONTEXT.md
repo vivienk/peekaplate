@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. Upload review can generate private ingredient art, and S13 shares the diner renderer. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions.",
+      "summary": "Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. Descriptions need approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. Upload review can generate private ingredient art, and S13 shares the diner renderer. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions. Suggest scans description and unsubmitted inputs.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -510,7 +510,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "2ecf59ad8b8f1e3cac689c8699b13e246036210b3f29c9d8731c88162438e509"
+      "sourceFingerprint": "8ab6b0a89055eb8a0e842975aa3da71553d314d2f433ae8f71670c1c311bdcbd"
     },
     {
       "id": "backend",
@@ -1220,19 +1220,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
-        "processing"
-      ],
-      "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
-      "files": [
-        "processing/src/peekaplate_processing/tripo.py",
-        "processing/tests/test_generate_model.py",
-        "docs/tripo-cutout-to-3d.md"
-      ],
-      "next": "Resume the existing private job separately; offline tests do not establish live provider availability."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
         "contracts",
         "backend",
         "console",
@@ -1391,6 +1378,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/OwnerWorkspace.tsx"
       ],
       "next": "Verify chat, scope invalidation and responsive accessibility before review and production promotion."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "Suggest allergens checks added ingredients, the current description, and unsubmitted ingredient/allergen inputs. Inputs stay intact; proposals require review. Description support participates in stale-proposal pruning and async results are discarded after pending text changes.",
+      "files": [
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "frontend/console/src/owner-menu/DishEditor.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Review and release the console change; local browser evidence does not establish production deployment."
     }
   ]
 }

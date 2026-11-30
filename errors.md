@@ -6172,3 +6172,26 @@ the labeled spans used by the responsive rail and still checks the full order.
 The same run found two mobile workspace scenarios still using the inline
 composer. They now open the Ask AI drawer on mobile and close it before
 continuing to another owner screen.
+
+
+November 30 Suggest input regression: the focused workspace browser test failed
+before the fix because Suggest allergens inspected only added ingredient chips.
+It now checks the current description and unsubmitted ingredient/allergen text.
+The regression asserts proposed tags, unchanged inputs, no duplicate tags,
+source invalidation, and explicit no-allergen-free messaging. Local setup also
+required Node 24.16.0; the host default 24.14.0 failed the engine check.
+The existing description-provenance assertion also needed the newly tracked
+raw description alongside its ingredient chip; its stale-removal assertion is
+retained.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:47:39.717Z","exitCode":1}
+```
+The context check rejected a console summary over its 1,000-character limit;
+the summary was shortened before refreshing its fingerprint.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:48:01.202Z","exitCode":1}
+```
