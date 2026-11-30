@@ -190,6 +190,8 @@ describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
     expect(codes(['coconut-milk'])).toEqual([]);
     expect(codes(['wheat-free flour'])).toEqual([]);
     expect(codes(['egg-free mayo'])).toEqual([]);
+    expect(codes(['Egg and dairy free mayo'])).toEqual([]);
+    expect(codes(['Milk or egg free glaze'])).toEqual([]);
     expect(codes(['Gluten free bread', 'Dairy-free cheese', 'No nuts', 'Vegan mayo'])).toEqual([]);
     expect(codes(['Rice_flour', 'Oat / milk'])).toEqual([]);
   });

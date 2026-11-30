@@ -240,6 +240,9 @@ const ANIMAL: readonly AllergenCode[] = ['milk', 'egg', 'fish', 'crustacean shel
 function ruledOut(words: string): Set<AllergenCode> {
   const out = new Set<AllergenCode>(/\bvegan\b/.test(words) ? ANIMAL : []);
   const named = [
+    ...[...words.matchAll(/\b([a-z]+(?: (?:and|or|nor) [a-z]+)+) free\b/g)].map(
+      (match) => match[1] ?? '',
+    ),
     ...[...words.matchAll(/\b((?:crustacean shellfish|tree nuts?|[a-z]+)) free\b/g)].map(
       (m) => m[1] ?? '',
     ),
