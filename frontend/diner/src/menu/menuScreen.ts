@@ -5,7 +5,6 @@ import {
   type Comparison,
   comparisonDishes,
   dishComparedPayloads,
-  MAX_COMPARE_CHOICES,
   replaceExclusions,
   replaceSide,
   startComparison,
@@ -767,7 +766,6 @@ export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource
     leaveScreen = renderComparePicker(container, {
       menu,
       keptDishes: [dish],
-      selectionLimit: MAX_COMPARE_CHOICES,
       onClose: () => {
         showDetail(dish, from, true);
         container.querySelector<HTMLElement>('.pp-detail__compare')?.focus();
@@ -850,7 +848,6 @@ export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource
     leaveScreen = renderComparePicker(container, {
       menu,
       keptDishes,
-      selectionLimit: 1,
       exclude: replaceExclusions(comparison),
       confirmLabel: 'Replace Dish',
       title: 'Replace Dish',

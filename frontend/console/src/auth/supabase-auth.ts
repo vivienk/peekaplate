@@ -56,6 +56,12 @@ function confirmed(user: User | null): user is User {
 
 export type SignedInOwner = { id: string; email: string };
 
+// A token the provider has just confirmed is reused for later API calls instead of asking the
+// provider again before every request (agreed with Sai, 28 Nov). Any auth event (sign-in, sign-out,
+// token refresh, another owner) bumps sessionVersion and drops it, and it is rechecked after this
+// long at most. The API still verifies the token on every request.
+export const VERIFIED_TOKEN_REUSE_MS = 5 * 60_000;
+
 export function connectOwnerAuth(config: OwnerAuthConfig, fetcher: typeof fetch = fetch) {
   let recovery: {
     client: SupabaseClient;
@@ -64,8 +70,13 @@ export function connectOwnerAuth(config: OwnerAuthConfig, fetcher: typeof fetch 
     abort: AbortController;
   } | null = null;
   let sessionVersion = 0;
+  let verified: { token: string; owner: SignedInOwner; at: number } | null = null;
+  let verifying: { token: string; actorId: string; result: Promise<SignedInOwner | null> } | null =
+    null;
   function clearRecovery() {
     sessionVersion++;
+    verified = null;
+    verifying = null;
     recovery?.abort.abort();
     recovery = null;
   }
@@ -132,35 +143,68 @@ export function connectOwnerAuth(config: OwnerAuthConfig, fetcher: typeof fetch 
     for (const listener of sessionListeners) listener();
   });
 
-  async function signedInOwner(): Promise<SignedInOwner | null> {
-    const { data, error } = await client.auth.getUser();
-    return !error && confirmed(data.user) ? { id: data.user.id, email: data.user.email! } : null;
+  async function verifyOwner(token: string, actorId: string, version: number) {
+    if (verified?.token === token && verified.owner.id === actorId) {
+      const age = Date.now() - verified.at;
+      if (age >= 0 && age < VERIFIED_TOKEN_REUSE_MS) return verified.owner;
+    }
+    if (verifying?.token === token && verifying.actorId === actorId) return verifying.result;
+    const request = {
+      token,
+      actorId,
+      result: client.auth.getUser(token).then(({ data, error }) => {
+        if (
+          version !== sessionVersion ||
+          error ||
+          !confirmed(data.user) ||
+          data.user.id !== actorId
+        )
+          return null;
+        const owner = { id: data.user.id, email: data.user.email! };
+        verified = { token, owner, at: Date.now() };
+        return owner;
+      }),
+    };
+    verifying = request;
+    try {
+      return await request.result;
+    } finally {
+      if (verifying === request) verifying = null;
+    }
   }
 
-  async function accessTokenFor(actorId: string): Promise<string | null> {
+  async function readVerifiedSession(expectedActorId?: string) {
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const version = sessionVersion;
         const { data, error } = await client.auth.getSession();
         const session = data.session;
-        if (error || !session || session.user.id !== actorId) return null;
+        if (error || !session) return null;
+        const actorId = session.user.id;
+        if (expectedActorId !== undefined && actorId !== expectedActorId) return null;
         if (sessionVersion !== version) {
           if (lastActorId === actorId) continue;
           return null;
         }
-        const checked = await client.auth.getUser(session.access_token);
-        if (sessionVersion !== version && lastActorId === actorId) continue;
-        return !checked.error &&
-          confirmed(checked.data.user) &&
-          checked.data.user.id === actorId &&
-          sessionVersion === version
-          ? session.access_token
-          : null;
+        const owner = await verifyOwner(session.access_token, actorId, version);
+        if (sessionVersion !== version) {
+          if (lastActorId === actorId) continue;
+          return null;
+        }
+        return owner ? { owner, token: session.access_token } : null;
       }
       return null;
     } catch {
       return null;
     }
+  }
+
+  async function signedInOwner(): Promise<SignedInOwner | null> {
+    return (await readVerifiedSession())?.owner ?? null;
+  }
+
+  async function accessTokenFor(actorId: string): Promise<string | null> {
+    return (await readVerifiedSession(actorId))?.token ?? null;
   }
 
   function onSessionChange(callback: () => void) {

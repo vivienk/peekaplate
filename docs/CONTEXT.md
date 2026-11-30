@@ -131,7 +131,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "diner",
       "status": "foundation",
-      "summary": "Published menus verify bundle integrity and scoped asset bytes, hashes and dimensions. Static cards/details/Search/Saved/Compare and camera flatten all approved layers; the interactive viewer uses those layers with bounded depth motion. No standalone angle-photo viewer. Approved GLB falls back to interactive 2.5D then original photo. Legacy cutouts remain usable. Serving count is separate from plate size; estimated composition has no original-photo calibration. Production PostHog requires the exact origin and browser privacy consent; Screen 13 iframe sends none. Withdrawn publications deny new content reads. Compare supports an anchor plus two dishes under one comparison ID. Ready viewer exposure is separate from detail timing. Facts and controls remain usable while photos load; synthetic views retain fixture notices. The private S13 preview shares the diner renderer with analytics and persistence disabled. It uses bundled ingredient art and only published menus request public art.",
+      "summary": "Published menus verify bundle integrity and scoped asset bytes, hashes and dimensions. Static cards/details/Search/Saved/Compare and camera flatten all approved layers; the interactive viewer uses those layers with bounded depth motion. No standalone angle-photo viewer. Approved GLB falls back to interactive 2.5D then original photo. Legacy cutouts remain usable. Serving count is separate from plate size; estimated composition has no original-photo calibration. Production PostHog requires the exact origin and browser privacy consent; Screen 13 iframe sends none. Withdrawn publications deny new content reads. Compare shows two dishes and keeps the ID on Replace. Ready viewer exposure is separate from detail timing. Facts and controls remain usable while photos load; synthetic views retain fixture notices. The private S13 preview shares the diner renderer with analytics and persistence disabled. It uses bundled ingredient art and only published menus request public art.",
       "paths": [
         "frontend/diner/index.html",
         "frontend/diner/src/main.ts",
@@ -298,12 +298,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a6af1f8af9e702857bb2441e25db30189d2923a0c0930db5658b3a334b469681"
+      "sourceFingerprint": "7d3ee02ea1a017b7a1379d568117a822e00b36817d879f8f0859c1cf9a86783b"
     },
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant. Questions persist across navigation. Chat summaries and UTC daily opening charts use the dates asked and verify signed values, gaps and zeroes. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review. S13 shares the diner renderer.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Signed owner checks share a request and reuse the same confirmed token for up to five minutes. Workspace code loads separately. Analytics shares dates per owner/restaurant. Chat persists across routes and validates requested report values, gaps and zeroes. KPIs preserve gaps. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require approval, ingredient edits recheck allergens and dismissals persist. One photo starts composition after rights review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code and shares the diner renderer. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -514,7 +514,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "e39578ac5f90cd8f38e02777d4f93959490e38c9ceb7e053b90a24bb3e1dafd5"
+      "sourceFingerprint": "75412eaf53a98e76fa881cf5ba120f08a82796e5903a10984d8a83a2f0fc69ad"
     },
     {
       "id": "backend",
@@ -973,7 +973,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "ba2cfa5effd7f7021698ff1bcb235e064596e4e88d36da6a94dbf1e8f06674c9"
+      "sourceFingerprint": "e0916d628a4b4fda0c549b0dc9d7769d5beefdef7b633ba0111b2a51bc1f951f"
     },
     {
       "id": "agents",
@@ -1035,7 +1035,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "d3038c3709fe94f98f6df149cf5c1d29fa781df52bcd3e89dd3da369116f1569"
+      "sourceFingerprint": "a3308b59dac3c4832c8f0085f9aed5be11467c3f077adbb11d66a0f4c341e339"
     },
     {
       "id": "processing",
@@ -1319,7 +1319,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "diner"
       ],
-      "summary": "Keep dish facts and Back usable while the photo loads. Retain fixture labels and three-dish Compare with pair evidence under one comparison ID. Search and Saved share the plate illustration, and Clear search remains clickable at mobile width.",
+      "summary": "Keep dish facts and Back usable while the photo loads. Retain fixture labels and Compare pair evidence under one comparison ID. Search and Saved share the plate illustration, and Clear search remains clickable at mobile width.",
       "files": [
         "frontend/diner/src/menu/dishDetail.ts",
         "frontend/diner/src/menu/menuScreen.ts",
