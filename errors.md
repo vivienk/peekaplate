@@ -6084,3 +6084,11 @@ approval. Byte-identical generated responses fall back. The workspace browser
 fixture verifies explicit recovery without another upload, alongside the photo
 rights and suggestion gates. Python model-import tests run on Linux because
 the existing model job lock uses fcntl.
+
+GitHub CI run 46453037421 exposed a fixture that returned the original bytes
+as a successful generated reference. The composition parity test now uses a
+distinct shared reference. A separate regression verifies that an unchanged
+provider response retains the original image and produces no approved layers.
+The same run found a Screen 13 test still expecting the removed static angle on
+legacy menus. It now checks the original image, logo, private asset access and
+absence of a separate angle image.

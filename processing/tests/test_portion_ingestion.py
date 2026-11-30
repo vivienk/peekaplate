@@ -2,7 +2,7 @@ import io
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 from pathlib import Path
 from uuid import UUID
@@ -55,17 +55,35 @@ class PortionIngestionTests(unittest.TestCase):
         self.assertIsNone(result['portion'])
 
     def test_manual_and_generated_references_use_same_composition(self):
-        from unittest.mock import Mock
+        reference = self.root / 'reference.png'
+        with Image.open(self.source) as photo:
+            altered = photo.transpose(Image.Transpose.ROTATE_90)
+            try:
+                altered.save(reference)
+            finally:
+                altered.close()
         provider = Mock()
-        provider.normalize.return_value = self.source.read_bytes()
+        provider.normalize.return_value = reference.read_bytes()
         _, generated = self.ingest(normalize_angle=True, angle_provider=provider)
-        _, manual = self.ingest(normalize_angle=True, reference_path=self.source, reference_photo_id=DISH)
+        _, manual = self.ingest(normalize_angle=True, reference_path=reference, reference_photo_id=DISH)
+        self.assertEqual(generated['status'], 'ready')
+        self.assertEqual(manual['status'], 'ready')
         self.assertEqual(generated['portion']['layers'][0]['sha256'], manual['portion']['layers'][0]['sha256'])
         self.assertEqual(generated['portion']['layers'][1]['sha256'], manual['portion']['layers'][1]['sha256'])
         self.assertEqual(generated['portion']['composition']['normalization'], 'generated')
         self.assertEqual(manual['portion']['composition']['normalization'], 'manual')
+        self.assertEqual(generated['portion']['composition']['reference_sha256'], digest(reference.read_bytes()))
         self.assertNotEqual(generated['asset_id'], manual['asset_id'])
         self.assertNotIn('physical_size', generated['portion'])
+
+    def test_unchanged_provider_reference_retains_original_fallback(self):
+        provider = Mock()
+        provider.normalize.return_value = self.source.read_bytes()
+        directory, result = self.ingest(normalize_angle=True, angle_provider=provider)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'angle_normalization_unavailable')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
 
     def test_retry_reuses_verified_output_and_tampering_fails(self):
         directory, first = self.ingest()

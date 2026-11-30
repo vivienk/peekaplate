@@ -1107,7 +1107,7 @@ test('private prepared photos use owner-authenticated blobs and are revoked on l
     .toBe(true);
 });
 
-test('private preview loads the restaurant logo and captured angle through authenticated assets', async ({
+test('private preview loads the logo and original for legacy angle-only menus', async ({
   context,
   page,
 }) => {
@@ -1119,7 +1119,8 @@ test('private preview loads the restaurant logo and captured angle through authe
   await expect(
     diner.getByRole('img', { name: 'Synthetic Bridge Cafe', exact: true }),
   ).toBeVisible();
-  await expect(diner.locator('.pp-card:visible img[data-dish-image="angle"]')).toBeVisible();
+  await expect(diner.getByRole('img', { name: 'Labelled synthetic test image' })).toBeVisible();
+  await expect(diner.locator('.pp-card:visible img[data-dish-image="angle"]')).toHaveCount(0);
   expect(state.previewPhotoReads).toBe(3);
   expect(state.previewPhotoAuth.every((value) => value.startsWith('Bearer '))).toBe(true);
   expect(state.publicPhotoReads).toBe(0);
