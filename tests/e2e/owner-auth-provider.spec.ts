@@ -346,7 +346,7 @@ test('production deep links resume after sign-in and keep orientation through br
   await expect(page).toHaveURL(`${productionOrigin}/restaurant-setup`);
   await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
   await expect(question).toBeEnabled();
-  expect(reportReads).toBe(readsBeforeUnpublish + 1);
+  await expect.poll(() => reportReads).toBe(readsBeforeUnpublish + 1);
   await visit('Overview', '/overview', 'How your menu did this period');
   await askAboutSoup();
   expect(analysisRequests).toBe(questionsBeforeEmptyReport + 1);

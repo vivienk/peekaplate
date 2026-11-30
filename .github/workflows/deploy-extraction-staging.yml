@@ -7,6 +7,11 @@ on:
         description: Reviewed main commit SHA to deploy to staging
         required: true
         type: string
+      operation:
+        description: Deploy reviewed main, or test one decorative image without deployment
+        type: choice
+        default: deploy
+        options: [deploy, probe-openrouter]
 
 permissions:
   contents: read
@@ -17,7 +22,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main' && vars.STAGING_DEPLOYMENT_APPROVED == 'true'
+    if: inputs.operation != 'probe-openrouter' && github.ref == 'refs/heads/main' && vars.STAGING_DEPLOYMENT_APPROVED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: staging
@@ -41,7 +46,44 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           test "$CLOUDFLARE_ACCOUNT_ID" = '51eda1917fd22a9478808a82d2980741'
           test -n "$CLOUDFLARE_API_TOKEN"
-          pnpm exec wrangler deploy --config wrangler.extraction.jsonc
+          test -n "$OPENROUTER_API_KEY"
+          secret_file="$(mktemp)"
+          trap 'rm -f "$secret_file"' EXIT
+          chmod 600 "$secret_file"
+          node -e 'process.stdout.write(JSON.stringify({INGREDIENT_OPENROUTER_API_KEY:process.env.OPENROUTER_API_KEY}))' > "$secret_file"
+          pnpm exec wrangler deploy --config wrangler.extraction.jsonc --secrets-file "$secret_file"
+
+  probe-openrouter:
+    if: inputs.operation == 'probe-openrouter' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The provider key is scoped to this protected environment.
+    environment: staging
+    steps:
+      - name: Check requested revision
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: test "$GITHUB_SHA" = "$EXPECTED_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install frozen processing dependencies without provider credentials
+        run: |
+          python3 -m venv "$RUNNER_TEMP/peekaplate-uv"
+          "$RUNNER_TEMP/peekaplate-uv/bin/pip" install --disable-pip-version-check uv==0.12.10
+          "$RUNNER_TEMP/peekaplate-uv/bin/uv" sync --project processing --extra service --frozen
+      - name: One synthetic coconut icon, no retry or publication
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          test -n "$OPENROUTER_API_KEY"
+          processing/.venv/bin/python scripts/probe-ingredient-openrouter.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ingredient-openrouter-probe
+          path: outputs/ingredient-openrouter-probe/
+          if-no-files-found: ignore
+          retention-days: 7
