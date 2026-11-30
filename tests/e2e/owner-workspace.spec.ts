@@ -1173,6 +1173,11 @@ for (const width of [1440, 390]) {
     workspace.published = () => state.publicationVersion > 0;
     await signIn(page);
     const question = page.getByRole('textbox', { name: 'Ask a report question' });
+    const expectAiAvailable = async () => {
+      if (width <= 900) await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
+      await expect(question).toBeEnabled();
+      if (width <= 900) await page.keyboard.press('Escape');
+    };
     await expect(question).toHaveCount(0);
     await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
     await expect(
@@ -1225,9 +1230,9 @@ for (const width of [1440, 390]) {
     // Figma S13: after publishing, the only action is Go to dashboard.
     await page.getByRole('button', { name: 'Go to dashboard' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toHaveCount(0);
-    await expect(question).toBeEnabled();
+    await expectAiAvailable();
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await expect(question).toBeEnabled();
+    await expectAiAvailable();
     await page.getByRole('button', { name: 'Review and publish' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toBeVisible();
     expect(state.publishes).toHaveLength(1);
@@ -1739,10 +1744,12 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('table')).toBeVisible();
     await capture('owner-report');
     if (process.env.PEEKAPLATE_TEST_OWNER_AI !== 'false') {
+      if (width <= 900) await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
       const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
       await askReportQuestion(panel);
       await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
       await capture('ai-report-synthetic-http');
+      if (width <= 900) await page.keyboard.press('Escape');
     }
     state.reportStatus = 403;
     state.venues = [];

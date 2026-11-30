@@ -81,9 +81,9 @@ describe('FirstDashboard (S12 first dashboard arrival, S6-FE-14 onboarding)', ()
   });
 
   it('lists Restaurant Setup last in the sidebar', () => {
-    const labels = [
-      ...render(figmaState).matchAll(/owner-nav__label">(?:<img[^>]*>)?([^<]+)</g),
-    ].map((m) => m[1]);
+    const labels = [...render(figmaState).matchAll(/owner-nav__text">([^<]+)<\/span>/g)].map(
+      (match) => match[1],
+    );
     expect(labels).toEqual([
       'Overview',
       'AI Insight Report',

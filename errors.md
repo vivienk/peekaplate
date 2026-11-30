@@ -6165,3 +6165,10 @@ A second review found that widening the viewport removes the drawer's
 opener. The drawer now returns focus to the main content when the opener
 has left the DOM. The same browser test reproduces focus loss before the fix
 and checks that the answer persists in the desktop panel.
+
+GitHub CI run 46467684111 found the FirstDashboard navigation-order test was
+still extracting bare text from the old label markup. The assertion now reads
+the labeled spans used by the responsive rail and still checks the full order.
+The same run found two mobile workspace scenarios still using the inline
+composer. They now open the Ask AI drawer on mobile and close it before
+continuing to another owner screen.
