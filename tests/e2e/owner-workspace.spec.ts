@@ -3656,6 +3656,7 @@ for (const partial of [false, true]) {
     await expect(page.getByRole('heading', { name: 'Processing your menu' })).toBeVisible();
     const jobs = state.jobs[venue.venueId]!;
     const item = state.review.items[0]!;
+    item.effective.ingredients = ['Fresh basil', 'Lime zest'];
     state.drafts[venue.venueId] = [
       {
         id: crypto.randomUUID(),
@@ -3687,8 +3688,16 @@ for (const partial of [false, true]) {
     await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue(
       item.effective.name!,
     );
+    const ingredients = page.getByRole('list', { name: 'Ingredients', exact: true });
+    await expect(ingredients).toContainText('Fresh basil');
+    await expect(ingredients.getByRole('button', { name: 'Remove Fresh basil' })).toBeVisible();
+    await ingredients.getByRole('button', { name: 'Remove Lime zest' }).click();
+    await expect(ingredients).not.toContainText('Lime zest');
     await page.getByRole('textbox', { name: /^Dish name/ }).fill('Owner corrected synthetic dish');
     await completeRequiredDish(page);
+    await expect(
+      page.getByText('Draft saved. This has not approved or published your menu.'),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
     await expect.poll(() => state.correctionIds.length).toBe(1);
     expect(item.effective.name).toBe('Owner corrected synthetic dish');
@@ -5310,6 +5319,7 @@ for (const mode of ['new', 'running', 'manual']) {
     page,
   }) => {
     const state = await fixture(context);
+    if (manual) await page.clock.install();
     state.jobs[venue.venueId] = manual
       ? []
       : [
@@ -5347,6 +5357,7 @@ for (const mode of ['new', 'running', 'manual']) {
       reason: 'Reviewed illustration',
     };
     let candidateReads = 0;
+    let previewReads = 0;
     await context.route(`${api}/venues/${venue.venueId}/ingredient-icons/**`, async (route) => {
       const path = new URL(route.request().url()).pathname;
       expect(route.request().headers().authorization).toMatch(/^Bearer /);
@@ -5364,10 +5375,16 @@ for (const mode of ['new', 'running', 'manual']) {
       }
       if (path.endsWith('/candidates')) {
         candidateReads++;
+        if (manual && candidateReads === 1) return route.fulfill({ json: { candidates: [] } });
+        if (manual && candidateReads === 2) return route.fulfill({ status: 503 });
         if (alreadyRunning && candidateReads < 3) candidate.status = 'generating';
         return route.fulfill({ json: { candidates: generated ? [candidate] : [] } });
       }
-      if (path.endsWith(candidateId)) return route.fulfill({ json: { ...candidate, approval } });
+      if (path.endsWith(candidateId)) {
+        const preview =
+          manual && ++previewReads === 1 ? { ...approval, pngBase64: 'eA==' } : approval;
+        return route.fulfill({ json: { ...candidate, approval: preview } });
+      }
       if (path.endsWith('/review')) {
         expect(route.request().postDataJSON()).toEqual(approval);
         approvals++;
@@ -5381,12 +5398,24 @@ for (const mode of ['new', 'running', 'manual']) {
       return route.abort();
     });
     await signIn(page);
+    if (manual) {
+      await expect.poll(() => candidateReads).toBe(2);
+      await page.clock.runFor(31_000);
+    }
     await expect(page.getByRole('button', { name: 'Review coconut' })).toBeVisible();
     expect(approvals).toBe(0);
     await page.getByRole('button', { name: 'Review coconut' }).click();
-    await expect(
-      page.getByRole('img', { name: 'coconut illustration awaiting review' }),
-    ).toBeVisible();
+    if (manual) {
+      await expect(page.getByText(/This preview could not be displayed/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Approve illustration' })).toBeDisabled();
+      expect(approvals).toBe(0);
+      await page.getByRole('button', { name: 'Review coconut' }).click();
+    }
+    const icon = page.getByRole('img', { name: 'coconut illustration awaiting review' });
+    await expect(icon).toBeVisible();
+    await expect
+      .poll(() => icon.evaluate((element: HTMLImageElement) => element.naturalWidth))
+      .toBeGreaterThan(0);
     await page.getByRole('button', { name: 'Approve illustration' }).click();
     await expect(page.getByText('coconut — approved')).toBeVisible();
     expect(approvals).toBe(1);

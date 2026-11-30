@@ -19,6 +19,7 @@ export function IngredientArtwork({
   callbacks.current = { getAccessToken, onAccessFailure };
   const [candidates, setCandidates] = useState<ArtworkCandidate[]>([]);
   const [selected, setSelected] = useState<ArtworkCandidate | null>(null);
+  const [imageReady, setImageReady] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -39,18 +40,29 @@ export function IngredientArtwork({
       if (!controller.signal.aborted) setCandidates(rows);
       return rows.some((row) => row.status === 'generating');
     };
+    const unavailable = (error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403)) {
+        setCandidates([]);
+        setSelected(null);
+        callbacks.current.onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
+        return;
+      }
+      setMessage(
+        'Ingredient illustrations are unavailable right now. You can keep reviewing dishes.',
+      );
+      if (!(error instanceof OwnerMenuApiError && error.status === 404))
+        poll = setTimeout(() => void pollPending(), 30_000);
+    };
     const pollPending = async () => {
       try {
         const generating = await refresh();
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          setMessage('Review each illustration before it appears on your diner menu.');
           poll = setTimeout(() => void pollPending(), generating ? 3000 : 30000);
+        }
       } catch (error) {
-        if (controller.signal.aborted) return;
-        if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403)) {
-          setCandidates([]);
-          setSelected(null);
-          callbacks.current.onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
-        } else setMessage('Artwork status is unavailable. Reload artwork to check again.');
+        unavailable(error);
       }
     };
     void (async () => {
@@ -63,19 +75,9 @@ export function IngredientArtwork({
             await refresh();
           }
         }
-        if (!controller.signal.aborted)
-          setMessage('Review each illustration before it appears on your diner menu.');
         if (!controller.signal.aborted) await pollPending();
       } catch (error) {
-        if (controller.signal.aborted) return;
-        if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403)) {
-          setCandidates([]);
-          setSelected(null);
-          callbacks.current.onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
-        } else
-          setMessage(
-            'Ingredient illustrations are unavailable right now. Your menu and dish review are still available.',
-          );
+        unavailable(error);
       }
     })();
     return () => {
@@ -129,7 +131,10 @@ export function IngredientArtwork({
                 disabled={busy}
                 onClick={() =>
                   void act(async () => {
-                    if (client) setSelected(await client.artworkCandidate(venueId, candidate.id));
+                    if (!client) return;
+                    setSelected(null);
+                    setImageReady(false);
+                    setSelected(await client.artworkCandidate(venueId, candidate.id));
                   })
                 }
               >
@@ -143,14 +148,20 @@ export function IngredientArtwork({
         <div>
           <h3>{selected.label}</h3>
           <img
+            key={selected.id}
             src={`data:image/png;base64,${selected.approval.pngBase64}`}
             alt={`${selected.label} illustration awaiting review`}
             width="96"
             height="96"
+            onLoad={(event) => setImageReady(event.currentTarget.naturalWidth > 0)}
+            onError={() => {
+              setImageReady(false);
+              setMessage('This preview could not be displayed. Reload artwork to try again.');
+            }}
           />
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !imageReady}
             onClick={() =>
               void act(async () => {
                 if (!client || !selected.approval) return;

@@ -6135,3 +6135,10 @@ CI run 46469028191 passed 103 workspace browser cases but the revocation case ti
 a button already removed by an in-flight artwork authorization read. The fixture now revokes on
 the explicit menu reload request, preserving the assertion that revoked private state disappears.
 Application revocation behavior is unchanged.
+
+The manual-only artwork browser scenario reproduced a vanished Review control
+after an empty list and one transient read failure. The same read-only polling
+now resumes after transient failures and stops on authorization loss or a
+disabled endpoint. The regression also checks that a broken preview cannot
+be approved and that the next valid image decodes. The OCR browser fixtures
+now supply named ingredients and assert the editable proposed values in S09.
