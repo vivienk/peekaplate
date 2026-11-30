@@ -17,7 +17,6 @@ import { verifySyntheticCompleteness } from './owner-ai/synthetic-completeness';
 import type { PreparedStorage } from './owner-prepare';
 import {
   OWNER_BATCH_MS,
-  OWNER_BATCH_SETTLE_MS,
   readBatchedOwnerReport,
   readDailyOwnerReport,
 } from './owner-report-batches';
@@ -28,10 +27,8 @@ import {
   PRODUCTION_REPORT_FILTER,
   REPORT_PUBLICATION_FILTER,
   REPORT_PUBLICATIONS,
-  TODAY_REPORT_EVIDENCE,
 } from './owner-report-evidence';
 import { evaluateBatchFreshness } from './owner-report-freshness';
-import type { LivePostHogOwnerEvent } from './owner-report-posthog';
 import { readReportPublications } from './owner-report-publications';
 import { readOwnerReportSummary } from './owner-report-summary';
 
@@ -44,7 +41,6 @@ type ReportOptions = {
   includeDisplayActions?: boolean;
   syntheticSeal?: string;
   validationNow?: Date;
-  readTodayEvents?: (venueId: string, start: Date, end: Date) => Promise<LivePostHogOwnerEvent[]>;
   productionPublications?: { storage: PreparedStorage; origin: string };
   productionDay?: boolean;
   productionToday?: boolean;
@@ -93,11 +89,7 @@ export async function readOwnerReport(
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [venueId]);
 
     const { productionDishDayStart, productionDishLiveStart, dateRange } = options;
-    if (
-      dateRange &&
-      source === 'production' &&
-      (!options.readTodayEvents || !options.productionPublications)
-    )
+    if (dateRange && source === 'production' && !options.productionPublications)
       throw new AuthUnavailableError();
     const legacyCutover =
       productionDishLiveStart &&
@@ -115,7 +107,7 @@ export async function readOwnerReport(
           undefined,
           source === 'production' ? (legacyCutover ?? dateRange.end) : undefined,
         )
-      : source === 'production' && options.readTodayEvents && options.productionPublications
+      : source === 'production' && options.productionPublications
         ? options.productionDay || options.productionToday
           ? await readDailyOwnerReport(
               venueId,
@@ -177,32 +169,19 @@ export async function readOwnerReport(
 async function readReportEvidence(
   client: Client,
   venueId: string,
-  start: Date,
   end: Date,
-  batch: boolean,
   options: ReportOptions,
-  publicationStart = start,
-  asOf?: Date,
+  publicationStart: Date,
 ): Promise<OwnerReportLiveEvidence> {
-  if (!options.productionPublications || !options.readTodayEvents) throw new AuthUnavailableError();
+  if (!options.productionPublications) throw new AuthUnavailableError();
   const { storage, origin } = options.productionPublications;
-  // Ranges use their request anchor. Scheduled releases use their earliest release time.
-  const today = new Date(asOf?.getTime() ?? end.getTime() + (batch ? OWNER_BATCH_SETTLE_MS : 0));
-  today.setUTCHours(0, 0, 0, 0);
-  const starts = new Date(Math.max(today.getTime(), start.getTime()));
-  const evidence = {
-    start: today,
-    events: end > starts ? await options.readTodayEvents(venueId, starts, end) : [],
-  };
   return {
-    ...evidence,
     publications: await readReportPublications(
       client,
       storage,
       origin,
       venueId,
       end,
-      evidence,
       publicationStart,
     ),
   };
@@ -218,7 +197,7 @@ async function advanceDailyReport(
 ) {
   const midnight = midnightReport.summary;
   if (!midnight) throw new AuthUnavailableError();
-  const evidence = await readReportEvidence(client, venueId, start, end, true, options);
+  const evidence = await readReportEvidence(client, venueId, end, options, start);
   const summary = await readOwnerReportSummary(
     client,
     venueId,
@@ -260,16 +239,13 @@ async function measureReport(
       ? rangeDishCutover
       : windowStart);
   const liveEvidence =
-    source === 'production' && options.readTodayEvents
+    source === 'production' && options.productionPublications
       ? await readReportEvidence(
           client,
           venueId,
-          dateRange ? baselineStart : productionToday ? windowStart : dishStart,
           now,
-          isBatch,
           options,
           productionToday ? windowStart : baselineStart,
-          dateRange?.asOf,
         )
       : undefined;
   const query = liveEvidence
@@ -640,10 +616,10 @@ const TEST_OWNER_REPORT_QUERY = OWNER_REPORT_QUERY.replace(
   'FROM app_private.owner_observation_v1 obs',
   'FROM app_private.owner_test_observation_v1 obs',
 );
-// The capture provider supplies inclusion IDs. Canonical facts retain authority over scope and values.
+// Canonical PostgreSQL facts and verified published menus are authoritative for production reports.
 const PRODUCTION_OWNER_REPORT_QUERY = OWNER_REPORT_QUERY.replace(
   'WITH filtered_observations AS',
-  `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, filtered_observations AS`,
+  `WITH ${REPORT_PUBLICATIONS}, filtered_observations AS`,
 ).replace(
   'AND obs.dish_id IS NOT NULL',
   `AND obs.dish_id IS NOT NULL AND dish.dish_id IS NOT NULL
