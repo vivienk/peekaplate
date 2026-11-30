@@ -46,7 +46,7 @@ export function reportUrl(
   const base = apiBase.replace(/\/+$/, '');
   const query = new URLSearchParams(
     base === PRODUCTION_OWNER_API_ORIGIN
-      ? 'source=production&displayActions=true'
+      ? 'source=production&displayActions=true&summaryMetrics=true'
       : 'source=synthetic',
   );
   if (range) {

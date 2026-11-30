@@ -68,6 +68,8 @@ it('allows a single opening in an explicit range and keeps other summary modes s
   Object.assign(range.current.dish_opens, { value: 1, status: 'NORMAL' });
   expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
   Object.assign(range.current.portion_previews_shown, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
+  Object.assign(range.current.verified_orders, { value: 1, status: 'NORMAL' });
   expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(false);
 });
 

@@ -182,12 +182,7 @@ function summarySchema(
     });
 }
 export const OwnerReportSummarySchema = summarySchema(false);
-export const OwnerReportRangeSummarySchema = summarySchema(
-  true,
-  false,
-  OWNER_REPORT_MAX_RANGE_DAYS,
-  false,
-);
+export const OwnerReportRangeSummarySchema = summarySchema(true, true, OWNER_REPORT_MAX_RANGE_DAYS);
 export const ProductionBatchSummarySchema = summarySchema(true);
 export const ProductionDaySummarySchema = summarySchema(true, true);
 export const OWNER_PRODUCTION_BATCH_VERSION = 'production.batch.v1';
@@ -508,7 +503,8 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
           end <= ownerReportMidnight(new Date(start), 1).getTime() &&
           at(baseline.start_time) === ownerReportMidnight(new Date(start), -1).getTime() &&
           at(metadata.generated_at) === end &&
-          summary.current.avg_interaction_time_seconds.status === 'MISSING' &&
+          (summary.current.avg_interaction_time_seconds.status === 'MISSING' ||
+            (today && end > start && at(window.start_time) === start)) &&
           (today || summary.current.portion_previews_shown.status === 'MISSING') &&
           !summary.daily_opens
         : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
@@ -523,7 +519,10 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
         (start % UTC_DAY_MS === 0 &&
           end - start <= MAX_RANGE_MS &&
           at(metadata.generated_at) === end &&
-          summary.daily_opens !== undefined);
+          summary.daily_opens !== undefined &&
+          (dishStart === start ||
+            (summary.current.portion_previews_shown.status === 'MISSING' &&
+              summary.baseline.portion_previews_shown.status === 'MISSING')));
       if (
         !validDishStart ||
         at(dishPeriod.end_time) !== at(window.end_time) ||

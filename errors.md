@@ -5856,6 +5856,41 @@ chart. The [report tests](backend/src/owner-report-summary.test.ts) cover a
 one-opening day and a one-session dish inside an eligible range. Dish metrics
 begin at the production cutover. The legacy rolling report retains its daily gate.
 
+## 2026-11-30 Analytics navigation reset the range and rejected Avg time wording
+
+Leaving Overview dropped the selected range when building the report request.
+Dish Performance loaded the latest report and the AI used that reference. The
+question parser also rejected “Which dish has more avg time?” despite its
+visible Avg time column. The [workspace browser regression](tests/e2e/owner-workspace.spec.ts)
+checks the shared date selection, restaurant isolation and visible timing
+answer. The [question tests](backend/src/owner-ai/questions.test.ts) cover the
+exact wording, the measured rank and abstention when timing is unavailable.
+
+The first #306 workspace CI run still served the default report fixture for a
+“this week” question. The corrected test supplies the independently signed UTC
+week and rejects a forged count from the dashboard report. The runtime stayed
+the same.
+
+## 2026-11-30 Possessive weekly questions used Today instead
+
+Production accepted “Give me the past week’s report of dishes” but reused the
+selected Today report. The answer parser understood the wording, but the
+shared date resolver missed the possessive in the leading weekly phrase. The
+[range resolver regressions](packages/contracts/src/owner-question-period.test.ts)
+verify straight and curly apostrophes and distinguish the past seven days from
+the previous calendar week.
+The [workspace browser fixture](tests/e2e/owner-workspace.spec.ts) now pins
+its October clock and checks the separately signed weekly request.
+
+The Overview summary also withheld current Pacific timing and all UTC-range
+2.5D totals. The [production report integration](backend/src/owner-production-report.integration.ts)
+checks measured values, a pre-cutover gap and the older console response. The
+Suggested action read depended on an optional signed AI reference and rejected
+valid venue counts when dish coverage was empty. The
+[suggestion regression](frontend/console/src/owner/ReportReviewSuggestion.test.tsx)
+checks recorded venue counts and the genuinely empty case. Approval still
+requires a signed report and current publication.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}

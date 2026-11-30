@@ -20,6 +20,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/fixtures/observation.v2/fixtures.json",
         "packages/contracts/fixtures/observation.v2/README.md",
         "packages/contracts/src/owner-report.ts",
+        "packages/contracts/src/owner-question-period.ts",
+        "packages/contracts/src/owner-question-period.test.ts",
         "packages/contracts/src/owner-report.test.ts",
         "packages/contracts/src/review-candidates.ts",
         "packages/contracts/src/review-candidates.test.ts",
@@ -91,7 +93,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "c22a6499d6da5e5b6ae85c2adad0b7a92a72b5000b5090c5e6ce668b13d297e5"
+      "sourceFingerprint": "c885a6f72d291c28c58358486a952e9780c5b47f4934eeb0b2898fc7b4378bf6"
     },
     {
       "id": "tokens",
@@ -299,7 +301,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Metrics retain gaps and validate advertised date-range capabilities. Questions remain editable during reference renewal; greetings need no report. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and two dietary labels; suggestions require review, ingredient edits recheck allergen support, description dismissals persist and typed aliases map to codes. One uploaded photo starts composition after rights and suggestion review; optional same-serving references also require confirmation. Saved editor reopening is read-only. Production email confirmation returns to sign-in; Screen 5 creates the first restaurant. S13 verifies its share URL and shows its QR code. Staging/local retain their entry steps.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -472,6 +474,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/menu-snapshot.test.ts",
         "frontend/console/src/owner/owner-actions-api.ts",
         "frontend/console/src/owner/owner-actions-api.test.ts",
+        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.test.tsx",
         "frontend/console/src/owner-dashboard/live-pages.test.tsx",
         "frontend/console/src/owner-menu/dish-assistance-api.test.ts",
         "docs/owner-flow-retest.md",
@@ -496,7 +500,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8fc48092b1c4253ebbbc9eece7c1f8e1317a4418d2f0aa8b9f60fef396fc997e"
+      "sourceFingerprint": "0119dc9f8e970a216bc1abb8cf98862922609850ccb0ca6bbb19e2211dd6e7a7"
     },
     {
       "id": "backend",
@@ -786,7 +790,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "46664cfea9939fb9abc54c9d498793f78ce80c592be3c0052600c8c9f83ad087"
+      "sourceFingerprint": "176b9d21c3cb7b0b92be7739d0ed1997bf5f0734b775c5fe8cd46deb5b85017f"
     },
     {
       "id": "database",
@@ -949,7 +953,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "258a7cc61462d47f8b02831d8b6f5e57c55b3c8b22255350a6d3a0da23601afe"
+      "sourceFingerprint": "9a79f02c23967a202b82849fd3197f5605e3a0cdc44ca7149d5735f7acde803b"
     },
     {
       "id": "agents",
@@ -1201,7 +1205,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Overview and descriptive signed question replies bind the exact selected and effective periods. Unknown freshness stays visible.",
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Updated consoles receive measured current-day timing and verified range 2.5D totals for complete eligible periods. Possessive weekly dish summaries use their own signed UTC reports. Suggested action can use validated previous-period counts with an explicit label, and published Dish Performance never substitutes drafts for measured rows. Unknown freshness stays visible.",
       "files": [
         "backend/src/owner-report-posthog.ts",
         "backend/src/owner-report-posthog.test.ts",
