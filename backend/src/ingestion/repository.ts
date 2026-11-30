@@ -1,5 +1,9 @@
 import type { StructuredDishDraft } from '@peekaplate/contracts';
-import { placeholderLabels, recordArtworkPlaceholders } from '../ingredient-artwork-placeholders';
+import {
+  placeholderLabels,
+  queueArtworkGeneration,
+  recordArtworkPlaceholders,
+} from '../ingredient-artwork-placeholders';
 
 export type DatabaseClient = {
   query<R = Record<string, unknown>>(
@@ -428,6 +432,8 @@ export async function persistExtractedDrafts(
       jobId: params.jobId,
       labels: placeholderLabels(params.drafts),
     });
+    // New labels wake the scheduled icon generator; the owner still approves every icon.
+    await queueArtworkGeneration(client, params.tenantId, placeholderCount);
 
     // 5. Finalize job status and release lease
     const completionResult = await client.query(

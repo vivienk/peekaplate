@@ -131,7 +131,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "diner",
       "status": "foundation",
-      "summary": "Published menus verify bundle integrity and scoped asset bytes, hashes and dimensions. Static cards/details/Search/Saved/Compare and camera flatten all approved layers; the interactive viewer uses those layers with bounded depth motion. No standalone angle-photo viewer. Approved GLB falls back to interactive 2.5D then original photo. Legacy cutouts remain usable. Serving count is separate from plate size; estimated composition has no original-photo calibration. Production PostHog requires the exact origin and browser privacy consent; Screen 13 iframe sends none. Withdrawn publications deny new content reads. Compare supports an anchor plus two dishes under one comparison ID. Ready viewer exposure is separate from detail timing. Facts and controls remain usable while photos load; synthetic views retain fixture notices. The private S13 preview shares diner rendering with analytics and persistence disabled.",
+      "summary": "Published menus verify bundle integrity and scoped asset bytes, hashes and dimensions. Static cards/details/Search/Saved/Compare and camera flatten all approved layers; the interactive viewer uses those layers with bounded depth motion. No standalone angle-photo viewer. Approved GLB falls back to interactive 2.5D then original photo. Legacy cutouts remain usable. Serving count is separate from plate size; estimated composition has no original-photo calibration. Production PostHog requires the exact origin and browser privacy consent; Screen 13 iframe sends none. Withdrawn publications deny new content reads. Compare supports an anchor plus two dishes under one comparison ID. Ready viewer exposure is separate from detail timing. Facts and controls remain usable while photos load; synthetic views retain fixture notices. The private S13 preview shares the diner renderer with analytics and persistence disabled. It uses bundled ingredient art and only published menus request public art.",
       "paths": [
         "frontend/diner/index.html",
         "frontend/diner/src/main.ts",
@@ -298,12 +298,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "bf6af5e181f73d0f586e5e871fe14fe92bf16e1334d6db32542f8ac27ed993db"
+      "sourceFingerprint": "a6af1f8af9e702857bb2441e25db30189d2923a0c0930db5658b3a334b469681"
     },
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. Upload review can generate private ingredient art, and S13 shares the diner renderer. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review. S13 shares the diner renderer. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -511,7 +511,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "2fe23f0f3346d8a60f488101b38d4e5049b3856ba47523ad063f6cf3b6068c07"
+      "sourceFingerprint": "0d1509540149e3e083e6917cf74684d10e05c789fcab2bbff1d60e85e90d5ba3"
     },
     {
       "id": "backend",
@@ -788,6 +788,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/wrangler.extraction.production.jsonc",
         "backend/src/bundle-producer/approved-visuals.ts",
         "backend/src/bundle-producer/approved-visuals.test.ts",
+        "backend/src/ingredient-artwork-autogen.ts",
+        "migrations/20261130120000_ingredient_artwork_candidates.sql",
         "backend/src/ingredient-artwork-generation.ts",
         "backend/src/ingredient-artwork-generation.integration.ts",
         "migrations/20261130010000_ingredient_artwork_generation.sql",
@@ -805,7 +807,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "a4d42ce77beab77d882d5889467c277d8cfba53e06fb6366aa4bb773ff952022"
+      "sourceFingerprint": "dc0f32a7396e847a6a280b95b1d3a4fb4df596017bda8ba6ca8e48a6e364ac69"
     },
     {
       "id": "database",
@@ -1183,7 +1185,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "05952d52b07614aea686ddadb4eaaa53f5f6b3e60ecf5c9be38e1f47b7a7b2c8"
+      "sourceFingerprint": "a281d7d29c6a6e13ea52f4ab318bb2e610e309cdc1c6af05505c0e8352cb4e3e"
     },
     {
       "id": "assets",

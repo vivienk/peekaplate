@@ -1127,6 +1127,30 @@ test('private preview loads the logo and original for legacy angle-only menus', 
   expect(state.publishes).toHaveLength(0);
 });
 
+test('private draft ingredients display bundled artwork without public artwork requests', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await preparedPublication(context, true);
+  const artworkRequests: string[] = [];
+  await context.route('**/public/venues/*/ingredient-icons**', async (route) => {
+    artworkRequests.push(route.request().url());
+    await route.abort();
+  });
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
+  const diner = page.frameLocator('iframe[title="Draft diner menu"]');
+  await diner.getByRole('button', { name: 'Open Synthetic Garden Soup' }).click();
+  const ingredient = diner.getByRole('group', { name: 'Coconut', exact: true });
+  await expect(ingredient.getByText('Coconut', { exact: true })).toBeVisible();
+  const icon = ingredient.locator('img');
+  await expect(icon).toBeVisible();
+  await expect.poll(() => icon.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+  expect(artworkRequests).toEqual([]);
+});
+
 test('private cutout-only preview opens the same interactive renderer without public asset reads', async ({
   context,
   page,
@@ -2206,8 +2230,13 @@ test('revoked menu access removes saved private state and reloads memberships', 
   const state = await fixture(context);
   await signIn(page);
   await expect(page.getByRole('button', { name: 'Reload saved work', exact: true })).toBeVisible();
-  state.menuStatus = 403;
-  state.venues = [];
+  // Revoke on the reload request itself. Background artwork reads may otherwise
+  // detect revocation and remove the button before Playwright can click it.
+  await context.route(`${api}/venues/${venue.venueId}/menus/jobs`, async (route) => {
+    state.menuStatus = 403;
+    state.venues = [];
+    await route.fallback();
+  });
   await page.getByRole('button', { name: 'Reload saved work', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
   await expect(page.getByRole('heading', { name: venue.name })).toHaveCount(0);
@@ -3750,6 +3779,7 @@ for (const partial of [false, true]) {
     await expect(page.getByRole('heading', { name: 'Processing your menu' })).toBeVisible();
     const jobs = state.jobs[venue.venueId]!;
     const item = state.review.items[0]!;
+    item.effective.ingredients = ['Fresh basil', 'Lime zest'];
     state.drafts[venue.venueId] = [
       {
         id: crypto.randomUUID(),
@@ -3781,8 +3811,16 @@ for (const partial of [false, true]) {
     await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue(
       item.effective.name!,
     );
+    const ingredients = page.getByRole('list', { name: 'Ingredients', exact: true });
+    await expect(ingredients).toContainText('Fresh basil');
+    await expect(ingredients.getByRole('button', { name: 'Remove Fresh basil' })).toBeVisible();
+    await ingredients.getByRole('button', { name: 'Remove Lime zest' }).click();
+    await expect(ingredients).not.toContainText('Lime zest');
     await page.getByRole('textbox', { name: /^Dish name/ }).fill('Owner corrected synthetic dish');
     await completeRequiredDish(page);
+    await expect(
+      page.getByText('Draft saved. This has not approved or published your menu.'),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
     await expect.poll(() => state.correctionIds.length).toBe(1);
     expect(item.effective.name).toBe('Owner corrected synthetic dish');
@@ -5414,26 +5452,31 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
   expect(state.verificationCommands).toHaveLength(1);
 });
 
-for (const alreadyRunning of [false, true]) {
-  test(`uploaded menu generates private ingredient candidates and waits for owner approval (already running: ${alreadyRunning})`, async ({
+for (const mode of ['new', 'running', 'manual']) {
+  const alreadyRunning = mode !== 'new';
+  const manual = mode === 'manual';
+  test(`uploaded menu generates private ingredient candidates and waits for owner approval (${mode})`, async ({
     context,
     page,
   }) => {
     const state = await fixture(context);
-    state.jobs[venue.venueId] = [
-      {
-        id: JOB,
-        source_type: 'pdf',
-        status: 'complete',
-        attempt_count: 1,
-        max_attempts: 3,
-        error_code: null,
-        draft_count: 1,
-        created_at: '2026-11-29T00:00:00Z',
-        started_at: '2026-11-29T00:00:01Z',
-        finished_at: '2026-11-29T00:00:02Z',
-      },
-    ];
+    if (manual) await page.clock.install();
+    state.jobs[venue.venueId] = manual
+      ? []
+      : [
+          {
+            id: JOB,
+            source_type: 'pdf',
+            status: 'complete',
+            attempt_count: 1,
+            max_attempts: 3,
+            error_code: null,
+            draft_count: 1,
+            created_at: '2026-11-29T00:00:00Z',
+            started_at: '2026-11-29T00:00:01Z',
+            finished_at: '2026-11-29T00:00:02Z',
+          },
+        ];
     const candidateId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     let generated = alreadyRunning,
       approved = false,
@@ -5455,6 +5498,7 @@ for (const alreadyRunning of [false, true]) {
       reason: 'Reviewed illustration',
     };
     let candidateReads = 0;
+    let previewReads = 0;
     await context.route(`${api}/venues/${venue.venueId}/ingredient-icons/**`, async (route) => {
       const path = new URL(route.request().url()).pathname;
       expect(route.request().headers().authorization).toMatch(/^Bearer /);
@@ -5472,11 +5516,17 @@ for (const alreadyRunning of [false, true]) {
       }
       if (path.endsWith('/candidates')) {
         candidateReads++;
+        if (manual && candidateReads === 1) return route.fulfill({ json: { candidates: [] } });
+        if (manual && candidateReads === 2) return route.fulfill({ status: 503 });
         if (alreadyRunning && candidateReads < 3) candidate.status = 'generating';
         return route.fulfill({ json: { candidates: generated ? [candidate] : [] } });
       }
-      if (path.endsWith(candidateId)) return route.fulfill({ json: { ...candidate, approval } });
-      if (path.endsWith('/review')) {
+      if (path.endsWith(candidateId)) {
+        const preview =
+          manual && ++previewReads === 1 ? { ...approval, pngBase64: 'eA==' } : approval;
+        return route.fulfill({ json: { ...candidate, approval: preview } });
+      }
+      if (path.endsWith(`/candidates/${candidateId}/approve`)) {
         expect(route.request().postDataJSON()).toEqual(approval);
         approvals++;
         approved = true;
@@ -5489,15 +5539,27 @@ for (const alreadyRunning of [false, true]) {
       return route.abort();
     });
     await signIn(page);
+    if (manual) {
+      await expect.poll(() => candidateReads).toBe(2);
+      await page.clock.runFor(31_000);
+    }
     await expect(page.getByRole('button', { name: 'Review coconut' })).toBeVisible();
     expect(approvals).toBe(0);
     await page.getByRole('button', { name: 'Review coconut' }).click();
-    await expect(
-      page.getByRole('img', { name: 'coconut illustration awaiting review' }),
-    ).toBeVisible();
+    if (manual) {
+      await expect(page.getByText(/This preview could not be displayed/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Approve illustration' })).toBeDisabled();
+      expect(approvals).toBe(0);
+      await page.getByRole('button', { name: 'Review coconut' }).click();
+    }
+    const icon = page.getByRole('img', { name: 'coconut illustration awaiting review' });
+    await expect(icon).toBeVisible();
+    await expect
+      .poll(() => icon.evaluate((element: HTMLImageElement) => element.naturalWidth))
+      .toBeGreaterThan(0);
     await page.getByRole('button', { name: 'Approve illustration' }).click();
     await expect(page.getByText('coconut — approved')).toBeVisible();
     expect(approvals).toBe(1);
-    expect(generationCalls).toBe(alreadyRunning ? 1 : 2);
+    expect(generationCalls).toBe(manual ? 0 : alreadyRunning ? 1 : 2);
   });
 }

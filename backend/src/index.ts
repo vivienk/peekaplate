@@ -92,6 +92,11 @@ import {
 } from './ingestion/repository';
 import { createHttpPythonExtractor } from './ingestion/transport';
 import { readMenuUpload, storeAndDispatchUpload } from './ingestion/upload';
+import {
+  ARTWORK_GENERATION_CRON,
+  autogenEnabled,
+  generateArtworkCandidates,
+} from './ingredient-artwork-autogen';
 import { registerArtworkRoutes } from './ingredient-artwork-routes';
 import {
   createMenuTokenVerifier,
@@ -205,6 +210,8 @@ export type Bindings = {
   OWNER_AI_REPORT_REFERENCE_SECRET?: string;
   OWNER_AI_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   INGREDIENT_ARTWORK_ENABLED?: string;
+  /** 'true' lets the scheduled job generate icon candidates (owner approval still required). */
+  INGREDIENT_ARTWORK_AUTOGEN?: string;
   APP_ENV?: string;
   OWNER_WORKFLOW_ENABLED?: string;
   OWNER_PRODUCTION_REPORTS_ENABLED?: string;
@@ -1388,7 +1395,10 @@ export function createApp(services: Dependencies = dependencies) {
     onError: (c) => c.json({ error: 'body_too_large' }, 413),
   });
   app.use('/venues/*', async (c, next) => {
-    if (c.req.method === 'POST' && /^\/venues\/[^/]+\/ingredient-icons\/review$/.test(c.req.path))
+    if (
+      c.req.method === 'POST' &&
+      /^\/venues\/[^/]+\/ingredient-icons\/(?:review|candidates\/[^/]+\/approve)$/.test(c.req.path)
+    )
       return artworkLimit(c, next);
     if (
       c.req.method === 'PUT' &&
@@ -2822,12 +2832,44 @@ function hasStagingMethods<T extends { list?: unknown; delete?: unknown; get?: u
   return hasListAndDelete(storage) && typeof storage.get === 'function';
 }
 
+export const handleArtworkGeneration = async (
+  event: unknown,
+  env: ScheduledEnv,
+  createClient: (connectionString: string) => Client = (connectionString) =>
+    new Client({ connectionString, connectionTimeoutMillis: 5000 }),
+  fetchImpl?: typeof fetch,
+) => {
+  const cron = (event as { cron?: unknown } | null)?.cron;
+  if (cron !== undefined && cron !== ARTWORK_GENERATION_CRON) return;
+  if (!autogenEnabled(env)) return;
+  const storage = env.INGREDIENT_ARTWORK_BUCKET ?? env.INGESTION_REPORTS_BUCKET;
+  const connectionString =
+    env.APP_ENV === 'local' ? env.LOCAL_DATABASE_URL : env.HYPERDRIVE?.connectionString;
+  if (!storage?.put || !connectionString) return;
+  const client = createClient(connectionString);
+  try {
+    await client.connect();
+    const result = await generateArtworkCandidates({
+      client,
+      env,
+      ...(fetchImpl ? { fetchImpl } : {}),
+    });
+    if (result.attempted)
+      console.log(JSON.stringify({ event: 'ingredient_artwork_autogen', ...result }));
+  } catch {
+    console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_error' }));
+  } finally {
+    await client.end().catch(() => {});
+  }
+};
+
 export const handleScheduled = async (
   _event: unknown,
   env: ScheduledEnv,
   createClient: (connectionString: string) => Client = (connectionString) =>
     new Client({ connectionString, connectionTimeoutMillis: 5000 }),
 ) => {
+  if ((_event as { cron?: unknown } | null)?.cron === ARTWORK_GENERATION_CRON) return;
   const orderStorage =
     env.ORDER_OUTCOME_ARCHIVE_BUCKET ?? env.ORDER_IMPORT_BUCKET ?? env.INGESTION_REPORTS_BUCKET;
   const stagingStorage = env.INGESTION_REPORTS_BUCKET;
@@ -2999,7 +3041,10 @@ export const handleScheduled = async (
   }
 };
 
-export const scheduled = (event: unknown, env: Bindings) => handleScheduled(event, env);
+export const scheduled = async (event: unknown, env: Bindings) => {
+  await handleScheduled(event, env);
+  await handleArtworkGeneration(event, env);
+};
 
 const defaultApp = createApp();
 const defaultObservationQueue = createObservationQueueHandler();

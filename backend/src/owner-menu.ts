@@ -10,6 +10,7 @@ import {
 import type { Client } from 'pg';
 import { CommandError } from './dish-command';
 import { type DishDraftRow, IngestionError } from './ingestion/repository';
+import { noteDraftArtwork } from './ingredient-artwork-placeholders';
 import { authorizeStaffVenue } from './staff-venue';
 
 /**
@@ -195,6 +196,12 @@ export async function saveOwnerDishDraft(
     );
     const saved = result.rows[0];
     if (!saved) throw new IngestionError('draft_not_found', 404);
+    // Typed ingredients join the icon to-do list too; this never blocks the save.
+    await noteDraftArtwork(client, {
+      tenantId: venueId,
+      draftId,
+      ingredients: fields.ingredients.items,
+    });
     const eventId = randomUUID();
     await client.query(
       `INSERT INTO app_private.es_event(id,tenant_id,stream_type,stream_id,version,schema_version,event_type,payload,metadata)
