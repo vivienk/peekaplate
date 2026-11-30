@@ -203,7 +203,7 @@ export function DishEditor({
               aiAlg: dish.aiAlg.filter((code) => dish.alg.includes(code) && !stale.has(code)),
               sources: allergenSources,
             },
-            ingredients,
+            [...ingredients, dish.desc].filter((text) => text.trim()),
           );
           const aiAlg = kept.aiAlg;
           const keptAllergens = parsed.data.filter((code) => kept.alg.includes(code));
