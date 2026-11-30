@@ -6128,3 +6128,10 @@ The full database run passed 229 cases; the scheduler regression incorrectly ass
 was the only queued venue. It now prioritizes its own venue and asserts one paid call for that
 specific ingredient while allowing other queued fixtures to be processed. The unrelated synthetic
 activity unit test timed out under parallel load and passed all three cases in a focused rerun.
+
+## 2026-11-30 — artwork polling and revocation browser regression
+
+CI run 46469028191 passed 103 workspace browser cases but the revocation case timed out clicking
+a button already removed by an in-flight artwork authorization read. The fixture now revokes on
+the explicit menu reload request, preserving the assertion that revoked private state disappears.
+Application revocation behavior is unchanged.

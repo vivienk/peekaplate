@@ -2187,8 +2187,13 @@ test('revoked menu access removes saved private state and reloads memberships', 
   const state = await fixture(context);
   await signIn(page);
   await expect(page.getByRole('button', { name: 'Reload saved work', exact: true })).toBeVisible();
-  state.menuStatus = 403;
-  state.venues = [];
+  // Revoke on the reload request itself. Background artwork reads may otherwise
+  // detect revocation and remove the button before Playwright can click it.
+  await context.route(`${api}/venues/${venue.venueId}/menus/jobs`, async (route) => {
+    state.menuStatus = 403;
+    state.venues = [];
+    await route.fallback();
+  });
   await page.getByRole('button', { name: 'Reload saved work', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
   await expect(page.getByRole('heading', { name: venue.name })).toHaveCount(0);
