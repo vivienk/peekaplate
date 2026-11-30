@@ -5765,6 +5765,23 @@ The first local typecheck followed a backend-filtered install and could not
 resolve workspace contract dependencies. A full frozen-lockfile install
 restored those links and the backend typecheck passed.
 
+## 2026-11-29 Diner static portion images
+
+The original cutout draft placed the foreground URL directly in card markup and
+conflicted with the old browser assertion that every portion request begins on
+View Portion. The [diner browser regression](tests/e2e/portion.spec.ts) now
+requires verified static bytes for the visible foreground while keeping the
+background and renderer behind the View Portion tap. Failed angle verification
+keeps the verified legacy foreground or original photo available.
+
+The wider browser run found that photo-only pages allocated an idle image
+observer and that the first detail fallback compared the photo URLs too early.
+Create the observer only for eligible images and compare the active source at
+the failure event before retrying the card photo. Both existing regressions
+passed after correction. The PostHog withdrawal and Saved accessibility cases
+also passed when rerun with two browser workers; their first failures were
+observed during the wider eight-worker run.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:49:23.133Z","exitCode":2}
@@ -5789,3 +5806,26 @@ restored those links and the backend typecheck passed.
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-29T19:58:10.898Z","exitCode":1}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T03:33:27.313Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:e2e:core","timestamp":"2026-11-30T03:33:28.341Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T03:38:11.609Z","exitCode":1}
+```
+
+## 2026-11-29 Published dish description at 320 px
+
+The published Breakfast Plate QA detail measured 333 px wide at a 320 px
+viewport because the unbroken photo-credit URL extended beyond its description.
+The [captured-photo browser case](tests/e2e/portion.spec.ts) reproduces the
+overflow with a synthetic credit URL. Wrap long strings within the published
+description and keep the original text intact.

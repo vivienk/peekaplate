@@ -1,5 +1,6 @@
 import sadIcon from '../assets/icons/ui/sad-01.svg';
 import { saveHeartMarkup, toastAreaMarkup } from '../save/screens';
+import { createDishImageScope, dishPhoto } from './dishImage';
 import { allergenIcon, dietaryIcon, ingredientIcon } from './icons';
 import { navButtonMarkup } from './navButton';
 import { bindPortionPreview } from './portionPreview';
@@ -107,7 +108,7 @@ export function renderDishDetail(
   fromCompare = false,
   onPortionShown?: () => void,
 ): () => void {
-  const image = dish.images?.detail ?? dish.images?.card;
+  const image = dishPhoto(dish, 'detail');
   const imageMarkup = image
     ? `<img class="pp-detail__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" />`
     : `<div class="pp-detail__image pp-detail__image--missing" aria-hidden="true"></div>`;
@@ -200,38 +201,14 @@ export function renderDishDetail(
   }
   container.querySelector<HTMLElement>('.pp-detail__title')?.focus();
 
-  const imageWrap = container.querySelector<HTMLElement>('.pp-detail__image-wrap');
-  const detailImg = imageWrap?.querySelector<HTMLImageElement>('img.pp-detail__image');
-  if (imageWrap && detailImg) {
-    // Dish data and controls are ready while the photo is still loading.
-    const startLoading = () => {
-      imageWrap.setAttribute('aria-busy', 'true');
-    };
-    const finishLoading = () => {
-      imageWrap.removeAttribute('aria-busy');
-    };
-    let triedCard = false;
-    const handleFailure = () => {
-      finishLoading();
-      const cardFallback = dish.images?.card;
-      if (!triedCard && cardFallback && detailImg.getAttribute('src') !== cardFallback.url) {
-        triedCard = true;
-        detailImg.src = cardFallback.url;
-        detailImg.alt = cardFallback.alt;
-        return;
-      }
-      const missing = document.createElement('div');
-      missing.className = 'pp-detail__image pp-detail__image--missing';
-      missing.setAttribute('aria-hidden', 'true');
-      detailImg.replaceWith(missing);
-    };
-    detailImg.addEventListener('load', finishLoading, { once: true });
-    detailImg.addEventListener('error', handleFailure);
-    if (!detailImg.complete) {
-      startLoading();
-    } else if (detailImg.naturalWidth === 0) {
-      handleFailure();
-    }
-  }
-  return bindPortionPreview(container, dish, onPortionShown);
+  const images = createDishImageScope();
+  images.mount(container.querySelector('.pp-detail__image'), dish, {
+    surface: 'detail',
+    missingClass: 'pp-detail__image--missing',
+  });
+  const stopPortion = bindPortionPreview(container, dish, onPortionShown);
+  return () => {
+    stopPortion();
+    images.stop();
+  };
 }

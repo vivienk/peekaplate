@@ -38,6 +38,7 @@ import type { MenuToken } from '../tracking/delivery';
 import { completeDishes, FIXTURE_NOTICE } from './adapter';
 import { menuMode } from './config';
 import { renderDishDetail, renderDishOpenFailed } from './dishDetail';
+import { createDishImageScope, dishPhoto } from './dishImage';
 import { createMenuViewedTrigger, type DetailOpening, trackDishDetailOpened } from './events';
 import type { FixtureScenario } from './fixtures';
 import { createFixtureMenuSource, demoBundle } from './fixtures';
@@ -170,8 +171,8 @@ function renderFailure(
   }
 }
 
-function renderCard(dish: CompleteDish): string {
-  const image = dish.images?.card;
+export function renderCard(dish: CompleteDish): string {
+  const image = dishPhoto(dish, 'card');
   const imageMarkup = image
     ? `<img class="pp-card__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" loading="lazy" />`
     : `<div class="pp-card__image pp-card__image--missing" aria-hidden="true"></div>`;
@@ -204,7 +205,7 @@ function renderMenu(
   container: HTMLElement,
   menu: Menu,
   onOpenDetail: (dish: CompleteDish) => void,
-): void {
+): () => void {
   disposeObserver();
 
   const categories = menu.categories;
@@ -367,18 +368,12 @@ function renderMenu(
       ?.addEventListener('click', () => open(dish));
   });
 
-  container.querySelectorAll<HTMLImageElement>('img.pp-card__image').forEach((img) => {
-    const handleFailure = () => {
-      const missing = document.createElement('div');
-      missing.className = 'pp-card__image pp-card__image--missing';
-      missing.setAttribute('aria-hidden', 'true');
-      img.replaceWith(missing);
-    };
-    img.addEventListener('error', handleFailure);
-    if (img.complete && img.naturalWidth === 0) {
-      handleFailure();
-    }
+  const images = createDishImageScope();
+  container.querySelectorAll<HTMLElement>('.pp-card[data-dish-id]').forEach((card) => {
+    const dish = dishMap.get(card.dataset.dishId ?? '');
+    if (dish) images.mount(card.querySelector('.pp-card__image'), dish);
   });
+  return images.stop;
 }
 
 function focusAfterRetry(container: HTMLElement, succeeded: boolean): void {
@@ -603,11 +598,15 @@ export function mountMenuScreen(container: HTMLElement): void {
     if (!currentMenu || !saveState) return;
     const menu = currentMenu;
     switchScreen('menu');
-    renderMenu(container, menu, (dish) => showDetail(dish, 'menu_card'));
+    const stopImages = renderMenu(container, menu, (dish) => showDetail(dish, 'menu_card'));
     const state = saveState;
-    leaveScreen = attachSave(() =>
+    const stopSave = attachSave(() =>
       bindMenuSave(container, { saveState: state, menu, send: track, onOpenSaved: openSaved }),
     );
+    leaveScreen = () => {
+      stopImages();
+      stopSave();
+    };
     window.scrollTo(0, savedScroll);
     if (focus === 'saved') container.querySelector<HTMLElement>('.pp-saved')?.focus();
     else restoreOpenerFocus();
@@ -763,7 +762,7 @@ export function mountMenuScreen(container: HTMLElement): void {
       return;
     }
     switchScreen('compare');
-    renderComparePicker(container, {
+    leaveScreen = renderComparePicker(container, {
       menu,
       keptDishes: [dish],
       selectionLimit: MAX_COMPARE_CHOICES,
@@ -796,7 +795,7 @@ export function mountMenuScreen(container: HTMLElement): void {
     const menu = currentMenu;
     const state = saveState;
     switchScreen('compare');
-    const shown = renderCompareResult(container, {
+    const stopImages = renderCompareResult(container, {
       menu,
       comparison,
       focus,
@@ -812,10 +811,11 @@ export function mountMenuScreen(container: HTMLElement): void {
         );
       },
     });
-    if (!shown) {
+    if (!stopImages) {
       leaveCompare();
       return;
     }
+    leaveScreen = stopImages;
     // Coming back to the result (focus set) restores where the diner was, so the focused View
     // details / Replace button is on screen (Azoz review #13); a new result starts at the top.
     window.scrollTo(0, focus ? compareScroll : 0);
@@ -845,7 +845,7 @@ export function mountMenuScreen(container: HTMLElement): void {
     }
     const back = { side, control: 'replace' } as const;
     switchScreen('compare');
-    renderComparePicker(container, {
+    leaveScreen = renderComparePicker(container, {
       menu,
       keptDishes,
       selectionLimit: 1,
@@ -961,10 +961,11 @@ export function mountMenuScreen(container: HTMLElement): void {
     }
     cleanupExposure();
     runLeaveScreen();
-    renderMenu(container, next, (dish) => showDetail(dish, 'menu_card'));
+    const stopImages = renderMenu(container, next, (dish) => showDetail(dish, 'menu_card'));
     const state = saveState;
+    let stopSave = () => {};
     if (state) {
-      leaveScreen = attachSave(() =>
+      stopSave = attachSave(() =>
         bindMenuSave(container, {
           saveState: state,
           menu: next,
@@ -973,6 +974,10 @@ export function mountMenuScreen(container: HTMLElement): void {
         }),
       );
     }
+    leaveScreen = () => {
+      stopImages();
+      stopSave();
+    };
     if (selector) {
       const replacement = Array.from(container.querySelectorAll<HTMLElement>(selector)).find(
         (element) => !element.closest('[hidden]'),

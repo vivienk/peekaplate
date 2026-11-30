@@ -281,6 +281,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/portion-published.spec.ts",
         "frontend/diner/src/menu/portionScale.test.ts",
         "frontend/diner/src/menu/approvedAngle.ts",
+        "frontend/diner/src/menu/dishImage.ts",
+        "frontend/diner/src/menu/dishImage.test.ts",
+        "frontend/diner/src/menu/verifiedImage.ts",
         "frontend/diner/src/menu/publishedModel3d.ts"
       ],
       "adrs": [
@@ -290,7 +293,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "dc27df51856a02f649fd3fc3b762767cf8492f84c4246820da1bd626c03a0c29"
+      "sourceFingerprint": "446421b76e98dfde79cc8a427f866691ae48f0aa1599d0921e46a93ca22d277e"
     },
     {
       "id": "console",
@@ -1213,13 +1216,14 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "diner"
       ],
-      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch back to interactive 2.5D or the original photo.",
+      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch to interactive 2.5D or the original photo. Menu, Detail, Compare and Saved prefer the verified published angle, then a verified single foreground from the legacy manifest, then the original photo and placeholder. List work waits for viewport proximity, and leaving a surface aborts verification and releases its images. Detail wraps long text such as published photo-credit URLs at narrow widths.",
       "files": [
         "packages/contracts/src/portion-angle.ts",
         "backend/src/owner-prepare.ts",
         "backend/src/owner-prepare.integration.ts",
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "frontend/diner/src/menu/portionPreview.ts",
+        "frontend/diner/src/menu/dishImage.ts",
         "tests/e2e/portion.spec.ts"
       ],
       "next": "Roll out the compatible diner before the API and console. Publish a same-plate real capture pair on the production QA menu and check both the capture and 2.5D."
