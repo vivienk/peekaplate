@@ -2,21 +2,22 @@ import { expect, it } from 'vitest';
 import {
   OWNER_REPORT_MAX_RANGE_DAYS,
   OwnerReportRangeRequestSchema,
+  OwnerReportRangeSummarySchema,
   OwnerReportSummarySchema,
 } from './owner-report';
 
 const missing = { value: null, status: 'MISSING' };
 const metrics = {
-  menu_sessions: missing,
-  dish_opens: missing,
-  avg_interaction_time_seconds: missing,
-  portion_previews_shown: missing,
-  verified_orders: missing,
+  menu_sessions: { ...missing },
+  dish_opens: { ...missing },
+  avg_interaction_time_seconds: { ...missing },
+  portion_previews_shown: { ...missing },
+  verified_orders: { ...missing },
 };
 const bucket = (start: string, end: string) => ({
   start_time: start,
   end_time: end,
-  opens: missing,
+  opens: { ...missing },
 });
 const summary = () => ({
   periods: {
@@ -53,6 +54,18 @@ it('rejects published totals or another visible bucket alongside a protected buc
   protectedSummary.current = structuredClone(metrics);
   Object.assign(protectedSummary.daily_opens.current[1]!.opens, { value: 15, status: 'NORMAL' });
   expect(OwnerReportSummarySchema.safeParse(protectedSummary).success).toBe(false);
+  expect(OwnerReportRangeSummarySchema.safeParse(protectedSummary).success).toBe(false);
+});
+
+it('allows a small daily opening count in a range without permitting a small period total', () => {
+  const range = summary();
+  Object.assign(range.current.dish_opens, { value: 15, status: 'NORMAL' });
+  Object.assign(range.daily_opens.current[0]!.opens, { value: 14, status: 'NORMAL' });
+  Object.assign(range.daily_opens.current[1]!.opens, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(true);
+  expect(OwnerReportSummarySchema.safeParse(range).success).toBe(false);
+  Object.assign(range.current.dish_opens, { value: 1, status: 'NORMAL' });
+  expect(OwnerReportRangeSummarySchema.safeParse(range).success).toBe(false);
 });
 
 it('normalizes UTC midnights and rejects invalid or oversized date ranges', () => {

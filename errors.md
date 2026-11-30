@@ -5848,6 +5848,14 @@ test](tests/e2e/owner-auth-provider.spec.ts) now waits for the eighth request
 instead of relying on panel visibility as a network barrier. The focused
 check passed three consecutive local runs.
 
+## 2026-11-29 Eligible historical totals hidden by a sparse UTC day
+
+Brave applied the selected UTC week and Supabase confirmed that canonical
+activity existed. One sparse opening day hid both the eligible totals and the
+chart. The [report tests](backend/src/owner-report-summary.test.ts) cover a
+one-opening day inside an eligible range. The range keeps protected dish and
+timing data withheld, and the legacy rolling report retains its daily gate.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}

@@ -96,9 +96,14 @@ const summaryMetrics = (allowSmallCounts: boolean, allowSmallPortions: boolean) 
       : unavailableSummaryMetric,
     verified_orders: unavailableSummaryMetric,
   });
-function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false, maxBuckets = 2) {
+function summarySchema(
+  allowSmallCounts: boolean,
+  allowSmallPortions = false,
+  maxBuckets = 2,
+  allowSmallDailyOpens = allowSmallCounts,
+) {
   const buckets = z
-    .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
+    .array(summaryWindow.extend({ opens: summaryCount(allowSmallDailyOpens) }))
     .min(1)
     .max(maxBuckets);
   return z
@@ -158,6 +163,7 @@ export const OwnerReportRangeSummarySchema = summarySchema(
   false,
   false,
   OWNER_REPORT_MAX_RANGE_DAYS,
+  true,
 );
 export const ProductionBatchSummarySchema = summarySchema(true);
 export const ProductionDaySummarySchema = summarySchema(true, true);
@@ -451,7 +457,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
         ctx.addIssue({
           code: 'custom',
           path: ['summary'],
-          message: 'Range totals and buckets must meet the privacy floor',
+          message: 'Range totals and buckets must meet the range disclosure rules',
         });
       if (!batch && !range && !OwnerReportSummarySchema.safeParse(summary).success)
         ctx.addIssue({

@@ -135,14 +135,14 @@ describe('owner report summary', () => {
       expect(report.summary?.baseline[key]).toEqual({ value: null, status: 'SUPPRESSED' });
     }
   });
-  it('bounds a production range and its comparison, with freshness and small buckets withheld', async () => {
+  it('bounds a production range and keeps eligible totals when a UTC day has one opening', async () => {
     const start = new Date('2026-11-10T00:00:00Z');
     const end = new Date('2026-11-12T12:00:00Z');
     const asOf = new Date('2026-11-17T12:00:00Z');
-    const bucket = (start_time: string, end_time: string, sessions = 10) => ({
+    const bucket = (start_time: string, end_time: string, sessions = 10, opens = 12) => ({
       start_time,
       end_time,
-      opens: 12,
+      opens,
       sessions,
     });
     const query = vi.fn(async (sql: string, _parameters?: unknown[]) => ({
@@ -153,7 +153,7 @@ describe('owner report summary', () => {
               row('current', {
                 daily_buckets: [
                   bucket('2026-11-10T00:00:00Z', '2026-11-11T00:00:00Z'),
-                  bucket('2026-11-11T00:00:00Z', '2026-11-12T00:00:00Z', 1),
+                  bucket('2026-11-11T00:00:00Z', '2026-11-12T00:00:00Z', 1, 1),
                   bucket('2026-11-12T00:00:00Z', '2026-11-12T12:00:00Z'),
                 ],
               }),
@@ -191,15 +191,17 @@ describe('owner report summary', () => {
       current: { start_time: start.toISOString(), end_time: end.toISOString() },
       baseline: { start_time: '2026-11-07T12:00:00.000Z', end_time: start.toISOString() },
     });
-    expect(report.summary?.current.dish_opens).toEqual({ value: null, status: 'SUPPRESSED' });
-    expect(report.summary?.daily_opens?.current.map((entry) => entry.opens)).toEqual(
-      Array(3).fill({ value: null, status: 'SUPPRESSED' }),
-    );
+    expect(report.summary?.current.menu_sessions).toEqual({ value: 20, status: 'NORMAL' });
+    expect(report.summary?.current.dish_opens).toEqual({ value: 25, status: 'NORMAL' });
+    expect(report.summary?.daily_opens?.current.map((entry) => entry.opens.value)).toEqual([
+      12, 1, 12,
+    ]);
     expect(report.summary?.daily_opens?.baseline.map((entry) => entry.opens.value)).toEqual([
       12, 12, 12,
     ]);
     expect(report.summary?.baseline.avg_interaction_time_seconds.status).toBe('MISSING');
     const afterCutover = await runRange(asOf, new Date('2026-11-07T08:00:00Z'));
+    expect(afterCutover.summary?.current.avg_interaction_time_seconds.status).toBe('SUPPRESSED');
     expect(afterCutover.summary?.baseline.avg_interaction_time_seconds.value).toBe(12);
     const spanningCutover = await runRange(asOf, new Date('2026-11-08T08:00:00Z'));
     expect(spanningCutover.summary?.baseline.avg_interaction_time_seconds.status).toBe('MISSING');

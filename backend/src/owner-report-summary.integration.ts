@@ -265,5 +265,16 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
         opens: { value: null, status: 'SUPPRESSED' },
       },
     ]);
+    const end = new Date('2035-02-03T12:00:00Z');
+    const range = OwnerDishReportSchema.parse(
+      await readOwnerReport(runtime, actor, fixture.id, end, 'synthetic', {
+        trafficClass: 'test',
+        dateRange: { start: new Date(current), end, asOf: end },
+      }),
+    );
+    expect(range.summary?.current.menu_sessions).toEqual({ value: 19, status: 'NORMAL' });
+    expect(range.summary?.current.dish_opens).toEqual({ value: 19, status: 'NORMAL' });
+    expect(range.summary?.daily_opens?.current.map((day) => day.opens.value)).toEqual([10, 9]);
+    expect(range.summary?.current.avg_interaction_time_seconds.status).toBe('SUPPRESSED');
   });
 });

@@ -90,7 +90,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "ee14aa81f340624fb62e2119003170d193d417c9989ace9b0dbe6abd27cd5651"
+      "sourceFingerprint": "79ad7bf77bc45ff9c71ebb1fb45d83a0ff96f14ddb92c43fc489b29205cf5fae"
     },
     {
       "id": "tokens",
@@ -785,7 +785,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "cfc903b9e12081bd8e41f7ab3300c95df7398d7ef7974213f3dd0d9900df9a26"
+      "sourceFingerprint": "934fbcaf8aefce4f5ad61eb983e6f9e27d4608afac8db13d65df42e588441f7e"
     },
     {
       "id": "database",
@@ -849,7 +849,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "f3fb934e485e360859e55493cd4cded77eca12c47b62a207554a0a8f78d3ea59"
+      "sourceFingerprint": "a5bbb5ba343a43e9d66960b1b929bbf2bb2f723e64a64108f963d58c09895084"
     },
     {
       "id": "measurement",
@@ -948,7 +948,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "09740c140ef9dc6165a629760ac00cf6ca8ceaf383b2d00a945ad9081f0c2083"
+      "sourceFingerprint": "9ab6aa56818220f21fd16f0d0d3a2b91c15ceed8692b555c75f95ca32486e27f"
     },
     {
       "id": "agents",
@@ -1196,7 +1196,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. The opt-in UTC range report reuses authorized evidence and applies the legacy privacy floor. Overview and signed questions bind the selected range and effective cutoff.",
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC range reports retain period and dish privacy rules. Sparse UTC days alone do not hide eligible venue-wide count totals and buckets. Overview and signed questions bind the selected range and effective cutoff.",
       "files": [
         "backend/src/owner-report-posthog.ts",
         "backend/src/owner-report-posthog.test.ts",

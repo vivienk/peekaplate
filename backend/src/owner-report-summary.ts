@@ -112,6 +112,7 @@ function metrics(
   row: Row | undefined,
   productionBatch: boolean,
   includeUtcBuckets: boolean,
+  dateRange: boolean,
 ): OwnerReportSummary['current'] {
   const missing = { value: null, status: 'MISSING' } as const;
   if (!row)
@@ -133,13 +134,13 @@ function metrics(
   const timedSessions = count('timed_sessions');
   if (typeof row.has_small_dish !== 'boolean' || typeof row.has_small_timed_dish !== 'boolean')
     throw new Error('Invalid summary cohort evidence');
-  const protectedSubset =
+  const protectedSubset = includeUtcBuckets && (row.has_small_dish || row.has_small_timed_dish);
+  const smallOpeningDay =
     includeUtcBuckets &&
-    (row.has_small_dish ||
-      row.has_small_timed_dish ||
-      dailyRows(row)?.some((bucket) => bucket.sessions > 0 && bucket.sessions < 10));
-  const value = (number: number | null, cohort: number) => {
-    if (protectedSubset) return { value: null, status: 'SUPPRESSED' } as const;
+    dailyRows(row)?.some((bucket) => bucket.sessions > 0 && bucket.sessions < 10);
+  const value = (number: number | null, cohort: number, protectSmallDays = !dateRange) => {
+    if (protectedSubset || (protectSmallDays && smallOpeningDay))
+      return { value: null, status: 'SUPPRESSED' } as const;
     if (cohort === 0) return { value: null, status: 'NOT_MEASURABLE' } as const;
     if (includeUtcBuckets && cohort < 10) return { value: null, status: 'SUPPRESSED' } as const;
     if (number === null || !Number.isFinite(number))
@@ -156,6 +157,7 @@ function metrics(
     avg_interaction_time_seconds: value(
       row.average_active_seconds === null ? null : Number(row.average_active_seconds),
       timedSessions,
+      true,
     ),
     portion_previews_shown: missing,
     verified_orders: missing,
@@ -200,11 +202,12 @@ export async function readOwnerReportSummary(
   const baselineRow = result.rows.find((row) => row.period === 'baseline');
   // The Pacific-day report displays whole-day cohorts without UTC buckets.
   const includeUtcBuckets = !dayBaselineStart;
-  const current = metrics(currentRow, productionBatch, includeUtcBuckets);
+  const current = metrics(currentRow, productionBatch, includeUtcBuckets, dateRange);
   if (dayBaselineStart) {
     current.avg_interaction_time_seconds = { value: null, status: 'MISSING' };
   }
-  const baseline = settledBaseline ?? metrics(baselineRow, productionBatch, includeUtcBuckets);
+  const baseline =
+    settledBaseline ?? metrics(baselineRow, productionBatch, includeUtcBuckets, dateRange);
   const daily = (row: Row | undefined, totals: OwnerReportSummary['current']) =>
     dailyRows(row)?.map((bucket) => ({
       start_time: bucket.start_time,
