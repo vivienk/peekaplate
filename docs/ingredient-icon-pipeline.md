@@ -136,6 +136,53 @@ plural/seed aliases. Other explicit ingredient phrases now receive deterministic
 artwork identities without adding food-classification rules. Chicken is not mapped to grilled chicken,
 rice is not mapped to sushi rice, and egg is not mapped to poached egg.
 
+## Automatic generation (owner approval kept)
+
+Agreed with Sai on Nov 30, 2026: icons are generated without anyone running a command, and the
+restaurant owner approves each one in the console. Nothing reaches diners before that approval,
+so the rule above (generation alone does not publish artwork) still holds.
+
+1. **Labels.** The OCR save records placeholders as before. An owner-typed dish save now records
+   its ingredient labels too (`noteDraftArtwork`, `first_draft_id`). Both add the venue to
+   `app_private.ingredient_artwork_queue`, which holds venue ids only. These writes run under a
+   savepoint, so a database without this migration still saves dishes.
+2. **Schedule.** A separate cron trigger (`*/15 * * * *`, `ARTWORK_GENERATION_CRON`) calls
+   `handleArtworkGeneration`. The existing 6-hour cleanup ignores that trigger. The run lists
+   queued venues through `app_private.ingredient_artwork_queued_venues`, a function owned by the
+   `peekaplate_artwork_scheduler` role (no RLS bypass, venue ids only). Every other read and
+   write sets the venue tenant as usual.
+3. **Generation.** For each venue, labels with no approved artwork, no candidate and fewer than
+   three failed attempts (one-hour back-off) go to the processing service in batches of four:
+   `POST /v1/ingredient-icons` through the extraction host, with the existing service secret.
+   The service reuses the label-only prompt and `IconStore` checks, cuts out a solid background
+   with the bundled U2NETP model, and returns a 256 px transparent PNG per label, or a short error
+   code. It never approves anything.
+4. **Candidates.** The API checks each PNG and hash, stores the bytes privately at
+   `ingredient-artwork-candidates/<venue>/<sha256>.png`, and records a `needs_review` row in
+   `app_private.ingredient_artwork_candidate`. The public routes never read candidates.
+5. **Owner approval.** The Menu page shows an "Ingredient icons" list with Approve, Reject and
+   Approve all. Approve sends the exact candidate bytes through the existing
+   `reviewArtwork` command, so delivery, versions and revocation are unchanged. Reject keeps the
+   text fallback, and a reviewed label is never generated again.
+
+### Limits
+
+`AUTOGEN_LIMITS` in `backend/src/ingredient-artwork-autogen.ts`: 8 labels per run, 50 new
+candidates per venue per UTC day, 200 per UTC day in total, 3 failed attempts per label. Busy,
+unreachable or unconfigured services stop the run without counting a failure.
+
+### Switches
+
+| Setting | Where | Effect |
+| --- | --- | --- |
+| `INGREDIENT_ARTWORK_ENABLED=true` | API | Existing artwork routes (already on in staging) |
+| `INGREDIENT_ARTWORK_AUTOGEN=true` | API | Lets the scheduled run generate; off by default |
+| `INGREDIENT_ICON_PROVIDER=gemini` + `GEMINI_API_KEY` | Extraction host secrets | Paid Gemini images |
+| `INGREDIENT_ICON_PROVIDER=synthetic` | Extraction host, non-production | Free coloured-disc stand-in for testing |
+
+Without a provider the service answers 503 and nothing is generated. Portion-only production
+extraction has no internet, so automatic icons are not available in that mode.
+
 ## Ingredient placeholders from the OCR pipeline
 
 When the OCR pipeline saves a menu's drafts (`persistExtractedDrafts`), every

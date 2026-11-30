@@ -24,7 +24,6 @@ export function IngredientArtwork({
   const [reload, setReload] = useState(0);
   const [client, setClient] = useState<ReturnType<typeof createOwnerMenuClient> | null>(null);
   useEffect(() => {
-    if (!jobIds) return;
     const controller = new AbortController();
     const next = createOwnerMenuClient({
       baseUrl: apiBase,
@@ -102,7 +101,6 @@ export function IngredientArtwork({
       setBusy(false);
     }
   };
-  if (!jobIds) return null;
   return (
     <section aria-label="Ingredient illustrations" className="card">
       <h2>Ingredient illustrations</h2>
