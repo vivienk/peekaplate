@@ -708,6 +708,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/screen9-portion-publish.md",
         "backend/src/ingestion/html-menu.ts",
         "backend/src/ingestion/html-menu.test.ts",
+        "backend/src/ingestion/static-menu.ts",
         "backend/src/retrieval/parser.menu.test.ts",
         "backend/src/owner-report-window.integration.ts",
         "backend/src/owner-report.data12.test.ts",
@@ -774,7 +775,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "960959b9b54f3ec22cef22f1c5f304392e2557170e408bcd26f711dcf8f64ac6"
+      "sourceFingerprint": "1aea91c351420e5cf9848500d76fe8635a54d6857ac44698aa192ce1970082b2"
     },
     {
       "id": "database",
@@ -937,7 +938,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "ea748d62630f70ade74bf87e96194ea7e0630f923647b79295762611795a20df"
+      "sourceFingerprint": "908646439fab15a82e7f26e7bb7faeee731c29e059b39c8c077625644293d587"
     },
     {
       "id": "agents",
@@ -1259,17 +1260,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "summary": "The signed-in menu URL form reserves space for both icons. Screen 6 URL intake fetches direct files or follows one unambiguous menu subpage with one shared fetch deadline. It preserves genuine JSON-LD MenuItem evidence, guarded linked-file intake and separate network, access and size errors. JavaScript arrays do not become JSON-LD evidence.",
+      "summary": "Screen 6 URL intake keeps its icon spacing, single menu-page hop, shared fetch deadline, and guarded file and Schema.org intake. If no supported file or JSON-LD dishes are found, it can read a bounded static top-level MENU array without executing any scripts. The existing private review job records separate inline_menu_literal provenance and exact dish evidence. Descriptions are plain text; absent currency, ingredient and allergen facts remain unverified.",
       "files": [
         "frontend/console/src/onboarding/onboarding.css",
         "frontend/console/src/owner-menu/jobs.ts",
         "backend/src/ingestion/intake.ts",
         "backend/src/ingestion/html-menu.ts",
+        "backend/src/ingestion/static-menu.ts",
+        "backend/src/ingestion/review-bootstrap.ts",
         "backend/src/ingestion/intake.source.test.ts",
         "backend/src/retrieval/fetcher.ts",
         "backend/src/retrieval/security.test.ts"
       ],
-      "next": "During a separate release QA, verify a linked PDF and a genuine JSON-LD menu through signed-in Screen 6."
+      "next": "Verify the supported inline source through signed-in production Screen 6 and Review Dishes. Keep imported facts private until the owner verifies them."
     },
     {
       "date": "2026-11-25",

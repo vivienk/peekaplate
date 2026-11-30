@@ -11,11 +11,19 @@ import {
   IngestionError,
   type MenuIngestionJobRow,
 } from './repository';
+import { extractStaticMenu } from './static-menu';
 
 const MAX_HTML_DISHES = 150;
-const SOURCE_KIND = 'jsonld_menu';
+const JSONLD_MENU = 'jsonld_menu';
+const INLINE_MENU = 'inline_menu_literal';
 
-function extractMenuItemsFromHtml(source: SafeFetchResult) {
+export function isWebsiteMenuSourceKind(
+  kind: unknown,
+): kind is typeof JSONLD_MENU | typeof INLINE_MENU {
+  return kind === JSONLD_MENU || kind === INLINE_MENU;
+}
+
+function extractJsonLdMenu(source: SafeFetchResult) {
   const parsed = parseHtmlSource(source.content, 'url-jsonld', source.finalUrl);
   return parsed.segments
     .filter((segment) => segment.metadata?.schema_type === 'MenuItem')
@@ -47,25 +55,27 @@ function extractMenuItemsFromHtml(source: SafeFetchResult) {
 }
 
 /**
- * Only source-grounded Schema.org MenuItem entries are eligible. Arbitrary page
- * paragraphs cannot become a dish merely because they contain a price.
+ * Prefer Schema.org evidence and existing linked files. If neither is
+ * available, accept a supported static menu from the reached HTML page.
  */
 export async function retrieveStructuredHtmlMenu(
   url: string,
   signal = AbortSignal.timeout(MENU_URL_FETCH_BUDGET_MS),
 ) {
   const source = await safeFetchMenuSource(url, signal);
-  if (!isHtmlContentType(source.contentType)) return { source, items: [], fileUrls: null };
-  const items = extractMenuItemsFromHtml(source);
-  if (items.length > 0) return { source, items, fileUrls: [] };
+  if (!isHtmlContentType(source.contentType))
+    return { source, items: [], fileUrls: null, kind: null };
+  const items = extractJsonLdMenu(source);
+  if (items.length > 0) return { source, items, fileUrls: [], kind: JSONLD_MENU };
   const reached = await followMenuPage(source, signal);
-  return {
-    ...reached,
-    items:
-      reached.source !== source && reached.fileUrls !== null
-        ? extractMenuItemsFromHtml(reached.source)
-        : [],
-  };
+  if (reached.fileUrls === null) return { ...reached, items: [], kind: null };
+  if (reached.source !== source) {
+    const reachedItems = extractJsonLdMenu(reached.source);
+    if (reachedItems.length > 0) return { ...reached, items: reachedItems, kind: JSONLD_MENU };
+  }
+  if (reached.fileUrls.length > 0) return { ...reached, items: [], kind: null };
+  const inlineItems = extractStaticMenu(reached.source.content, MAX_HTML_DISHES);
+  return { ...reached, items: inlineItems, kind: inlineItems.length > 0 ? INLINE_MENU : null };
 }
 
 export async function persistStructuredHtmlMenu(
@@ -76,8 +86,8 @@ export async function persistStructuredHtmlMenu(
   key: string,
   found: NonNullable<Awaited<ReturnType<typeof retrieveStructuredHtmlMenu>>>,
 ): Promise<MenuIngestionJobRow> {
-  const { source, items } = found;
-  if (items.length === 0) throw new IngestionError('menu_items_not_found', 422);
+  const { source, items, kind } = found;
+  if (items.length === 0 || !kind) throw new IngestionError('menu_items_not_found', 422);
   return withOwnerMenuTransaction(client, actor, venue, async () => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
       `html-menu:${venue}:${key}`,
@@ -127,19 +137,21 @@ export async function persistStructuredHtmlMenu(
           sourceId,
           item.sourceText,
           JSON.stringify({
-            source_kind: SOURCE_KIND,
+            source_kind: kind,
             source_sha256: sourceHash,
             final_url: source.finalUrl,
             code_point_spans: [{ segment_id: candidateId, start: 0, end: spanEnd }],
           }),
           [
-            'Imported from structured website metadata; owner must verify all fields, ingredients and allergens.',
+            kind === JSONLD_MENU
+              ? 'Imported from structured website metadata; owner must verify all fields, ingredients and allergens.'
+              : 'Imported from website menu data; owner must verify all fields, ingredients and allergens.',
           ],
         ],
       );
     }
     const provenance = {
-      kind: SOURCE_KIND,
+      kind,
       originalUrl,
       finalUrl: source.finalUrl,
       retrievedAt: source.retrievedAt,
@@ -156,7 +168,7 @@ export async function persistStructuredHtmlMenu(
         job.id,
         items.length,
         JSON.stringify(provenance),
-        `reports/${venue}/${job.id}/html-jsonld`,
+        `reports/${venue}/${job.id}/${kind === JSONLD_MENU ? 'html-jsonld' : 'html-inline-menu'}`,
       ],
     );
     if (result.rowCount !== 1) throw new IngestionError('job_state_conflict', 409);
@@ -174,13 +186,14 @@ export function structuredHtmlReviewResult(
   drafts: readonly DishDraftRow[],
 ): ReviewCandidateResult {
   const provenance = job.source_provenance as Record<string, unknown> | null;
+  const kind = provenance?.kind;
   if (
     job.source_type !== 'url' ||
-    provenance?.kind !== SOURCE_KIND ||
+    !isWebsiteMenuSourceKind(kind) ||
     job.status !== 'complete' ||
     !job.source_hash ||
     !job.source_url ||
-    typeof provenance.retrievedAt !== 'string' ||
+    typeof provenance?.retrievedAt !== 'string' ||
     typeof provenance.sizeBytes !== 'number'
   )
     throw new IngestionError('review_not_ready', 409);
@@ -197,7 +210,7 @@ export function structuredHtmlReviewResult(
     native_text: null,
     error: null,
     warnings: [] as string[],
-    metadata: { source_kind: SOURCE_KIND },
+    metadata: { source_kind: kind },
   }));
   const candidates = sorted.map((draft) => {
     if (!draft.candidate_id || !draft.source_text || draft.source_id !== sourceId)
@@ -249,7 +262,11 @@ export function structuredHtmlReviewResult(
     },
     segments,
     candidates,
-    warnings: ['Website metadata is unverified; confirm each dish before publication.'],
+    warnings: [
+      kind === JSONLD_MENU
+        ? 'Website metadata is unverified; confirm each dish before publication.'
+        : 'Website menu data is unverified; confirm each dish before publication.',
+    ],
     errors: [],
   };
 }

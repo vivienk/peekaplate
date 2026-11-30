@@ -5752,6 +5752,19 @@ failed before the fix and now proves only the original and first menu page are
 requested. The [fetcher regressions](backend/src/retrieval/security.test.ts)
 exercise the shared deadline during lookup and interrupted response bodies.
 
+## 2026-11-29 Screen 6 static website menus
+
+A supported public menu can store all dishes in a literal instead of a file or
+Schema.org entries. The URL previously returned `menu_file_link_required` in
+that case. The [HTML ingestion regression](backend/src/ingestion/html-menu.test.ts)
+checks separate inline provenance and exact evidence, and rejects inert or
+dynamic scripts. The [owner menu database regression](backend/src/owner-menu.integration.ts)
+checks private review bootstrap through the runtime role without an extraction artifact.
+
+The first local typecheck followed a backend-filtered install and could not
+resolve workspace contract dependencies. A full frozen-lockfile install
+restored those links and the backend typecheck passed.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-29T19:49:23.133Z","exitCode":2}
