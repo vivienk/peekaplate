@@ -462,11 +462,15 @@ export async function prepareOwnerMenu(
       : {};
     const composedKey = previewKey(venueId, draft.id, photo.photoId, photo.sha256, composition);
     const composed = Boolean(await storage.get(`${composedKey}/approval.json`));
+    // A newer review, including a failed attempt, must not silently republish a legacy cutout.
+    if (
+      !composed &&
+      (source.approvedAlternatePhoto || (await storage.get(`${composedKey}/record.json`)))
+    )
+      continue;
     const key = composed ? composedKey : previewKey(venueId, draft.id, photo.photoId, photo.sha256);
-    // A different selected reference must never inherit an older photo's approval.
-    if (source.approvedAlternatePhoto && !composed) continue;
     // No private human approval means ordinary photo fallback; corrupt approval never publishes.
-    if (!(await storage.get(`${key}/approval.json`))) continue;
+    if (!composed && !(await storage.get(`${key}/approval.json`))) continue;
     try {
       portions.set(
         source.dishId,

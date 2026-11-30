@@ -3753,7 +3753,7 @@ test('Review and publish prepares the menu, shows a failure and retries with Pre
   expect(state.publishes).toEqual([]);
 });
 
-test('retries failed 2.5D generation for an unchanged saved photo without duplicate requests', async ({
+test('uses the confirmed original after failed 2.5D generation without a second upload', async ({
   context,
   page,
 }) => {
@@ -3823,6 +3823,9 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
           return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
       } else {
         generations++;
+        expect(new URL(route.request().url()).searchParams.get('angle')).toBe(
+          generations === 1 ? null : 'original',
+        );
         if (generations === 1)
           await new Promise<void>((resolve) => {
             finishFirstGeneration = resolve;
@@ -3866,12 +3869,12 @@ test('retries failed 2.5D generation for an unchanged saved photo without duplic
   finishFirstGeneration!();
   await expect(
     page.getByText(
-      'Perspective normalization or composition unavailable. The original photo is retained. You can supply a same-serving three-quarter photo and retry.',
+      /Perspective normalization or composition unavailable. Your original photo is retained/,
     ),
   ).toBeVisible();
   await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
   expect(generations).toBe(1);
-  await generateBtn.click();
+  await page.getByRole('button', { name: 'Use original as three-quarter reference' }).click();
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup' }),
   ).toBeVisible();

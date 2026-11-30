@@ -4,7 +4,7 @@ Follow-up to #292, based on develop. This is implementation evidence, not a prod
 
 ## Generation and approval
 
-Screen 9 starts processing one selected upload after photo-rights confirmation and review of outstanding AI suggestions. A selected optional same-serving reference must also be confirmed. Opening a saved editor is read-only. Failed generation retains the original and exposes an explicit retry.
+Screen 9 starts processing one selected upload after photo-rights confirmation and review of outstanding AI suggestions. A selected optional same-serving reference must also be confirmed. An owner can confirm the original already shows a three-quarter angle before generation or after a failed attempt. This processes the same saved bytes and does not require a second upload or provider call. Opening a saved editor is read-only. Failed generation retains the original and exposes an explicit retry.
 
 The authenticated backend resolves the active original and optional verified reference inside the venue/draft scope. It sends those exact hash-verified bytes to the existing portion service. Both manual and generated references enter `ingest_dish_photo` before segmentation. Normalized output includes source/reference hashes and estimated-geometry provenance, plus a transparent foreground and a composited shadow background. Missing normalization cannot pass as successful cutout-only 2.5D.
 
@@ -22,11 +22,13 @@ Set `PORTION_ANGLE_SERVICE_URL` and `PORTION_ANGLE_SERVICE_TOKEN` on the private
 
 The local private `angle-cache` records submission before calling the provider. A successful retry reuses verified bytes. Failed/ambiguous submissions require operator reconciliation and are not automatically resubmitted. The existing container cache lives in ephemeral `/tmp`; deploy durable private storage where supported, and the upstream idempotency/spend gate remains required across service replacement. HTTP normalization timeout is 90 seconds; processing/backend/client deadlines include segmentation. Cache and source images must remain tenant-private and follow existing retention policy.
 
-No configuration returns an explicit original-photo fallback. Manual references work without an angle provider.
+If no angle provider is configured, an unconfirmed source returns an explicit original-photo fallback. Owner-confirmed originals and separate same-serving references work without that provider. A provider response with the original's exact bytes also falls back.
 
 ## Diner and model handoff
 
 Cards, details, Search, Saved and Compare flatten all verified layers in depth order. The interactive viewer uses those same layers with bounded depth-dependent motion; the camera receives the flattened composition. The fallback order is approved GLB, approved interactive composition, original photo. There is no separate three-quarter photograph viewing mode. Legacy approved cutouts remain usable; angle-only bundles retain their original photo.
+
+Deploy the compatible diner first, then the portion host and API, then the owner console. Older diners require a reload before opening a newly composed signed bundle. After publishing one, keep a compatible reader available through rollback. A new failed review cannot inherit an earlier private cutout approval. Existing signed menus remain available.
 
 The private model importer verifies the authenticated owner export, source photo, approval manifest hash and every layer before rasterizing the composition. SVG backgrounds reject external resources. [resvg-py API](https://resvg-py.readthedocs.io/en/latest/api.html) supplies the bounded SVG-to-PNG rasterization; foregrounds use Pillow. In the authorized tenant's private review root:
 
@@ -35,7 +37,7 @@ python -m peekaplate_processing.approved_composition --export approved-export.js
 python -m peekaplate_processing.generate_model prepare --help
 ```
 
-Select `approved_composition` in the existing model preparation/service request. It feeds the flattened reference into the existing Tripo submission/resume/GLB-validation path, retaining approved manifest/reference hashes. Model publication accepts `approved_composition` only with matching trusted approval evidence. The existing model schema permits Tripo and Meshy; an unattended Meshy generation client is not implemented by this change. No live model generation is claimed.
+Select `approved_composition` in the existing model preparation/service request. It feeds the flattened reference into the existing Tripo submission/resume/GLB-validation path, retaining approved manifest/reference hashes. The model publication helper validates matching trusted approval evidence. Wiring that helper into the owner’s Screen 13 model publication and validating a live GLB are still open. The existing model schema permits Tripo and Meshy, and the Meshy generation client remains open as well.
 
 ## Local verification
 

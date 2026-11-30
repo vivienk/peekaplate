@@ -58,7 +58,11 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
                             raise ValueError('Invalid source')
                         from peekaplate_processing.angle_normalization import configured_provider, CachedAngleProvider
                         options = {'normalize_angle': True}
-                        if not payload.get('reference'):
+                        if payload.get('use_original_angle') is True:
+                            if payload.get('reference'):
+                                raise ValueError('Conflicting angle references')
+                            options['use_original_angle'] = True
+                        elif not payload.get('reference'):
                             options['angle_provider'] = CachedAngleProvider(configured_provider(), root / 'angle-cache')
                         if payload.get('reference'):
                             reference_bytes = base64.b64decode(payload['reference'], validate=True)

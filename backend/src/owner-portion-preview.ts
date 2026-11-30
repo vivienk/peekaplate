@@ -144,6 +144,7 @@ export async function processPrivateDishPhoto(input: {
     referenceHash?: string;
     referenceKey?: string;
     referenceSize?: number;
+    useOriginalAngle?: boolean;
   };
   busyRetryDelaysMs?: readonly number[];
 }) {
@@ -195,6 +196,7 @@ export async function processPrivateDishPhoto(input: {
   const body = composition
     ? JSON.stringify({
         source: Buffer.from(photo).toString('base64'),
+        ...(composition.useOriginalAngle ? { use_original_angle: true } : {}),
         ...(reference
           ? {
               reference: Buffer.from(reference).toString('base64'),
@@ -273,6 +275,7 @@ export async function processPrivateDishPhoto(input: {
     (!portion.composition ||
       portion.composition.source_sha256 !== sourceHash ||
       portion.composition.reference_photo_id !== composition.reference_photo_id ||
+      (composition.useOriginalAngle && portion.composition.normalization !== 'original') ||
       (composition.referenceHash &&
         portion.composition.reference_sha256 !== composition.referenceHash))
   ) {
