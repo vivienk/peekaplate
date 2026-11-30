@@ -5860,3 +5860,17 @@ begin at the production cutover. The legacy rolling report retains its daily gat
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}
 ```
+
+## 2026-11-29 — Owner dashboard design parity
+
+The 1171px workspace regression reproduced the AI panel wrapping below the
+main content at the old 1200px breakpoint. The wider test initially used the
+report-only input label against an onboarding fixture; its common input locator
+now checks the composer in either state. The live workspace keeps independent
+columns from 1100px and scrolls the AI body while retaining the composer.
+The focused desktop and long-name cases passed after the correction.
+The first dependency install used Node 24.14 and was rejected by the engine
+constraint; the frozen install passed under Node 24.16.0 without dependency edits.
+
+Context refresh rejected an overlong console summary; it was condensed to the
+existing 1000-character bound before refresh and verification.

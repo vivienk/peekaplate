@@ -298,7 +298,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Overview range requests require an advertised API capability and validate the returned dates. The owner question composer keeps drafts editable during reference renewal and responds to greetings without report data. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. S09 reviews suggestions before 2.5D saves and rechecks allergen support on ingredient edits. The correction command retains description dismissals. Typed allergen aliases identify stored codes. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboard components. Live shell follows PR172 styling with a persistent AI composer from 1100px. KPI cards and LineChart retain validated values and gaps. Empty performance lists saved dishes with unavailable cells. Overview ranges require an advertised capability and matching returned dates. Question drafts survive reference renewal; greetings work without reports. San Francisco day reports retry transient failures. S09 separates people counts and photo-bound measurements, allows two dietary labels, reviews suggestions before 2.5D saves and rechecks allergens on ingredient edits. Corrections retain description dismissals and resolve allergen aliases. Production email confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies share URLs and shows published QR codes. Staging/local retain their entry and confirmation steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -495,7 +495,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "548a2ed2585296d3c517c0a96db2fcd1cf507145cc5f539d5f64b1400d596269"
+      "sourceFingerprint": "1739130903616c1fff96d331a62f3b817a59f0e8fe90148f85aa5025819f3b07"
     },
     {
       "id": "backend",
@@ -1192,23 +1192,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
-        "backend",
-        "console",
-        "contracts"
-      ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. UTC ranges include one eligible session and expose clipped dish dates after the approved cutover. Overview and descriptive signed question replies bind the exact selected and effective periods. Unknown freshness stays visible.",
-      "files": [
-        "backend/src/owner-report-posthog.ts",
-        "backend/src/owner-report-posthog.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "backend/src/owner-report-range.ts",
-        "frontend/console/src/owner-dashboard/report-api.ts"
-      ],
-      "next": "Use the redacted failure category to diagnose unavailable cutoffs. Historical range activation needs date-range disclosure review and hosted evidence. Numeric AI needs a trusted checkpoint for the signed range."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
         "processing"
       ],
       "summary": "Tripo output downloads accept the exact openapi-dl.data.tripo3d.com host alongside cdn.tripo3d.ai, retaining transport restrictions and omitting bearer credentials.",
@@ -1365,6 +1348,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Deploy updated portion container, API Worker, and console in order, then rerun hosted S09 through Diner View Portion end-to-end QA."
+    },
+    {
+      "date": "2026-11-29",
+      "modules": [
+        "console"
+      ],
+      "summary": "Match the live owner shell to the PR172 design: neutral logo typography, compact navigation and report context, authored glass card styling, and independently scrolling desktop columns with a visible AI composer at 1171px. Real report values, setup gates and publication remain unchanged.",
+      "files": [
+        "frontend/console/src/owner/workspace.css",
+        "frontend/console/src/owner-dashboard/pages.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Verify the desktop/mobile browser cases and review the pinned change before production promotion."
     }
   ]
 }

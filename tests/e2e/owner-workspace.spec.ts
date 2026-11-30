@@ -1190,34 +1190,44 @@ test('prepared publication conflict requires a fresh preview and denied access c
   await expect(page.getByRole('textbox', { name: 'Menu link' })).toHaveCount(0);
 });
 
-test('desktop panels stay in place while the middle scrolls, with account actions tucked away', async ({
-  context,
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 1440, height: 650 });
-  await fixture(context);
-  await signIn(page, undefined, false);
-  await expect(page.locator('.owner-progress')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeHidden();
-  const left = await page.locator('.owner-sidebar').boundingBox();
-  const right = await page.locator('.owner-ai').boundingBox();
-  const heading = page.getByRole('heading', { name: 'Welcome to PeekaPlate' });
-  const before = await heading.boundingBox();
-  await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 500));
-  await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThan(before!.y);
-  expect(await page.locator('.owner-sidebar').boundingBox()).toEqual(left);
-  expect(await page.locator('.owner-ai').boundingBox()).toEqual(right);
-  await page.screenshot({
-    path: testInfo.outputPath('desktop-middle-scrolled.png'),
-    fullPage: true,
+for (const width of [1171, 1440]) {
+  test(`desktop panels stay in place at ${width}px while the middle scrolls, with account actions tucked away`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 650 });
+    await fixture(context);
+    await signIn(page, undefined, false);
+    await expect(page.locator('.owner-progress')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeHidden();
+    const left = await page.locator('.owner-sidebar').boundingBox();
+    const right = await page.locator('.owner-ai').boundingBox();
+    const middle = await page.locator('.owner-main').boundingBox();
+    expect(right!.y).toBe(0);
+    expect(right!.x).toBeGreaterThanOrEqual(middle!.x + middle!.width - 1);
+    expect(right!.x + right!.width).toBeLessThanOrEqual(width);
+    await expect(page.locator('.owner-ai input')).toBeInViewport();
+    const heading = page.getByRole('heading', { name: 'Welcome to PeekaPlate' });
+    const before = await heading.boundingBox();
+    await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 500));
+    await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThan(before!.y);
+    expect(await page.locator('.owner-sidebar').boundingBox()).toEqual(left);
+    expect(await page.locator('.owner-ai').boundingBox()).toEqual(right);
+    await page.screenshot({
+      path: testInfo.outputPath('desktop-middle-scrolled.png'),
+      fullPage: true,
+    });
+    await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 0));
+    await openAccount(page);
+    await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath('desktop-account-menu.png'),
+      fullPage: true,
+    });
   });
-  await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 0));
-  await openAccount(page);
-  await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('desktop-account-menu.png'), fullPage: true });
-});
+}
 
 test('long restaurant names fit the dashboard and onboarding account menu', async ({
   context,
