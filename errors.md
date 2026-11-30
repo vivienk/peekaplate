@@ -6010,3 +6010,8 @@ portion-only host. Cancelled the waiting staging probe after the explicit scope
 correction. Production migration ownership/access remains to be supplied before
 enabling the full generation flow. Context was refreshed after concurrent edits
 caused a transient stale-fingerprint check; code/type checks had passed.
+
+Post-develop CI found an existing auth walkthrough race: the composer is enabled
+before its async report request completes. Wait for the expected request count
+with expect.poll instead of treating input enablement as report-load evidence.
+Production OCR dry-run successfully built its container without deployment.
