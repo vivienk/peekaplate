@@ -125,6 +125,13 @@ export const OwnerReportQuestionResultSchema = z
       overview: z.strictObject({ period: z.literal('current') }),
       status: z.literal('reported_period'),
       metrics: OwnerReportRangeSummarySchema.shape.current,
+      focus: OwnerReportRangeSummarySchema.shape.current.keyof().optional(),
+    }),
+    z.strictObject({
+      ...questionReportScope,
+      overview: z.undefined().optional(),
+      status: z.literal('reported_dishes'),
+      dishIds: z.array(z.uuid()).min(1).max(20),
     }),
     z.strictObject({
       ...questionReportScope,

@@ -93,7 +93,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "3a1c921a8901a33cb3ff7148692b3669c82988b180db03fcc7689e43d25623eb"
+      "sourceFingerprint": "d39f9b5527ae1f0e3ec7ab0bdfe54e0ec9a4ec9d065098953a6fd70c307fc966"
     },
     {
       "id": "tokens",
@@ -511,7 +511,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "6298403d5bb69e945d60bb16f1cfa59ef583d302e411c6a2e3a428f23ad7b7b3"
+      "sourceFingerprint": "4be294d72c1ffcad5ec4ed1ab7a4c97f9a49774c4ab17c2ecb95f17221e56dfd"
     },
     {
       "id": "backend",
@@ -807,7 +807,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "1dad0adbfa0452a71443dd3b42aaada5b859f16844ad60e7c0b4b7dc875046d6"
+      "sourceFingerprint": "4d19e66d206b573f9b9b26c1dfbd7a5235a95b3f8ddd17d0a1247a2233af4d8b"
     },
     {
       "id": "database",
@@ -1386,7 +1386,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "PR #307 brings the PR172 chat design to the existing desktop and mobile owner workspace. Chat keeps up to 12 scoped turns and an unsent draft across pages. Each answer retains its signed evidence. A changed dashboard snapshot clears its dependent turns; a venue or owner switch clears the thread. UTC summaries and daily opening charts share #311 formatting, preserve gaps and zeroes, and support follow-ups for completed signed periods.",
+      "summary": "Owner chat uses the PR172 desktop/mobile conversation and suggestion styles. Range-capable chat reads its own signed Latest or asked date range. Dashboard filter changes leave those turns and pending requests in place. The all-time prompt uses up to 180 UTC days; older retained ranges can be specified separately. Dish detail, KPI summaries and opening charts share #311 formatting. Explicit dashboard questions still use its signed snapshot. Venue or account changes clear the thread.",
       "files": [
         "frontend/console/src/owner/OwnerChat.tsx",
         "frontend/console/src/owner/owner-chat.css",

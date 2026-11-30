@@ -15,6 +15,7 @@ import {
   OWNER_REPORT_RANGE_VERSION,
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
+  type OwnerReportRangeRequest,
   visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 import {
@@ -49,7 +50,7 @@ import {
   ReportView,
   useOwnerReport,
 } from '../owner-dashboard/report-data';
-import { formatOwnerReportValue, formatOwnerSummaryCell } from '../owner-dashboard/report-format';
+import { formatOwnerReportCell, formatOwnerReportValue } from '../owner-dashboard/report-format';
 import { LineChart } from '../owner-dashboard/ui';
 import { createOwnerMenuClient, newCommandId, OwnerMenuApiError } from '../owner-menu/api';
 import { Button, Input } from '../ui';
@@ -254,7 +255,7 @@ export function OwnerWorkspace({
     aiEnabled &&
     selected?.permission === 'owner' &&
     (reportPage || workspaceSetup.published === true);
-  // Report pages and the composer use the same validated response and signed reference.
+  // Dashboard selection is separate from the default chat question scope.
   // After a report denial, rechecking membership must not restart the background read in a loop.
   const {
     state: reportState,
@@ -328,7 +329,7 @@ export function OwnerWorkspace({
     reportReference: aiReportState?.reference,
     reviewSuggestion,
     refreshing: aiRefreshing,
-    canSelectDates: reportRangeLimit !== undefined,
+    rangeMaxDays: reportRangeLimit,
     onReloadReport: reload,
     onAccessFailure: accessFailure,
   });
@@ -1098,7 +1099,13 @@ type Reply =
     }
   | { kind: 'result'; result: OwnerReportQuestionResult; answerReport: OwnerDishReport };
 
-type ReportTurn = { id: number; question: string; reply: Reply; independent: boolean };
+type ReportTurn = {
+  id: number;
+  question: string;
+  reply: Reply;
+  independent: boolean;
+  historyDays?: number;
+};
 const MAX_REPORT_TURNS = 12;
 
 function reportQuestionGuidance(question: string, canSelectDates: boolean): string | undefined {
@@ -1111,10 +1118,10 @@ function reportQuestionGuidance(question: string, canSelectDates: boolean): stri
   const greeting = /^(?:hi|hey|hello)(?: peekaplate)?$/.test(message);
   const help = /^(?:help|what can i ask(?: you)?(?: about)?|what can you do)$/.test(message);
   if (greeting || help) {
-    const dates = canSelectDates
-      ? ' Ask about other dates directly. Try “Give me an analysis report for yesterday” or “Show dish openings by day for the last 7 days.”'
-      : '';
-    return `${greeting ? 'Hi! ' : ''}Ask about this report. Try “How many openings?” or “Which dish had the most visits?”${dates}`;
+    const examples = canSelectDates
+      ? 'Ask about your restaurant. Chat uses its own latest report. Include “yesterday,” an exact date range, or “all time” to read the available history window.'
+      : 'Ask about this report. Try “How many openings?” or “Which dish had the most visits?”';
+    return `${greeting ? 'Hi! ' : ''}${examples}`;
   }
 }
 
@@ -1234,6 +1241,15 @@ function reportAnswerEvidence(
       return { kind: 'mismatch', periods: periodPair(dishWindow, result.timeWindow, pacific) };
     }
     if (result.status === 'reported_metric' && !recordedDishPointsMatch(result, report)) {
+      return { kind: 'unverified' };
+    }
+    if (
+      result.status === 'reported_dishes' &&
+      (metadata.report_status !== 'NORMAL' ||
+        metadata.freshness.is_stale === true ||
+        new Set(result.dishIds).size !== result.dishIds.length ||
+        result.dishIds.some((id) => !report.dishes.some((dish) => dish.dish_id === id)))
+    ) {
       return { kind: 'unverified' };
     }
     return { kind: 'verified', window: dishWindow };
@@ -1438,7 +1454,7 @@ function RecordedPeriodAnswer({
             {days.map(({ date, opens }) => (
               <li key={date}>
                 <span>{date} UTC</span>
-                <strong>{formatOwnerSummaryCell(opens, 'count')}</strong>
+                <strong>{formatOwnerReportCell(opens, 'count')}</strong>
               </li>
             ))}
           </ul>
@@ -1446,31 +1462,69 @@ function RecordedPeriodAnswer({
       </>
     );
   }
-  const {
-    menu_sessions,
-    dish_opens,
-    avg_interaction_time_seconds,
-    portion_previews_shown,
-    verified_orders,
-  } = answer.metrics;
   const metrics = [
-    ['Menu sessions', menu_sessions, 'count'],
-    ['Dish opens', dish_opens, 'count'],
-    ['Average interaction time', avg_interaction_time_seconds, 'seconds'],
-    ['2.5D previews', portion_previews_shown, 'count'],
-    ['Verified orders', verified_orders, 'count'],
+    ['menu_sessions', 'Menu sessions', 'count'],
+    ['dish_opens', 'Dish opens', 'count'],
+    ['avg_interaction_time_seconds', 'Average interaction time', 'seconds'],
+    ['portion_previews_shown', '2.5D previews', 'count'],
+    ['verified_orders', 'Verified orders', 'count'],
   ] as const;
   return (
     <>
       <h3>Menu activity report</h3>
       <ul className="owner-ai__values">
-        {metrics.map(([label, cell, kind]) => (
-          <li key={label}>
-            <span>{label}</span>
-            <strong>{formatOwnerSummaryCell(cell, kind)}</strong>
-          </li>
-        ))}
+        {metrics
+          .filter(([key]) => !answer.focus || answer.focus === key)
+          .map(([key, label, kind]) => (
+            <li key={label}>
+              <span>{label}</span>
+              <strong>{formatOwnerReportCell(answer.metrics[key], kind)}</strong>
+            </li>
+          ))}
       </ul>
+    </>
+  );
+}
+
+function ReportedDishesAnswer({ report, dishIds }: { report: OwnerDishReport; dishIds: string[] }) {
+  const metrics = [
+    'active_sessions',
+    'open_rate',
+    'avg_interaction_time_seconds',
+    'timing_coverage',
+    'save_rate',
+    'engagement_rate',
+    'portion_previews_shown',
+    'comparisons_started',
+  ] as const;
+  return (
+    <>
+      <h3>Dish activity</h3>
+      {report.dishes
+        .filter(({ dish_id }) => dishIds.includes(dish_id))
+        .map((dish) => (
+          <details key={dish.dish_id} open={dishIds.length === 1}>
+            <summary>{dish.name}</summary>
+            <ul className="owner-ai__values">
+              {metrics.map((key) => {
+                const [label, kind] = reportQuestionMetrics[key];
+                const cell =
+                  key === 'portion_previews_shown' || key === 'comparisons_started'
+                    ? dish.display_actions?.[key]
+                    : dish.metrics[key];
+                return (
+                  <li key={key}>
+                    <span>{label}</span>
+                    <strong>{formatOwnerReportCell(cell, kind)}</strong>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        ))}
+      {report.report_metadata.freshness.is_stale === null && (
+        <p>Report freshness hasn’t been verified.</p>
+      )}
     </>
   );
 }
@@ -1483,12 +1537,52 @@ type ReportQuestionOptions = {
   getAccessToken: () => Promise<string | null>;
   report: OwnerDishReport | null;
   refreshing: boolean;
-  canSelectDates: boolean;
+  rangeMaxDays: number | undefined;
   reportReference?: string | undefined;
   reviewSuggestion: ReturnType<typeof deriveReportReviewSuggestion>;
   onReloadReport: () => void;
   onAccessFailure: (kind: 'signed_out' | 'denied') => void;
 };
+
+const questionDayMs = 86_400_000;
+
+function mentionsDashboardReport(question: string) {
+  return /\b(?:in|for|during|on|from|using) (?:this|the (?:selected|displayed|current)) (?:report|dashboard|filter|window|period)[.!?]*$/i.test(
+    question,
+  );
+}
+
+function historyQuestion(question: string, now: Date, maxDays: number) {
+  const subject = question.replace(/[.!?]+$/, '').trim();
+  const suffix =
+    / (?:for |across |over )?(?:all[- ]time|all available history|our entire history|since (?:we opened|opening|launch))$/i.exec(
+      subject,
+    );
+  if (!suffix && !/^(?:all[- ]time|all available history|lifetime report)$/i.test(subject))
+    return null;
+  const end = (Math.floor(now.getTime() / questionDayMs) + 1) * questionDayMs;
+  return {
+    kind: 'range' as const,
+    question: suffix ? subject.slice(0, suffix.index) : 'Give me an analysis report',
+    range: {
+      start_time: new Date(end - maxDays * questionDayMs).toISOString(),
+      end_time: new Date(end).toISOString(),
+    },
+  };
+}
+
+function matchesQuestionRange(report: OwnerDishReport, range: OwnerReportRangeRequest, now: Date) {
+  const current = report.summary?.periods.current;
+  if (!current) return false;
+  const expectedEnd = Date.parse(range.end_time);
+  const actualEnd = Date.parse(current.end_time);
+  const today = Math.floor(now.getTime() / questionDayMs) * questionDayMs;
+  return (
+    Date.parse(current.start_time) === Date.parse(range.start_time) &&
+    actualEnd <= expectedEnd &&
+    (expectedEnd > today || actualEnd === expectedEnd)
+  );
+}
 
 // The workspace owns the conversation so its state survives routes that replace the shell.
 // The draft belongs to the owner and restaurant, and a reply belongs to the signed snapshot.
@@ -1502,10 +1596,11 @@ function useOwnerReportQuestion({
   reportReference,
   reviewSuggestion,
   refreshing,
-  canSelectDates,
+  rangeMaxDays,
   onReloadReport,
   onAccessFailure,
 }: ReportQuestionOptions) {
+  const canSelectDates = rangeMaxDays !== undefined;
   const [composer, setComposer] = useState<{
     scope: string;
     question: string;
@@ -1527,14 +1622,20 @@ function useOwnerReportQuestion({
         : thread.turns.filter(({ independent }) => independent);
   if (thread.scope !== scope || thread.key !== replyKey) setThread({ scope, key: replyKey, turns });
   const turnSequence = useRef(0);
-  function beginTurn(text: string, reply: Reply, independent: boolean, typed: boolean) {
+  function beginTurn(
+    text: string,
+    reply: Reply,
+    independent: boolean,
+    typed: boolean,
+    historyDays?: number,
+  ) {
     const id = ++turnSequence.current;
     if (typed) setComposer((current) => ({ ...current, question: '' }));
     setThread((current) => ({
       ...current,
       turns: [
         ...current.turns.slice(1 - MAX_REPORT_TURNS),
-        { id, question: text, reply, independent },
+        { id, question: text, reply, independent, ...(historyDays && { historyDays }) },
       ],
     }));
     return id;
@@ -1577,6 +1678,8 @@ function useOwnerReportQuestion({
       ) !== null,
     [question, canSelectDates, latestReply],
   );
+  const independentInput =
+    hasExplicitPeriod || (canSelectDates && !mentionsDashboardReport(question));
 
   useLayoutEffect(
     () => () => {
@@ -1613,30 +1716,37 @@ function useOwnerReportQuestion({
     }
     const now = new Date();
     const followUp = canSelectDates ? contextualReportQuestion(text, latestReply) : undefined;
-    const period = resolveOwnerQuestionPeriod(followUp ?? text, now);
+    const history = rangeMaxDays ? historyQuestion(text, now, rangeMaxDays) : null;
+    const period = history ?? resolveOwnerQuestionPeriod(followUp ?? text, now);
     if (period?.kind === 'invalid') {
       beginTurn(text, { kind: 'period-error', invalid: true }, true, typed);
       return;
     }
-    if (!period && (!reportReference || !report || referenceExpired)) {
+    const independent = period !== null || (canSelectDates && !mentionsDashboardReport(text));
+    if (!independent && (!reportReference || !report || referenceExpired)) {
       reloadReference();
       return;
     }
     const controller = new AbortController();
-    const independent = period !== null;
     pending.current = {
       controller,
       scope,
       key: independent ? null : replyKey,
       ...(typed && { typedQuestion: text }),
     };
-    const turn = beginTurn(text, { kind: 'loading' }, independent, typed);
+    const turn = beginTurn(
+      text,
+      { kind: 'loading' },
+      independent,
+      typed,
+      history ? rangeMaxDays : undefined,
+    );
     try {
       let prompt = text;
       let selectedReport = report;
       let selectedReference = reportReference;
       let selectedSuggestion = reviewSuggestion;
-      if (period) {
+      if (independent) {
         const base = readWorkspaceApiBase(apiBase);
         if (!base) throw new Error('Invalid owner report origin');
         const accessToken = await getAccessToken();
@@ -1645,7 +1755,7 @@ function useOwnerReportQuestion({
           apiBase: base,
           venueId,
           accessToken,
-          range: period.range,
+          range: period?.range,
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
         });
         controller.signal.throwIfAborted();
@@ -1654,23 +1764,15 @@ function useOwnerReportQuestion({
           onAccessFailure(read.kind);
           return;
         }
-        const today = new Date(now);
-        today.setUTCHours(0, 0, 0, 0);
-        const requestedStart = Date.parse(period.range.start_time);
-        const requestedEnd = Date.parse(period.range.end_time);
-        if (
-          read.kind !== 'ready' ||
-          !read.reference ||
-          !read.report.summary ||
-          Date.parse(read.report.summary.periods.current.start_time) !== requestedStart ||
-          Date.parse(read.report.summary.periods.current.end_time) > requestedEnd ||
-          (requestedEnd <= today.getTime() &&
-            Date.parse(read.report.summary.periods.current.end_time) !== requestedEnd)
-        ) {
+        if (read.kind !== 'ready' || !read.reference) {
+          settleTurn(turn, period ? { kind: 'period-error' } : { kind: 'error' });
+          return;
+        }
+        if (period && !matchesQuestionRange(read.report, period.range, now)) {
           settleTurn(turn, { kind: 'period-error' });
           return;
         }
-        prompt = period.question;
+        prompt = period?.question ?? text;
         selectedReport = read.report;
         selectedReference = read.reference;
         selectedSuggestion = deriveReportReviewSuggestion(read.report);
@@ -1699,7 +1801,7 @@ function useOwnerReportQuestion({
           settleTurn(turn, null);
           onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
         } else if (independent) {
-          settleTurn(turn, { kind: 'period-error' });
+          settleTurn(turn, period ? { kind: 'period-error' } : { kind: 'error' });
         } else if (error instanceof OwnerAnalysisReferenceError) {
           setComposer((current) => ({ ...current, rejectedReference: reportReference }));
           settleTurn(turn, null);
@@ -1730,7 +1832,7 @@ function useOwnerReportQuestion({
     askSuggested,
     guidance,
     canSelectDates,
-    hasExplicitPeriod,
+    independentInput,
     referenceExpired,
     reloadReference,
     ask,
@@ -1872,6 +1974,8 @@ function OwnerReportChatTurn({
                     <p>Report freshness hasn’t been verified.</p>
                   )}
                 </>
+              ) : result.status === 'reported_dishes' && answerReport ? (
+                <ReportedDishesAnswer report={answerReport} dishIds={result.dishIds} />
               ) : result.status === 'reported_week' ? (
                 <RecordedWeekAnswer
                   answer={result}
@@ -1909,6 +2013,13 @@ function OwnerReportChatTurn({
                 <p className="owner-muted">
                   {independent ? 'Previous requested period' : 'Previous Overview period'}:{' '}
                   {reportPeriod(evidence.baseline, answerPacific, answerRanged)}
+                </p>
+              )}
+              {turn.historyDays && (
+                <p className="owner-muted">
+                  This request uses up to the latest {turn.historyDays} UTC days through the
+                  reporting cutoff. Ask for specific earlier dates to read older records that are
+                  still available.
                 </p>
               )}
             </>
@@ -1967,15 +2078,22 @@ function reportFollowUps(result: OwnerReportQuestionResult, report: OwnerDishRep
     return [
       'Give me an analysis report for yesterday',
       'Show dish openings by day for the last 7 days',
+      'What is the suggested action?',
     ];
   }
   const summary = `Give me an analysis report ${dates}`;
   const trend = `Show dish openings by day ${dates}`;
-  return result.status === 'reported_trend'
-    ? [summary]
-    : result.status === 'reported_period'
-      ? [trend]
-      : [trend, summary];
+  const primary =
+    result.status === 'reported_trend'
+      ? [summary]
+      : result.status === 'reported_period'
+        ? [trend]
+        : [trend, summary];
+  return [
+    ...primary,
+    `Which dish had the most visits ${dates}?`,
+    `What is the suggested action ${dates}?`,
+  ];
 }
 
 function LiveAiPanel({
@@ -2001,7 +2119,7 @@ function LiveAiPanel({
     turns,
     guidance,
     canSelectDates,
-    hasExplicitPeriod,
+    independentInput,
     referenceExpired,
     reloadReference,
     ask,
@@ -2025,6 +2143,14 @@ function LiveAiPanel({
   const independent = latest?.independent && reply?.kind !== 'guidance';
   const busy = reply?.kind === 'loading';
   const lastSettled = busy ? turns.at(-2)?.reply : reply;
+  const chatAnswer = [...turns]
+    .reverse()
+    .find(
+      ({ independent, reply }) =>
+        independent &&
+        reply.kind === 'result' &&
+        reportAnswerEvidence(reply.result, reply.answerReport).kind === 'verified',
+    )?.reply;
   const followUps =
     lastSettled?.kind === 'result' &&
     reportAnswerEvidence(lastSettled.result, lastSettled.answerReport).kind === 'verified'
@@ -2054,11 +2180,29 @@ function LiveAiPanel({
         </div>
         <div className="owner-chips">
           <span className="owner-chip owner-chip--surface">{restaurantName}</span>
-          {window && (
+          {canSelectDates && chatAnswer?.kind === 'result' ? (
             <span className="owner-chip owner-chip--surface">
-              {overviewWindow ? 'Overview period' : 'Dish Performance period'}:{' '}
-              {reportPeriod(window, timeZoneIsPacific, ranged)}
+              Chat period:{' '}
+              {reportPeriod(
+                {
+                  start_time: chatAnswer.result.timeWindow.start,
+                  end_time: chatAnswer.result.timeWindow.end,
+                },
+                isOwnerProductionCalendarVersion(
+                  chatAnswer.answerReport.report_metadata.calculation_version,
+                ),
+                chatAnswer.answerReport.report_metadata.calculation_version ===
+                  OWNER_REPORT_RANGE_VERSION,
+              )}
             </span>
+          ) : (
+            !canSelectDates &&
+            window && (
+              <span className="owner-chip owner-chip--surface">
+                {overviewWindow ? 'Overview period' : 'Dish Performance period'}:{' '}
+                {reportPeriod(window, timeZoneIsPacific, ranged)}
+              </span>
+            )
           )}
         </div>
       </div>
@@ -2070,12 +2214,12 @@ function LiveAiPanel({
         data-ai-state={referenceExpired ? 'reference_error' : (reply?.kind ?? 'empty')}
         aria-live="polite"
       >
-        {showOverviewPeriod && periodsDiffer && !ranged && (
+        {!canSelectDates && showOverviewPeriod && periodsDiffer && !ranged && (
           <p className="owner-muted">
             Dish activity and restaurant-wide totals use different report periods.
           </p>
         )}
-        {!report && !independent && (
+        {!canSelectDates && !report && !independent && (
           <div>
             <p role="status">{refreshing ? 'Loading report…' : reportStatus}</p>
             {onRetryReport && (
@@ -2088,7 +2232,7 @@ function LiveAiPanel({
         {turns.map((turn) => (
           <OwnerReportChatTurn key={turn.id} turn={turn} restaurantName={restaurantName} />
         ))}
-        {report && (referenceExpired || (!reportReference && !independent)) && (
+        {report && (referenceExpired || (!canSelectDates && !reportReference && !independent)) && (
           <div role={referenceExpired ? 'alert' : undefined}>
             <p>
               {referenceExpired
@@ -2100,22 +2244,35 @@ function LiveAiPanel({
             </Button>
           </div>
         )}
-        {reportReference && !referenceExpired && !reply && (
+        {canSelectDates && (
+          <p className="owner-muted">
+            Ask about your restaurant. Include dates to read a different period from the latest
+            report.
+          </p>
+        )}
+        {!canSelectDates && reportReference && !referenceExpired && !reply && (
           <p className="owner-muted">
             {overviewWindow
               ? 'Ask about this report. Try “How many openings?”'
               : 'Ask about this report. Try “Chart the save rates by dish.”'}
           </p>
         )}
-        {reportReference && !referenceExpired && !reply && !showOverviewPeriod && periodsDiffer && (
-          <p className="owner-muted">Restaurant-wide opening totals use the Overview period.</p>
-        )}
+        {!canSelectDates &&
+          reportReference &&
+          !referenceExpired &&
+          !reply &&
+          !showOverviewPeriod &&
+          periodsDiffer && (
+            <p className="owner-muted">Restaurant-wide opening totals use the Overview period.</p>
+          )}
       </div>
       <div className="owner-ai__composer owner-chat__composer">
         <OwnerChatSuggestions
           overview={showOverviewPeriod}
           followUps={followUps}
-          disabled={busy || refreshing || !reportReference || referenceExpired}
+          disabled={
+            busy || (!canSelectDates && (refreshing || !reportReference || referenceExpired))
+          }
           onAsk={askSuggested}
         />
         <form className="owner-chat__ask" onSubmit={ask}>
@@ -2139,7 +2296,7 @@ function LiveAiPanel({
               (refreshing &&
                 (!reportReference || referenceExpired) &&
                 !guidance &&
-                !hasExplicitPeriod) ||
+                !independentInput) ||
               !question.trim()
             }
             aria-label="Send question"

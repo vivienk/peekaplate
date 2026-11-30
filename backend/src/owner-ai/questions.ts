@@ -28,7 +28,7 @@ const metricPhrases: readonly [DishMetric, RegExp][] = [
   ['timing_coverage', /\b(?:interaction )?timing coverage\b/gu],
   [
     'avg_interaction_time_seconds',
-    /\b(?:avg|average) (?:dish )?(?:(?:interaction|active) (?:time|duration)|time(?: interacting)?)(?: in seconds)?\b/gu,
+    /\b(?:avg|average) (?:dish )?(?:(?:interaction|active) (?:time|duration)|time(?: interacting| spent)?)(?: in seconds)?\b/gu,
   ],
   ['portion_previews_shown', /\b(?:(?:2 5d )?portion|2 5d) previews?(?: shown| viewed)?\b/gu],
   ['comparisons_started', /\b(?:comparisons?(?: started| starts?)?|compare starts?)\b/gu],
@@ -41,8 +41,9 @@ const chartSuffix =
 const readPrefix =
   /^(?:please )?(?:(?:what (?:is|are|was|were)|how many|show(?: me)?|give(?: me)?|tell(?: me)?) )?(?:the )?/;
 const windowSuffix =
-  / (?:in|for|during) (?:(?:this|the) (?:report|window|period)|the (?:current|displayed) (?:report|window|period))$/;
-const reportContextSuffix = / (?:in|for|during) (?:this|the) report$/;
+  / (?:in|for|during|on|from|using) (?:(?:this|the) (?:report|window|period|filter|dashboard)|the (?:current|displayed|selected) (?:report|window|period|filter|dashboard))$/;
+const reportContextSuffix =
+  / (?:in|for|during|on|from|using) (?:this|the(?: (?:displayed|selected))?) (?:report|filter|dashboard)$/;
 const openingCount =
   /^(?:(?:total|restaurant wide|restaurant) )?(?:(?:dish )?(?:opens|openings|open(?:ing)? counts?)|times (?:(?:the )?dishes were|were (?:the )?dishes) opened)(?: (?:were|are) (?:recorded|logged))?$/;
 const restaurantVisits =
@@ -82,6 +83,7 @@ function normalize(text: string) {
   return text
     .normalize('NFKC')
     .toLocaleLowerCase('en-US')
+    .replace(/\bwhat['’]s\b/gu, 'what is')
     .replace(/['’]s\b/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
@@ -296,7 +298,7 @@ function interpretDishQuestion(
   if (chart && !usesVisitAlias && query === '@metric')
     return { metric, dishes: report.dishes, chart };
   const singleRank =
-    /^which dish(?:es)? (?:had|has|have|got) (?:the )?(highest|lowest|most|fewest|more|less|longest|shortest) @metric$/.exec(
+    /^which (?:dish(?:es)?|food|menu items?) (?:had|has|have|got|gets?|recorded) (?:the )?(highest|lowest|most|fewest|more|less|longest|shortest) @metric$/.exec(
       query,
     );
   const groupRank =
@@ -335,6 +337,28 @@ function datedAnalysisQuestion(question: string) {
       '',
     )
     .replace(reportContextSuffix, '');
+  const overviewSubject = subject
+    .replace(readPrefix, '')
+    .replace(/^(?:total |restaurant wide )/, '')
+    .replace(/ (?:overall|in total|across (?:my|our|the) (?:whole )?restaurant)$/, '');
+  if (
+    /^(?:(?:avg|average) (?:time interacting|interaction time|time spent)(?: in seconds)?|how long did diners interact on average)$/.test(
+      overviewSubject,
+    )
+  )
+    return { status: 'reported_period', focus: 'avg_interaction_time_seconds' } as const;
+  if (
+    /^(?:(?:2 5d|portion) previews?(?: shown)?|(?:times )?(?:diners|people) (?:used|opened|viewed) 2 5d)$/.test(
+      overviewSubject,
+    )
+  )
+    return { status: 'reported_period', focus: 'portion_previews_shown' } as const;
+  if (
+    /^(?:verified orders?(?: (?:were |are )?on record)?|verified order counts?)$/.test(
+      overviewSubject,
+    )
+  )
+    return { status: 'reported_period', focus: 'verified_orders' } as const;
   if (
     /^line (?:chart|graph)$/.test(subject) ||
     /^(?:line (?:chart|graph) (?:of |for )?|(?:daily |day by day )?(?:trend|breakdown) (?:of |for |in ))(?:restaurant wide )?(?:dish )?(?:opens|openings)$/.test(
@@ -344,13 +368,13 @@ function datedAnalysisQuestion(question: string) {
       subject,
     )
   )
-    return 'reported_trend';
+    return { status: 'reported_trend' } as const;
   if (
-    /^(?:analysis report|(?:menu|restaurant|activity|performance) (?:analysis|report|summary)|(?:summary|analysis|report) of (?:my |our |the )?(?:menu|restaurant|activity|performance|report)|summari[sz]e (?:my |our |the )?(?:menu|activity|report)|analy[sz]e (?:my |our |the )?(?:menu|activity|performance|report)|how did (?:my|our|the) menu perform)$/.test(
+    /^(?:analysis report|(?:menu|restaurant|activity|performance) (?:analysis|report|summary)|(?:summary|analysis|report) of (?:my |our |the )?(?:menu|restaurant|activity|performance|report)|summari[sz]e (?:my |our |the )?(?:menu|activity|report)|analy[sz]e (?:my |our |the )?(?:menu|activity|performance|report)|how did (?:my|our|the) menu (?:do|perform)|what happened|what data is available)$/.test(
       subject,
     )
   )
-    return 'reported_period';
+    return { status: 'reported_period' } as const;
   return null;
 }
 
@@ -361,8 +385,11 @@ function readDatedAnalysis(
   base: Pick<Refusal, 'schemaVersion' | 'venueId' | 'source' | 'reportSnapshot' | 'timeWindow'>,
 ): OwnerReportQuestionResult | null {
   const requested = resolveOwnerQuestionPeriod(question, now);
-  const status = datedAnalysisQuestion(requested?.kind === 'range' ? requested.question : question);
-  if (!status) return null;
+  const selection = datedAnalysisQuestion(
+    requested?.kind === 'range' ? requested.question : question,
+  );
+  if (!selection) return null;
+  const { status } = selection;
   const { summary, report_metadata: metadata } = report;
   const decline = () =>
     OwnerReportQuestionResultSchema.parse({
@@ -398,15 +425,32 @@ function readDatedAnalysis(
     return decline();
   if (
     status === 'reported_period' &&
+    !('focus' in selection) &&
     !Object.values(summary.current).some(({ value }) => value !== null)
   )
     return decline();
   const result =
     status === 'reported_trend'
       ? { ...scope, status, days }
-      : { ...scope, status, metrics: summary.current };
+      : { ...scope, ...selection, metrics: summary.current };
   const parsed = OwnerReportQuestionResultSchema.safeParse(result);
   return parsed.success ? parsed.data : decline();
+}
+
+function describedDishes(query: string, dishes: readonly Dish[]): Dish[] | null {
+  const subject = query.replace(readPrefix, '');
+  if (
+    /^(?:dish (?:performance|activity|metrics|summary|report)|(?:summarize )?all dishes)$/.test(
+      subject,
+    )
+  )
+    return [...dishes];
+  const name =
+    /^how did (.+) (?:do|perform)$/.exec(subject)?.[1] ??
+    /^(?:performance|activity|metrics|report|summary) (?:for|of|on) (.+)$/.exec(subject)?.[1];
+  if (!name) return null;
+  const matching = dishes.filter((dish) => normalize(dish.name) === name);
+  return matching.length === 1 ? matching : [];
 }
 
 function reportedWeek(
@@ -587,6 +631,15 @@ export function answerOwnerReportQuestion(
     Date.parse(timeWindow.start) >= Date.parse(timeWindow.end)
   ) {
     return abstain('unusable_evidence');
+  }
+  const described = includeDatedAnalysis && describedDishes(parts.query, report.dishes);
+  if (described) {
+    if (described.length === 0 || described.length > maxPoints) return abstain('unusable_evidence');
+    return OwnerReportQuestionResultSchema.parse({
+      ...base,
+      status: 'reported_dishes',
+      dishIds: described.map(({ dish_id }) => dish_id),
+    });
   }
   const selection = interpretDishQuestion(question, parts, report, now);
   if (!selection) return abstain('unsupported_question');

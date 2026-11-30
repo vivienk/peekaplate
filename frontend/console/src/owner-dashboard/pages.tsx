@@ -33,7 +33,7 @@ import {
 } from './data';
 import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
 import { DateRangeFilter } from './date-range-filter';
-import { formatOwnerReportSeconds, formatOwnerSummaryCell } from './report-format';
+import { formatOwnerReportCell, formatOwnerReportSeconds } from './report-format';
 import {
   Btn,
   ChartCard,
@@ -81,7 +81,7 @@ type OverviewSummary = NonNullable<OwnerDishReport['summary']>;
 type OverviewMetric = keyof OverviewSummary['current'];
 function overviewMetric(summary: OverviewSummary | undefined, key: OverviewMetric) {
   const display = (cell: OverviewSummary['current'][OverviewMetric] | undefined, withUnit = true) =>
-    formatOwnerSummaryCell(
+    formatOwnerReportCell(
       cell,
       key === 'avg_interaction_time_seconds' ? 'seconds' : 'count',
       withUnit,

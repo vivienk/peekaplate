@@ -3,9 +3,9 @@ import type { OwnerDishReport } from '@peekaplate/contracts/owner-report';
 type Kind = 'count' | 'seconds' | 'rate';
 type SummaryCells = NonNullable<OwnerDishReport['summary']>['current'];
 
-export function formatOwnerSummaryCell(
+export function formatOwnerReportCell(
   cell: SummaryCells[keyof SummaryCells] | undefined,
-  kind: 'count' | 'seconds',
+  kind: Kind,
   withUnit = true,
 ): string {
   if ((cell?.status === 'NORMAL' || cell?.status === 'VALID_ZERO') && cell.value !== null) {

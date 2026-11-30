@@ -2777,7 +2777,7 @@ test('live chat uses reference question bubbles, answer cards and evidence for t
   ).toBeVisible();
   expect(state.analyses).toHaveLength(1);
   expect(state.analyses[0]?.body).toEqual({ question: chartQuestion });
-  await expect(panel.getByText('Follow-up questions', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Suggested questions', { exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Show more questions' }).click();
   const suggestedAction = panel.getByRole('button', {
     name: 'What is the suggested action?',
@@ -4704,7 +4704,7 @@ for (const withDishVisits of [false, true]) {
     });
     let dishOpens = 293;
     const question = 'give past week’s report of dishes?';
-    const dishQuestion = 'How many visits did Bowl have?';
+    const dishQuestion = 'How many visits did Bowl have in this report?';
     await context.route(`${api}/api/v1/venues/*/ai/questions`, (route) => {
       if (route.request().method() !== 'POST') return route.fallback();
       expect(route.request().headers().accept).toContain(
@@ -4752,7 +4752,7 @@ for (const withDishVisits of [false, true]) {
     await picker.getByLabel('End date').fill('2026-10-24');
     await picker.getByRole('button', { name: 'Apply', exact: true }).click();
     const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-    await expect(panel.getByText(/Overview period: Oct 18.*24/)).toBeVisible();
+    await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
     await askReportQuestion(panel, question);
     await expect(
       panel.getByRole('heading', { name: 'Recorded restaurant activity' }),
@@ -4798,8 +4798,10 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const delayed = Promise.withResolvers<void>();
   const finished = Promise.withResolvers<void>();
   const historicalDishName = 'Historical Report Bowl';
-  const question = `How many visits did ${historicalDishName} have?`;
-  const averageQuestion = 'Which dish has more avg time?';
+  const question = `How many visits did ${historicalDishName} have in this report?`;
+  const averageQuestion = 'Which dish has more avg time in the selected report?';
+  const latestQuestion = 'How did Bowl perform?';
+  const historyQuestion = 'How many openings';
   const historicalAverage = 0.001;
   const normal = (value: number) => ({ value, status: 'NORMAL' as const });
   const firstDish = UNEEZA_REPORT.dishes[0]!;
@@ -4811,6 +4813,8 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const historicalVisits = historicalDish.metrics.active_sessions.value;
   const historicalReference = 'signed-analytics-range-reference';
   const datedReference = 'signed-analytics-question-date-reference';
+  const latestReference = 'signed-analytics-latest-question-reference';
+  const historyReference = 'signed-analytics-history-question-reference';
   const datedQuestion = 'How many openings on 2026-10-20?';
   const normalizedDatedQuestion = 'How many openings';
   const analysisQuestion = 'Give me an analysis report';
@@ -4819,6 +4823,8 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const datedOpens = 7;
   let trendOpens = datedOpens;
   let rejectUndatedQuestion = false;
+  let holdLatestAnswer = false;
+  const latestAnswerGate = Promise.withResolvers<void>();
   const { preparedMenu } = await preparedPublication(context);
   const publishedMenu = { ...preparedMenu, publishedRevisionId: preparedMenu.menuRevisionId };
   const privatePlan = 'Review the lunch descriptions with our kitchen team.';
@@ -4893,7 +4899,52 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     const end = url.searchParams.get('end_time');
     requests.push({ start, end });
     const report = { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] };
-    if (!start) return route.fulfill({ headers, json: report });
+    if (!start)
+      return route.fulfill({
+        headers: { ...headers, 'X-Owner-Report-Ref': latestReference },
+        json: report,
+      });
+    if (!start.startsWith('2026-10-')) {
+      const currentEnd = '2026-10-21T12:00:00.000Z';
+      const duration = Date.parse(currentEnd) - Date.parse(start);
+      const baselineStart = new Date(Date.parse(start) - duration).toISOString();
+      const current = { start_time: start, end_time: currentEnd };
+      const baseline = { start_time: baselineStart, end_time: start };
+      const days = ({ start_time, end_time }: typeof current) => {
+        const dates: Array<{ start_time: string; end_time: string; opens: typeof missing }> = [];
+        const limit = Date.parse(end_time);
+        const dayMs = 86_400_000;
+        for (let point = Date.parse(start_time); point < limit; ) {
+          const next = Math.min((Math.floor(point / dayMs) + 1) * dayMs, limit);
+          dates.push({
+            start_time: new Date(point).toISOString(),
+            end_time: new Date(next).toISOString(),
+            opens: missing,
+          });
+          point = next;
+        }
+        return dates;
+      };
+      return route.fulfill({
+        headers: { ...headers, 'X-Owner-Report-Ref': historyReference },
+        json: OwnerDishReportSchema.parse({
+          ...report,
+          report_metadata: {
+            ...report.report_metadata,
+            calculation_version: OWNER_REPORT_RANGE_VERSION,
+            generated_at: currentEnd,
+            date_window: { ...current, duration_hours: duration / 3_600_000 },
+            freshness: { is_stale: null, last_event_ingested_at: null },
+          },
+          summary: {
+            current: metrics(92, 293),
+            baseline: metrics(42, 83),
+            periods: { current, baseline },
+            daily_opens: { current: days(current), baseline: days(baseline) },
+          },
+        }),
+      });
+    }
     const first = Number(start.slice(8, 10));
     const trend = first === 18;
     const dated = first === 20 || trend;
@@ -4952,6 +5003,40 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   await context.route(`${api}/api/v1/venues/${venue.venueId}/ai/questions`, async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     const prompt = route.request().postDataJSON().question;
+    const sentReference = route.request().headers()['x-owner-report-ref'];
+    if (
+      prompt === latestQuestion ||
+      (prompt === historyQuestion && sentReference === historyReference)
+    ) {
+      const latest = prompt === latestQuestion;
+      expect(sentReference).toBe(latest ? latestReference : historyReference);
+      if (latest && holdLatestAnswer) await latestAnswerGate.promise;
+      const reportStart = new Date(Date.parse(date(22)) - 180 * 86_400_000).toISOString();
+      const latestWindow = UNEEZA_REPORT.report_metadata.date_window;
+      return route.fulfill({
+        headers,
+        json: {
+          schemaVersion: 'owner-report-question.v1',
+          venueId: venue.venueId,
+          source: UNEEZA_REPORT.source,
+          reportSnapshot: 'a'.repeat(64),
+          ...(latest
+            ? {
+                status: 'reported_dishes',
+                timeWindow: { start: latestWindow.start_time, end: latestWindow.end_time },
+                dishIds: [firstDish.dish_id],
+              }
+            : {
+                status: 'reported_metric',
+                timeWindow: { start: reportStart, end: '2026-10-21T12:00:00.000Z' },
+                overview: { period: 'current' },
+                chart: false,
+                metric: 'dish_opens',
+                points: [{ label: 'Current period', value: 293 }],
+              }),
+        },
+      });
+    }
     if ([analysisQuestion, trendQuestion, followUpTrendQuestion].includes(prompt)) {
       expect(route.request().headers().accept).toContain(
         'application/vnd.peekaplate.dated-analysis+json',
@@ -5094,7 +5179,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(
       dishRow.getByRole('cell', { name: String(historicalVisits), exact: true }),
     ).toBeVisible();
-    await expect(panel.getByText(/Dish Performance period: Oct 26.*27/)).toBeVisible();
+    await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
     const averageValue = '<0.01 s';
     await expect(dishRow.getByRole('cell', { name: averageValue, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Avg time', exact: true }).click();
@@ -5128,7 +5213,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
         exact: true,
       }),
     ).toBeVisible();
-    await expect(panel.getByText(/Overview period: Oct 26.*27/)).toBeVisible();
+    await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
     await askReportQuestion(panel, question);
     await expect(
       latestChatTurn(panel).getByRole('listitem').filter({ hasText: historicalDishName }),
@@ -5141,7 +5226,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(datedValue).toBeVisible();
     await expect(requestedPeriod).toBeVisible();
     await expect(selectedRange).toBeVisible();
-    await expect(panel.getByText(/Dish Performance period: Oct 26.*27/)).toBeVisible();
+    await expect(panel.getByText(/Chat period: Oct 20/)).toBeVisible();
     expect(requests.slice(readsOnOverview)).toEqual([{ start: date(20), end: date(21) }]);
     await nav.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(datedValue).toBeVisible();
@@ -5153,6 +5238,15 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     ).toBeVisible();
     await expect(selectedRange).toBeVisible();
     expect(requests).toHaveLength(readsOnOverview + 1);
+    await askReportQuestion(panel, latestQuestion);
+    await expect(
+      latestChatTurn(panel).getByRole('heading', { name: 'Dish activity' }),
+    ).toBeVisible();
+    await expect(
+      latestChatTurn(panel).getByRole('listitem').filter({ hasText: 'Visits' }),
+    ).toContainText('150');
+    expect(requests.at(-1)).toEqual({ start: null, end: null });
+    await expect(selectedRange).toBeVisible();
     rejectUndatedQuestion = true;
     await askReportQuestion(panel, question);
     const expired = panel.getByRole('alert');
@@ -5206,6 +5300,16 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(card.locator('.v')).toHaveText('Unavailable');
 
     await page.clock.setFixedTime(new Date('2026-10-21T12:00:00.000Z'));
+    await askReportQuestion(panel, 'How many openings all time?');
+    await expect(latestChatTurn(panel).getByText('293', { exact: true })).toBeVisible();
+    await expect(
+      latestChatTurn(panel).getByText(/uses up to the latest 180 UTC days/),
+    ).toBeVisible();
+    expect(requests.at(-1)).toEqual({
+      start: new Date(Date.parse(date(22)) - 180 * 86_400_000).toISOString(),
+      end: date(22),
+    });
+    await expect(latest).toBeVisible();
     await askReportQuestion(panel, analysisQuestion + ' for yesterday');
     await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
     await expect(panel.getByRole('listitem').filter({ hasText: 'Dish opens' })).toContainText('7');
@@ -5251,8 +5355,33 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     ).toBeVisible();
     await expect(latestChatTurn(panel).getByRole('img')).toHaveCount(0);
     await expect(panel.getByRole('heading', { name: 'Dish openings by UTC day' })).toHaveCount(2);
+    const chatPeriod = panel.getByText(/^Chat period:/);
+    const priorPeriod = await chatPeriod.innerText();
+    await nav.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(latest).toBeVisible();
+    holdLatestAnswer = true;
+    await askReportQuestion(panel, latestQuestion);
+    await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
+    await expect(latestChatTurn(panel).getByRole('status')).toHaveText('Checking the report…');
+    const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+    await draft.fill('Draft while changing filters');
+    const readsBeforeChangingFilter = requests.length;
+    await latest.click();
+    await choose(17);
+    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(card.locator('.v')).toHaveText('63');
+    await expect(latestChatTurn(panel).getByRole('status')).toHaveText('Checking the report…');
+    await expect(chatPeriod).toHaveText(priorPeriod);
+    await expect(draft).toHaveValue('Draft while changing filters');
+    expect(requests.slice(readsBeforeChangingFilter)).toEqual([{ start: date(17), end: date(19) }]);
+    latestAnswerGate.resolve();
+    await expect(
+      latestChatTurn(panel).getByRole('heading', { name: 'Dish activity' }),
+    ).toBeVisible();
+    await expect(draft).toHaveValue('Draft while changing filters');
   } finally {
     delayed.resolve();
+    latestAnswerGate.resolve();
   }
 });
 

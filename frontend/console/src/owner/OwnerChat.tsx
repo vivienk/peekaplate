@@ -76,11 +76,11 @@ export function OwnerChatSuggestions({
         'How many openings?',
         'What is the suggested action?',
       ];
-  const questions = followUps ? [...new Set([...followUps, ...defaults])] : defaults;
+  const questions = followUps?.length ? followUps : defaults;
   return (
     <div className="owner-chat__suggestions">
       <div className="owner-chat__suggestions-head">
-        <span>{followUps ? 'Follow-up questions' : 'Suggested questions'}</span>
+        <span>Suggested questions</span>
         <button type="button" onClick={() => setMore(!more)} aria-expanded={more}>
           {more ? 'Show fewer questions' : 'Show more questions'}
         </button>

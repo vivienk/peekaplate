@@ -179,6 +179,46 @@ it('uses chronological UTC lines with missing values and measured zero kept dist
   });
 });
 
+it('returns signed detail for a named dish and for each available dish', () => {
+  const snapshot = historicalReport();
+  const first = snapshot.dishes[0]!;
+  expect(askDated('How did Avocado Toast perform?', snapshot)).toMatchObject({
+    status: 'reported_dishes',
+    dishIds: [first.dish_id],
+  });
+  expect(askDated('Show all dishes', snapshot)).toMatchObject({
+    status: 'reported_dishes',
+    dishIds: snapshot.dishes.map((dish) => dish.dish_id),
+  });
+  expect(askDated('How did an unrecorded dish perform?', snapshot)).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+});
+
+it('answers additional overview metrics from the signed evidence and labels absent orders', () => {
+  const snapshot = historicalReport();
+  snapshot.summary!.current.avg_interaction_time_seconds = { value: 0.001, status: 'NORMAL' };
+  expect(askDated('How long did diners interact on average?', snapshot)).toMatchObject({
+    status: 'reported_period',
+    focus: 'avg_interaction_time_seconds',
+    metrics: { avg_interaction_time_seconds: { value: 0.001 } },
+  });
+  expect(askDated('How many verified orders were on record?', snapshot)).toMatchObject({
+    status: 'reported_period',
+    focus: 'verified_orders',
+    metrics: { verified_orders: { value: null, status: 'MISSING' } },
+  });
+  expect(askDated('How much revenue did we make?', snapshot)).toMatchObject({
+    status: 'abstained',
+    reason: 'unsupported_question',
+  });
+  expect(askDated('How many openings on this dashboard?', snapshot)).toMatchObject({
+    status: 'reported_metric',
+    points: [{ label: 'Current period', value: 25 }],
+  });
+});
+
 it.each([
   {
     question: 'How many restaurant visits did we get?',
