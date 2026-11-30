@@ -5866,6 +5866,11 @@ checks the shared date selection, restaurant isolation and visible timing
 answer. The [question tests](backend/src/owner-ai/questions.test.ts) cover the
 exact wording, the measured rank and abstention when timing is unavailable.
 
+The first #306 workspace CI run still served the default report fixture for a
+“this week” question. The corrected test supplies the independently signed UTC
+week and rejects a forged count from the dashboard report. The runtime stayed
+the same.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}

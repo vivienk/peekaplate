@@ -2929,7 +2929,7 @@ test('renewing the same report reference clears a previous 409 warning', async (
   expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
 });
 
-test('weekly dish visits show the signed period and reject a count missing from the displayed report', async ({
+test('weekly dish visits show the separately signed period and reject a count found only in the dashboard report', async ({
   context,
   page,
 }) => {
@@ -2937,22 +2937,87 @@ test('weekly dish visits show the signed period and reject a count missing from 
   const topDish = [...UNEEZA_REPORT.dishes].sort(
     (a, b) => (b.metrics.active_sessions.value ?? 0) - (a.metrics.active_sessions.value ?? 0),
   )[0]!;
-  const topCount = topDish.metrics.active_sessions.value!;
-  state.weeklyPoints = [{ label: topDish.name, value: topCount }];
+  const dashboardCount = topDish.metrics.active_sessions.value!;
+  const weeklyCount = dashboardCount + 1;
+  const current = {
+    start_time: '2026-10-25T00:00:00.000Z',
+    end_time: '2026-10-25T12:00:00.000Z',
+  };
+  const baseline = { start_time: '2026-10-24T12:00:00.000Z', end_time: current.start_time };
+  const weeklyReference = 'signed-current-week-visits';
+  const missing = { value: null, status: 'MISSING' } as const;
+  const metrics = {
+    menu_sessions: { value: 580, status: 'NORMAL' as const },
+    dish_opens: { value: 150, status: 'NORMAL' as const },
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  };
+  const weeklyReport = OwnerDishReportSchema.parse({
+    ...UNEEZA_REPORT,
+    venue_id: venue.venueId,
+    report_metadata: {
+      ...UNEEZA_REPORT.report_metadata,
+      calculation_version: OWNER_REPORT_RANGE_VERSION,
+      generated_at: current.end_time,
+      date_window: { ...current, duration_hours: 12 },
+      freshness: { is_stale: null, last_event_ingested_at: null },
+    },
+    dishes: UNEEZA_REPORT.dishes.map((dish) =>
+      dish.name === topDish.name
+        ? {
+            ...dish,
+            metrics: { ...dish.metrics, active_sessions: { status: 'NORMAL', value: weeklyCount } },
+          }
+        : dish,
+    ),
+    summary: {
+      periods: { current, baseline },
+      current: metrics,
+      baseline: metrics,
+      daily_opens: {
+        current: [{ ...current, opens: metrics.dish_opens }],
+        baseline: [{ ...baseline, opens: metrics.dish_opens }],
+      },
+    },
+  });
+  let weeklyReads = 0;
+  await context.route(`${api}/api/v1/venues/${venue.venueId}/analytics/dishes*`, (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET' || !url.searchParams.has('start_time'))
+      return route.fallback();
+    expect(url.searchParams.get('start_time')).toBe(current.start_time);
+    expect(url.searchParams.get('end_time')).toBe('2026-10-26T00:00:00.000Z');
+    weeklyReads += 1;
+    return route.fulfill({
+      json: weeklyReport,
+      headers: {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Expose-Headers': 'X-Owner-Report-Ref',
+        'X-Owner-Report-Ref': weeklyReference,
+      },
+    });
+  });
+  state.analysisWindow = { start: current.start_time, end: current.end_time };
+  state.weeklyPoints = [{ label: topDish.name, value: weeklyCount }];
+  await page.clock.setFixedTime(new Date('2026-10-25T12:01:00.000Z'));
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
   await expect(panel.getByText(/Ask about this report/)).toBeVisible();
   await askReportQuestion(panel, weeklyQuestion);
   await expect(panel.getByRole('listitem')).toContainText(topDish.name);
+  await expect(panel.getByRole('listitem')).toContainText(String(weeklyCount));
   await expect(panel.getByText(/This may cover only part of this week/)).toBeVisible();
   await expect(
-    panel.getByText(/Answer period:.*Oct 19, 7:00 AM UTC.*Oct 20, 7:00 AM UTC/),
+    panel.getByText(/Answer period:.*Oct 25, 12:00 AM UTC.*Oct 25, 12:00 PM UTC/),
   ).toBeVisible();
-  expect(state.analyses[0]?.reference).toBe(reportReference(ownerId, venue.venueId));
+  await expect(panel.getByText(/Dish Performance period: Oct 19.*20/)).toBeVisible();
+  expect(weeklyReads).toBe(1);
+  expect(state.analyses[0]?.reference).toBe(weeklyReference);
   expect(state.analyses[0]?.body).toEqual({ question: weeklyQuestion });
 
-  state.weeklyPoints = [{ label: topDish.name, value: topCount + 1 }];
+  state.weeklyPoints = [{ label: topDish.name, value: dashboardCount }];
   await panel.getByRole('button', { name: 'Send question' }).click();
   await expect(
     panel.getByText(
@@ -2960,6 +3025,8 @@ test('weekly dish visits show the signed period and reject a count missing from 
     ),
   ).toBeVisible();
   await expect(panel.getByRole('listitem')).toHaveCount(0);
+  expect(weeklyReads).toBe(2);
+  expect(state.analyses[1]?.reference).toBe(weeklyReference);
 });
 
 test('a late 409 cannot restore the warning after the same report reference renews', async ({
