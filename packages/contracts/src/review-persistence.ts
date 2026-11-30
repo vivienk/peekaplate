@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { OwnerDishDietarySchema, OwnerDishFieldsSchema } from './owner-menu';
+import {
+  AlternatePhotoSelectionSchema,
+  OwnerDishDietarySchema,
+  OwnerDishFieldsSchema,
+} from './owner-menu';
 import { PlateCalibrationSchema, ServingCountSchema } from './portion';
 import {
   type ReviewCandidate,
@@ -53,6 +57,7 @@ export const ReviewEditableFieldSchema = z.enum([
   'allergens',
   'dietary',
   'photo_id',
+  'alternate_photo',
   'serving_count',
   'portion_calibration',
 ]);
@@ -82,6 +87,7 @@ export const CandidateCorrectedFieldsSchema = z
     allergens: OwnerDishFieldsSchema.shape.allergens.removeDefault().optional(),
     dietary: OwnerDishDietarySchema.optional(),
     photo_id: z.uuid().nullable().optional(),
+    alternate_photo: AlternatePhotoSelectionSchema.nullable().optional(),
   })
   .superRefine((fields, ctx) => {
     if (Object.values(fields).every((v) => v === undefined)) {
@@ -172,6 +178,7 @@ export const ResolvedCandidateFieldsSchema = z.strictObject({
   allergens: OwnerDishFieldsSchema.shape.allergens.removeDefault().optional(),
   dietary: OwnerDishDietarySchema.optional(),
   photo_id: z.uuid().nullable().optional(),
+  alternate_photo: AlternatePhotoSelectionSchema.nullable().optional(),
 });
 export type ResolvedCandidateFields = z.infer<typeof ResolvedCandidateFieldsSchema>;
 
@@ -200,6 +207,7 @@ export const CandidateReviewRecordSchema = z.strictObject({
     allergens: OwnerDishFieldsSchema.shape.allergens.removeDefault().optional(),
     dietary: OwnerDishDietarySchema.optional(),
     photo_id: z.uuid().nullable().optional(),
+    alternate_photo: AlternatePhotoSelectionSchema.nullable().optional(),
   }),
   editedFields: z.array(ReviewEditableFieldSchema),
   incompleteFields: z.array(ReviewEditableFieldSchema),

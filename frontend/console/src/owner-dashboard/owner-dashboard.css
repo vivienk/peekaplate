@@ -2860,14 +2860,12 @@
   /* Overview date filter (date-range-filter.tsx). Tokens only; the selected preset uses the same
    * nav hover colour as the sidebar's current page. */
   .pagehead__row {
+    position: relative;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: var(--pp-space-16);
     flex-wrap: wrap;
-  }
-  .drf {
-    position: relative;
   }
   .drf__trigger {
     display: inline-flex;
@@ -2906,7 +2904,7 @@
     z-index: 20;
     display: grid;
     grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-    inline-size: min(640px, calc(100vw - var(--pp-space-32)));
+    inline-size: min(640px, 100%);
     border: 1px solid var(--pp-color-neutral-300);
     border-radius: var(--pp-radius-12);
     background: var(--pp-role-surface);

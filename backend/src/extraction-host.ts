@@ -9,6 +9,8 @@ export type ExtractionHostEnv = {
   EXTRACTION_PRODUCTION_ENABLED?: string;
   EXTRACTION_PRODUCTION_PORTION_ONLY?: string;
   EXTRACTION_SERVICE_SECRET?: string;
+  PORTION_ANGLE_SERVICE_URL?: string;
+  PORTION_ANGLE_SERVICE_TOKEN?: string;
   EXTRACTION_SOURCE_SIGNING_SECRET?: string;
   EXTRACTION_SOURCE_ORIGIN: string;
   EXTRACTOR: { getByName(name: string): Stub };
@@ -33,6 +35,7 @@ const pipelineVariables = [
   'GEMINI_API_URL',
   'GEMINI_MODEL',
   'OPENROUTER_API_KEY',
+  'INGREDIENT_OPENROUTER_API_KEY',
   'NARA_ROUTER_KEY',
   'NARA_ROUTER_URL',
   'NARA_ROUTER_MODEL',
@@ -63,6 +66,12 @@ export class ExtractionContainer extends DurableObject<ExtractionHostEnv> {
       EXTRACTION_SOURCE_ORIGIN: env.EXTRACTION_SOURCE_ORIGIN,
       EXTRACTION_ENVIRONMENT: env.APP_ENV,
       PORTION_REVIEW_ROOT: '/tmp/peekaplate-portions',
+      ...(env.PORTION_ANGLE_SERVICE_URL && env.PORTION_ANGLE_SERVICE_TOKEN
+        ? {
+            PORTION_ANGLE_SERVICE_URL: env.PORTION_ANGLE_SERVICE_URL,
+            PORTION_ANGLE_SERVICE_TOKEN: env.PORTION_ANGLE_SERVICE_TOKEN,
+          }
+        : {}),
       U2NET_HOME: '/app/models',
       ...Object.fromEntries(
         productionPortionOnly(env)
@@ -85,7 +94,9 @@ export class ExtractionContainer extends DurableObject<ExtractionHostEnv> {
         image,
         instance: 'standard-1',
         env: this.envVars,
-        enableInternet: !productionPortionOnly(this.env),
+        enableInternet:
+          !productionPortionOnly(this.env) ||
+          Boolean(this.env.PORTION_ANGLE_SERVICE_URL && this.env.PORTION_ANGLE_SERVICE_TOKEN),
       });
     }
     await container.setInactivityTimeout(60_000);
@@ -497,14 +508,18 @@ export default {
     if (url.search) return json('invalid_request', 400);
     try {
       if (portionPath.test(url.pathname) && request.method === 'POST') {
-        const signal = AbortSignal.timeout(220_000);
+        const composition = request.headers.get('x-portion-composition') === '1';
+        const limit = composition ? 32_100_000 : maxPortionSourceBytes;
+        const signal = AbortSignal.timeout(composition ? 320_000 : 220_000);
         if (
-          !/^application\/octet-stream(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')
+          !(
+            composition ? /^application\/json(?:\s*;|$)/i : /^application\/octet-stream(?:\s*;|$)/i
+          ).test(request.headers.get('content-type') ?? '')
         )
           return json('unsupported_media_type', 415);
-        if (Number(request.headers.get('content-length')) > maxPortionSourceBytes)
+        if (Number(request.headers.get('content-length')) > limit)
           return json('request_too_large', 413);
-        const photo = await readPortionBytes(request.body, maxPortionSourceBytes, signal);
+        const photo = await readPortionBytes(request.body, limit, signal);
         if (!photo) return json('request_too_large', 413);
         if (!photo.byteLength) return json('empty_photo', 400);
         const headers = new Headers(request.headers);
@@ -525,6 +540,27 @@ export default {
         if (url.pathname === '/health' && request.method === 'GET')
           return await env.EXTRACTOR.getByName(containerName).fetch(request);
         return json('not_found', 404);
+      }
+      if (url.pathname === '/v1/ingredient-icons/generate' && request.method === 'POST') {
+        // Main API owns authenticated tenant/job reservations and image spend limits.
+        // This service-authenticated bridge forwards once, with bounded input/output.
+        const signal = AbortSignal.timeout(180_000);
+        const body = await readPortionBytes(request.body, 1024, signal);
+        if (!body) return json('invalid_request', 413);
+        const response = await env.EXTRACTOR.getByName(containerName).fetch(
+          new Request(url, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+            body,
+            signal,
+            redirect: 'manual',
+          }),
+        );
+        const bytes = await readPortionBytes(response.body, 1_400_000, signal);
+        if (!response.ok || !bytes) return json('ingredient_generation_unavailable', 502);
+        return new Response(bytes, {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        });
       }
       if (!signingSecret) return json('not_configured', 503);
       const source = sourcePath.exec(url.pathname);

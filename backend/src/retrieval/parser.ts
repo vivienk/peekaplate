@@ -36,14 +36,18 @@ export function parseHtmlSource(
   let hasStructuredMenu = false;
   const structuredMenuSegments: ExtractedSegment[] = [];
   const seenStructuredItems = new Set<string>();
+  const uncommented = stripHtmlComments(htmlContent);
+  const markup = stripScriptAndStyle(uncommented);
 
   // 1. Extract JSON-LD scripts before stripping tags
-  const jsonLdRegex =
-    /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = jsonLdRegex.exec(htmlContent)) !== null) {
-    const rawJson = match[1];
-    if (!rawJson) continue;
+  for (const [, attrs = '', rawJson = ''] of uncommented.matchAll(
+    /<script\b([^>]*)>([\s\S]*?)<\/script>/gi,
+  )) {
+    if (
+      readHtmlAttr(attrs, 'type').toLowerCase() !== 'application/ld+json' ||
+      readHtmlAttr(attrs, 'src')
+    )
+      continue;
     try {
       const parsed = JSON.parse(rawJson);
       if (hasMenuItemEntity(parsed)) {
@@ -76,12 +80,8 @@ export function parseHtmlSource(
   }
 
   // 2. Discover potential menu links
-  const anchorRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  while ((match = anchorRegex.exec(htmlContent)) !== null) {
-    const rawHref = match[1];
-    const rawLinkText = match[2];
-    if (!rawHref || !rawLinkText) continue;
-    const href = rawHref.trim();
+  for (const [href, rawLinkText] of htmlAnchors(markup)) {
+    if (!rawLinkText) continue;
     const linkText = rawLinkText.toLowerCase();
     if (
       (href.toLowerCase().includes('menu') ||
@@ -102,9 +102,7 @@ export function parseHtmlSource(
   }
 
   // 3. Remove non-content elements (<script>, <style>, <nav>, <footer>, <header>, etc.)
-  let cleaned = htmlContent
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+  let cleaned = markup
     .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, '')
     .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, '')
     .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, '')
@@ -325,10 +323,27 @@ function resolveHttpUrl(raw: string, baseUrl: string): string | null {
 }
 
 function readHtmlAttr(attrs: string, name: string): string {
-  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(
-    attrs,
-  );
-  return (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim();
+  for (const [, key, double, single, unquoted] of attrs.matchAll(
+    /(?:^|\s)([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+  )) {
+    if (key?.toLowerCase() === name) return (double ?? single ?? unquoted ?? '').trim();
+  }
+  return '';
+}
+
+function stripHtmlComments(html: string): string {
+  return html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+}
+
+function stripScriptAndStyle(html: string): string {
+  return html.replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+}
+
+function* htmlAnchors(markup: string): Generator<[string, string]> {
+  for (const [, attrs = '', body = ''] of markup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = readHtmlAttr(attrs, 'href');
+    if (href) yield [decodeHtmlEntities(href), body];
+  }
 }
 
 /**
@@ -358,21 +373,17 @@ export function discoverMenuAssets(htmlContent: string, baseUrl: string): Discov
 
   // Strip script/style blocks so JS template strings (e.g. `<img src="${...}">`)
   // are never mistaken for real DOM menu resources.
-  const markup = htmlContent
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  const markup = stripScriptAndStyle(stripHtmlComments(htmlContent));
 
-  const anchorRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = anchorRegex.exec(markup)) !== null) {
-    const resolved = resolveHttpUrl(match[1] ?? '', baseUrl);
+  for (const [href, body] of htmlAnchors(markup)) {
+    const resolved = resolveHttpUrl(href, baseUrl);
     if (!resolved) continue;
     const parsed = new URL(resolved);
     if (SUPPORTED_FILE_EXT.test(parsed.pathname)) {
       pushFile(resolved);
       continue;
     }
-    const linkText = (match[2] ?? '').replace(/<[^>]+>/g, ' ').trim();
+    const linkText = body.replace(/<[^>]+>/g, ' ').trim();
     const combined = `${parsed.pathname} ${linkText}`;
     if (
       parsed.origin === baseOrigin &&
@@ -385,22 +396,15 @@ export function discoverMenuAssets(htmlContent: string, baseUrl: string): Discov
     }
   }
 
-  const embedRegex = /<(?:iframe|embed)\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
-  while ((match = embedRegex.exec(markup)) !== null) {
-    const resolved = resolveHttpUrl(match[1] ?? '', baseUrl);
+  for (const [, tag = '', attrs = ''] of markup.matchAll(/<(iframe|embed|object)\b([^>]*)>/gi)) {
+    const attr = tag.toLowerCase() === 'object' ? 'data' : 'src';
+    const resolved = resolveHttpUrl(decodeHtmlEntities(readHtmlAttr(attrs, attr)), baseUrl);
     if (resolved && SUPPORTED_FILE_EXT.test(new URL(resolved).pathname)) {
       pushFile(resolved);
     }
   }
 
-  const objectRegex = /<object\b[^>]*\bdata=["']([^"']+)["'][^>]*>/gi;
-  while ((match = objectRegex.exec(markup)) !== null) {
-    const resolved = resolveHttpUrl(match[1] ?? '', baseUrl);
-    if (resolved && SUPPORTED_FILE_EXT.test(new URL(resolved).pathname)) {
-      pushFile(resolved);
-    }
-  }
-
+  let match: RegExpExecArray | null;
   const imgRegex = /<(?:img|source)\b([^>]*)>/gi;
   while ((match = imgRegex.exec(markup)) !== null) {
     const attrs = match[1] ?? '';
@@ -429,263 +433,6 @@ export function discoverMenuAssets(htmlContent: string, baseUrl: string): Discov
   }
 
   return { fileUrls, pageUrls };
-}
-
-export type EmbeddedMenuItem = {
-  name: string;
-  description?: string | undefined;
-  price_text?: string | undefined;
-  price_currency?: string | undefined;
-};
-
-const MAX_EMBEDDED_SLICE_CHARS = 65_536;
-const MAX_LITERAL_DEPTH = 8;
-const MAX_LITERAL_NODES = 1_500;
-const MAX_EMBEDDED_MENU_ITEMS = 150;
-
-function parseBoundedJsLiteral(source: string): unknown {
-  let pos = 0;
-  let nodes = 0;
-  const len = Math.min(source.length, MAX_EMBEDDED_SLICE_CHARS);
-
-  const skipWs = () => {
-    while (pos < len) {
-      const ch = source[pos]!;
-      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
-        pos++;
-        continue;
-      }
-      if (ch === '/' && source[pos + 1] === '/') {
-        pos += 2;
-        while (pos < len && source[pos] !== '\n') pos++;
-        continue;
-      }
-      if (ch === '/' && source[pos + 1] === '*') {
-        const end = source.indexOf('*/', pos + 2);
-        if (end === -1 || end + 2 > len) return;
-        pos = end + 2;
-        continue;
-      }
-      break;
-    }
-  };
-
-  const readString = (): string => {
-    const quote = source[pos++];
-    let out = '';
-    while (pos < len) {
-      const ch = source[pos++];
-      if (ch === quote) return out;
-      if (ch === '\\') {
-        if (pos >= len) throw new Error('unterminated escape');
-        const esc = source[pos++];
-        if (esc === 'n') out += '\n';
-        else if (esc === 'r') out += '\r';
-        else if (esc === 't') out += '\t';
-        else if (esc === 'u' && pos + 4 <= len) {
-          const hex = source.slice(pos, pos + 4);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new Error('bad unicode');
-          out += String.fromCharCode(Number.parseInt(hex, 16));
-          pos += 4;
-        } else out += esc;
-      } else {
-        out += ch;
-      }
-    }
-    throw new Error('unterminated string');
-  };
-
-  const readValue = (depth: number): unknown => {
-    if (depth > MAX_LITERAL_DEPTH || ++nodes > MAX_LITERAL_NODES) {
-      throw new Error('bounds exceeded');
-    }
-    skipWs();
-    if (pos >= len) throw new Error('unexpected eof');
-    const ch = source[pos]!;
-    if (ch === '"' || ch === "'") return readString();
-    if (ch === '[') {
-      pos++;
-      const arr: unknown[] = [];
-      skipWs();
-      while (pos < len && source[pos] !== ']') {
-        arr.push(readValue(depth + 1));
-        skipWs();
-        if (source[pos] === ',') {
-          pos++;
-          skipWs();
-        } else if (source[pos] !== ']') {
-          throw new Error('expected comma or ]');
-        }
-      }
-      if (source[pos] !== ']') throw new Error('expected ]');
-      pos++;
-      return arr;
-    }
-    if (ch === '{') {
-      pos++;
-      const obj: Record<string, unknown> = {};
-      skipWs();
-      while (pos < len && source[pos] !== '}') {
-        let key: string;
-        if (source[pos] === '"' || source[pos] === "'") {
-          key = readString();
-        } else {
-          const ident = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(source.slice(pos, pos + 64));
-          if (!ident) throw new Error('expected key');
-          key = ident[0];
-          pos += key.length;
-        }
-        skipWs();
-        if (source[pos] !== ':') throw new Error('expected :');
-        pos++;
-        const val = readValue(depth + 1);
-        if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
-          Object.defineProperty(obj, key, {
-            value: val,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-        }
-        skipWs();
-        if (source[pos] === ',') {
-          pos++;
-          skipWs();
-        } else if (source[pos] !== '}') {
-          throw new Error('expected comma or }');
-        }
-      }
-      if (source[pos] !== '}') throw new Error('expected }');
-      pos++;
-      return obj;
-    }
-    if (ch === '-' || (ch >= '0' && ch <= '9')) {
-      const numMatch = /^-?(?:0|[1-9]\d*)(?:\.\d+)?/.exec(source.slice(pos, pos + 32));
-      if (!numMatch) throw new Error('invalid number');
-      pos += numMatch[0].length;
-      if (/[A-Za-z0-9_$.]/.test(source[pos] ?? '')) throw new Error('invalid number suffix');
-      return Number(numMatch[0]);
-    }
-    for (const [kw, val] of [
-      ['true', true],
-      ['false', false],
-      ['null', null],
-    ] as const) {
-      if (source.startsWith(kw, pos) && !/[A-Za-z0-9_$]/.test(source[pos + kw.length] ?? '')) {
-        pos += kw.length;
-        return val;
-      }
-    }
-    throw new Error('unsupported token');
-  };
-
-  try {
-    const result = readValue(0);
-    // Reject trailing expressions such as `const MENU = [...] + otherVar`
-    while (pos < len && (source[pos] === ' ' || source[pos] === '\t')) pos++;
-    const next = source[pos];
-    if (next !== undefined && next !== ';' && next !== '\n' && next !== '\r') {
-      return null;
-    }
-    return result;
-  } catch {
-    return null;
-  }
-}
-
-function pickLocalizedText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const record = value as Record<string, unknown>;
-    if (typeof record.en === 'string' && record.en.trim()) return record.en;
-    for (const candidate of Object.values(record)) {
-      if (typeof candidate === 'string' && candidate.trim()) return candidate;
-    }
-  }
-  return '';
-}
-
-function cleanEmbeddedDescription(raw: string): string | undefined {
-  const plain = decodeHtmlEntities(
-    raw
-      .replace(/<br\s*\/?>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim(),
-  ).slice(0, 4000);
-  return plain || undefined;
-}
-
-/**
- * Safely extracts static menu item arrays (`const MENU = [...]`) from inline
- * `<script>` tags using a bounded literal parser with zero JS execution.
- */
-export function extractEmbeddedMenuItems(htmlContent: string): EmbeddedMenuItem[] {
-  const items: EmbeddedMenuItem[] = [];
-  const seen = new Set<string>();
-  const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = scriptRegex.exec(htmlContent)) !== null) {
-    const attrs = match[1] ?? '';
-    if (/\bsrc\s*=/i.test(attrs)) continue;
-    const body = match[2] ?? '';
-    const declRegex = /(?:^|[;\n\r])\s*(?:const|let|var)\s+MENU\s*=\s*\[/gi;
-    let decl: RegExpExecArray | null;
-    while ((decl = declRegex.exec(body)) !== null) {
-      const bracketStart = body.indexOf('[', decl.index);
-      if (bracketStart === -1) continue;
-      const parsed = parseBoundedJsLiteral(
-        body.slice(bracketStart, bracketStart + MAX_EMBEDDED_SLICE_CHARS),
-      );
-      if (!Array.isArray(parsed)) continue;
-
-      const rawEntries: Record<string, unknown>[] = [];
-      for (const entry of parsed) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-        const rec = entry as Record<string, unknown>;
-        if (Array.isArray(rec.items)) {
-          for (const sub of rec.items) {
-            if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
-              rawEntries.push(sub as Record<string, unknown>);
-            }
-          }
-        } else {
-          rawEntries.push(rec);
-        }
-      }
-
-      for (const rec of rawEntries) {
-        if (items.length >= MAX_EMBEDDED_MENU_ITEMS) return items;
-        const name = decodeHtmlEntities(pickLocalizedText(rec.name)).trim().slice(0, 160);
-        if (!name) continue;
-        const descRaw = pickLocalizedText(rec.description ?? rec.d);
-        const description = descRaw ? cleanEmbeddedDescription(descRaw) : undefined;
-        let priceText: string | undefined;
-        if (typeof rec.price === 'number' && Number.isFinite(rec.price) && rec.price >= 0) {
-          const formatted = Number.isInteger(rec.price) ? String(rec.price) : rec.price.toFixed(2);
-          if (/^(0|[1-9]\d{0,7})(?:\.\d{1,2})?$/.test(formatted)) priceText = formatted;
-        } else if (typeof rec.price === 'string') {
-          const trimmed = rec.price.trim();
-          if (/^(0|[1-9]\d{0,7})(?:\.\d{1,2})?$/.test(trimmed)) priceText = trimmed;
-        }
-        const rawCurrency = rec.currency ?? rec.priceCurrency;
-        const currency =
-          typeof rawCurrency === 'string' && /^[A-Z]{3}$/.test(rawCurrency)
-            ? rawCurrency
-            : undefined;
-        const key = JSON.stringify({ name, description, priceText, currency });
-        if (seen.has(key)) continue;
-        seen.add(key);
-        items.push({
-          name,
-          ...(description ? { description } : {}),
-          ...(priceText ? { price_text: priceText } : {}),
-          ...(currency ? { price_currency: currency } : {}),
-        });
-      }
-    }
-  }
-  return items;
 }
 
 export function decodeHtmlEntities(str: string): string {

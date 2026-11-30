@@ -31,6 +31,11 @@ const items = <T extends z.ZodType>(item: T) =>
     })
     .refine((value) => value.status !== 'unknown' || value.items.length === 0);
 
+export const AlternatePhotoSelectionSchema = z.strictObject({
+  photoId: z.uuid(),
+  sourcePhotoId: z.uuid(),
+});
+
 export const OwnerDishFieldsSchema = z.strictObject({
   portionCalibration: PlateCalibrationSchema.nullable().optional(),
   servingCount: ServingCountSchema.nullable().optional(),
@@ -52,6 +57,7 @@ export const OwnerDishFieldsSchema = z.strictObject({
   allergens: items(PublicMenuAllergenCodeSchema).default({ status: 'unknown', items: [] }),
   dietary: OwnerDishDietarySchema.optional(),
   photoId: z.uuid().nullable().default(null),
+  alternatePhoto: AlternatePhotoSelectionSchema.nullable().optional(),
 });
 export type OwnerDishFields = z.infer<typeof OwnerDishFieldsSchema>;
 export const SaveOwnerDishDraftSchema = z.strictObject({
@@ -86,6 +92,9 @@ export const ApprovedDishFactsSchema = z.strictObject({
   allergens: z.array(PublicMenuAllergenCodeSchema).max(9).nullable(),
   dietary: OwnerDishDietarySchema.optional(),
   photoId: z.uuid().nullable(),
+  alternatePhoto: z
+    .strictObject({ photoId: z.uuid(), sha256: z.string().regex(/^[a-f0-9]{64}$/) })
+    .optional(),
 });
 export type ApprovedDishFacts = z.infer<typeof ApprovedDishFactsSchema>;
 

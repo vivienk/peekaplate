@@ -38,11 +38,40 @@ describe('materialized URL source provenance', () => {
     );
     const pdf = fetched('https://restaurant.example/menu.pdf', menuPdfFixture(), 'application/pdf');
     vi.mocked(safeFetch).mockResolvedValueOnce(pdf);
-    const found = await retrieveStructuredHtmlMenu(url);
+    const signal = new AbortController().signal;
+    const found = await retrieveStructuredHtmlMenu(url, signal);
     expect(found.items).toEqual([]);
-    const upload = await materializeMenuUrl(url, crypto.randomUUID(), found.source);
+    const upload = await materializeMenuUrl(url, crypto.randomUUID(), found, signal);
     expect(upload.sourceHash).toBe(pdf.sha256);
     expect(vi.mocked(safeFetch).mock.calls.map((call) => call[0])).toEqual([url, pdf.finalUrl]);
+    expect(vi.mocked(safeFetch).mock.calls.map((call) => call[1]?.signal)).toEqual([
+      signal,
+      signal,
+    ]);
+  });
+  it('shares the menu-page hop budget between structured review and file intake', async () => {
+    const home = 'https://restaurant.example/';
+    const menu = 'https://restaurant.example/menu';
+    const nested = 'https://restaurant.example/dinner-menu';
+    vi.mocked(safeFetch)
+      .mockResolvedValueOnce(
+        fetched(home, new Uint8Array(), 'text/html', '<a href="/menu">Menu</a>'),
+      )
+      .mockResolvedValueOnce(
+        fetched(menu, new Uint8Array(), 'text/html', '<a href="/dinner-menu">Dinner menu</a>'),
+      )
+      .mockResolvedValueOnce(
+        fetched(nested, new Uint8Array(), 'text/html', '<a href="/menu.pdf">Menu PDF</a>'),
+      )
+      .mockResolvedValueOnce(
+        fetched('https://restaurant.example/menu.pdf', menuPdfFixture(), 'application/pdf'),
+      );
+    const found = await retrieveStructuredHtmlMenu(home);
+    expect(found.items).toEqual([]);
+    await expect(materializeMenuUrl(home, crypto.randomUUID(), found)).rejects.toMatchObject({
+      code: 'menu_file_link_required',
+    });
+    expect(vi.mocked(safeFetch).mock.calls.map(([url]) => url)).toEqual([home, menu]);
   });
   it('retains original and resolved source plus retrieval time while extracting actual file bytes', async () => {
     const original = 'https://restaurant.example/menu';
@@ -247,7 +276,7 @@ describe('materialized URL source provenance', () => {
     vi.mocked(safeFetch).mockRejectedValueOnce(new FetchError('Too large', 'RESPONSE_TOO_LARGE'));
     await expect(
       materializeMenuUrl('https://restaurant.example/menu.pdf', crypto.randomUUID()),
-    ).rejects.toMatchObject({ code: 'file_too_large', status: 413 });
+    ).rejects.toMatchObject({ code: 'url_source_too_large', status: 413 });
 
     vi.mocked(safeFetch).mockRejectedValueOnce(new FetchError('Forbidden', 'HTTP_ERROR', 403));
     await expect(

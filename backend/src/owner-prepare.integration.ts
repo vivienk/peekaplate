@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import {
   OwnerDishFieldsSchema,
@@ -124,15 +126,14 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
     return row.rows[0]!.draft_version;
   }
 
-  async function addPhoto(venue: string, draft: string) {
-    const bytes = png();
+  async function addPhoto(venue: string, draft: string, bytes = png(), contentType = 'image/png') {
     const photo = await storeDraftPhoto(
       runtime,
       owner,
       venue,
       draft,
       { bytes, sourceHash: sha(bytes), idempotencyKey: crypto.randomUUID() },
-      'image/png',
+      contentType,
       storage.put,
     );
     await promoteDraftPhoto(runtime, owner, venue, draft, photo.id, crypto.randomUUID(), storage);
@@ -700,6 +701,104 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
     ).toBeNull();
     expect(await readPreparedAsset(runtime, storage, venue, photoId!, hash!)).toBeNull();
     expect(await readPreparedLogo(runtime, storage, venue, sha(logo), 'png')).toBeNull();
+  });
+
+  it('serves only the captured alternate approved on the current published dish', async () => {
+    const venue = await newVenue();
+    const other = await newVenue();
+    const draft = await manualDish(venue, full);
+    const primary = (
+      await admin.query<{ id: string; source_hash: string }>(
+        'SELECT id,source_hash FROM app_private.dish_draft_photo WHERE tenant_id=$1 AND draft_id=$2',
+        [venue, draft],
+      )
+    ).rows[0]!;
+    const oblique = new Uint8Array(
+      Buffer.from(
+        readFileSync(
+          new NodeURL('../../tests/fixtures/portion/captured-camera-jpeg.base64', import.meta.url),
+          'utf8',
+        ),
+        'base64',
+      ),
+    );
+    const alternatePhotoId = await addPhoto(venue, draft, oblique, 'image/jpeg');
+    const alternateHash = sha(oblique);
+    const unusedBytes = png(10, 7);
+    const unused = await addPhoto(venue, draft, unusedBytes);
+    await saveOwnerDishDraft(runtime, owner, venue, draft, {
+      commandId: crypto.randomUUID(),
+      expectedVersion: await draftVersion(venue, draft),
+      fields: OwnerDishFieldsSchema.parse({
+        ...full,
+        photoId: primary.id,
+        alternatePhoto: { photoId: alternatePhotoId, sourcePhotoId: primary.id },
+      }),
+    });
+    await verify(venue, draft);
+    const prepared = await prepare(venue);
+    const dish = dishes(await bundleOf(venue, prepared.menuRevisionId))[0]!;
+    expect(dish).toMatchObject({
+      complete: true,
+      images: { detail: { url: expect.stringContaining(`/${primary.id}/`) } },
+      portion_angle: {
+        geometry_is_estimated: false,
+        captured_photo_id: alternatePhotoId,
+        source_photo_id: primary.id,
+        source_photo_sha256: primary.source_hash,
+        sha256: alternateHash,
+        width: 80,
+        height: 40,
+      },
+    });
+    expect(
+      await readPreparedAsset(runtime, storage, venue, alternatePhotoId, alternateHash),
+    ).toBeNull();
+    const [menu] = await listPreparedMenus(runtime, owner, venue);
+    const approval = await approvePrepared(owner, venue, {
+      commandId: crypto.randomUUID(),
+      expectedVersion: 0,
+      menuId: menu!.menuId,
+      menuRevisionId: menu!.menuRevisionId,
+      contentApprovalId: menu!.contentApprovalId,
+      assetApprovalId: menu!.assetApprovalId,
+    });
+    const publish = () =>
+      publishPrepared(owner, venue, {
+        commandId: crypto.randomUUID(),
+        expectedVersion: 0,
+        menuId: menu!.menuId,
+        approvalId: approval.approvalId,
+      });
+    const key = `menu-assets/${venue}/${alternatePhotoId}/${alternateHash}`;
+    const exactBytes = objects.get(key)!;
+    objects.set(key, png(8, 3).slice().buffer);
+    await expect(publish()).rejects.toMatchObject({ code: 'menu_not_verified' });
+    objects.set(key, exactBytes);
+    const sourceKey = `menu-assets/${venue}/${primary.id}/${primary.source_hash}`;
+    const sourceBytes = objects.get(sourceKey)!;
+    objects.delete(sourceKey);
+    await expect(publish()).rejects.toMatchObject({ code: 'menu_not_verified' });
+    objects.set(sourceKey, sourceBytes);
+    await publish();
+    expect(
+      (await readPreparedAsset(runtime, storage, venue, alternatePhotoId, alternateHash))?.bytes,
+    ).toEqual(oblique);
+    expect(
+      await readPreparedAsset(runtime, storage, other, alternatePhotoId, alternateHash),
+    ).toBeNull();
+    expect(await readPreparedAsset(runtime, storage, venue, unused, sha(unusedBytes))).toBeNull();
+    await admin.query(
+      `UPDATE app_private.dish_draft_photo SET verification_status='rejected'
+       WHERE tenant_id=$1 AND id=$2`,
+      [venue, alternatePhotoId],
+    );
+    expect(
+      await readPreparedAsset(runtime, storage, venue, alternatePhotoId, alternateHash),
+    ).toBeNull();
+    expect(
+      await readPreparedAsset(runtime, storage, venue, primary.id, primary.source_hash),
+    ).not.toBeNull();
   });
 
   it('keeps a fresh owner workspace empty without inventing prepared content or success', async () => {
