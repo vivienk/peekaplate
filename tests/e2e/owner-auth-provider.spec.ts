@@ -299,7 +299,7 @@ test('production deep links resume after sign-in and keep orientation through br
     unavailableNextReport = true;
     await page.goto(`${productionOrigin}${path}`);
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-    const availability = page.getByRole('complementary', { name: 'Analysis availability' });
+    const availability = page.getByRole('complementary', { name: 'PeekaPlate AI' });
     await expect(
       availability.getByText(
         path === '/dish-performance'
@@ -307,7 +307,7 @@ test('production deep links resume after sign-in and keep orientation through br
           : 'Reports aren’t available for this restaurant yet.',
       ),
     ).toBeVisible();
-    await expect(availability.getByRole('textbox')).toBeDisabled();
+    await expect(availability.getByRole('textbox')).toBeEditable();
     await page.getByRole('button', { name: retryLabel, exact: true }).click();
     await expect(question).toBeEnabled();
     await askAboutSoup();

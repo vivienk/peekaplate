@@ -1,9 +1,13 @@
+import { OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE } from '@peekaplate/contracts/owner-analysis';
 import {
   OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
   OwnerDishReportSchema,
+  type OwnerReportRangeRequest,
 } from '@peekaplate/contracts/owner-report';
+import { decodeJwt, SignJWT } from 'jose';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   LOCAL_AI_DISH,
@@ -214,9 +218,9 @@ function setup(
     OWNER_AI_REPORT_REFERENCE_SECRET: secret,
   };
   const baseUrl = source === 'production' ? 'https://api.peekaplate.app' : '';
-  const get = (displayActions = false) =>
+  const get = (displayActions = false, range?: OwnerReportRangeRequest) =>
     worker.request(
-      `${baseUrl}${venuePath}/analytics/dishes?source=${source}${displayActions ? '&displayActions=true' : ''}`,
+      `${baseUrl}${venuePath}/analytics/dishes?source=${source}${displayActions ? '&displayActions=true' : ''}${range ? `&${new URLSearchParams(range)}` : ''}`,
       { headers: { Authorization: `Bearer ${owner}`, Origin: reportOrigin } },
       env,
     );
@@ -248,6 +252,7 @@ function setup(
     actorId = owner,
     requestOrigin = reportOrigin,
     venueId = LOCAL_AI_VENUE,
+    accept?: string,
   ) =>
     worker.request(
       `${baseUrl}/api/v1/venues/${venueId}/ai/questions`,
@@ -257,6 +262,7 @@ function setup(
           Authorization: `Bearer ${actorId}`,
           'Content-Type': 'application/json',
           Origin: requestOrigin,
+          ...(accept ? { Accept: accept } : {}),
           ...(token ? { [OWNER_REPORT_REFERENCE_HEADER]: token } : {}),
         },
         body: JSON.stringify(body),
@@ -293,6 +299,177 @@ function setup(
     limit,
   };
 }
+
+const rangeSignedAt = new Date('2026-11-16T12:00:59.000Z');
+const requestedRange = {
+  start_time: '2026-11-16T00:00:00.000Z',
+  end_time: '2026-11-17T00:00:00.000Z',
+};
+const effectiveRange = {
+  start_time: requestedRange.start_time,
+  end_time: '2026-11-16T11:55:00.000Z',
+};
+
+function rangeReport() {
+  const seed = localOwnerAiReport(rangeSignedAt);
+  const missing = { value: null, status: 'MISSING' } as const;
+  const currentOpens = { value: 25, status: 'NORMAL' } as const;
+  const metrics = {
+    menu_sessions: { value: 20, status: 'NORMAL' },
+    dish_opens: currentOpens,
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  };
+  const baseline = {
+    start_time: '2026-11-15T12:05:00.000Z',
+    end_time: effectiveRange.start_time,
+  };
+  return OwnerDishReportSchema.parse({
+    ...seed,
+    source: 'production',
+    report_metadata: {
+      ...seed.report_metadata,
+      calculation_version: OWNER_REPORT_RANGE_VERSION,
+      generated_at: effectiveRange.end_time,
+      date_window: { ...effectiveRange, duration_hours: 11 },
+      freshness: { is_stale: null, last_event_ingested_at: null },
+    },
+    summary: {
+      periods: { current: effectiveRange, baseline },
+      current: metrics,
+      baseline: metrics,
+      daily_opens: {
+        current: [{ ...effectiveRange, opens: currentOpens }],
+        baseline: [{ ...baseline, opens: currentOpens }],
+      },
+    },
+  });
+}
+
+it('signs the exact requested range against its effective cutoff without display actions', async () => {
+  const report = rangeReport();
+  const scope = { actorId: owner, venueId: LOCAL_AI_VENUE };
+  const reference = await mintOwnerReportReference(
+    report,
+    scope,
+    secret,
+    rangeSignedAt,
+    false,
+    requestedRange,
+  );
+  expect(decodeJwt(reference)).toMatchObject({ version: 2, range: requestedRange });
+  expect(
+    await readOwnerReportReference(reference, scope, secret, rangeSignedAt, 'production'),
+  ).toEqual({
+    anchor: rangeSignedAt,
+    snapshot: ownerReportSnapshot(report),
+    range: requestedRange,
+  });
+  await expect(mintOwnerReportReference(report, scope, secret, rangeSignedAt)).rejects.toThrow();
+  await expect(
+    mintOwnerReportReference(report, scope, secret, rangeSignedAt, true, requestedRange),
+  ).rejects.toThrow();
+  await expect(
+    mintOwnerReportReference(report, scope, secret, rangeSignedAt, false, {
+      ...requestedRange,
+      start_time: '2026-11-15T00:00:00.000Z',
+    }),
+  ).rejects.toThrow();
+  const legacy = OwnerDishReportSchema.parse(localOwnerAiReport(rangeSignedAt));
+  await expect(
+    mintOwnerReportReference(legacy, scope, secret, rangeSignedAt, false, requestedRange),
+  ).rejects.toThrow();
+
+  const { range: _range, ...legacyClaims } = decodeJwt(reference);
+  for (const claims of [
+    { ...legacyClaims, version: 1, range: requestedRange },
+    legacyClaims,
+    { ...legacyClaims, displayActions: true, range: requestedRange },
+    { ...legacyClaims, range: { ...requestedRange, extra: true } },
+  ]) {
+    const mixed = await new SignJWT(claims)
+      .setProtectedHeader({ alg: 'HS256' })
+      .sign(new TextEncoder().encode(secret));
+    expect(await readOwnerReportReference(mixed, scope, secret, rangeSignedAt, 'production')).toBe(
+      null,
+    );
+  }
+});
+
+it('describes recorded weekly visits only for clients that opt in', async () => {
+  const s = setup('production', 'today');
+  s.advance(Date.parse('2026-11-25T12:00:59.000Z') - start);
+  s.reportState.fresh = false;
+  const ref = await s.reference();
+  const question = { question: 'Which dish had the most visits this week?' };
+  const oldClient = await s.ask(ref, question);
+  expect(oldClient.status).toBe(200);
+  expect(await oldClient.json()).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+  const newClient = await s.ask(
+    ref,
+    question,
+    owner,
+    productionOrigin,
+    LOCAL_AI_VENUE,
+    `application/json, ${OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE}`,
+  );
+  expect(newClient.status).toBe(200);
+  expect(await newClient.json()).toMatchObject({
+    status: 'reported',
+    requested_period: 'this_week',
+    metric: 'active_sessions',
+  });
+  expect(s.provider).not.toHaveBeenCalled();
+});
+
+it('re-reads the signed range across a cutoff and abstains while completeness is unknown', async () => {
+  const s = setup('production');
+  s.advance(rangeSignedAt.getTime() - start);
+  s.env.OWNER_REPORT_DATE_RANGES_ENABLED = 'true';
+  const report = rangeReport();
+  s.readOwnerReport.mockResolvedValue(report);
+
+  const response = await s.get(true, requestedRange);
+  expect(response.status).toBe(200);
+  const token = response.headers.get(OWNER_REPORT_REFERENCE_HEADER) ?? undefined;
+  expect(token).toBeTruthy();
+  s.advance(2_000);
+  const question = { question: restaurantVisitsQuestion };
+  const answer = await s.ask(token, question);
+  expect(answer.status).toBe(200);
+  expect(await answer.json()).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+    timeWindow: { start: effectiveRange.start_time, end: effectiveRange.end_time },
+  });
+  expect(s.readOwnerReport.mock.calls).toEqual(
+    Array.from({ length: 2 }, () => [
+      owner,
+      LOCAL_AI_VENUE,
+      rangeSignedAt,
+      s.env,
+      'production',
+      requestedRange,
+    ]),
+  );
+
+  s.readOwnerReport.mockRejectedValueOnce(new CommandError('forbidden', 403));
+  expect((await s.ask(token, question)).status).toBe(403);
+  const changed = structuredClone(report);
+  changed.summary!.current.menu_sessions.value = 21;
+  s.readOwnerReport.mockResolvedValueOnce(changed);
+  expect((await s.ask(token, question)).status).toBe(409);
+  s.readOwnerReport.mockClear();
+  expect((await s.analyze(token)).status).toBe(409);
+  delete s.env.OWNER_REPORT_DATE_RANGES_ENABLED;
+  expect((await s.ask(token, question)).status).toBe(409);
+  expect(s.readOwnerReport).not.toHaveBeenCalled();
+  expect(s.provider).not.toHaveBeenCalled();
+});
 
 it('answers and charts the original authorized #272 dish window across its next cutoff', async () => {
   const s = setup('production', 'today');

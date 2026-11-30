@@ -53,6 +53,8 @@ const compareWithPrevious = /^how (?:did|do) (?:our |the )?(.+) compare (?:with|
 const openingQualifier =
   / (?:(?:were|are) there|did we (?:have|record|see)|(?:across|for|in) (?:the|this|my|our)(?: whole)? restaurant)$/;
 const maxPoints = 20;
+const weeklyVisitLeader =
+  /^(?:(?:what(?:s| is| was)?|which (?:is|was)) )?(?:the )?(?:(?:best|(?:most )?popular) (?:dish|food) (?:(?:in|for) )?this week|this week (?:best|(?:most )?popular) (?:dish|food))$|^which dish (?:had|got) (?:the )?most visits this week$/u;
 const ranks: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
 const countMetrics = new Set<DishMetric>([
   'active_sessions',
@@ -77,7 +79,8 @@ type Selection = {
 };
 
 function questionParts(question: string) {
-  const input = normalize(question).replace(chartRequestPrefix, '');
+  const prompt = question.replace(/^\s*(?:hi|hello|hey)(?:\s+peekaplate)?\s*[,!.:–—]\s*/iu, '');
+  const input = normalize(prompt).replace(chartRequestPrefix, '');
   const text = input.replace(windowSuffix, '');
   const chart = chartPrefix.test(text) || chartSuffix.test(text);
   const subject = text.replace(chartPrefix, '').replace(chartSuffix, '');
@@ -89,6 +92,40 @@ function questionParts(question: string) {
       (input !== text && !reportContextSuffix.test(input)) ||
       (subject !== query && !reportContextSuffix.test(subject)),
   };
+}
+
+function recordedWeeklyLeaders(report: OwnerDishReport, now: Date): Answer['points'] {
+  const metadata = report.report_metadata;
+  const weekStart = new Date(now);
+  weekStart.setUTCHours(0, 0, 0, 0);
+  weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+  const { start_time, end_time } = metadata.date_window;
+  if (
+    metadata.report_status !== 'NORMAL' ||
+    metadata.freshness.is_stale === true ||
+    Date.parse(metadata.generated_at) > now.getTime() ||
+    Date.parse(start_time) < weekStart.getTime() ||
+    Date.parse(end_time) > now.getTime() ||
+    Date.parse(start_time) >= Date.parse(end_time)
+  ) {
+    return [];
+  }
+  const points: Answer['points'] = [];
+  let highest = 0;
+  const labels = new Set<string>();
+  for (const dish of report.dishes) {
+    const { status, value } = dish.metrics.active_sessions;
+    if (dish.evidence_state !== 'NORMAL' || status !== 'NORMAL' || value === null || value <= 0)
+      continue;
+    const label = normalize(dish.name);
+    if (labels.has(label)) return [];
+    labels.add(label);
+    if (value < highest) continue;
+    if (value > highest) points.length = 0;
+    highest = value;
+    points.push({ label: dish.name, value });
+  }
+  return points.sort((left, right) => left.label.localeCompare(right.label));
 }
 
 function overviewSelection({
@@ -281,6 +318,7 @@ export function answerOwnerReportQuestion(
   now: Date,
   reportSnapshot: string,
   displayActionsAllowed = false,
+  includeReported = false,
 ): OwnerReportQuestionResult {
   const metadata = report.report_metadata;
   const timeWindow = toTimeWindow(metadata.date_window);
@@ -294,6 +332,20 @@ export function answerOwnerReportQuestion(
   const abstain = (reason: Refusal['reason']) =>
     OwnerReportQuestionResultSchema.parse({ ...base, status: 'abstained', reason });
   const parts = questionParts(question);
+  if (includeReported && weeklyVisitLeader.test(parts.query)) {
+    // This only describes visit counts displayed in the signed report. It never
+    // asserts completeness, ranks unreported dishes, or changes freshness.
+    const points = recordedWeeklyLeaders(report, now);
+    const recorded = OwnerReportQuestionResultSchema.safeParse({
+      ...base,
+      status: 'reported',
+      requested_period: 'this_week',
+      metric: 'active_sessions',
+      points,
+      chart: false,
+    });
+    return recorded.success ? recorded.data : abstain('unusable_evidence');
+  }
   const overview = overviewSelection(parts);
   if (overview) return readOverviewCount(report, overview, parts.chart, now, base);
   if (

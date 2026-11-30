@@ -19,7 +19,12 @@ pages only when `VITE_OWNER_AI_ENABLED=true`. The panel is available to owners.
 The draft stays with the signed-in owner and restaurant. Reissuing a reference
 for the same snapshot preserves the draft, result and in-flight request. Any
 expired-reference warning applies only to the failed reference. The next question
-uses the renewed reference. Changing the displayed snapshot cancels
+uses the renewed reference. Owners can type while a report reference is being
+renewed. Greetings and help replies use the console without querying report
+data or the provider. A weekly popularity question can describe the visit
+leaders among dishes shown in a signed, in-week report. It labels the actual
+dates and any unknown freshness and makes no whole-week, order or quality
+claim. Changing the displayed snapshot cancels
 pending work and clears the result while keeping the same owner's draft. Session
 or restaurant changes clear both. A 401 returns to sign-in. A 403 removes private
 report output and refreshes restaurant access.
@@ -44,7 +49,11 @@ period?” Each result uses its own Overview window,
 which can start before the Dish Performance window. The same signed snapshot binds
 both. A measured zero is displayed as zero. Unknown freshness, missing or suppressed values, or
 incomplete whole-menu evidence produce an abstention. The route does not answer
-about other restaurants, arbitrary date ranges, orders or unsupported metrics.
+about other restaurants, dates outside the signed report, orders or unsupported
+metrics. If the date range capability is enabled, selecting a range on Overview
+first loads the requested UTC report. Its reference binds the requested dates and
+the effective settled window. Freshness remains unknown without an authoritative
+checkpoint for the exact range.
 The signed reference also preserves whether display-action counts were visible
 on the report. A question cannot enable counts hidden by the report settings.
 It does not send questions, dish names or report data to an external provider.

@@ -1,4 +1,5 @@
 import {
+  OwnerReportRangeSummarySchema,
   type OwnerReportSummary,
   OwnerReportSummarySchema,
   ProductionBatchSummarySchema,
@@ -15,6 +16,8 @@ import {
 } from './owner-report-evidence';
 
 const baselineStartExpression = '$2::timestamptz - ($3::timestamptz-$2::timestamptz)';
+const utcBaselineStartExpression =
+  "(($2::timestamptz AT TIME ZONE 'UTC') - ($3::timestamptz-$2::timestamptz)) AT TIME ZONE 'UTC'";
 const baselineInterval = `UNION ALL SELECT 'baseline', ${baselineStartExpression}, $2::timestamptz`;
 // The same authorized read-only snapshot and canonical traffic class as the dish report.
 const query = `/* owner_summary.v1 */
@@ -169,21 +172,22 @@ export async function readOwnerReportSummary(
   productionBatch = false,
   dayBaselineStart?: Date,
   settledBaseline?: OwnerReportSummary['baseline'],
+  dateRange = false,
 ): Promise<OwnerReportSummary> {
   const start = new Date(now.getTime() - durationMs);
+  const scopedQuery = liveEvidence
+    ? productionQuery
+    : trafficClass === 'test'
+      ? query.replace('app_private.owner_observation_v1', 'app_private.owner_test_observation_v1')
+      : query;
   const result = await client.query(
-    settledBaseline
-      ? productionQuery.replace(baselineInterval, '')
-      : dayBaselineStart
-        ? productionQuery.replace(baselineStartExpression, '$7::timestamptz')
-        : liveEvidence
-          ? productionQuery
-          : trafficClass === 'test'
-            ? query.replace(
-                'app_private.owner_observation_v1',
-                'app_private.owner_test_observation_v1',
-              )
-            : query,
+    dateRange
+      ? scopedQuery.replace(baselineStartExpression, utcBaselineStartExpression)
+      : settledBaseline
+        ? productionQuery.replace(baselineInterval, '')
+        : dayBaselineStart
+          ? productionQuery.replace(baselineStartExpression, '$7::timestamptz')
+          : scopedQuery,
     [
       venueId,
       start,
@@ -214,11 +218,13 @@ export async function readOwnerReportSummary(
     }));
   const currentDaily = includeUtcBuckets ? daily(currentRow, current) : undefined;
   const baselineDaily = includeUtcBuckets ? daily(baselineRow, baseline) : undefined;
-  const schema = dayBaselineStart
-    ? ProductionDaySummarySchema
-    : productionBatch
-      ? ProductionBatchSummarySchema
-      : OwnerReportSummarySchema;
+  const schema = dateRange
+    ? OwnerReportRangeSummarySchema
+    : dayBaselineStart
+      ? ProductionDaySummarySchema
+      : productionBatch
+        ? ProductionBatchSummarySchema
+        : OwnerReportSummarySchema;
   return schema.parse({
     periods: {
       current: { start_time: start.toISOString(), end_time: now.toISOString() },

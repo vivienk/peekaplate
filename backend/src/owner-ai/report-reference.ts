@@ -3,7 +3,10 @@ import { canonicalJson } from '@peekaplate/contracts';
 import {
   isOwnerProductionCalendarVersion,
   OWNER_PRODUCTION_BATCH_VERSION,
+  OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
+  type OwnerReportRangeRequest,
+  OwnerReportRangeRequestSchema,
 } from '@peekaplate/contracts/owner-report';
 import { jwtVerify, SignJWT } from 'jose';
 import {
@@ -11,6 +14,7 @@ import {
   OWNER_BATCH_MS,
   ownerReportDayWindow,
 } from '../owner-report-batches';
+import { resolveOwnerReportRange } from '../owner-report-range';
 
 export const OWNER_REPORT_REFERENCE_HEADER = 'X-Owner-Report-Ref';
 const referenceLifetime = 60;
@@ -18,7 +22,12 @@ const issuer = 'peekaplate-api';
 const audience = 'peekaplate-owner-report-analysis';
 
 type ReportScope = { actorId: string; venueId: string };
-type VerifiedReportReference = { anchor: Date; snapshot: string; displayActions?: true };
+type VerifiedReportReference = {
+  anchor: Date;
+  snapshot: string;
+  displayActions?: true;
+  range?: OwnerReportRangeRequest;
+};
 
 export function ownerReportSnapshot(report: OwnerDishReport): string {
   return createHash('sha256')
@@ -44,9 +53,18 @@ export async function mintOwnerReportReference(
   secret: string,
   now: Date,
   displayActions = false,
+  range?: OwnerReportRangeRequest,
 ): Promise<string> {
   const anchor = now.getTime();
   const metadata = report.report_metadata;
+  const rangeReport = metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+  if (rangeReport !== (range !== undefined) || (rangeReport && displayActions)) {
+    throw new Error('Invalid owner report reference scope');
+  }
+  const requestedRange =
+    range === undefined ? undefined : OwnerReportRangeRequestSchema.parse(range);
+  const effectiveRange = requestedRange ? resolveOwnerReportRange(requestedRange, now) : undefined;
+  if (effectiveRange === null) throw new Error('Invalid owner report reference scope');
   const productionBatch =
     report.source === 'production' &&
     metadata.calculation_version === OWNER_PRODUCTION_BATCH_VERSION;
@@ -55,25 +73,34 @@ export async function mintOwnerReportReference(
       ? ownerReportDayWindow(now)
       : undefined;
   const expectedEnd =
-    day?.end.getTime() ?? (productionBatch ? latestOwnerReportBatchEnd(now) : anchor);
+    effectiveRange?.end.getTime() ??
+    day?.end.getTime() ??
+    (productionBatch ? latestOwnerReportBatchEnd(now) : anchor);
   const expectedStart =
-    day?.start.getTime() ?? (productionBatch ? expectedEnd - OWNER_BATCH_MS : undefined);
+    effectiveRange?.start.getTime() ??
+    day?.start.getTime() ??
+    (productionBatch ? expectedEnd - OWNER_BATCH_MS : undefined);
   const window = day ? report.summary?.periods.current : metadata.date_window;
   if (
     report.venue_id !== scope.venueId ||
     !window ||
     Date.parse(window.end_time) !== expectedEnd ||
-    (expectedStart !== undefined && Date.parse(window.start_time) !== expectedStart)
+    (expectedStart !== undefined && Date.parse(window.start_time) !== expectedStart) ||
+    (effectiveRange &&
+      (!report.summary ||
+        Date.parse(report.summary.periods.current.start_time) !== expectedStart ||
+        Date.parse(report.summary.periods.current.end_time) !== expectedEnd))
   ) {
     throw new Error('Invalid owner report reference scope');
   }
   const issued = Math.floor(anchor / 1000);
   return new SignJWT({
-    version: 1,
+    version: requestedRange ? 2 : 1,
     venue: scope.venueId,
     source: report.source,
     anchor,
     snapshot: ownerReportSnapshot(report),
+    ...(requestedRange ? { range: requestedRange } : {}),
     ...(displayActions ? { displayActions: true } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
@@ -101,9 +128,11 @@ export async function readOwnerReportReference(
       currentDate: now,
       requiredClaims: ['sub', 'iat', 'exp'],
     });
-    const { anchor, snapshot, displayActions } = payload;
+    const { version, anchor, snapshot, displayActions, range } = payload;
+    const parsedRange = version === 2 ? OwnerReportRangeRequestSchema.safeParse(range) : undefined;
+    const requestedRange = parsedRange?.success ? parsedRange.data : undefined;
     if (
-      payload.version !== 1 ||
+      (version === 1 ? range !== undefined : version !== 2 || !requestedRange) ||
       payload.sub !== scope.actorId ||
       payload.venue !== scope.venueId ||
       payload.source !== source ||
@@ -113,12 +142,20 @@ export async function readOwnerReportReference(
       payload.iat !== Math.floor(anchor / 1000) ||
       payload.exp !== payload.iat + referenceLifetime ||
       (displayActions !== undefined && displayActions !== true) ||
+      (requestedRange && displayActions !== undefined) ||
       typeof snapshot !== 'string' ||
       !/^[a-f0-9]{64}$/.test(snapshot)
     ) {
       return null;
     }
-    return { anchor: new Date(anchor), snapshot, ...(displayActions ? { displayActions } : {}) };
+    const anchorDate = new Date(anchor);
+    if (requestedRange && !resolveOwnerReportRange(requestedRange, anchorDate)) return null;
+    return {
+      anchor: anchorDate,
+      snapshot,
+      ...(displayActions ? { displayActions } : {}),
+      ...(requestedRange ? { range: requestedRange } : {}),
+    };
   } catch {
     return null;
   }
