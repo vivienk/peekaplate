@@ -146,6 +146,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
     apiCalls: [] as Array<{ path: string; actor: string; version: number }>,
     analyses: [] as Array<{ venueId: string; actor: string; body: unknown; reference?: string }>,
     analysisStatus: 200,
+    recordedMetricPoints: null as Array<{ label: string; value: number }> | null,
     weeklyPoints: null as Array<{ label: string; value: number }> | null,
     delayAnalysis: false,
     releaseAnalysis: () => {},
@@ -282,12 +283,14 @@ async function fixture(context: BrowserContext, reportReady = false) {
             : body.question === 'How much revenue did we earn?'
               ? { status: 'abstained', reason: 'unsupported_question' }
               : {
-                  status: 'answered',
+                  status: state.recordedMetricPoints ? 'reported_metric' : 'answered',
                   metric: 'open_rate',
-                  points: selectedDishes.map((dish) => ({
-                    label: dish.name,
-                    value: dish.metrics.open_rate.value,
-                  })),
+                  points:
+                    state.recordedMetricPoints ??
+                    selectedDishes.map((dish) => ({
+                      label: dish.name,
+                      value: dish.metrics.open_rate.value,
+                    })),
                   chart: body.question === chartQuestion,
                 };
       return route.fulfill({
@@ -2754,6 +2757,43 @@ test('the AI panel shows the report period and an honest error when the review f
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 });
 
+test('the AI chart shows recorded dish values with unknown freshness and rejects a changed point', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  const points = [
+    { label: 'Bowl', value: 0 },
+    { label: 'Soup', value: 0.5 },
+    { label: 'Salad', value: 0.5 },
+  ];
+  state.recordedMetricPoints = points;
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  await page.getByRole('button', { name: 'View as table', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await askReportQuestion(panel, chartQuestion);
+  const chart = panel.getByRole('figure', { name: 'Open rate chart', exact: true });
+  await expect(chart.getByRole('listitem').filter({ hasText: 'Bowl' })).toContainText('0%');
+  await expect(page.getByRole('row', { name: 'Bowl 0%', exact: true })).toBeVisible();
+  await expect(
+    panel.getByText(
+      'These values were recorded in this report. Report freshness hasn’t been verified.',
+    ),
+  ).toBeVisible();
+  expect(state.analyses[0]).toMatchObject({
+    reference: reportReference(ownerId, venue.venueId),
+    body: { question: chartQuestion },
+  });
+
+  state.recordedMetricPoints = points.map((point) =>
+    point.label === 'Bowl' ? { ...point, value: 0.25 } : point,
+  );
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
+  await expect(chart).toHaveCount(0);
+});
+
 test('an answer for a different period than the report on screen shows no answer or chart', async ({
   context,
   page,
@@ -4250,6 +4290,163 @@ test('Refresh report recovers an unavailable report and clears values when it be
   await expect(refresh).toBeEnabled();
   await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 390);
 });
+
+for (const withDishVisits of [false, true]) {
+  test(`answers a past-week report from signed totals ${withDishVisits ? 'and clipped dish visits' : 'when dish visits are unavailable'}`, async ({
+    context,
+    page,
+  }) => {
+    await fixture(context, true);
+    const isoDay = (day: number) => new Date(Date.UTC(2026, 9, day)).toISOString();
+    const current = { start_time: isoDay(18), end_time: isoDay(25) };
+    const dishStart = withDishVisits ? '2026-10-21T12:00:00.000Z' : current.start_time;
+    const bowl = UNEEZA_REPORT.dishes[0]!;
+    const dish = {
+      ...bowl,
+      metrics: {
+        ...bowl.metrics,
+        active_sessions: { status: 'NORMAL' as const, value: 3 },
+      },
+    };
+    const baseline = { start_time: isoDay(11), end_time: current.start_time };
+    const missing = { status: 'MISSING' as const, value: null };
+    const metrics = {
+      menu_sessions: { status: 'NORMAL' as const, value: 92 },
+      dish_opens: { status: 'NORMAL' as const, value: 293 },
+      avg_interaction_time_seconds: missing,
+      portion_previews_shown: missing,
+      verified_orders: missing,
+    };
+    const buckets = (first: number) =>
+      Array.from({ length: 7 }, (_, offset) => ({
+        start_time: isoDay(first + offset),
+        end_time: isoDay(first + offset + 1),
+        opens: { status: 'NORMAL' as const, value: 1 },
+      }));
+    const reference = 'signed-week-reference';
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Expose-Headers': 'X-Owner-Report-Range-Max-Days, X-Owner-Report-Ref',
+      'X-Owner-Report-Range-Max-Days': '180',
+      'X-Owner-Report-Ref': reference,
+    };
+    await context.route(`${api}/api/v1/venues/*/analytics/dishes*`, (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const url = new URL(route.request().url());
+      const report = { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] };
+      if (!url.searchParams.has('start_time')) return route.fulfill({ headers, json: report });
+      expect(url.searchParams.get('start_time')).toBe(current.start_time);
+      expect(url.searchParams.get('end_time')).toBe(current.end_time);
+      return route.fulfill({
+        headers,
+        json: OwnerDishReportSchema.parse({
+          ...report,
+          dishes: withDishVisits ? [dish] : [],
+          report_metadata: {
+            ...report.report_metadata,
+            calculation_version: OWNER_REPORT_RANGE_VERSION,
+            generated_at: current.end_time,
+            date_window: {
+              start_time: dishStart,
+              end_time: current.end_time,
+              duration_hours: withDishVisits ? 84 : 168,
+            },
+            freshness: { is_stale: null, last_event_ingested_at: null },
+            report_status: withDishVisits ? 'NORMAL' : 'EMPTY',
+            coverage: {
+              total_dishes_monitored: Number(withDishVisits),
+              measurable_dishes_count: Number(withDishVisits),
+            },
+          },
+          summary: {
+            periods: { current, baseline },
+            current: metrics,
+            baseline: metrics,
+            daily_opens: { current: buckets(18), baseline: buckets(11) },
+          },
+        }),
+      });
+    });
+    let dishOpens = 293;
+    const question = 'give past week’s report of dishes?';
+    const dishQuestion = 'How many visits did Bowl have?';
+    await context.route(`${api}/api/v1/venues/*/ai/questions`, (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      expect(route.request().headers().accept).toContain(
+        'application/vnd.peekaplate.recorded-report+json',
+      );
+      expect(route.request().headers()['x-owner-report-ref']).toBe(reference);
+      const requestQuestion = route.request().postDataJSON().question;
+      expect([question, dishQuestion]).toContain(requestQuestion);
+      const dishWindow = { start: dishStart, end: current.end_time };
+      const points = withDishVisits ? [{ label: bowl.name, value: 3 }] : [];
+      return route.fulfill({
+        headers,
+        json: {
+          schemaVersion: 'owner-report-question.v1',
+          venueId: venue.venueId,
+          source: UNEEZA_REPORT.source,
+          reportSnapshot: 'a'.repeat(64),
+          ...(requestQuestion === dishQuestion
+            ? {
+                timeWindow: dishWindow,
+                status: 'reported_metric',
+                metric: 'active_sessions',
+                chart: false,
+              }
+            : {
+                timeWindow: { start: current.start_time, end: current.end_time },
+                overview: { period: 'current' },
+                status: 'reported_week',
+                menu_sessions: 92,
+                dish_opens: dishOpens,
+                ...(withDishVisits && { dishWindow }),
+              }),
+          points,
+        },
+      });
+    });
+    await signIn(page);
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await page.getByRole('button', { name: 'Latest report', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Choose a date range' });
+    await picker.getByLabel('Start date').fill('2026-10-18');
+    await picker.getByLabel('End date').fill('2026-10-24');
+    await picker.getByRole('button', { name: 'Apply', exact: true }).click();
+    const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+    await expect(panel.getByText(/Overview period: Oct 18.*24/)).toBeVisible();
+    await askReportQuestion(panel, question);
+    await expect(
+      panel.getByRole('heading', { name: 'Recorded restaurant activity' }),
+    ).toBeVisible();
+    await expect(panel.getByRole('listitem').filter({ hasText: 'Dish opens' })).toContainText(
+      '293',
+    );
+    if (withDishVisits) {
+      await expect(panel.getByRole('heading', { name: 'Recorded dish visits' })).toBeVisible();
+      await expect(panel.getByRole('listitem').filter({ hasText: bowl.name })).toContainText('3');
+      await expect(panel.getByText(/Dish visits period: Oct 21, 12:00 PM UTC/)).toBeVisible();
+      await expect(panel.getByRole('button', { name: /Open Dish Performance/ })).toHaveCount(0);
+    } else {
+      await expect(
+        panel.getByText('Dish-level visits are unavailable for these dates.'),
+      ).toBeVisible();
+    }
+    await expect(panel.getByText('Report freshness hasn’t been verified.')).toBeVisible();
+    dishOpens = 294;
+    await askReportQuestion(panel, question);
+    await expect(
+      panel.getByText(
+        'There is not enough verified evidence in this report to answer that question.',
+      ),
+    ).toBeVisible();
+    if (withDishVisits) {
+      await askReportQuestion(panel, dishQuestion);
+      await expect(panel.getByRole('heading', { name: 'Visits', exact: true })).toBeVisible();
+      await expect(panel.getByText(/Dish activity period: Oct 21, 12:00 PM UTC/)).toBeVisible();
+    }
+  });
+}
 
 test('Overview applies only confirmed UTC ranges and drops a delayed result from a superseded range', async ({
   context,

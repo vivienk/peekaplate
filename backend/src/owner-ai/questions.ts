@@ -4,12 +4,16 @@ import {
 } from '@peekaplate/contracts/owner-analysis';
 import {
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
+  ownerCompletedUtcWeek,
   ownerReportMidnight,
+  visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 
 type Dish = OwnerDishReport['dishes'][number];
 type Answer = Extract<OwnerReportQuestionResult, { status: 'answered' }>;
+type MetricAnswerStatus = Answer['status'] | 'reported_metric';
 type Refusal = Extract<OwnerReportQuestionResult, { status: 'abstained' }>;
 type OverviewMetric = Extract<Answer['metric'], 'dish_opens' | 'menu_sessions'>;
 type DishMetric = Exclude<Answer['metric'], OverviewMetric>;
@@ -41,8 +45,10 @@ const reportContextSuffix = / (?:in|for|during) (?:this|the) report$/;
 const openingCount =
   /^(?:(?:total|restaurant wide|restaurant) )?(?:(?:dish )?(?:opens|openings|open(?:ing)? counts?)|times (?:(?:the )?dishes were|were (?:the )?dishes) opened)$/;
 const restaurantVisits =
-  /^(?:restaurant(?: wide)? visits|menu sessions)(?: (?:were there|are there|did we (?:have|record|see)))?$/;
+  /^(?:restaurant(?: wide)? visits|menu sessions)(?: (?:were there|are there|did we (?:have|record|see|get)))?$/;
 const implicitCurrentWindow = / this (?:report|window|period)$/;
+const historicalWindow =
+  / (?:in |for |over |during )?(?:the )?(yesterday|last week|past week|last 7 days|past 7 days)$/;
 const previousWindow =
   / (?:in |for |during )?(?:the )?(?:previous|prior|preceding|last|baseline) (?:report|(?:report )?(?:window|period))$/;
 const compareWindows =
@@ -51,11 +57,20 @@ const comparePeriodPrefix =
   /^(?:the )?(?:current|this) and (?:previous|prior|preceding|last|baseline) /;
 const compareWithPrevious = /^how (?:did|do) (?:our |the )?(.+) compare (?:with|to|against)$/;
 const openingQualifier =
-  / (?:(?:were|are) there|did we (?:have|record|see)|(?:across|for|in) (?:the|this|my|our)(?: whole)? restaurant)$/;
+  / (?:(?:were|are) there|did we (?:have|record|see|get)|(?:across|for|in) (?:the|this|my|our)(?: whole)? restaurant)$/;
 const maxPoints = 20;
 const weeklyVisitLeader =
   /^(?:(?:what(?:s| is| was)?|which (?:is|was)) )?(?:the )?(?:(?:best|(?:most )?popular) (?:dish|food) (?:(?:in|for) )?this week|this week (?:best|(?:most )?popular) (?:dish|food))$|^which dish (?:had|got) (?:the )?most visits this week$/u;
 const ranks: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+const dishReportPhrase =
+  '(?:dish (?:report|summary|breakdown|performance)|(?:report|summary|breakdown) (?:of|on|for) (?:the )?dishes)';
+const pastWeeklyDishReport = new RegExp(
+  '^(?:(past|last) week ' +
+    dishReportPhrase +
+    '|' +
+    dishReportPhrase +
+    ' (?:for|over|during|from|in) (?:the )?(past|last) week)$',
+);
 const countMetrics = new Set<DishMetric>([
   'active_sessions',
   'portion_previews_shown',
@@ -92,6 +107,40 @@ function questionParts(question: string) {
       (input !== text && !reportContextSuffix.test(input)) ||
       (subject !== query && !reportContextSuffix.test(subject)),
   };
+}
+
+function useMatchingHistoricalWindow(
+  parts: ReturnType<typeof questionParts>,
+  report: OwnerDishReport,
+  now: Date,
+): ReturnType<typeof questionParts> {
+  const match = historicalWindow.exec(parts.query);
+  const current = report.summary?.periods.current;
+  if (
+    !match ||
+    !current ||
+    report.report_metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION
+  )
+    return parts;
+
+  const period = match[1];
+  const end = new Date(now);
+  end.setUTCHours(0, 0, 0, 0);
+  const expected =
+    period === 'yesterday'
+      ? {
+          start_time: new Date(end.getTime() - 86_400_000).toISOString(),
+          end_time: end.toISOString(),
+        }
+      : ownerCompletedUtcWeek(period === 'last week' ? 'last-week' : 'last-7', now);
+  if (
+    Date.parse(current.start_time) !== Date.parse(expected.start_time) ||
+    Date.parse(current.end_time) !== Date.parse(expected.end_time)
+  )
+    return parts;
+
+  const scoped = questionParts(parts.query.slice(0, match.index));
+  return { ...scoped, chart: parts.chart || scoped.chart, explicitCurrentWindow: true };
 }
 
 function recordedWeeklyLeaders(report: OwnerDishReport, now: Date): Answer['points'] {
@@ -205,7 +254,7 @@ function interpretDishQuestion(
   if (
     mentions.length === 1 &&
     (/^(?:@metric (?:for|of|on) (?:the )?@dish|@dish @metric)$/.test(query) ||
-      (countMetrics.has(metric) && /^@metric did (?:the )?@dish have$/.test(query)))
+      (countMetrics.has(metric) && /^@metric did (?:the )?@dish (?:have|get)$/.test(query)))
   ) {
     return { metric, dishes: mentions, chart };
   }
@@ -232,9 +281,10 @@ function interpretDishQuestion(
   // Visits can also refer to restaurant totals, so it needs an explicit dish scope.
   if (chart && !usesVisitAlias && query === '@metric')
     return { metric, dishes: report.dishes, chart };
-  const singleRank = /^which dish(?:es)? (?:had|has|have) (?:the )?(highest|lowest) @metric$/.exec(
-    query,
-  );
+  const singleRank =
+    /^which dish(?:es)? (?:had|has|have|got) (?:the )?(highest|lowest|most|fewest) @metric$/.exec(
+      query,
+    );
   const groupRank =
     /^(?:the )?(top|bottom) (\d{1,2}|one|two|three|four|five) dishes? (?:by|for|with) @metric$/.exec(
       query,
@@ -247,7 +297,8 @@ function interpretDishQuestion(
   const size = ranks[quantity] ?? Number(quantity);
   if (!Number.isInteger(size) || size < 1 || size > maxPoints) return null;
   const direction = singleRank?.[1] ?? groupRank?.[1] ?? metricRank?.[2];
-  const order = direction === 'lowest' || direction === 'bottom' ? 'low' : 'high';
+  const order =
+    direction === 'lowest' || direction === 'bottom' || direction === 'fewest' ? 'low' : 'high';
   return { metric, dishes: report.dishes, chart, rank: { order, size } };
 }
 
@@ -258,12 +309,69 @@ const toTimeWindow = (period: { start_time: string; end_time: string }) => ({
 const usablePeriod = (window: ReturnType<typeof toTimeWindow>, now: Date) =>
   Date.parse(window.start) < Date.parse(window.end) && Date.parse(window.end) <= now.getTime();
 
+function reportedWeek(
+  report: OwnerDishReport,
+  now: Date,
+  base: Pick<Refusal, 'schemaVersion' | 'venueId' | 'source' | 'reportSnapshot' | 'timeWindow'>,
+  period: 'last' | 'past',
+) {
+  const { summary, report_metadata: metadata } = report;
+  const presets = period === 'last' ? (['last-week'] as const) : (['last-week', 'last-7'] as const);
+  if (
+    !summary ||
+    metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
+    metadata.report_status === 'ERROR' ||
+    metadata.report_status === 'STALE' ||
+    metadata.freshness.is_stale === true ||
+    Date.parse(metadata.generated_at) > now.getTime() ||
+    !presets.some((preset) => {
+      const range = ownerCompletedUtcWeek(preset, now);
+      return (
+        Date.parse(range.start_time) === Date.parse(summary.periods.current.start_time) &&
+        Date.parse(range.end_time) === Date.parse(summary.periods.current.end_time)
+      );
+    })
+  )
+    return null;
+
+  const timeWindow = toTimeWindow(summary.periods.current);
+  if (
+    Date.parse(base.timeWindow.start) < Date.parse(timeWindow.start) ||
+    Date.parse(base.timeWindow.end) !== Date.parse(timeWindow.end)
+  )
+    return null;
+
+  const points: Answer['points'] = [];
+  if (metadata.report_status === 'NORMAL') {
+    const labels = new Set<string>();
+    for (const dish of report.dishes) {
+      const value = visibleOwnerReportCount(dish.metrics.active_sessions);
+      if (dish.evidence_state !== 'NORMAL' || value === null || value <= 0) continue;
+      const label = normalize(dish.name);
+      if (labels.has(label)) continue;
+      labels.add(label);
+      points.push({ label: dish.name, value });
+    }
+  }
+  return OwnerReportQuestionResultSchema.safeParse({
+    ...base,
+    timeWindow,
+    overview: { period: 'current' },
+    status: 'reported_week',
+    menu_sessions: visibleOwnerReportCount(summary.current.menu_sessions),
+    dish_opens: visibleOwnerReportCount(summary.current.dish_opens),
+    points: points.sort((a, b) => a.label.localeCompare(b.label)).slice(0, maxPoints),
+    ...(points.length > 0 && { dishWindow: base.timeWindow }),
+  });
+}
+
 function readOverviewCount(
   report: OwnerDishReport,
   { metric, period }: OverviewSelection,
   chart: boolean,
   now: Date,
   base: Pick<Refusal, 'schemaVersion' | 'venueId' | 'source' | 'reportSnapshot' | 'timeWindow'>,
+  status: MetricAnswerStatus | null,
 ): OwnerReportQuestionResult {
   const { summary, report_metadata: metadata } = report;
   const fallback = { ...base, status: 'abstained', reason: 'unusable_evidence' } as const;
@@ -285,7 +393,7 @@ function readOverviewCount(
   if (
     metadata.report_status === 'STALE' ||
     metadata.report_status === 'ERROR' ||
-    metadata.freshness.is_stale !== false ||
+    status === null ||
     Date.parse(metadata.generated_at) > now.getTime() ||
     !usablePeriod(timeWindow, now) ||
     (compared && !usablePeriod(baselineWindow, now))
@@ -304,7 +412,7 @@ function readOverviewCount(
   }
   const result = OwnerReportQuestionResultSchema.safeParse({
     ...scoped,
-    status: 'answered',
+    status,
     metric,
     points,
     chart,
@@ -319,6 +427,7 @@ export function answerOwnerReportQuestion(
   reportSnapshot: string,
   displayActionsAllowed = false,
   includeReported = false,
+  includeRecordedReport = false,
 ): OwnerReportQuestionResult {
   const metadata = report.report_metadata;
   const timeWindow = toTimeWindow(metadata.date_window);
@@ -331,7 +440,16 @@ export function answerOwnerReportQuestion(
   } as const;
   const abstain = (reason: Refusal['reason']) =>
     OwnerReportQuestionResultSchema.parse({ ...base, status: 'abstained', reason });
-  const parts = questionParts(question);
+  let parts = questionParts(question);
+  const weeklyReport =
+    includeRecordedReport &&
+    !parts.chart &&
+    pastWeeklyDishReport.exec(parts.query.replace(readPrefix, ''));
+  if (weeklyReport) {
+    const period = weeklyReport[1] ?? weeklyReport[2];
+    const recorded = reportedWeek(report, now, base, period === 'last' ? 'last' : 'past');
+    return recorded?.success ? recorded.data : abstain('unusable_evidence');
+  }
   if (includeReported && weeklyVisitLeader.test(parts.query)) {
     // This only describes visit counts displayed in the signed report. It never
     // asserts completeness, ranks unreported dishes, or changes freshness.
@@ -346,11 +464,19 @@ export function answerOwnerReportQuestion(
     });
     return recorded.success ? recorded.data : abstain('unusable_evidence');
   }
+  if (includeRecordedReport) parts = useMatchingHistoricalWindow(parts, report, now);
+  const freshness = metadata.freshness.is_stale;
+  const status =
+    freshness === false
+      ? 'answered'
+      : includeRecordedReport && freshness === null
+        ? 'reported_metric'
+        : null;
   const overview = overviewSelection(parts);
-  if (overview) return readOverviewCount(report, overview, parts.chart, now, base);
+  if (overview) return readOverviewCount(report, overview, parts.chart, now, base, status);
   if (
     metadata.report_status !== 'NORMAL' ||
-    metadata.freshness.is_stale !== false ||
+    status === null ||
     Date.parse(metadata.generated_at) > now.getTime() ||
     Date.parse(timeWindow.end) > now.getTime() ||
     Date.parse(timeWindow.start) >= Date.parse(timeWindow.end)
@@ -407,7 +533,7 @@ export function answerOwnerReportQuestion(
   if (points.length === 0 || points.length > maxPoints) return abstain('unusable_evidence');
   const result = OwnerReportQuestionResultSchema.safeParse({
     ...base,
-    status: 'answered',
+    status,
     metric: selection.metric,
     chart: selection.chart,
     points,

@@ -43,6 +43,8 @@ export const OwnerReportQuestionRequestSchema = z.strictObject({
 });
 export const OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE =
   'application/vnd.peekaplate.reported-visits+json';
+export const OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE =
+  'application/vnd.peekaplate.recorded-report+json';
 
 const questionWindow = z.strictObject({ start: z.iso.datetime(), end: z.iso.datetime() });
 const answerPoint = z.strictObject({
@@ -65,25 +67,34 @@ const questionReportScope = {
     .optional(),
 };
 
+const metricAnswer = {
+  metric: z.enum([
+    'active_sessions',
+    'open_rate',
+    'avg_interaction_time_seconds',
+    'timing_coverage',
+    'save_rate',
+    'engagement_rate',
+    'portion_previews_shown',
+    'comparisons_started',
+    'dish_opens',
+    'menu_sessions',
+  ]),
+  points: z.array(answerPoint).min(1).max(20),
+  chart: z.boolean(),
+};
+
 export const OwnerReportQuestionResultSchema = z
   .discriminatedUnion('status', [
     z.strictObject({
       ...questionReportScope,
+      ...metricAnswer,
       status: z.literal('answered'),
-      metric: z.enum([
-        'active_sessions',
-        'open_rate',
-        'avg_interaction_time_seconds',
-        'timing_coverage',
-        'save_rate',
-        'engagement_rate',
-        'portion_previews_shown',
-        'comparisons_started',
-        'dish_opens',
-        'menu_sessions',
-      ]),
-      points: z.array(answerPoint).min(1).max(20),
-      chart: z.boolean(),
+    }),
+    z.strictObject({
+      ...questionReportScope,
+      ...metricAnswer,
+      status: z.literal('reported_metric'),
     }),
     z.strictObject({
       ...questionReportScope,
@@ -99,6 +110,15 @@ export const OwnerReportQuestionResultSchema = z
     }),
     z.strictObject({
       ...questionReportScope,
+      overview: z.strictObject({ period: z.literal('current') }),
+      status: z.literal('reported_week'),
+      menu_sessions: z.number().int().nonnegative().nullable(),
+      dish_opens: z.number().int().nonnegative().nullable(),
+      points: z.array(answerPoint.extend({ value: z.number().int().positive() })).max(20),
+      dishWindow: questionWindow.optional(),
+    }),
+    z.strictObject({
+      ...questionReportScope,
       status: z.literal('abstained'),
       reason: z.enum(['unsupported_question', 'unusable_evidence']),
     }),
@@ -109,13 +129,28 @@ export const OwnerReportQuestionResultSchema = z
     if (start > end || (result.status !== 'abstained' && start === end)) {
       context.addIssue({ code: 'custom', path: ['timeWindow'], message: 'Invalid time window' });
     }
+    if (
+      result.status === 'reported_week' &&
+      (Boolean(result.dishWindow) !== Boolean(result.points.length) ||
+        (result.dishWindow &&
+          (Date.parse(result.dishWindow.start) < start ||
+            Date.parse(result.dishWindow.end) !== end ||
+            Date.parse(result.dishWindow.start) >= end)) ||
+        end - start !== 7 * 86_400_000 ||
+        (result.menu_sessions === null && result.dish_opens === null && result.points.length === 0))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A weekly summary requires a complete week and visible metrics',
+      });
+    }
     if (result.overview?.period === 'compare') {
       const baseline = result.overview.baselineWindow;
       const baselineStart = Date.parse(baseline.start);
       const baselineEnd = Date.parse(baseline.end);
       if (
         baselineStart > baselineEnd ||
-        (result.status === 'answered' && baselineStart === baselineEnd)
+        (result.status !== 'abstained' && baselineStart === baselineEnd)
       ) {
         context.addIssue({
           code: 'custom',
@@ -124,7 +159,7 @@ export const OwnerReportQuestionResultSchema = z
         });
       }
     }
-    if (result.status === 'answered') {
+    if (result.status === 'answered' || result.status === 'reported_metric') {
       const overviewMetric = result.metric === 'dish_opens' || result.metric === 'menu_sessions';
       if (
         overviewMetric !== Boolean(result.overview) ||
