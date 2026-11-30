@@ -363,6 +363,7 @@ img.pp-dish-image--cutout {
   object-fit: contain;
   background: transparent;
   border-radius: 0;
+  box-shadow: none;
   filter: drop-shadow(var(--pp-shadow-dish));
 }
 

@@ -157,7 +157,7 @@ export function createDishImageScope() {
     else if (observer) {
       pending.set(host, () => void start());
       observer.observe(host);
-    }
+    } else void start();
   }
 
   return {

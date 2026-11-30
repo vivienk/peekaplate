@@ -35,6 +35,7 @@ type Mode =
   | 'captured-hash'
   | 'captured-dimensions'
   | 'captured-failed'
+  | 'mixed-static'
   | 'model-cutout';
 async function openMenu(page: Page, mode: Mode = 'valid') {
   const model = mode === 'model-cutout' ? portalTestGLB(true) : undefined;
@@ -60,7 +61,10 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           geometry_is_estimated: true,
         };
       }
-      if (mode.startsWith('captured-') && dish.images) {
+      if (
+        dish.images &&
+        (mode.startsWith('captured-') || (mode === 'mixed-static' && dish.name === 'Charred Leeks'))
+      ) {
         const sourcePhotoId = '55555555-5555-4555-8555-555555555555';
         const capturedPhotoId = '66666666-6666-4666-8666-666666666666';
         const photoBase = `https://assets.example.test/capture-angle/${dish.dish_id}`;
@@ -199,7 +203,7 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
     route.fulfill({ contentType: 'application/json', body: bytes }),
   );
   await page.route('https://assets.example.test/**', async (route) => {
-    if (mode.startsWith('captured-') && route.request().url().includes('/capture-angle/')) {
+    if (route.request().url().includes('/capture-angle/')) {
       const capture = route.request().url().endsWith(hash(cameraJpeg));
       if (capture && mode === 'captured-failed') return route.fulfill({ status: 404 });
       return route.fulfill({
@@ -312,6 +316,14 @@ test('a legacy approved cutout works without AbortSignal.any', async ({ page }) 
   await expect(page.locator('.pp-portion__status')).toContainText('Drag to tilt the plate');
 });
 
+test('a static card still loads its verified image without IntersectionObserver', async ({
+  page,
+}) => {
+  await page.addInitScript(() => Reflect.deleteProperty(window, 'IntersectionObserver'));
+  await openMenu(page);
+  await expect(page.locator('.pp-card__image[data-dish-image="cutout"]').first()).toBeVisible();
+});
+
 test('a published model context loss returns to the verified cutout', async ({ page }) => {
   await openMenu(page, 'model-cutout');
   await openPortion(page);
@@ -371,7 +383,8 @@ for (const mode of ['captured-hash', 'captured-dimensions', 'captured-failed'] a
 }
 
 test('Saved and both Compare screens show the same verified static image', async ({ page }) => {
-  await openMenu(page, 'captured-angle');
+  await page.setViewportSize({ width: 320, height: 844 });
+  await openMenu(page, 'mixed-static');
   await page.getByRole('button', { name: 'Save Charred Leeks', exact: true }).click();
   await page.getByRole('button', { name: /^Saved dishes/ }).click();
   await expect(page.locator('.pp-saved__image[data-dish-image="angle"]')).toBeVisible();
@@ -380,8 +393,14 @@ test('Saved and both Compare screens show the same verified static image', async
   await expect(page.locator('.pp-picker__kept-image[data-dish-image="angle"]')).toBeVisible();
   await page.getByRole('button', { name: 'Compare with Roast Chicken', exact: true }).click();
   await page.locator('.pp-picker__confirm').click();
-  await expect(page.locator('.pp-compare__image[data-dish-image="angle"]')).toHaveCount(2);
-  await expect(page.locator('.pp-compare__image.pp-dish-image--cutout')).toHaveCount(0);
+  const angle = page.locator('.pp-compare__image[data-dish-image="angle"]');
+  const cutout = page.locator('.pp-compare__image[data-dish-image="cutout"]');
+  await expect(angle).toBeVisible();
+  await expect(angle).not.toHaveClass(/cutout/);
+  await expect(cutout).toBeVisible();
+  await expect(cutout).toHaveCSS('box-shadow', 'none');
+  await expect(cutout).toHaveCSS('filter', /drop-shadow/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 test('leaving Detail releases its static image while the original remains usable in old bundles', async ({

@@ -280,7 +280,9 @@ test('production tracks standalone menu views and portions, with phone preview, 
   await page.getByRole('button', { name: 'Show original photo', exact: true }).click();
   await expect(page.locator('img.pp-detail__image')).toBeVisible();
   await expect(page.locator('img.pp-detail__image')).toHaveAttribute('src', /t0_/);
-  await expect(page.locator('img.pp-detail__cutout')).toBeHidden();
+  const detailStatic = page.locator('img.pp-detail__static-image');
+  await expect(detailStatic).toHaveCount(1);
+  await expect(detailStatic).toBeHidden();
   await page.getByRole('button', { name: 'Show review candidate', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('img.pp-detail__static-image')).toBeVisible();
@@ -306,12 +308,19 @@ test('production tracks standalone menu views and portions, with phone preview, 
 
   // A cutout that cannot load falls back to the photo on the card and the detail.
   failLayers = true;
+  const foreground = dish.portion.layers[1].url;
+  const failedForeground = () =>
+    page.waitForResponse((response) => response.url() === foreground && response.status() === 404);
+  const failedCard = failedForeground();
   await page.goto(`${dinerOrigin}/diner/portion-qa`);
   const photoCard = page.locator(`.pp-card[data-dish-id="${dish.dish_id}"]`).first();
+  await failedCard;
   await expect(photoCard.locator('img.pp-card__image')).toHaveAttribute('src', /t0_.*card-480/);
   await expect(photoCard.locator('img.pp-card__image')).not.toHaveClass(/cutout/);
   await expect(photoCard.locator('.pp-card__media')).not.toHaveClass(/cutout/);
+  const failedDetail = failedForeground();
   await photoCard.locator('.pp-card__open').click();
+  await failedDetail;
   await expect(page.locator('img.pp-detail__static-image')).toHaveCount(0);
   await expect(page.locator('img.pp-detail__image')).toBeVisible();
   await expect(page.locator('.pp-detail__image-wrap')).not.toHaveClass(/cutout/);
