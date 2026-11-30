@@ -54,6 +54,13 @@ aborts requests and stops refreshing. Fixture screens never mount this network
 controller. Food facts, allergen notes, publication hashes and tracking identities
 are not changed by decorative artwork updates.
 
+Private Screen 13 previews keep bundled icons and ingredient text. Only a published
+menu makes public artwork requests. This keeps draft labels out of public request URLs.
+
+Generated candidate approvals use the existing review command with the exact private
+preview. Approval and rejection serialize on the candidate row. A stale decision
+returns a conflict, and a successful approval retains its original command receipt.
+
 ### One-time setup
 
 1. Apply `migrations/20261113020000_ingredient_artwork.sql` through the normal
@@ -135,6 +142,41 @@ The curated vocabulary includes all 32 observed names and four explicit
 plural/seed aliases. Other explicit ingredient phrases now receive deterministic
 artwork identities without adding food-classification rules. Chicken is not mapped to grilled chicken,
 rice is not mapped to sushi rice, and egg is not mapped to poached egg.
+
+## Automatic generation (owner approval kept)
+
+Background generation and owner upload review share the same OpenRouter-capable service,
+`ingredient_artwork_generation` reservation table, private candidate storage and owner review UI.
+Generated icons remain private until explicit owner approval. The shared diner preview is unchanged.
+
+Owner-typed ingredient saves record placeholders with `first_draft_id`; OCR saves record job
+placeholders. Both queue the venue. The 15-minute scheduler reads queued venue ids through a
+restricted security-definer function, then uses tenant-scoped transactions. It considers only
+current, non-rejected drafts from completed uploads or manually entered dishes. Exhausted venues
+rotate to the end of the queue so they cannot starve other venues.
+
+Each provider call commits a reservation before sending a single label to
+`POST /v1/ingredient-icons/generate`. Upload and background generation use the same venue and
+global budget locks. All reservations count, including failures, crashes, invalid responses and
+lost replies. A reserved label is never automatically retried. Limits are 40 attempts per venue
+per rolling 24 hours, 200 globally per UTC day, and 20 per uploaded source for owner-triggered
+calls. The background scheduler attempts at most four labels (one per venue) per run.
+
+Candidates retain their original command ID and expected artwork version. The existing review
+command returns the original receipt on replay; it does not mint a fresh approval against the
+latest version. A replay after revocation or replacement therefore cannot restore stale artwork.
+Manual-only menus use the same review list and Reload artwork control as uploaded menus.
+
+Apply `20261130120000_ingredient_artwork_candidates.sql` after #305's reservation migration.
+It extends that table and adds the queue, rather than creating a second candidate ledger.
+Rollback is forward-only to preserve evidence of paid calls.
+
+Production activation requires the migration, `INGREDIENT_ARTWORK_ENABLED=true`,
+`INGREDIENT_ARTWORK_AUTOGEN=true`, and the `*/15 * * * *` cron on the API worker. Both development
+and production use the same implementation. Preserve the live API's other bindings and triggers;
+the production template is not a complete copy of live configuration. Generation uses the existing
+OCR host's `OPENROUTER_API_KEY` (or dedicated `INGREDIENT_OPENROUTER_API_KEY`) through #305's adapter.
+The portion-only extraction worker cannot serve this route. No new Gemini key is required.
 
 ## Ingredient placeholders from the OCR pipeline
 

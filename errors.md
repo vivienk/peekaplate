@@ -6172,3 +6172,63 @@ the labeled spans used by the responsive rail and still checks the full order.
 The same run found two mobile workspace scenarios still using the inline
 composer. They now open the Ask AI drawer on mobile and close it before
 continuing to another owner screen.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T16:55:54.445Z","exitCode":1}
+```
+
+## 2026-11-30 — PR 309 integration verification
+
+Initial typecheck was blocked by pnpm rejecting a symlinked node_modules task-state directory.
+Installed this worktree's frozen dependencies locally before rerunning verification. PR 309's
+duplicate generation table and paid-call retry path were replaced by #305's durable reservations;
+regressions cover shared upload/scheduler claims, failed-attempt budgets and approval replay.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T16:57:14.911Z","exitCode":2}
+```
+
+The first focused database run passed 11 cases and exposed an invalid manual-draft test fixture:
+it cleared job_id but left extracted provenance. The fixture now sets manual origin and evidence
+fields together; the database constraint was preserved.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T16:59:31.982Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T17:00:18.637Z","exitCode":1}
+```
+
+The full database run passed 229 cases; the scheduler regression incorrectly assumed its fixture
+was the only queued venue. It now prioritizes its own venue and asserts one paid call for that
+specific ingredient while allowing other queued fixtures to be processed. The unrelated synthetic
+activity unit test timed out under parallel load and passed all three cases in a focused rerun.
+
+## 2026-11-30 — artwork polling and revocation browser regression
+
+CI run 46469028191 passed 103 workspace browser cases but the revocation case timed out clicking
+a button already removed by an in-flight artwork authorization read. The fixture now revokes on
+the explicit menu reload request, preserving the assertion that revoked private state disappears.
+Application revocation behavior is unchanged.
+
+The manual-only artwork browser scenario reproduced a vanished Review control
+after an empty list and one transient read failure. The same read-only polling
+now resumes after transient failures and stops on authorization loss or a
+disabled endpoint. The regression also checks that a broken preview cannot
+be approved and that the next valid image decodes. The OCR browser fixtures
+now supply named ingredients and assert the editable proposed values in S09.
+
+## 2026-11-30 — private preview and candidate decisions
+
+The production owner console was restored to the previous reviewed build after
+the shared S13 renderer was found to send a private ingredient label in a public
+artwork lookup. The synthetic iframe regression captures the lookup before the
+fix and verifies zero artwork requests once only published menus can poll.
+Candidate review database tests cover rejection during approval upload, exact
+preview matching, and idempotent approval replay. The legacy replay test now
+selects the exact artwork stream label, keeping other fixtures' events separate.
