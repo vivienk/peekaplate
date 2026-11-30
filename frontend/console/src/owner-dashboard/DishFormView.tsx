@@ -39,6 +39,7 @@ export function DishFormView({
   allergenLabel,
   detectAllergens,
   ingredientsInDescription,
+  allergenNotes,
   currency = 'USD',
   allowZeroPrice = false,
   busy = false,
@@ -74,6 +75,8 @@ export function DishFormView({
   detectAllergens?: (ingredients: readonly string[]) => { allergen: string; ingredient: string }[];
   /** Ingredients written in the description but missing from the list; a plain split, no AI. */
   ingredientsInDescription?: (description: string, existing: readonly string[]) => string[];
+  /** Notes for ingredients that point to an allergen with no supported code (gluten, molluscs). */
+  allergenNotes?: (ingredients: readonly string[]) => string[];
   currency?: string;
   allowZeroPrice?: boolean;
   busy?: boolean;
@@ -261,9 +264,14 @@ export function DishFormView({
     );
     if (added)
       setAlgNote(
-        found.length
-          ? `Added ${listText(found.map((f) => f.allergen))} to Allergens because “${ingText.trim()}” contains ${found.length > 1 ? 'them' : 'it'}. Check before you continue.`
-          : '',
+        [
+          found.length
+            ? `Added ${listText(found.map((f) => f.allergen))} to Allergens because “${ingText.trim()}” contains ${found.length > 1 ? 'them' : 'it'}. Check before you continue.`
+            : '',
+          ...(allergenNotes?.([ingText.trim()]) ?? []),
+        ]
+          .filter(Boolean)
+          .join(' '),
       );
   };
   const addAlg = () => {
@@ -624,9 +632,14 @@ export function DishFormView({
                       ...proposeAllergens(found),
                     });
                     setAlgNote(
-                      found.length
-                        ? `Added ${listText(found.map((f) => f.allergen))} to Allergens from the suggested ingredients. Check before you continue.`
-                        : '',
+                      [
+                        found.length
+                          ? `Added ${listText(found.map((f) => f.allergen))} to Allergens from the suggested ingredients. Check before you continue.`
+                          : '',
+                        ...(allergenNotes?.(s) ?? []),
+                      ]
+                        .filter(Boolean)
+                        .join(' '),
                     );
                   })();
                 }}
@@ -684,6 +697,7 @@ export function DishFormView({
                         return [];
                       });
                     if (!stillCurrent()) return;
+                    setAlgNote((allergenNotes?.(dr.ing) ?? []).join(' '));
                     const s = [...new Set([...local, ...remote])].filter(
                       (x) => !dr.alg.includes(x),
                     );

@@ -125,6 +125,51 @@ export function allergenFromLabel(text: string): AllergenCode | null {
 export const SUPPORTED_ALLERGENS_HINT =
   'Use milk, egg, fish, crustacean shellfish, nuts, peanut, wheat, soy or sesame.';
 
+// Gluten and generic shellfish stay unmapped (see ALLERGEN_ALIASES), but the owner is told what to
+// add instead of only seeing "not supported".
+const GLUTEN_NOTE =
+  'Gluten isn’t one of the supported allergens. If the dish contains wheat, add wheat. Barley, rye and oats aren’t listed yet.';
+const SHELLFISH_NOTE =
+  'Shellfish isn’t one of the supported allergens. For shrimp, crab or lobster, add crustacean shellfish. Clams, mussels, oysters and squid aren’t listed yet.';
+const UNSUPPORTED_NOTES: Readonly<Record<string, string>> = {
+  gluten: GLUTEN_NOTE,
+  shellfish: SHELLFISH_NOTE,
+  'shell fish': SHELLFISH_NOTE,
+};
+
+/** Why a typed allergen cannot be added, with what to add instead when there is a close one. */
+export function unsupportedAllergenMessage(text: string): string {
+  const key = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  return Object.hasOwn(UNSUPPORTED_NOTES, key)
+    ? (UNSUPPORTED_NOTES[key] ?? '')
+    : `“${text.trim()}” isn’t a supported allergen. ${SUPPORTED_ALLERGENS_HINT}`;
+}
+
+// Ingredients that point to an allergen with no supported code yet. They are never mapped to a
+// code; the owner only sees a note so the dish can be described accurately.
+const UNSUPPORTED_WORDS: ReadonlyArray<readonly [RegExp, (ingredient: string) => string]> = [
+  [
+    /\b(?:gluten|barley|rye|spelt|malt)\b/i,
+    (ingredient) =>
+      `“${ingredient}” may contain gluten that isn’t wheat. Only wheat is a supported allergen; add it if the dish has wheat.`,
+  ],
+  [
+    /\b(?:shellfish|clams?|mussels?|oysters?|scallops?|squid|calamari|octopus|cockles?|whelks?)\b/i,
+    (ingredient) =>
+      `“${ingredient}” may be shellfish that isn’t a crustacean. Only crustacean shellfish (shrimp, crab, lobster) is supported.`,
+  ],
+];
+
+/** Notes for ingredients that point to an allergen without a supported code. */
+export function unsupportedAllergenNotes(ingredients: readonly string[]): string[] {
+  const notes: string[] = [];
+  for (const [words, note] of UNSUPPORTED_WORDS) {
+    const ingredient = ingredients.find((item) => words.test(item.normalize('NFKC')));
+    if (ingredient) notes.push(note(ingredient));
+  }
+  return notes;
+}
+
 // Ingredient names that contain a supported allergen (Jeffin, Nov 30). A plain word match, no AI.
 // Matches are proposals only: the owner reviews them, and no match never means allergen-free.
 // Plant "milks", butters and flours name their real source first, so they are excluded here and

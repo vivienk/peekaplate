@@ -18,7 +18,8 @@ import {
   invalidateChangedCalibration,
   pilotPriceCurrency,
   STAFF_ALLERGY_LINE,
-  SUPPORTED_ALLERGENS_HINT,
+  unsupportedAllergenMessage,
+  unsupportedAllergenNotes,
 } from './dishForm';
 import type { EvidenceExcerpt } from './evidence';
 import { PortionCalibrationEditor } from './PortionCalibrationEditor';
@@ -126,9 +127,7 @@ export function DishEditor({
         descriptionActionLabel="Shorten description with AI"
         allergenLabel={(text) => {
           const code = allergenFromLabel(text);
-          return code
-            ? { value: code }
-            : { error: `“${text.trim()}” isn’t a supported allergen. ${SUPPORTED_ALLERGENS_HINT}` };
+          return code ? { value: code } : { error: unsupportedAllergenMessage(text) };
         }}
         ed={{ step: 'form', draft: menu, origId: menu.id }}
         orig={menu.id ? menu : null}
@@ -213,6 +212,7 @@ export function DishEditor({
         {...(suggestAllergens && { suggestAllergens })}
         detectAllergens={allergensFromIngredients}
         ingredientsInDescription={ingredientsFromDescription}
+        allergenNotes={unsupportedAllergenNotes}
         {...(draftDescription && { draftDescription })}
         categories={categories}
         {...(onAddCategory && { onAddCategory })}

@@ -13,6 +13,8 @@ import {
   invalidateChangedCalibration,
   manualSaveCommand,
   reviewCorrection,
+  unsupportedAllergenMessage,
+  unsupportedAllergenNotes,
 } from './dishForm';
 import { EXTRACTION_ID, reviewSession } from './fixtures.test-helpers';
 import { calibrationPhotoId, confirmedCalibration } from './portionCalibration.test-helpers';
@@ -174,6 +176,27 @@ describe('allergensFromIngredients', () => {
   it('leaves generic shellfish and gluten unmapped and finds nothing in an empty list', () => {
     expect(codes(['Shellfish', 'Gluten'])).toEqual([]);
     expect(codes([])).toEqual([]);
+  });
+});
+
+describe('gluten and shellfish', () => {
+  it('stay unmapped but tell the owner what to add instead', () => {
+    expect(allergenFromLabel('Gluten')).toBeNull();
+    expect(allergenFromLabel('Shellfish')).toBeNull();
+    expect(unsupportedAllergenMessage(' Gluten ')).toMatch(/If the dish contains wheat, add wheat/);
+    expect(unsupportedAllergenMessage('shellfish')).toMatch(/add crustacean shellfish/);
+    expect(unsupportedAllergenMessage('Celery')).toBe(
+      '“Celery” isn’t a supported allergen. Use milk, egg, fish, crustacean shellfish, nuts, peanut, wheat, soy or sesame.',
+    );
+  });
+
+  it('notes ingredients that point to an allergen without a supported code', () => {
+    expect(unsupportedAllergenNotes(['Pearl barley', 'Mussels'])).toEqual([
+      '“Pearl barley” may contain gluten that isn’t wheat. Only wheat is a supported allergen; add it if the dish has wheat.',
+      '“Mussels” may be shellfish that isn’t a crustacean. Only crustacean shellfish (shrimp, crab, lobster) is supported.',
+    ]);
+    expect(unsupportedAllergenNotes(['Shrimp', 'Rice', 'Oats'])).toEqual([]);
+    expect(allergensFromIngredients(['Mussels', 'Barley']).map((f) => f.allergen)).toEqual([]);
   });
 });
 
