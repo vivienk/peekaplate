@@ -63,3 +63,8 @@ Both architecture and correctness reviewers reported no supported findings.
 - NOT RUN: authenticated production owner upload, exact composition review and
   publication. Inspected owner browser tabs were signed out. The live request
   used a repository photo fixture, not a newly supplied owner photo.
+
+- PASS: local production processor code consumed the live generated reference,
+  automatically segmented it and produced a ready two-layer composition with
+  publication.eligible=false. This used reference input to reuse the one paid
+  generation; it does not establish the signed-in production upload path.
