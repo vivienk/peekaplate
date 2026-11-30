@@ -332,6 +332,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/owner-dashboard.css",
         "tests/e2e/owner-dashboard-drawer.spec.ts",
         "frontend/console/src/owner-dashboard/chat.tsx",
+        "frontend/console/src/owner-dashboard/chat-state.ts",
+        "frontend/console/src/owner-dashboard/chat.test.tsx",
+        "tests/e2e/owner-chat.spec.ts",
         "docs/owner-auth.md",
         "frontend/console/auth-confirm.html",
         "frontend/console/email-templates/README.md",
@@ -481,7 +484,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "d7918bb4fa3b83a068223dabdc548be7f97e413297af7888e654a8b2b6660b60"
+      "sourceFingerprint": "71207c6b0fe142f7da205c00e9202590792e76ad5599d930e3cf9be13ef9a015"
     },
     {
       "id": "backend",
@@ -766,7 +769,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "47691021981985fa60e2179110dab0319592f45425f2bd959eb0de669d2f7cbe"
+      "sourceFingerprint": "b079a1721a3aea96a61ee977a0fb43e8c066bfb1b4f9ebaf8cb208390f7f2f8d"
     },
     {
       "id": "database",

@@ -2910,6 +2910,46 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   expect((await new AxeBuilder({ page }).include('.owner-ai').analyze()).violations).toEqual([]);
 });
 
+test('the live owner AI panel anchors its composer, scrolls long responses, and preserves input on error', async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 360 });
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const body = panel.locator('.owner-ai__body');
+  const composer = panel.locator('.owner-ai__composer');
+  const input = panel.getByRole('textbox', { name: 'Ask a report question' });
+
+  // Failed request preserves recoverable user input.
+  state.analysisStatus = 500;
+  await askReportQuestion(panel, soupQuestion);
+  await expect(panel.getByRole('alert')).toContainText('could not be answered');
+  await expect(input).toHaveValue(soupQuestion);
+
+  // Successful chart response in a short viewport keeps composer anchored without overlap.
+  state.analysisStatus = 200;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
+
+  const bodyBox = await body.boundingBox();
+  const composerBox = await composer.boundingBox();
+  const inputBox = await input.boundingBox();
+  expect(bodyBox).not.toBeNull();
+  expect(composerBox).not.toBeNull();
+  expect(inputBox).not.toBeNull();
+  expect(bodyBox!.y + bodyBox!.height).toBeLessThanOrEqual(composerBox!.y + 1);
+  expect(inputBox!.y + inputBox!.height).toBeLessThanOrEqual(360);
+
+  const metrics = await body.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+});
+
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({
   context,
   page,

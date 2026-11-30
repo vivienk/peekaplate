@@ -35,6 +35,7 @@ import {
   OwnerAnalysisReferenceError,
 } from '../owner-dashboard/ai-preview/analysis-client';
 import { mergeCategories } from '../owner-dashboard/category-field';
+import { isNearBottom } from '../owner-dashboard/chat-state';
 import { Btn } from '../owner-dashboard/controls';
 import { Actions, type LiveMenuRow, Overview, type Page, Report } from '../owner-dashboard/pages';
 import type { ReportState } from '../owner-dashboard/report-api';
@@ -1119,6 +1120,8 @@ function LiveAiPanel({
       ? null
       : storedReply;
   const pending = useRef<AbortController | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef(true);
   const askReport = useMemo(
     () => createOwnerReportQuestionClient({ apiBase, venueId, getAccessToken }),
     [apiBase, venueId, getAccessToken],
@@ -1151,11 +1154,17 @@ function LiveAiPanel({
   const busy = reply?.kind === 'loading';
 
   useLayoutEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || !shouldAutoScrollRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [reply]);
 
   async function ask(event: FormEvent) {
     event.preventDefault();
     const text = question.trim();
     if (!text || !reportReference || pending.current) return;
+    shouldAutoScrollRef.current = true;
     const controller = new AbortController();
     pending.current = controller;
     setReply({ kind: 'loading' });
@@ -1201,7 +1210,21 @@ function LiveAiPanel({
           </span>
         </div>
       </div>
-      <div className="owner-ai__body" data-ai-state={reply?.kind ?? 'empty'} aria-live="polite">
+      <div
+        ref={bodyRef}
+        className="owner-ai__body"
+        data-ai-state={reply?.kind ?? 'empty'}
+        aria-live="polite"
+        onScroll={() => {
+          const el = bodyRef.current;
+          if (!el) return;
+          shouldAutoScrollRef.current = isNearBottom({
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          });
+        }}
+      >
         {differentDishWindow && (
           <div>
             <p>Dish Performance uses a different report period.</p>

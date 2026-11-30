@@ -61,11 +61,16 @@
     overflow: hidden;
   }
   .owner-workspace .owner-sidebar,
-  .owner-workspace .owner-main,
-  .owner-workspace .owner-ai {
+  .owner-workspace .owner-main {
     height: 100%;
     min-height: 0;
     overflow-y: auto;
+    box-sizing: border-box;
+  }
+  .owner-workspace .owner-ai {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
     box-sizing: border-box;
   }
   .owner-workspace .owner-topbar {

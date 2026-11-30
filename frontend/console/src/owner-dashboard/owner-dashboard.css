@@ -977,7 +977,8 @@
     display: flex;
     flex-direction: column;
     height: min(76vh, 760px);
-    min-height: 480px;
+    height: min(76dvh, 760px);
+    min-height: min(480px, 70dvh);
     background: var(--glass);
     backdrop-filter: blur(18px) saturate(150%);
     -webkit-backdrop-filter: blur(18px) saturate(150%);
@@ -995,12 +996,15 @@
     background: transparent;
   }
   .msgs {
-    flex: 1;
+    flex: 1 1 0;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 20px;
     display: flex;
     flex-direction: column;
     gap: 14px;
+    overflow-wrap: anywhere;
   }
   .msg {
     max-width: 94%;
@@ -1120,11 +1124,22 @@
     }
   }
   .composer {
+    flex-shrink: 0;
     border-top: 1px solid var(--line);
     padding: 14px;
     display: grid;
     gap: 10px;
     background: color-mix(in srgb, var(--pp-color-white) 50%, transparent);
+  }
+  .chat-error {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--pp-role-input-text-error);
+  }
+  .qchip.selected {
+    border-color: var(--coral);
+    background: var(--coral-soft);
+    color: var(--coral-ink);
   }
   .composer .askform input {
     flex: 1 1 180px;
@@ -1145,6 +1160,8 @@
     top: 0;
     right: 0;
     bottom: 0;
+    height: 100vh;
+    height: 100dvh;
     width: min(480px, 100vw);
     /* Solid so page text behind the modal drawer never shows through. */
     background: var(--pp-color-white);
@@ -1152,6 +1169,8 @@
     z-index: 41;
     display: flex;
     flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
     box-shadow: -20px 0 50px -20px color-mix(in srgb, var(--pp-color-gray-900) 35%, transparent);
   }
   .drawer-h {
@@ -1487,6 +1506,7 @@
     grid-template-columns: minmax(0, 1fr) !important;
   }
   .ctxbar {
+    flex-shrink: 0;
     display: grid;
     gap: 8px;
     padding: 12px 16px;
@@ -1524,10 +1544,14 @@
       margin-bottom: 14px;
     }
     .aipanel {
-      display: block;
+      display: flex;
+      flex-direction: column;
       position: sticky;
       top: 0;
       height: 100vh;
+      height: 100dvh;
+      min-height: 0;
+      overflow: hidden;
       border-left: 1px solid var(--line);
       background: color-mix(in srgb, var(--pp-color-white) 55%, transparent);
     }
@@ -2254,6 +2278,7 @@
 
   /* chatbot style (reference): same on every page, panel and drawer */
   .chatbox.ai .aih {
+    flex-shrink: 0;
     display: grid;
     gap: 10px;
     padding: 16px 18px 12px;
