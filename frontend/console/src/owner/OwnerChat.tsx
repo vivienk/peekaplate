@@ -53,15 +53,17 @@ export function OwnerChatAnswer({
 
 export function OwnerChatSuggestions({
   overview,
+  followUps,
   disabled,
   onAsk,
 }: {
   overview: boolean;
+  followUps?: string[] | undefined;
   disabled: boolean;
   onAsk: (question: string) => void;
 }) {
   const [more, setMore] = useState(false);
-  const questions = overview
+  const defaults = overview
     ? [
         'How many openings?',
         'Which dish had the most visits?',
@@ -74,6 +76,7 @@ export function OwnerChatSuggestions({
         'How many openings?',
         'What is the suggested action?',
       ];
+  const questions = followUps?.length ? followUps : defaults;
   return (
     <div className="owner-chat__suggestions">
       <div className="owner-chat__suggestions-head">

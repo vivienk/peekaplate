@@ -93,7 +93,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "4de4a15e74ab5185e16083ab5af6c48e4ae2704ec456805bfc4f994715f2e5be"
+      "sourceFingerprint": "88d74f5e0504acf02d74dcb565fa3d9e9e3b6e15c65f05cb642bf00e6c734e97"
     },
     {
       "id": "tokens",
@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review. S13 shares the diner renderer. Live chat uses question bubbles, answer cards, evidence expanders and supported suggested questions.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant. Questions persist across navigation. Chat summaries and UTC daily opening charts use the dates asked and verify signed values, gaps and zeroes. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review. S13 shares the diner renderer.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -512,7 +512,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "089c5bc665e369866a919a7c6536519a07d76506462b5770d04dcaa4108fb2cb"
+      "sourceFingerprint": "2e7382454ff002142d08a816c8313d63805d8b1e7e10cccea1b1aa8536a7ebff"
     },
     {
       "id": "backend",
@@ -808,7 +808,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "84a7e7cfdf11e4db20fadb90d8be77bcf4a307b536ef332cb9ea63bb0890a405"
+      "sourceFingerprint": "e3b08e4a131e4391e1cec8c1e52473a62938cc66058882da1de182e616b353e2"
     },
     {
       "id": "database",
@@ -872,7 +872,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "8eb2986af31eb70aec7dc5e7e48783a87f9907f541eb208c5a937824188a512b"
+      "sourceFingerprint": "60943c742ba0690cb07f2af2e24fddf21c1746664188020c5f163a7d29189b2d"
     },
     {
       "id": "measurement",
@@ -1370,18 +1370,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
+        "contracts",
+        "backend",
         "console"
       ],
-      "summary": "PR #307 aligns the live owner dashboard and chat with PR172. The compact desktop rail retains accessible navigation and the report stays beside the AI panel. Mobile uses the existing accessible Ask AI drawer. Chat presents scoped questions, validated replies, evidence and suggestions using shared #306 state. Report values and publication gates stay authoritative.",
+      "summary": "Owner chat uses the PR172 conversation and suggestions and #311 metrics. Undated questions read full retained venue history by default. Explicit date questions use the signed UTC range; comparisons to the previous period use a separate Latest report. Lifetime references bind the authorized history start and settlement anchor. The lifetime aggregate recomputes distinct cohorts without a comparison baseline or daily series. Dashboard filters leave independent turns and pending requests in place. Venue or account changes clear the thread.",
       "files": [
-        "frontend/console/src/owner/workspace.css",
-        "frontend/console/src/owner-dashboard/pages.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
         "frontend/console/src/owner/OwnerChat.tsx",
         "frontend/console/src/owner/owner-chat.css",
-        "frontend/console/src/owner/OwnerWorkspace.tsx"
+        "packages/contracts/src/owner-analysis.ts",
+        "backend/src/owner-ai/questions.ts",
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
       ],
-      "next": "Verify chat, scope invalidation and responsive accessibility before review and production promotion."
+      "next": "Deploy the question API before the console so the signed response negotiation and CORS allowlist are in place. Validate dated questions from Latest on a QA restaurant after release."
     },
     {
       "date": "2026-11-30",

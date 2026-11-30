@@ -2,8 +2,10 @@ import {
   type OwnerReportQuestionResult,
   OwnerReportQuestionResultSchema,
 } from '@peekaplate/contracts/owner-analysis';
+import { resolveOwnerQuestionPeriod } from '@peekaplate/contracts/owner-question-period';
 import {
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
   ownerCompletedUtcWeek,
@@ -27,7 +29,7 @@ const metricPhrases: readonly [DishMetric, RegExp][] = [
   ['timing_coverage', /\b(?:interaction )?timing coverage\b/gu],
   [
     'avg_interaction_time_seconds',
-    /\b(?:avg|average) (?:dish )?(?:(?:interaction|active) (?:time|duration)|time(?: interacting)?)(?: in seconds)?\b/gu,
+    /\b(?:avg|average) (?:dish )?(?:(?:interaction|active) (?:time|duration)|time(?: interacting| spent)?)(?: in seconds)?\b/gu,
   ],
   ['portion_previews_shown', /\b(?:(?:2 5d )?portion|2 5d) previews?(?: shown| viewed)?\b/gu],
   ['comparisons_started', /\b(?:comparisons?(?: started| starts?)?|compare starts?)\b/gu],
@@ -40,10 +42,11 @@ const chartSuffix =
 const readPrefix =
   /^(?:please )?(?:(?:what (?:is|are|was|were)|how many|show(?: me)?|give(?: me)?|tell(?: me)?) )?(?:the )?/;
 const windowSuffix =
-  / (?:in|for|during) (?:(?:this|the) (?:report|window|period)|the (?:current|displayed) (?:report|window|period))$/;
-const reportContextSuffix = / (?:in|for|during) (?:this|the) report$/;
+  / (?:in|for|during|on|from|using) (?:(?:this|the) (?:report|window|period|filter|dashboard)|the (?:current|displayed|selected) (?:report|window|period|filter|dashboard))$/;
+const reportContextSuffix =
+  / (?:in|for|during|on|from|using) (?:this|the(?: (?:displayed|selected))?) (?:report|filter|dashboard)$/;
 const openingCount =
-  /^(?:(?:total|restaurant wide|restaurant) )?(?:(?:dish )?(?:opens|openings|open(?:ing)? counts?)|times (?:(?:the )?dishes were|were (?:the )?dishes) opened)$/;
+  /^(?:(?:total|restaurant wide|restaurant) )?(?:(?:dish )?(?:opens|openings|open(?:ing)? counts?)|times (?:(?:the )?dishes were|were (?:the )?dishes) opened)(?: (?:were|are) (?:recorded|logged))?$/;
 const restaurantVisits =
   /^(?:restaurant(?: wide)? visits|menu (?:sessions|visits))(?: (?:were there|are there|did we (?:have|record|see|get)))?$/;
 const implicitCurrentWindow = / this (?:report|window|period)$/;
@@ -81,6 +84,7 @@ function normalize(text: string) {
   return text
     .normalize('NFKC')
     .toLocaleLowerCase('en-US')
+    .replace(/\bwhat['’]s\b/gu, 'what is')
     .replace(/['’]s\b/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
@@ -295,7 +299,7 @@ function interpretDishQuestion(
   if (chart && !usesVisitAlias && query === '@metric')
     return { metric, dishes: report.dishes, chart };
   const singleRank =
-    /^which dish(?:es)? (?:had|has|have|got) (?:the )?(highest|lowest|most|fewest|more|less|longest|shortest) @metric$/.exec(
+    /^which (?:dish(?:es)?|food|menu items?) (?:had|has|have|got|gets?|recorded) (?:the )?(highest|lowest|most|fewest|more|less|longest|shortest) @metric$/.exec(
       query,
     );
   const groupRank =
@@ -325,6 +329,130 @@ const toTimeWindow = (period: { start_time: string; end_time: string }) => ({
 });
 const usablePeriod = (window: ReturnType<typeof toTimeWindow>, now: Date) =>
   Date.parse(window.start) < Date.parse(window.end) && Date.parse(window.end) <= now.getTime();
+
+function datedAnalysisQuestion(question: string) {
+  const subject = normalize(question)
+    .replace(chartRequestPrefix, '')
+    .replace(
+      /^(?:please )?(?:(?:give|show|make|draw|create|generate|provide)(?: me)? )?(?:an? |the )?/,
+      '',
+    )
+    .replace(reportContextSuffix, '');
+  const overviewSubject = subject
+    .replace(readPrefix, '')
+    .replace(/^(?:total |restaurant wide )/, '')
+    .replace(/ (?:overall|in total|across (?:my|our|the) (?:whole )?restaurant)$/, '');
+  if (
+    /^(?:(?:avg|average) (?:time interacting|interaction time|time spent)(?: in seconds)?|how long did diners interact on average)$/.test(
+      overviewSubject,
+    )
+  )
+    return { status: 'reported_period', focus: 'avg_interaction_time_seconds' } as const;
+  if (
+    /^(?:(?:2 5d|portion) previews?(?: shown)?|(?:times )?(?:diners|people) (?:used|opened|viewed) 2 5d)$/.test(
+      overviewSubject,
+    )
+  )
+    return { status: 'reported_period', focus: 'portion_previews_shown' } as const;
+  if (
+    /^(?:verified orders?(?: (?:were |are )?on record)?|verified order counts?)$/.test(
+      overviewSubject,
+    )
+  )
+    return { status: 'reported_period', focus: 'verified_orders' } as const;
+  if (
+    /^line (?:chart|graph)$/.test(subject) ||
+    /^(?:line (?:chart|graph) (?:of |for )?|(?:daily |day by day )?(?:trend|breakdown) (?:of |for |in ))(?:restaurant wide )?(?:dish )?(?:opens|openings)$/.test(
+      subject,
+    ) ||
+    /^(?:restaurant wide )?(?:dish )?(?:opens|openings) (?:over time|by day|(?:as|in) (?:a )?line (?:chart|graph))$/.test(
+      subject,
+    )
+  )
+    return { status: 'reported_trend' } as const;
+  if (
+    /^(?:analysis report|(?:menu|restaurant|activity|performance) (?:analysis|report|summary)|(?:summary|analysis|report) of (?:my |our |the )?(?:menu|restaurant|activity|performance|report)|summari[sz]e (?:my |our |the )?(?:menu|activity|report)|analy[sz]e (?:my |our |the )?(?:menu|activity|performance|report)|how did (?:my|our|the) menu (?:do|perform)|what happened|what data is available)$/.test(
+      subject,
+    )
+  )
+    return { status: 'reported_period' } as const;
+  return null;
+}
+
+function readDatedAnalysis(
+  report: OwnerDishReport,
+  question: string,
+  now: Date,
+  base: Pick<Refusal, 'schemaVersion' | 'venueId' | 'source' | 'reportSnapshot' | 'timeWindow'>,
+): OwnerReportQuestionResult | null {
+  const requested = resolveOwnerQuestionPeriod(question, now);
+  const selection = datedAnalysisQuestion(
+    requested?.kind === 'range' ? requested.question : question,
+  );
+  if (!selection) return null;
+  const { status } = selection;
+  const { summary, report_metadata: metadata } = report;
+  const decline = () =>
+    OwnerReportQuestionResultSchema.parse({
+      ...base,
+      status: 'abstained',
+      reason: 'unusable_evidence',
+    });
+  if (
+    !summary ||
+    metadata.report_status === 'ERROR' ||
+    metadata.report_status === 'STALE' ||
+    metadata.freshness.is_stale === true ||
+    Date.parse(metadata.generated_at) > now.getTime()
+  )
+    return decline();
+  const timeWindow = toTimeWindow(summary.periods.current);
+  if (!usablePeriod(timeWindow, now) || requested?.kind === 'invalid') return decline();
+  if (
+    requested?.kind === 'range' &&
+    (Date.parse(timeWindow.start) !== Date.parse(requested.range.start_time) ||
+      (Date.parse(requested.range.end_time) <= now.getTime()
+        ? Date.parse(timeWindow.end) !== Date.parse(requested.range.end_time)
+        : Date.parse(timeWindow.end) > Date.parse(requested.range.end_time)))
+  )
+    return decline();
+  const scope = { ...base, timeWindow, overview: { period: 'current' } } as const;
+  const days = summary.daily_opens?.current;
+  if (
+    status === 'reported_trend' &&
+    (metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
+      !days?.some(({ opens }) => visibleOwnerReportCount(opens) !== null))
+  )
+    return decline();
+  if (
+    status === 'reported_period' &&
+    !('focus' in selection) &&
+    !Object.values(summary.current).some(({ value }) => value !== null)
+  )
+    return decline();
+  const result =
+    status === 'reported_trend'
+      ? { ...scope, status, days }
+      : { ...scope, ...selection, metrics: summary.current };
+  const parsed = OwnerReportQuestionResultSchema.safeParse(result);
+  return parsed.success ? parsed.data : decline();
+}
+
+function describedDishes(query: string, dishes: readonly Dish[]): Dish[] | null {
+  const subject = query.replace(readPrefix, '');
+  if (
+    /^(?:dish (?:performance|activity|metrics|summary|report)|(?:summarize )?all dishes)$/.test(
+      subject,
+    )
+  )
+    return [...dishes];
+  const name =
+    /^how did (.+) (?:do|perform)$/.exec(subject)?.[1] ??
+    /^(?:performance|activity|metrics|report|summary) (?:for|of|on) (.+)$/.exec(subject)?.[1];
+  if (!name) return null;
+  const matching = dishes.filter((dish) => normalize(dish.name) === name);
+  return matching.length === 1 ? matching : [];
+}
 
 function reportedWeek(
   report: OwnerDishReport,
@@ -439,14 +567,25 @@ function readOverviewCount(
 
 export function answerOwnerReportQuestion(
   report: OwnerDishReport,
-  question: string,
+  input: string,
   now: Date,
   reportSnapshot: string,
   displayActionsAllowed = false,
   includeReported = false,
   includeRecordedReport = false,
+  includeDatedAnalysis = false,
 ): OwnerReportQuestionResult {
   const metadata = report.report_metadata;
+  // The scope is already bound by the reference. These qualifiers are optional.
+  const question =
+    metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION
+      ? /^(?:all[- ]time|all available history|lifetime report)[.!?]*$/i.test(input)
+        ? 'Give me an analysis report'
+        : input.replace(
+            / (?:for |across |over )?(?:all[- ]time|all available history|our entire history|since (?:we opened|opening|launch))[.!?]*$/i,
+            '',
+          )
+      : input;
   const timeWindow = toTimeWindow(metadata.date_window);
   const base = {
     schemaVersion: 'owner-report-question.v1',
@@ -457,6 +596,10 @@ export function answerOwnerReportQuestion(
   } as const;
   const abstain = (reason: Refusal['reason']) =>
     OwnerReportQuestionResultSchema.parse({ ...base, status: 'abstained', reason });
+  if (includeDatedAnalysis) {
+    const dated = readDatedAnalysis(report, question, now, base);
+    if (dated) return dated;
+  }
   let parts = questionParts(question);
   const weeklyReport =
     includeRecordedReport &&
@@ -499,6 +642,15 @@ export function answerOwnerReportQuestion(
     Date.parse(timeWindow.start) >= Date.parse(timeWindow.end)
   ) {
     return abstain('unusable_evidence');
+  }
+  const described = includeDatedAnalysis && describedDishes(parts.query, report.dishes);
+  if (described) {
+    if (described.length === 0 || described.length > maxPoints) return abstain('unusable_evidence');
+    return OwnerReportQuestionResultSchema.parse({
+      ...base,
+      status: 'reported_dishes',
+      dishIds: described.map(({ dish_id }) => dish_id),
+    });
   }
   const selection = interpretDishQuestion(question, parts, report, now);
   if (!selection) return abstain('unsupported_question');
