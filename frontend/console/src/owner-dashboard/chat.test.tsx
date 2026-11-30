@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { OwnerChatSuggestions } from '../owner/OwnerChat';
 import { type Chat, ChatBox, type Message } from './chat';
 import {
   executeChatSubmit,
@@ -155,5 +156,42 @@ describe('ChatBox rendering and visibility invariants', () => {
     });
     expect(okAsk).toHaveBeenCalledWith('top', true);
     expect(okOutcome).toEqual({ kind: 'submitted', submittedKey: 'top' });
+  });
+});
+
+describe('OwnerChatSuggestions presentation and filtering', () => {
+  it('filters out already-submitted suggestions and hides Show more when <= 2 remain', () => {
+    const html = renderToStaticMarkup(
+      <OwnerChatSuggestions
+        overview
+        submittedQuestions={new Set(['How many openings?', 'Which dish had the most visits?'])}
+        disabled={false}
+        onAsk={vi.fn()}
+      />,
+    );
+    expect(html).not.toContain('How many openings?');
+    expect(html).not.toContain('Which dish had the most visits?');
+    expect(html).toContain('Show me a chart of open rates by dish');
+    expect(html).toContain('What is the suggested action?');
+    expect(html).not.toContain('Show more questions');
+  });
+
+  it('renders nothing when all suggested questions have been submitted', () => {
+    const html = renderToStaticMarkup(
+      <OwnerChatSuggestions
+        overview
+        submittedQuestions={
+          new Set([
+            'How many openings?',
+            'Which dish had the most visits?',
+            'Show me a chart of open rates by dish',
+            'What is the suggested action?',
+          ])
+        }
+        disabled={false}
+        onAsk={vi.fn()}
+      />,
+    );
+    expect(html).toBe('');
   });
 });

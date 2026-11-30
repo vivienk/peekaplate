@@ -128,6 +128,7 @@ export function ChatBox({
     if (!text) return;
     setV(text);
     setSelectedSuggestion({ key, text });
+    setMore(false);
     setSubmitError(null);
     inputRef.current?.focus();
   };

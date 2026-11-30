@@ -2129,6 +2129,15 @@ function LiveAiPanel({
         ? reportFollowUps(lastSettled.result, lastSettled.answerReport)
         : []
       : undefined;
+  const submittedQuestions = useMemo(
+    () =>
+      new Set(
+        turns
+          .filter((turn) => turn.reply.kind !== 'error' && turn.reply.kind !== 'period-error')
+          .map((turn) => turn.question.trim()),
+      ),
+    [turns],
+  );
   useLayoutEffect(() => {
     const thread = conversation.current;
     if (!thread || !latest) return;
@@ -2215,7 +2224,7 @@ function LiveAiPanel({
             </Button>
           </div>
         )}
-        {canSelectDates && (
+        {canSelectDates && turns.length === 0 && (
           <p className="owner-muted">
             Ask about your restaurant. Include dates if you want a specific period.
           </p>
@@ -2240,6 +2249,7 @@ function LiveAiPanel({
         <OwnerChatSuggestions
           overview={showOverviewPeriod}
           followUps={followUps}
+          submittedQuestions={submittedQuestions}
           disabled={
             busy || (!canSelectDates && (refreshing || !reportReference || referenceExpired))
           }
