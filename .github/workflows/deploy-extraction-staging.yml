@@ -61,7 +61,8 @@ jobs:
     if: inputs.operation == 'probe-openrouter'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: staging
+    # Provider-only probe uses a repository secret; it is not a deployment.
+    # No Cloudflare credential or staging environment access is available here.
     steps:
       - name: Check requested revision
         env:

@@ -5944,3 +5944,10 @@ CI PR metadata validation required three explicit contract labels; added their
 concrete descriptions to PR #305. Staging secret inventory lacks GEMINI_API_KEY;
 no usable local value or repository/environment secret is available. Live generation
 remains blocked pending secure credential provisioning and the paired release.
+
+OpenRouter probe first dispatch stopped before any step because the provider-only
+job was labelled as a staging deployment. Removed that environment from the probe;
+it has only the repository provider secret, no Cloudflare credentials and no deploy
+step. Actual deployment retains the protected staging environment and main gate.
+Local system Python certificate discovery also failed for a public model listing;
+verified the model with curl using normal certificate validation instead.
