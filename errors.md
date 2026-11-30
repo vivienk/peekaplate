@@ -6261,3 +6261,11 @@ The full test suite passed with TMPDIR=/private/tmp: 2914 Vitest cases and
 /private/var versus /var temporary-path comparison in prepare-app-site; no
 application code changed for it. Refreshing context after the test import fix
 resolved the stale backend fingerprint. Context and documentation checks passed.
+
+## 2026-11-30 — automatic angle-only editor
+
+Removing manual-angle state initially left one stale error-filter constant;
+typecheck and browser regression exposed it, and the filter is now removed.
+The one-photo fixture also needed to acknowledge its existing suggested egg
+allergen before generation. Both targeted browser cases now pass, preserving
+the outstanding-suggestion gate rather than bypassing it.

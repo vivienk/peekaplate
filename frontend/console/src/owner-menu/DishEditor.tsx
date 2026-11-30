@@ -31,7 +31,6 @@ import './dishEditor.css';
 export type DishEditorProps = {
   value: DishForm;
   photo?: ReactNode;
-  alternatePhoto?: ReactNode;
   photoUrl?: string | null;
   calibrationPhoto?: CalibrationPhoto;
   photoPending?: boolean;
@@ -44,8 +43,7 @@ export type DishEditorProps = {
     approved?: boolean;
   };
   onApprovePortion?: () => void;
-  onGeneratePortion?: (useOriginalAngle?: boolean) => void;
-  allowOriginalAngle?: boolean;
+  onGeneratePortion?: () => void;
   existing?: boolean;
   categories?: string[];
   onAddCategory?: (category: string) => void;
@@ -71,7 +69,6 @@ export type DishEditorProps = {
 export function DishEditor({
   value,
   photo,
-  alternatePhoto,
   photoUrl,
   calibrationPhoto,
   photoPending = false,
@@ -79,7 +76,6 @@ export function DishEditor({
   portionReview,
   onApprovePortion,
   onGeneratePortion,
-  allowOriginalAngle = false,
   existing = false,
   categories = [],
   onAddCategory,
@@ -253,10 +249,9 @@ export function DishEditor({
         {...(onAddCategory && { onAddCategory })}
         {...(portionReview ? { portionReview } : {})}
         {...(onApprovePortion ? { onApprovePortion } : {})}
-        allowOriginalAngle={allowOriginalAngle}
         {...(onGeneratePortion
           ? {
-              onGeneratePortion: (useOriginalAngle?: boolean) => {
+              onGeneratePortion: () => {
                 if (
                   busy ||
                   (onLicenseConfirmedChange && !licenseConfirmed) ||
@@ -264,7 +259,7 @@ export function DishEditor({
                   value.allergens.status === 'proposed'
                 )
                   return;
-                onGeneratePortion(useOriginalAngle);
+                onGeneratePortion();
               },
             }
           : {})}
@@ -284,7 +279,6 @@ export function DishEditor({
         imageFor={() => photoUrl ?? (value.photoId ? 'private-photo' : null)}
         onSelectPhoto={() => {}}
         photo={photo}
-        alternatePhoto={alternatePhoto}
         currency={pilotPriceCurrency(value.priceCurrency)}
         allowZeroPrice
         requireReviewBox={Boolean(onReviewConfirmedChange)}

@@ -4,7 +4,7 @@ Follow-up to #292, based on develop. This is implementation evidence, not a prod
 
 ## Generation and approval
 
-Screen 9 starts processing one selected upload after photo-rights confirmation and review of outstanding AI suggestions. A selected optional same-serving reference must also be confirmed. An owner can confirm the original already shows a three-quarter angle before generation or after a failed attempt. This processes the same saved bytes and does not require a second upload or provider call. Opening a saved editor is read-only. Failed generation retains the original and exposes an explicit retry.
+Screen 9 starts processing one selected upload after photo-rights confirmation and review of outstanding AI suggestions. The provider generates the three-quarter reference automatically; owners do not upload or confirm a separate angle. Opening a saved editor is read-only. Failed generation retains the original and exposes an explicit retry. Legacy saved references remain readable, while a new generation clears their association before requesting the automatic reference.
 
 The authenticated backend resolves the active original and optional verified reference inside the venue/draft scope. It sends those exact hash-verified bytes to the existing portion service. Both manual and generated references enter `ingest_dish_photo` before segmentation. Normalized output includes source/reference hashes and estimated-geometry provenance, plus a transparent foreground and a composited shadow background. Missing normalization cannot pass as successful cutout-only 2.5D.
 
