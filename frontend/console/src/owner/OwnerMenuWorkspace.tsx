@@ -44,6 +44,7 @@ import {
 } from '../owner-menu/portionCalibration';
 import { Button } from '../ui';
 import { FirstDashboardContent } from './FirstDashboard';
+import { IngredientArtwork } from './IngredientArtwork';
 import { type MenuSnapshot, menuSnapshot } from './menu-snapshot';
 import { OwnerPublish } from './OwnerPublish';
 import { draftToReviewDish } from './review/fromDishDraft';
@@ -1950,7 +1951,27 @@ export function OwnerMenuWorkspace({
       {content}
     </section>
   );
-  if (view === 'review') return content;
+  const artwork = (
+    <IngredientArtwork
+      key={`${actorId}:${venueId}`}
+      apiBase={apiBase}
+      venueId={venueId}
+      jobIds={jobs
+        .filter((job) => job.status === 'complete' || job.status === 'incomplete')
+        .map((job) => job.id)
+        .sort()
+        .join(',')}
+      getAccessToken={getAccessToken}
+      onAccessFailure={onAccessFailure}
+    />
+  );
+  if (view === 'review')
+    return (
+      <>
+        {content}
+        {artwork}
+      </>
+    );
   if (view === 'edit' && section === 'menu' && editBack === null) return renderShell(body);
   return ['details', 'sources', 'url', 'photo', 'pdf', 'processing', 'edit', 'publish'].includes(
     view,
@@ -1966,6 +1987,11 @@ export function OwnerMenuWorkspace({
       {content}
     </OnboardingLayout>
   ) : (
-    renderShell(body)
+    renderShell(
+      <>
+        {body}
+        {artwork}
+      </>,
+    )
   );
 }

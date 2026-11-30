@@ -1,11 +1,12 @@
 import type { PublicAngledPortionV1 } from '@peekaplate/contracts';
+import { menuAssetUrl } from './privateAssetTransport';
 import { decodeVerifiedImage } from './verifiedImage';
 
 // Display only server-approved angle renders from the immutable signed menu.
 // An AI-inferred three-quarter view is visual guidance, not photo evidence.
 export async function loadApprovedAngle(angled: PublicAngledPortionV1, signal: AbortSignal) {
   signal.throwIfAborted();
-  const response = await fetch(angled.url, {
+  const response = await fetch(menuAssetUrl(angled.url), {
     signal,
     credentials: 'omit',
     redirect: 'error',

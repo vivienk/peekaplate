@@ -10,6 +10,10 @@ import {
   ApproveDraftPhotoSchema,
   type ApproveMenuRevision,
   ApproveMenuRevisionSchema,
+  ArtworkCandidateSchema,
+  ArtworkCandidatesSchema,
+  type ArtworkCommand,
+  ArtworkStateSchema,
   CreateMenuUploadGroupSchema,
   type DishAssistanceRequest,
   DishAssistanceRequestSchema,
@@ -347,6 +351,49 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
   });
 
   return {
+    async artworkCandidates(venueId: string) {
+      return request(
+        venuePath(venueId, '/ingredient-icons/candidates'),
+        { method: 'GET' },
+        (body) => ArtworkCandidatesSchema.parse(body).candidates,
+      );
+    },
+    async artworkCandidate(venueId: string, id: string) {
+      return request(
+        venuePath(venueId, `/ingredient-icons/candidates/${encodeURIComponent(id)}`),
+        { method: 'GET' },
+        (body) => ArtworkCandidateSchema.parse(body),
+      );
+    },
+    async generateArtwork(venueId: string, jobId: string) {
+      return request(
+        venuePath(venueId, '/ingredient-icons/generate'),
+        { ...json('POST', { jobId }), timeoutMs: 200_000 },
+        (body) => {
+          if (
+            !body ||
+            typeof body !== 'object' ||
+            typeof (body as { processed?: unknown }).processed !== 'boolean'
+          )
+            throw new Error('Invalid response');
+          return (body as { processed: boolean }).processed;
+        },
+      );
+    },
+    async reviewArtwork(venueId: string, approval: ArtworkCommand) {
+      return request(
+        venuePath(venueId, '/ingredient-icons/review'),
+        json('POST', approval),
+        (body) => ArtworkStateSchema.parse((body as { state: unknown }).state),
+      );
+    },
+    async rejectArtwork(venueId: string, id: string) {
+      return request(
+        venuePath(venueId, `/ingredient-icons/candidates/${encodeURIComponent(id)}/reject`),
+        json('POST', {}),
+        () => undefined,
+      );
+    },
     async assistDish(venueId: string, draftId: string, input: DishAssistanceRequest) {
       const payload = DishAssistanceRequestSchema.parse(input);
       return request(
@@ -506,7 +553,7 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         (body) => {
           if (
             !(body instanceof Blob) ||
-            !['image/png', 'image/jpeg'].includes(body.type) ||
+            !['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(body.type) ||
             !body.size ||
             body.size > MAX_FILE_BYTES
           )
