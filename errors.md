@@ -6161,3 +6161,7 @@ width and existing drawer. A mobile browser run also found Escape could miss
 the drawer after the focused Send button became disabled. The shared drawer
 now handles Escape while open, and the regression checks focus return, reply
 retention and a visible composer.
+A second review found that widening the viewport removes the drawer's
+opener. The drawer now returns focus to the main content when the opener
+has left the DOM. The same browser test reproduces focus loss before the fix
+and checks that the answer persists in the desktop panel.

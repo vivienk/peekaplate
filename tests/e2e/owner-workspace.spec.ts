@@ -3384,6 +3384,14 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   await expect(launcher).toBeFocused();
   await launcher.click();
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeInViewport();
+  await page.setViewportSize({ width: 1171, height: 800 });
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(
+    page.getByRole('complementary', { name: 'PeekaPlate AI' }).getByRole('figure', {
+      name: 'Open rate chart',
+    }),
+  ).toBeVisible();
 });
 
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({

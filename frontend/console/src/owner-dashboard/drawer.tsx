@@ -26,6 +26,7 @@ export function ModalDrawer({
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const wrap = wrapRef.current;
     const dialog = dialogRef.current;
+    const fallback = wrap?.parentElement?.querySelector<HTMLElement>('main[tabindex="-1"]');
     // Everything beside the drawer becomes inert, except live status messages (toast).
     const background = wrap?.parentElement
       ? Array.from(wrap.parentElement.children).filter(
@@ -38,6 +39,7 @@ export function ModalDrawer({
     return () => {
       for (const el of background) el.inert = false;
       if (opener?.isConnected) opener.focus();
+      else if (fallback?.isConnected) fallback.focus({ preventScroll: true });
     };
   }, []);
 
