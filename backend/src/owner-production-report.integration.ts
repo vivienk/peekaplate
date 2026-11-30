@@ -482,16 +482,20 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
             .sign(keys.privateKey);
         const token = await issueToken(venue.actorId);
         const otherToken = await issueToken(otherVenue.actorId);
+        let corruptEvidence = true;
         const postHog = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
           const target = JSON.parse(String(init?.body)).query.values.venue_id;
           const events = target === otherVenue.venueId ? otherEvents : postHogEvents;
+          const results: (string | null)[][] = events.map(
+            ({ eventId, publicationId, eventType }) => [eventId, publicationId, eventType],
+          );
+          if (target === venue.venueId) {
+            if (corruptEvidence) results[0]![1] = null;
+            else results.unshift([...results[0]!, 'unexpected-column']);
+          }
           return Response.json({
             columns: ['event_id', 'publication_id', 'event_type'],
-            results: events.map(({ eventId, publicationId, eventType }) => [
-              eventId,
-              publicationId,
-              eventType,
-            ]),
+            results,
           });
         });
         vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -511,15 +515,17 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           window?: 'sf-day' | 'sf-today',
           cutover: string | null = '2035-02-03T08:00:00.000Z',
           liveStart?: string,
+          query = '',
         ) =>
           app.request(
-            `/api/v1/venues/${id}/analytics/dishes${suffix}?source=production${extended ? '&displayActions=true' : ''}`,
+            `https://api.peekaplate.app/api/v1/venues/${id}/analytics/dishes${suffix}?source=production${extended ? '&displayActions=true' : ''}${query}`,
             {
               headers: { Authorization: `Bearer ${bearer}`, Origin: 'https://peekaplate.app' },
             },
             {
               ...env,
               OWNER_REPORT_DISPLAY_ACTIONS_ENABLED: enabled,
+              OWNER_REPORT_DATE_RANGES_ENABLED: 'true',
               ...(cutover ? { OWNER_PRODUCTION_REPORT_DISH_DAY_START: cutover } : {}),
               ...(window ? { OWNER_PRODUCTION_REPORT_WINDOW: window } : {}),
               ...(liveStart ? { OWNER_PRODUCTION_REPORT_DISH_LIVE_START: liveStart } : {}),
@@ -533,6 +539,15 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           expect((await request(suffix, token, otherVenue.venueId)).status).toBe(403);
         }
         expect(postHog).not.toHaveBeenCalled();
+
+        const unavailable = await request('', token);
+        expect(unavailable.status).toBe(503);
+        expect(bundles.has(`owner-report-batches/v1/${venue.venueId}/${latestEnd}.json`)).toBe(
+          false,
+        );
+        expect(postHog).toHaveBeenCalledOnce();
+        postHog.mockClear();
+        corruptEvidence = false;
 
         const response = await request('', token);
         expect(response.status).toBe(200);
@@ -602,7 +617,9 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           { start_time: reportStart, end_time: today, opens: { value: 10, status: 'NORMAL' } },
         ]);
         postHogEvents.push(...(await visit(venue, today)));
+        corruptEvidence = true;
         expect(await (await request('', token)).json()).toEqual(report);
+        corruptEvidence = false;
 
         const csv = await request('/export', token);
         expect(csv.status).toBe(200);
@@ -969,6 +986,64 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         expect(OwnerDishReportSchema.parse(await quietToday.json()).dishes).toEqual(
           todayReport.dishes,
         );
+
+        postHogEvents.push(
+          ...(await visit(venue, '2035-02-05T16:00:00.000Z', true, true, true, 20_000)),
+          ...(await visit(venue, '2035-02-05T16:10:00.000Z', true, true, true, 20_000)),
+          ...(await visit(venue, '2035-02-06T08:02:00.000Z', true, true, true, 22_000)),
+        );
+        vi.setSystemTime(new Date('2035-02-06T08:11:00.000Z'));
+        const metricReport = async (query = '', cutover = '2035-02-05T08:05:00.000Z') => {
+          const response = await request(
+            '',
+            await issueToken(venue.actorId),
+            venue.venueId,
+            true,
+            'true',
+            'sf-today',
+            '2035-02-06T08:00:00.000Z',
+            cutover,
+            query,
+          );
+          expect(response.status).toBe(200);
+          return OwnerDishReportSchema.parse(await response.json());
+        };
+        const enhanced = '&summaryMetrics=true';
+        const range = (start: string) =>
+          `&start_time=2035-02-${start}T00:00:00.000Z&end_time=2035-02-07T00:00:00.000Z`;
+        const latest = await metricReport(enhanced);
+        expect(latest.summary?.current).toMatchObject({
+          avg_interaction_time_seconds: { value: 22, status: 'NORMAL' },
+          portion_previews_shown: { value: 1, status: 'NORMAL' },
+          verified_orders: { value: null, status: 'MISSING' },
+        });
+        expect(
+          (await metricReport()).summary?.current.avg_interaction_time_seconds.value,
+        ).toBeNull();
+        const ranged = await metricReport(range('06') + enhanced);
+        expect(ranged.summary?.current).toMatchObject({
+          avg_interaction_time_seconds: { value: 22, status: 'NORMAL' },
+          portion_previews_shown: { value: 1, status: 'NORMAL' },
+        });
+        expect(ranged.summary?.baseline).toMatchObject({
+          avg_interaction_time_seconds: { value: 20, status: 'NORMAL' },
+          portion_previews_shown: { value: 2, status: 'NORMAL' },
+        });
+        expect(ranged.dishes.every((dish) => dish.display_actions === undefined)).toBe(true);
+        expect(
+          (await metricReport(range('06'))).summary?.current.portion_previews_shown.value,
+        ).toBeNull();
+        const clipped = await metricReport(range('05') + enhanced);
+        expect(clipped.summary?.current).toMatchObject({
+          avg_interaction_time_seconds: { value: null, status: 'MISSING' },
+          portion_previews_shown: { value: null, status: 'MISSING' },
+        });
+        const clippedBaseline = await metricReport(
+          range('06') + enhanced,
+          '2035-02-05T22:00:00.000Z',
+        );
+        expect(clippedBaseline.summary?.current.portion_previews_shown.value).toBe(1);
+        expect(clippedBaseline.summary?.baseline.portion_previews_shown.value).toBeNull();
       } finally {
         vi.unstubAllGlobals();
         vi.useRealTimers();

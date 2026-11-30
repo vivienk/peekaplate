@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  type ApprovedDishFacts,
   CandidateCorrectedFieldsSchema,
   type OwnerDishFields,
   OwnerDishFieldsSchema,
@@ -108,6 +109,12 @@ export async function saveOwnerDishDraft(
     )
       throw new IngestionError('draft_not_editable', 409);
     const previous = OwnerDishFieldsSchema.parse(draft?.manual_fields ?? {});
+    const alternatePhoto =
+      input.fields.alternatePhoto === undefined
+        ? input.fields.photoId !== previous.photoId && previous.alternatePhoto
+          ? null
+          : previous.alternatePhoto
+        : input.fields.alternatePhoto;
     const servingSize =
       input.fields.servingSize === undefined ? previous.servingSize : input.fields.servingSize;
     const retainedServingCount =
@@ -133,8 +140,10 @@ export async function saveOwnerDishDraft(
         : retainedServingCount;
     const fields = OwnerDishFieldsSchema.parse({
       ...input.fields,
+      dietary: input.fields.dietary ?? previous.dietary,
       servingSize,
       ...(portionCalibration === undefined ? {} : { portionCalibration }),
+      ...(alternatePhoto === undefined ? {} : { alternatePhoto }),
       servingCount,
     });
     if (fields.photoId !== null) {
@@ -151,6 +160,19 @@ export async function saveOwnerDishDraft(
     }
     if (fields.portionCalibration && !fields.photoId)
       throw new IngestionError('portion_calibration_mismatch', 409);
+    if (
+      fields.alternatePhoto &&
+      !(await resolveApprovedAlternatePhoto(
+        client,
+        venueId,
+        draftId,
+        fields.photoId,
+        fields.alternatePhoto,
+        'draft',
+      ))
+    ) {
+      throw new IngestionError('alternate_photo_mismatch', 409);
+    }
     const version = input.expectedVersion + 1;
     const result = await client.query<DishDraftRow>(
       `INSERT INTO app_private.dish_drafts
@@ -359,6 +381,47 @@ export type DraftPhoto = {
   verification_status?: 'not_verified' | 'verified' | 'rejected';
   promoted_storage_key?: string | null;
 };
+
+export async function resolveApprovedAlternatePhoto(
+  client: Client,
+  venueId: string,
+  draftId: string,
+  sourcePhotoId: string | null | undefined,
+  selection: NonNullable<OwnerDishFields['alternatePhoto']>,
+  stage: 'draft' | 'approval' = 'approval',
+): Promise<ApprovedDishFacts['alternatePhoto']> {
+  if (
+    !sourcePhotoId ||
+    selection.sourcePhotoId !== sourcePhotoId ||
+    selection.photoId === sourcePhotoId
+  )
+    return undefined;
+  const { rows } = await client.query<DraftPhoto>(
+    `SELECT id,source_hash,storage_key,promoted_storage_key,verification_status
+       FROM app_private.dish_draft_photo
+      WHERE tenant_id=$1 AND draft_id=$2 AND id = ANY($3::uuid[])
+      ORDER BY id FOR SHARE`,
+    [venueId, draftId, [sourcePhotoId, selection.photoId]],
+  );
+  const source = rows.find((photo) => photo.id === sourcePhotoId);
+  const alternate = rows.find((photo) => photo.id === selection.photoId);
+  if (!source || !alternate || source.source_hash === alternate.source_hash) return undefined;
+  for (const photo of [source, alternate]) {
+    if (!/^[a-f0-9]{64}$/.test(photo.source_hash)) return undefined;
+    // S09 can attach the verified alternate before S10 promotes the selected source.
+    if (stage === 'draft' && photo === source && photo.verification_status === 'not_verified')
+      continue;
+    const key = `menu-assets/${venueId}/${photo.id}/${photo.source_hash}`;
+    if (
+      photo.verification_status !== 'verified' ||
+      photo.storage_key !== key ||
+      photo.promoted_storage_key !== key
+    )
+      return undefined;
+  }
+  return { photoId: alternate.id, sha256: alternate.source_hash };
+}
+
 export async function storeDraftPhoto(
   client: Client,
   actorId: string,
@@ -652,7 +715,20 @@ async function assertDraftReadyForVerification(
   draft: DishDraftRow,
 ): Promise<void> {
   if (draft.origin === 'manual') {
-    assertManualDraftReady(OwnerDishFieldsSchema.parse(draft.manual_fields ?? {}));
+    const fields = OwnerDishFieldsSchema.parse(draft.manual_fields ?? {});
+    assertManualDraftReady(fields);
+    if (
+      fields.alternatePhoto &&
+      !(await resolveApprovedAlternatePhoto(
+        client,
+        venueId,
+        draft.id,
+        fields.photoId,
+        fields.alternatePhoto,
+      ))
+    ) {
+      throw new IngestionError('alternate_photo_mismatch', 409);
+    }
     return;
   }
 
@@ -683,6 +759,18 @@ async function assertDraftReadyForVerification(
         const corrected = CandidateCorrectedFieldsSchema.parse(review.corrected_fields);
         if (corrected.allergens?.status === 'proposed') {
           throw new IngestionError('draft_incomplete', 409);
+        }
+        if (
+          corrected.alternate_photo &&
+          !(await resolveApprovedAlternatePhoto(
+            client,
+            venueId,
+            draft.id,
+            corrected.photo_id,
+            corrected.alternate_photo,
+          ))
+        ) {
+          throw new IngestionError('alternate_photo_mismatch', 409);
         }
         resolvedName = corrected.name ?? resolvedName;
       }

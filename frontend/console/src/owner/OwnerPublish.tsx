@@ -47,6 +47,7 @@ export function OwnerPublish({
   const [menus, setMenus] = useState<PreparedMenu[]>([]);
   const [preview, setPreview] = useState<PreparedMenuPreview | null>(null);
   const [presentation, setPresentation] = useState<PreparedMenuPreview | null>(null);
+  const [previewAssetUrls, setPreviewAssetUrls] = useState<Record<string, string>>({});
   const previewPhotos = useRef<string[]>([]);
   const clearPreviewPhotos = () => {
     for (const url of previewPhotos.current) URL.revokeObjectURL(url);
@@ -168,21 +169,34 @@ export function OwnerPublish({
     // The verified content/hash remains untouched. Only this presentation copy gets object URLs.
     const shown = structuredClone(value);
     try {
-      for (const category of shown.content.categories)
-        for (const dish of category.dishes) {
-          if (!dish.complete || !dish.images) continue;
-          const image = dish.images.card;
-          if (!image.url.startsWith(`${apiBase}/public/prepared-assets/`)) continue;
-          const blob = await client.readPreparedPreviewAsset(
-            venueId,
-            menu.menuId,
-            menu.menuRevisionId,
-            image.url,
-          );
-          if (!valid()) return;
-          image.url = URL.createObjectURL(blob);
-          previewPhotos.current.push(image.url);
+      const urls = new Set<string>();
+      const collect = (value: unknown): void => {
+        if (!value || typeof value !== 'object') return;
+        for (const [key, item] of Object.entries(value)) {
+          if (
+            key === 'url' &&
+            typeof item === 'string' &&
+            item.startsWith(`${apiBase}/public/prepared-assets/`)
+          )
+            urls.add(item);
+          else if (typeof item === 'object') collect(item);
         }
+      };
+      collect(shown.content);
+      const resolved: Record<string, string> = {};
+      for (const url of urls) {
+        const blob = await client.readPreparedPreviewAsset(
+          venueId,
+          menu.menuId,
+          menu.menuRevisionId,
+          url,
+        );
+        if (!valid()) return;
+        const local = URL.createObjectURL(blob);
+        resolved[url] = local;
+        previewPhotos.current.push(local);
+      }
+      setPreviewAssetUrls(resolved);
     } catch (error) {
       clearPreviewPhotos();
       throw error;
@@ -303,7 +317,9 @@ export function OwnerPublish({
       dishCount={complete}
       categoryCount={categories.length}
       dinerUrl={link || null}
-      phoneContent={presentation && <DraftMenu preview={presentation} />}
+      phoneContent={
+        presentation && <DraftMenu preview={presentation} assetUrls={previewAssetUrls} />
+      }
       dishesMissingDetails={complete === 0 ? Math.max(1, dishes.length) : 0}
       notReadyBody="None of this menu’s dishes is ready to display yet. Return to your dishes, then prepare the menu again."
       publishing={busy}

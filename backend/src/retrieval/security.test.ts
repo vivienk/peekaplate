@@ -323,6 +323,59 @@ describe('S3-VIS-04 Security & SSRF Protection Boundary', () => {
       ).rejects.toThrow(FetchError);
     });
 
+    it.each([
+      ['TimeoutError', 'REQUEST_TIMEOUT'],
+      ['TypeError', 'NETWORK_ERROR'],
+    ])('classifies an interrupted source body (%s)', async (name, code) => {
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new DOMException('Interrupted body', name));
+        },
+      });
+      await expect(
+        safeFetch('https://restaurant.example/menu', {
+          customFetch: async () => new Response(body),
+          allowLocalTestDestinations: true,
+        }),
+      ).rejects.toMatchObject({ code });
+    });
+
+    it('uses the caller deadline to stop a pending destination lookup before HTTP', async () => {
+      const controller = new AbortController();
+      let requests = 0;
+      await expect(
+        safeFetch('https://restaurant.example/menu', {
+          signal: controller.signal,
+          dnsLookup: async () => {
+            controller.abort();
+            return new Promise(() => {});
+          },
+          customFetch: async () => {
+            requests += 1;
+            return new Response('Menu');
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' });
+      expect(requests).toBe(0);
+    });
+
+    it('does not retry an upstream timeout after the caller deadline', async () => {
+      const controller = new AbortController();
+      let requests = 0;
+      await expect(
+        safeFetch('https://restaurant.example/menu', {
+          signal: controller.signal,
+          allowLocalTestDestinations: true,
+          customFetch: async () => {
+            requests += 1;
+            controller.abort();
+            throw new DOMException('Interrupted fetch', 'AbortError');
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' });
+      expect(requests).toBe(1);
+    });
+
     it('handles IPv6 prohibited address resolution correctly', async () => {
       const mockDns = async () => [{ address: 'fe80::1', family: 6 }]; // Link-local IPv6
       await expect(

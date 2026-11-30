@@ -1,6 +1,6 @@
 // FE-06.2: one processing state for Screen 8 from the stored job states of an upload group. It
 // reports counts only: the API gives no provider progress, so there is no percentage or timer.
-import type { MenuJob } from './api';
+import { type MenuJob, OwnerMenuApiError } from './api';
 
 export type MenuProcessingPhase =
   // Some files still have to be sent before extraction can start.
@@ -85,6 +85,18 @@ const ERROR_COPY: Record<string, string> = {
     'The extraction limit has been reached. Add dishes manually or contact your administrator.',
   menu_file_link_required:
     'That page is not a single menu file. Paste a direct link to the PDF or image instead.',
+  invalid_source_url: 'Enter a valid public web address starting with http:// or https://.',
+  ssrf_destination_prohibited:
+    'This web address cannot be accessed. Use a public restaurant website or menu file URL.',
+  url_access_denied:
+    'We could not access that link because the website blocked or restricted it. Check that it is public, or upload a PDF or photos instead.',
+  url_fetch_timeout:
+    'The website took too long to respond. Try again, or upload a PDF or photos instead.',
+  url_fetch_failed:
+    'We could not load that web address. Check the link and try again, or upload a PDF or photos instead.',
+  url_source_too_large: 'That page or file is too large. Try a smaller menu file or upload photos.',
+  invalid_upload_format: 'The file could not be read as a valid PDF, JPEG, or PNG.',
+  body_too_large: 'Each file must be 12 MB or smaller.',
   pdf_page_limit: 'This PDF has more than 10 pages. Upload a shorter PDF or a few photos.',
   invalid_pdf: 'This PDF could not be read. Try another file or add the dishes by hand.',
   file_too_large: 'Each file must be 12 MB or smaller.',
@@ -99,4 +111,12 @@ const ERROR_COPY: Record<string, string> = {
 
 export function errorMessage(code: string): string {
   return ERROR_COPY[code] ?? 'Something went wrong. Try again, or add the dishes by hand.';
+}
+
+/** Honest copy when a 2.5D generation request fails or times out on the client. */
+export function portionFailureMessage(reason: unknown): string {
+  if (reason instanceof OwnerMenuApiError && reason.code === 'timeout') {
+    return '2.5D preview is still processing or timed out waiting for a response. Please try again in a moment. The original photo is retained.';
+  }
+  return '2.5D processing failed. Please try again or use another photo. The original photo is retained.';
 }

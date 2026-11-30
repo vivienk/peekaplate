@@ -1,6 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import { CreateDishRevisionSchema } from './index';
 import {
   ApproveDraftPhotoSchema,
+  ApprovedDishFactsSchema,
   DishVerificationStatusSchema,
   OwnerDishFieldsSchema,
   PhotoVerificationStatusSchema,
@@ -30,6 +32,54 @@ describe('owner working drafts', () => {
       }).fields,
     ).toMatchObject({ servingSize: null, servingCount: null });
   });
+
+  it('preserves draft alternate selection and restricts approved evidence to canonical facts', () => {
+    const photoId = crypto.randomUUID();
+    const alternatePhotoId = crypto.randomUUID();
+    const selection = { photoId: alternatePhotoId, sourcePhotoId: photoId };
+    expect(OwnerDishFieldsSchema.parse({})).not.toHaveProperty('alternatePhoto');
+    expect(OwnerDishFieldsSchema.parse({ alternatePhoto: null }).alternatePhoto).toBeNull();
+    expect(OwnerDishFieldsSchema.parse({ alternatePhoto: selection }).alternatePhoto).toEqual(
+      selection,
+    );
+
+    const facts = {
+      category: 'Soups',
+      priceAmount: null,
+      priceCurrency: null,
+      ingredients: null,
+      allergens: null,
+      photoId,
+    };
+    const command = {
+      commandId: crypto.randomUUID(),
+      expectedVersion: 0,
+      name: 'Soup',
+      description: '',
+    };
+    expect(CreateDishRevisionSchema.safeParse({ ...command, facts }).success).toBe(true);
+    const approved = {
+      ...facts,
+      alternatePhoto: { photoId: alternatePhotoId, sha256: 'a'.repeat(64) },
+    };
+    expect(ApprovedDishFactsSchema.safeParse(approved).success).toBe(true);
+    expect(CreateDishRevisionSchema.safeParse({ ...command, facts: approved }).success).toBe(false);
+  });
+  it('limits owner dietary choices to two distinct public codes and keeps explicit clears', () => {
+    expect(OwnerDishFieldsSchema.parse({})).not.toHaveProperty('dietary');
+    expect(OwnerDishFieldsSchema.parse({ dietary: [] }).dietary).toEqual([]);
+    expect(OwnerDishFieldsSchema.parse({ dietary: ['vegan', 'gluten-free'] }).dietary).toEqual([
+      'vegan',
+      'gluten-free',
+    ]);
+    for (const dietary of [
+      ['vegan', 'vegan'],
+      ['vegan', 'vegetarian', 'gluten-free'],
+      ['unverified'],
+    ])
+      expect(OwnerDishFieldsSchema.safeParse({ dietary }).success).toBe(false);
+  });
+
   it('permits incomplete saved work but never invents confirmed ingredients or allergens', () => {
     const fields = OwnerDishFieldsSchema.parse({});
     expect(fields.name).toBeNull();

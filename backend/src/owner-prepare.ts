@@ -19,6 +19,7 @@
 import {
   canonicalJson,
   type PlateCalibration,
+  type PublicAngledPortionV1,
   type PublicMenuContentBundle,
   type PublicPortion,
   sha256,
@@ -29,6 +30,10 @@ import {
   type PreparedApprovedPortion,
   prepareApprovedPortion,
 } from './bundle-producer/approved-portions';
+import {
+  type PreparedReviewedVisuals,
+  prepareProtectedCapturedAngle,
+} from './bundle-producer/approved-visuals';
 import { derivedUuid } from './bundle-producer/ids';
 import { logoDimensions } from './bundle-producer/logo-image';
 import { calibratedPhotoDimensions } from './bundle-producer/photo-dimensions';
@@ -232,7 +237,11 @@ async function readOwnerRestaurant(
 }
 
 /** The owner-selected photo of each approved revision, hash-checked against storage. */
-type PreparedOwnerPhoto = OwnerApprovedPhoto & { storageKey: string; contentType: string };
+type PreparedOwnerPhoto = OwnerApprovedPhoto & {
+  storageKey: string;
+  contentType: string;
+  sizeBytes: number;
+};
 
 async function readOwnerPhotos(
   client: Client,
@@ -271,7 +280,7 @@ async function readOwnerPhotos(
     const bytes = await readHashedObject(storage, row.storage_key, row.source_hash);
     const size = bytes ? imageDimensions(bytes, row.content_type) : null;
     // Missing or changed bytes fall back to the agreed text-only dish, never another photo.
-    if (!size) continue;
+    if (!bytes || !size) continue;
     photos.set(source.dishId, {
       dishId: source.dishId,
       dishRevisionId: source.dishRevisionId,
@@ -280,11 +289,44 @@ async function readOwnerPhotos(
       sha256: row.source_hash,
       storageKey: row.storage_key,
       contentType: row.content_type,
+      sizeBytes: bytes.byteLength,
       width: size.width,
       height: size.height,
     });
   }
   return photos;
+}
+
+async function readOwnerCapturedAngles(
+  client: Client,
+  venueId: string,
+  origin: string,
+  storage: PreparedStorage,
+  sources: ReadonlyMap<string, ApprovedDishSource>,
+  primaryPhotos: ReadonlyMap<string, PreparedOwnerPhoto>,
+): Promise<Map<string, PreparedReviewedVisuals>> {
+  const alternateSources = new Map<string, ApprovedDishSource>();
+  for (const [id, source] of sources) {
+    if (source.approvedAlternatePhoto)
+      alternateSources.set(id, {
+        ...source,
+        approvedPhotoId: source.approvedAlternatePhoto.photoId,
+      });
+  }
+  const alternatePhotos = await readOwnerPhotos(client, venueId, origin, storage, alternateSources);
+  const angles = new Map<string, PreparedReviewedVisuals>();
+  for (const [id, source] of alternateSources) {
+    const primary = primaryPhotos.get(id);
+    const capture = alternatePhotos.get(id);
+    if (!primary || !capture || capture.sha256 !== source.approvedAlternatePhoto?.sha256)
+      throw new IngestionError('approved_angle_unavailable', 409);
+    try {
+      angles.set(id, prepareProtectedCapturedAngle(venueId, primary, capture));
+    } catch {
+      throw new IngestionError('approved_angle_unavailable', 409);
+    }
+  }
+  return angles;
 }
 
 export type PrepareResult = {
@@ -379,10 +421,12 @@ export async function prepareOwnerMenu(
     venueId,
     approved.map((draft) => draft.published_dish_id),
   );
-  const { restaurant, photos } = await inOwnerRead(client, actorId, venueId, async () => ({
-    restaurant: await readOwnerRestaurant(client, venueId, origin, storage),
-    photos: await readOwnerPhotos(client, venueId, origin, storage, sources),
-  }));
+  const { restaurant, photos, angles } = await inOwnerRead(client, actorId, venueId, async () => {
+    const restaurant = await readOwnerRestaurant(client, venueId, origin, storage);
+    const photos = await readOwnerPhotos(client, venueId, origin, storage, sources);
+    const angles = await readOwnerCapturedAngles(client, venueId, origin, storage, sources, photos);
+    return { restaurant, photos, angles };
+  });
 
   const portions = new Map<string, PreparedApprovedPortion>();
   for (const draft of approved) {
@@ -453,6 +497,7 @@ export async function prepareOwnerMenu(
     produced = await produceMenuBundle(request.data, sources, new Map(), {
       ownerPhotos: photos,
       ownerPortions: portions,
+      ownerVisuals: angles,
       missingPhoto: 'text_only',
     });
   } catch (error) {
@@ -594,6 +639,82 @@ type AssetRow = {
   };
 };
 
+type CapturedAngle = Extract<PublicAngledPortionV1, { geometry_is_estimated: false }>;
+type CapturedAngleRow = AssetRow & { primary_storage_key: string };
+
+async function capturedAngleRow(
+  client: Client,
+  venueId: string,
+  origin: string,
+  angle: CapturedAngle,
+  lock = false,
+): Promise<CapturedAngleRow | null> {
+  if (
+    angle.owner_approval_id !== angle.captured_photo_id ||
+    angle.sha256 === angle.source_photo_sha256 ||
+    angle.url !== assetUrl(origin, venueId, angle.captured_photo_id, angle.sha256)
+  )
+    return null;
+  const result = await client.query<Omit<CapturedAngleRow, 'hash'>>(
+    `SELECT p.storage_key, p.content_type, primary_photo.storage_key AS primary_storage_key
+       FROM app_private.dish_draft_photo p
+       JOIN app_private.dish_drafts d ON d.tenant_id = p.tenant_id AND d.id = p.draft_id
+       JOIN app_private.dish_draft_photo primary_photo
+         ON primary_photo.tenant_id = p.tenant_id AND primary_photo.draft_id = p.draft_id
+      WHERE p.tenant_id = $1 AND p.id = $2 AND p.source_hash = $3 AND p.content_type = $4
+        AND p.verification_status = 'verified'
+        AND p.promoted_storage_key = p.storage_key
+        AND p.storage_key = 'menu-assets/' || p.tenant_id || '/' || p.id || '/' || p.source_hash
+        AND d.published_dish_id = $5
+        AND primary_photo.source_hash = $6 AND primary_photo.id = $7
+        AND primary_photo.verification_status = 'verified'
+        AND primary_photo.promoted_storage_key = primary_photo.storage_key
+        AND primary_photo.storage_key = 'menu-assets/' || primary_photo.tenant_id || '/' ||
+          primary_photo.id || '/' || primary_photo.source_hash
+        ${lock ? 'FOR SHARE OF p, primary_photo' : ''}`,
+    [
+      venueId,
+      angle.captured_photo_id,
+      angle.sha256,
+      angle.mime_type,
+      angle.dish_id,
+      angle.source_photo_sha256,
+      angle.source_photo_id,
+    ],
+  );
+  return result.rows[0] ? { ...result.rows[0], hash: angle.sha256 } : null;
+}
+
+const capturedSourceUrl = (origin: string, venueId: string, angle: CapturedAngle) =>
+  assetUrl(origin, venueId, angle.source_photo_id, angle.source_photo_sha256);
+
+/** Recheck and lock each approved capture at S13 approval and publication. */
+export async function currentCapturedAnglesAvailable(
+  client: Client,
+  storage: PreparedStorage,
+  content: PublicMenuContentBundle,
+  origin: string,
+): Promise<boolean> {
+  for (const category of content.categories)
+    for (const dish of category.dishes) {
+      if (!dish.complete || dish.portion_angle?.geometry_is_estimated !== false) continue;
+      const angle = dish.portion_angle;
+      if (
+        angle.dish_id !== dish.dish_id ||
+        angle.dish_revision_id !== dish.dish_revision_id ||
+        dish.images?.detail.url !== capturedSourceUrl(origin, content.venue_id, angle)
+      )
+        return false;
+      const row = await capturedAngleRow(client, content.venue_id, origin, angle, true);
+      if (!row) return false;
+      const stored = await assetBytes(storage, row);
+      if (!stored || stored.bytes.byteLength !== angle.size_bytes) return false;
+      if (!(await readHashedObject(storage, row.primary_storage_key, angle.source_photo_sha256)))
+        return false;
+    }
+  return true;
+}
+
 async function snapshotAsset(
   client: Client,
   content: PublicMenuContentBundle,
@@ -604,7 +725,19 @@ async function snapshotAsset(
   const url = `${origin}${PREPARED_ASSET_PATH}/${content.venue_id}/${assetId}/${file}`;
   for (const category of content.categories)
     for (const dish of category.dishes) {
-      if (!dish.complete || !dish.portion) continue;
+      if (!dish.complete) continue;
+      const angle = dish.portion_angle;
+      if (
+        angle?.geometry_is_estimated === false &&
+        angle.dish_id === dish.dish_id &&
+        angle.dish_revision_id === dish.dish_revision_id &&
+        dish.images?.detail.url === capturedSourceUrl(origin, content.venue_id, angle) &&
+        angle.captured_photo_id === assetId &&
+        angle.sha256 === file &&
+        angle.url === url
+      )
+        return capturedAngleRow(client, content.venue_id, origin, angle);
+      if (!dish.portion) continue;
       const layer = dish.portion.layers.find((value) => value.url === url && value.sha256 === file);
       if (!layer) continue;
       // The hash-verified published approval binds this historical revision/photo. Draft edits

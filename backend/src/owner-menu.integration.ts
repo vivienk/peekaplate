@@ -12,6 +12,7 @@ import { loadApprovedDishSources } from './bundle-producer/repository';
 import { createDishRevision, replayDish } from './dish-command';
 import { approveDishDraftAtomic, createApp } from './index';
 import { adaptPythonExtractionResult } from './ingestion/adapter';
+import { persistStructuredHtmlMenu } from './ingestion/html-menu';
 import {
   acceptUploadGroupFile,
   changeMenuJob,
@@ -25,6 +26,7 @@ import {
   getIngestionJob,
   persistExtractedDrafts,
 } from './ingestion/repository';
+import { extractStaticMenu } from './ingestion/static-menu';
 import {
   promoteDraftPhoto,
   rejectDraftPhoto,
@@ -985,6 +987,80 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect(forbidden.headers.get('access-control-allow-origin')).toBeNull();
     expect((await app.request(url, {}, env)).status).toBe(401);
   });
+  it('bootstraps an inline website draft from its tenant-scoped job without an extraction artifact', async () => {
+    const sourceUrl = 'https://restaurant.example/menu';
+    const sourceText = '{name:{en:"Test Taco"},price:5,d:{en:"Corn &amp; beans"}}';
+    const content = `<script>const MENU = [{items:[${sourceText}]}]</script>`;
+    const bytes = new TextEncoder().encode(content);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const job = await persistStructuredHtmlMenu(
+      runtime,
+      actor,
+      venue,
+      sourceUrl,
+      crypto.randomUUID(),
+      {
+        source: {
+          bytes,
+          content,
+          contentType: 'text/html',
+          finalUrl: sourceUrl,
+          retrievedAt: new Date().toISOString(),
+          sha256: hash,
+          redirectCount: 0,
+          sizeBytes: bytes.length,
+        },
+        kind: 'inline_menu_literal',
+        items: extractStaticMenu(content, 150),
+        fileUrls: [],
+      },
+    );
+    expect(job).toMatchObject({ status: 'complete', draft_count: 1 });
+    const get = vi.fn();
+    const app = createApp({ verify: async () => actor, execute: vi.fn() });
+    const env = {
+      APP_ENV: 'local',
+      LOCAL_DATABASE_URL: runtimeUrl!,
+      INGESTION_REPORTS_BUCKET: { put: vi.fn(), get },
+    };
+    const commandId = crypto.randomUUID();
+    const request = () =>
+      app.request(
+        `https://test/venues/${venue}/menus/jobs/${job.id}/review-session`,
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer synthetic', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ commandId }),
+        },
+        env,
+      );
+    const response = await request();
+    expect(response.status).toBe(200);
+    const session = await response.json();
+    expect(session).toMatchObject({
+      extractionResult: {
+        source: { kind: 'website', sha256: hash },
+        segments: [{ text: sourceText, metadata: { source_kind: 'inline_menu_literal' } }],
+      },
+      items: [
+        {
+          candidate: {
+            original: {
+              name: 'Test Taco',
+              description: 'Corn & beans',
+              price_amount: '5',
+              price_currency: null,
+              ingredients: null,
+              status: 'needs_review',
+            },
+          },
+        },
+      ],
+    });
+    expect(await (await request()).json()).toEqual(session);
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it('bootstraps private extraction review, accepts the current owner correction and freezes its facts', async () => {
     const bundle = JSON.parse(
       readFileSync(
@@ -1255,7 +1331,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       },
     );
     expect(preview.status).toBe(200);
-    expect(await preview.json()).toEqual({ portionReview: previewRecord });
+    expect(await preview.json()).toEqual({ portionReview: { ...previewRecord, approved: false } });
     const changed = (
       await admin.query(
         'SELECT id,draft_version,verification_status FROM app_private.dish_drafts WHERE tenant_id=$1 AND id=$2',

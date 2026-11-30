@@ -173,8 +173,12 @@ describe('authored performance presentation with report API data', () => {
         savedMenu={[{ id: 'draft-id', name: 'QA Lentil Soup' }]}
       />,
     );
-    expect(markup).toContain('Saved menu');
-    expect(markup).toContain('QA Lentil Soup');
+    expect(markup).toContain('These are your saved dishes.');
+    expect(markup).toMatch(/<tr class="tbl-pending"><td><b>QA Lentil Soup<\/b><\/td>/);
+    // One dash per measurement column, with a matching screen-reader label.
+    expect(markup.match(/<span class="sr">No data for this period<\/span>/g)).toHaveLength(6);
+    expect(markup).toContain('measurement is unavailable for this');
+    expect(markup).not.toContain('<ul>');
     expect(markup).toContain('Dish metrics appear when enough eligible visits');
     expect(markup).not.toContain('0 of 0 dishes');
     expect(markup).not.toContain('View as table');

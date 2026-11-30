@@ -447,3 +447,81 @@ Final verification rerun: PASS — 538 Python tests in 51.950 seconds, including
 - NOT RUN: hosted deployment/migration, live configured staff-token delivery, live Gemini image generation. Initial deployment/configuration is required; subsequent artwork approvals need no export/rebuild.
 
 After reconciling develop: PASS `pnpm verify lint typecheck test context:check docs:check` — 1,584 unit tests (4 skipped) and 79 script tests. Node 24.16 and installed frozen dependencies were used with automatic dependency reinstallation disabled (`pnpm_config_verify_deps_before_run=`). The indexed-PNG regression passes in both backend (7 focused cases) and Python delivery (6 focused cases). No application conflict occurred; context and append-only error records were reconciled.
+
+
+## Owner upload integration (November 29, 2026)
+
+The owner workspace now starts decorative generation when an uploaded source has
+finished extraction and the owner reaches dish review. It resumes unclaimed work
+on subsequent workspace visits. Each POST processes one missing label from the
+requested source's saved draft ingredients and venue placeholders; the browser cannot submit an arbitrary
+prompt or another venue's source. The authenticated extraction gateway forwards
+the request to the existing Gemini image adapter. It does not rerun OCR or alter
+OCR's two-attempt budget.
+
+A forward migration records each provider reservation before the call. Concurrent
+requests serialize per venue; successful, failed and uncertain attempts all count
+against 20 images per source and 40 per venue in a rolling 24 hours. Already
+approved or revoked labels are not automatically regenerated. A lost response is
+not retried as a new paid call. A reservation older than five minutes is shown as
+unavailable; operators must reconcile it before any deliberate paid retry. The
+owner can leave the screen; later unclaimed labels resume on the next visit.
+This is workspace-driven generation, not an unattended background queue.
+
+Candidates are held under private-ingredient-candidates/<venue>/<id>.json in the
+artwork bucket (or ingestion bucket fallback). List responses contain metadata;
+only the separately authorized candidate read returns exact PNG bytes. The owner
+reviews a real image and explicitly approves or rejects it. Approval uses #165's
+existing versioned command, receipt, event and outbox path. Generation itself
+never changes artwork approval, ingredients, allergens, dish verification or
+menu publication. An intervening artwork decision invalidates the candidate's
+pinned expected version. Revoked approvals are not offered for replay.
+
+Deployment requires the generation migration, updated API, extraction gateway /
+Python image, and owner frontend; enable INGREDIENT_ARTWORK_ENABLED on the API
+and configure GEMINI_API_KEY on the extraction service. The restricted production
+portion-only service does not accept generation. Existing production enablement
+flags are preserved. This change does not deploy or make paid provider calls.
+
+Private candidate objects should follow the venue's private review retention
+policy; they are intentionally excluded from the public artwork orphan collector.
+
+### OpenRouter provider
+
+Ingredient candidates use INGREDIENT_OPENROUTER_API_KEY when set, otherwise the
+existing OPENROUTER_API_KEY on the extraction service. They
+use OpenRouter's fixed google/gemini-3.1-flash-image model through the image API.
+A request asks for one 512-resolution square image, inline bytes only, with no
+automatic retries. Direct Gemini remains available when neither OpenRouter key is configured. Provider/model provenance stays exact; image validation and explicit
+owner approval remain required. There is no fallback paid call after a failure.
+
+The staging extraction workflow copies the staging-environment OPENROUTER_API_KEY secret
+into the Worker as INGREDIENT_OPENROUTER_API_KEY using a temporary mode-600 secrets file during the existing
+reviewed-main deployment. The dedicated secret belongs to the container environment
+allowlist and does not enable additional OCR providers. The workflow's explicit probe-openrouter operation runs only on protected main, checks an exact SHA
+and makes one synthetic coconut request using that secret in Actions; it neither
+deploys nor accesses a tenant. Its short-lived artifact contains synthetic image
+bytes and a credential-free result. A passing provider probe is not proof of the
+deployed owner upload path.
+
+Reference: [OpenRouter image API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation).
+
+### Develop and production rollout
+
+The target is the develop integration branch and the live production owner flow,
+not the staging test. The production extraction Worker peekaplate-extraction-production
+already has OPENROUTER_API_KEY and serves extraction.peekaplate.app with OCR enabled.
+The checked-in wrangler.ocr.production.jsonc represents that service separately
+from the portion-only Worker. Reuse its current credentials; do not copy staging
+secrets or deploy the portion-only template over OCR. A dedicated ingredient key
+can override the existing OpenRouter key without changing OCR configuration.
+
+Before enabling INGREDIENT_ARTWORK_ENABLED on the live API, apply
+20261130010000_ingredient_artwork_generation.sql using the existing production
+migration owner and verify prior artwork migrations. Deploy the reviewed extraction
+service, API and console from the release revision while preserving live production
+Hyperdrive, queues, variables and secrets. The repository API template does not
+contain the live Hyperdrive binding and is not a safe direct production deployment.
+Verify multiple distinct extracted ingredients through generate/review/approve
+and the unchanged publication gate; a coconut-only provider probe does not establish
+that acceptance. The earlier staging probe was cancelled after the scope correction.

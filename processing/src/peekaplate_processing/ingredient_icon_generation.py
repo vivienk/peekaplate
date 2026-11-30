@@ -38,7 +38,7 @@ STYLE = (
 
 def generation_request(label, *, provider, model):
     identity = ingredient_identity(label)
-    if not identity or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", provider) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", model):
+    if not identity or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", provider) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}(?:/[a-zA-Z0-9._-]{1,100})?", model):
         raise ValueError("Invalid ingredient or generator identity")
     from .ingredient_intelligence import normalize
     # Prompt uses the explicit normalized label, never full menu/source text.

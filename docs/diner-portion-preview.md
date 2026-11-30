@@ -198,3 +198,20 @@ The landscape regression now targets the default test server and is included in 
 ## Current develop integration
 
 The preview reuses the merged detail, Compare/Replace, Search and Saved screens. Its disposer runs with the existing Save/artwork cleanup on navigation or refresh. Closing restores the original Back label and destination, including Saved and Compare. The local upload/editor remains DEV-only; reviewed photographs and generated review candidates are not interchangeable publication approvals. See the [independent integration results](../qa-reports/diner-portion-preview/README.md) for current evidence and real-device limits.
+
+## Static dish images
+
+Menu, Dish details, Compare and Saved use the same published-image priority:
+the verified three-quarter image, a verified single foreground from an approved
+legacy 2.5D manifest, the original photo, then a placeholder. The photo stays
+visible during verification. The published bundle and dish revision bind the
+asset. The visual renders after the browser checks the exact byte length,
+SHA-256 and decoded dimensions. Only the legacy transparent cutout uses the
+cutout shadow. A captured three-quarter image keeps photo styling.
+
+Cards start verification near the viewport in browsers with an intersection
+observer. Other browsers can still verify the static image. The legacy background and renderer
+load on View Portion, which keeps its original photo, camera and model controls.
+Leaving a screen, replacing results or redrawing Saved aborts outstanding static
+requests and revokes their decoded image URLs. Review-only preview data never
+appears in the static surfaces.
