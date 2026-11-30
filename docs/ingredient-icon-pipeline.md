@@ -447,3 +447,41 @@ Final verification rerun: PASS — 538 Python tests in 51.950 seconds, including
 - NOT RUN: hosted deployment/migration, live configured staff-token delivery, live Gemini image generation. Initial deployment/configuration is required; subsequent artwork approvals need no export/rebuild.
 
 After reconciling develop: PASS `pnpm verify lint typecheck test context:check docs:check` — 1,584 unit tests (4 skipped) and 79 script tests. Node 24.16 and installed frozen dependencies were used with automatic dependency reinstallation disabled (`pnpm_config_verify_deps_before_run=`). The indexed-PNG regression passes in both backend (7 focused cases) and Python delivery (6 focused cases). No application conflict occurred; context and append-only error records were reconciled.
+
+
+## Owner upload integration (November 29, 2026)
+
+The owner workspace now starts decorative generation when an uploaded source has
+finished extraction and the owner reaches dish review. It resumes unclaimed work
+on subsequent workspace visits. Each POST processes one missing label from the
+server's saved extraction placeholders; the browser cannot submit an arbitrary
+prompt or another venue's source. The authenticated extraction gateway forwards
+the request to the existing Gemini image adapter. It does not rerun OCR or alter
+OCR's two-attempt budget.
+
+A forward migration records each provider reservation before the call. Concurrent
+requests serialize per venue; successful, failed and uncertain attempts all count
+against 20 images per source and 40 per venue in a rolling 24 hours. Already
+approved or revoked labels are not automatically regenerated. A lost response is
+not retried as a new paid call. A reservation older than five minutes is shown as
+unavailable; operators must reconcile it before any deliberate paid retry. The
+owner can leave the screen; later unclaimed labels resume on the next visit.
+This is workspace-driven generation, not an unattended background queue.
+
+Candidates are held under private-ingredient-candidates/<venue>/<id>.json in the
+artwork bucket (or ingestion bucket fallback). List responses contain metadata;
+only the separately authorized candidate read returns exact PNG bytes. The owner
+reviews a real image and explicitly approves or rejects it. Approval uses #165's
+existing versioned command, receipt, event and outbox path. Generation itself
+never changes artwork approval, ingredients, allergens, dish verification or
+menu publication. An intervening artwork decision invalidates the candidate's
+pinned expected version. Revoked approvals are not offered for replay.
+
+Deployment requires the generation migration, updated API, extraction gateway /
+Python image, and owner frontend; enable INGREDIENT_ARTWORK_ENABLED on the API
+and configure GEMINI_API_KEY on the extraction service. The restricted production
+portion-only service does not accept generation. Existing production enablement
+flags are preserved. This change does not deploy or make paid provider calls.
+
+Private candidate objects should follow the venue's private review retention
+policy; they are intentionally excluded from the public artwork orphan collector.

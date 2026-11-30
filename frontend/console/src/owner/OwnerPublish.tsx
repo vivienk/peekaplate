@@ -168,21 +168,30 @@ export function OwnerPublish({
     // The verified content/hash remains untouched. Only this presentation copy gets object URLs.
     const shown = structuredClone(value);
     try {
-      for (const category of shown.content.categories)
+      const resolved = new Map<string, string>();
+      for (const category of shown.content.categories) {
         for (const dish of category.dishes) {
           if (!dish.complete || !dish.images) continue;
-          const image = dish.images.card;
-          if (!image.url.startsWith(`${apiBase}/public/prepared-assets/`)) continue;
-          const blob = await client.readPreparedPreviewAsset(
-            venueId,
-            menu.menuId,
-            menu.menuRevisionId,
-            image.url,
-          );
-          if (!valid()) return;
-          image.url = URL.createObjectURL(blob);
-          previewPhotos.current.push(image.url);
+          for (const image of [dish.images.card, dish.images.detail]) {
+            if (!image.url.startsWith(`${apiBase}/public/prepared-assets/`)) continue;
+            const originalUrl = image.url;
+            let url = resolved.get(originalUrl);
+            if (!url) {
+              const blob = await client.readPreparedPreviewAsset(
+                venueId,
+                menu.menuId,
+                menu.menuRevisionId,
+                originalUrl,
+              );
+              if (!valid()) return;
+              url = URL.createObjectURL(blob);
+              resolved.set(originalUrl, url);
+              previewPhotos.current.push(url);
+            }
+            image.url = url;
+          }
         }
+      }
     } catch (error) {
       clearPreviewPhotos();
       throw error;

@@ -526,6 +526,27 @@ export default {
           return await env.EXTRACTOR.getByName(containerName).fetch(request);
         return json('not_found', 404);
       }
+      if (url.pathname === '/v1/ingredient-icons/generate' && request.method === 'POST') {
+        // Main API owns authenticated tenant/job reservations and image spend limits.
+        // This service-authenticated bridge forwards once, with bounded input/output.
+        const signal = AbortSignal.timeout(180_000);
+        const body = await readPortionBytes(request.body, 1024, signal);
+        if (!body) return json('invalid_request', 413);
+        const response = await env.EXTRACTOR.getByName(containerName).fetch(
+          new Request(url, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+            body,
+            signal,
+            redirect: 'manual',
+          }),
+        );
+        const bytes = await readPortionBytes(response.body, 1_400_000, signal);
+        if (!response.ok || !bytes) return json('ingredient_generation_unavailable', 502);
+        return new Response(bytes, {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        });
+      }
       if (!signingSecret) return json('not_configured', 503);
       const source = sourcePath.exec(url.pathname);
       if (source && request.method === 'GET') {

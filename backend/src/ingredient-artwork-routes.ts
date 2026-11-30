@@ -1,12 +1,19 @@
 import { createHash } from 'node:crypto';
-import { ArtworkCommandSchema, ArtworkLabelSchema, VenueScopeSchema } from '@peekaplate/contracts';
+import {
+  ArtworkCommandSchema,
+  ArtworkLabelSchema,
+  GenerateArtworkSchema,
+  VenueScopeSchema,
+} from '@peekaplate/contracts';
 import type { Context, Hono } from 'hono';
 import type { Client } from 'pg';
 import { AuthenticationError, AuthUnavailableError } from './auth';
 import type { Bindings } from './index';
 import { IngestionError } from './ingestion/repository';
 import { artworkKey, readArtwork, reviewArtwork } from './ingredient-artwork';
+import { generateNextCandidate, listCandidates } from './ingredient-artwork-generation';
 import { listPendingArtwork } from './ingredient-artwork-placeholders';
+import { withOwnerMenuTransaction } from './owner-menu';
 
 export const resolveArtworkBucket = (env?: Bindings) =>
   env?.INGREDIENT_ARTWORK_BUCKET ?? env?.INGESTION_REPORTS_BUCKET;
@@ -48,6 +55,48 @@ export function registerArtworkRoutes(app: Hono<{ Bindings: Bindings }>, service
       listPendingArtwork(client, venue, actor),
     );
     return c.json({ pending });
+  });
+  app.get('/venues/:venueId/ingredient-icons/candidates', async (c) => {
+    const { actor, venue } = await staff(c);
+    return c.json({
+      candidates: await services.database(c.env, (client) =>
+        listCandidates(client, actor, venue, c.env),
+      ),
+    });
+  });
+  app.get('/venues/:venueId/ingredient-icons/candidates/:id', async (c) => {
+    const { actor, venue } = await staff(c);
+    const id = c.req.param('id');
+    if (!/^[a-f0-9-]{36}$/i.test(id)) return c.json({ error: 'invalid_request' }, 400);
+    const candidates = await services.database(c.env, (client) =>
+      listCandidates(client, actor, venue, c.env, id),
+    );
+    if (!candidates[0]) return c.json({ error: 'not_found' }, 404);
+    return c.json(candidates[0]);
+  });
+  app.post('/venues/:venueId/ingredient-icons/generate', async (c) => {
+    const { actor, venue } = await staff(c);
+    const input = GenerateArtworkSchema.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: 'invalid_request' }, 400);
+    const processed = await services.database(c.env, (client) =>
+      generateNextCandidate(client, actor, venue, input.data.jobId, c.env),
+    );
+    return c.json({ processed });
+  });
+  app.post('/venues/:venueId/ingredient-icons/candidates/:id/reject', async (c) => {
+    const { actor, venue } = await staff(c);
+    if (!/^[a-f0-9-]{36}$/i.test(c.req.param('id')))
+      return c.json({ error: 'invalid_request' }, 400);
+    await services.database(c.env, (client) =>
+      withOwnerMenuTransaction(client, actor, venue, async () => {
+        await client.query(
+          `UPDATE app_private.ingredient_artwork_generation SET status='rejected'
+        WHERE tenant_id=$1 AND id=$2 AND status='needs_review'`,
+          [venue, c.req.param('id')],
+        );
+      }),
+    );
+    return c.json({ ok: true });
   });
   app.post('/venues/:venueId/ingredient-icons/review', async (c) => {
     const { actor, venue } = await staff(c);

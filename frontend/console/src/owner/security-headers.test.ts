@@ -33,6 +33,13 @@ describe('Owner Console production Cloudflare Pages _headers and _redirects', ()
       expect(headers).toContain('Strict-Transport-Security: max-age=2592000');
       expect(headers).not.toContain('includeSubDomains');
       expect(headers).not.toContain('preload');
+      const draftPolicy = headers.split('/diner-draft.html\n')[1];
+      expect(draftPolicy).toContain('X-Frame-Options: SAMEORIGIN');
+      expect(draftPolicy).toContain("frame-ancestors 'self'");
+      expect(draftPolicy).not.toContain('DENY');
+      // A catch-all DENY would also match the preview and break same-origin embedding.
+      expect(headers.split('\n/')[0]).not.toContain('DENY');
+      expect(readFileSync(join(prodOut, 'diner-draft.html'), 'utf8')).toContain('Draft diner menu');
 
       const redirects = readFileSync(join(prodOut, '_redirects'), 'utf8');
       expect(redirects).toContain(`/ ${OWNER_AUTH_PATH} 302`);

@@ -1,0 +1,56 @@
+"""Private Worker-to-processor decorative generation. Never approves artwork or food."""
+import base64
+import io
+import os
+import tempfile
+import unicodedata
+from PIL import Image
+from fastapi import Request
+from .ingredient_icon_generation import GeminiImageProvider, generation_request, complete_generation
+from .ingredient_icons import IconStore
+
+
+def generate_candidate(label, *, provider=None):
+    if (not isinstance(label, str) or not 1 <= len(label) <= 120
+            or label != " ".join(unicodedata.normalize("NFKC", label).lower().split())
+            or any(not (char.isalpha() or char in " '-") for char in label)):
+        raise ValueError("Invalid ingredient label")
+    provider = provider or GeminiImageProvider(os.environ.get("GEMINI_API_KEY"))
+    request = generation_request(label, provider=provider.name, model=provider.model)
+    data = provider.generate(request)
+    # PNG is the approved delivery format. Normalize before storing/reviewing, never after review.
+    with Image.open(io.BytesIO(data)) as picture:
+        if picture.width > 2048 or picture.height > 2048:
+            raise ValueError("Oversized image")
+        output = io.BytesIO()
+        picture.convert("RGBA").save(output, format="PNG")
+    data = output.getvalue()
+    with tempfile.TemporaryDirectory(prefix="ingredient-candidate-") as root:
+        store = IconStore(root)
+        result = complete_generation(store, request, data, rights_confirmed=True)
+        asset = store.asset(result["asset_id"])
+        return {"label": label, "status": "needs_review", "sha256": asset.asset_sha256,
+                "pngBase64": base64.b64encode(data).decode(), "sourceAssetId": result["asset_id"],
+                "styleVersion": asset.style_version, "recipe": asset.recipe, "rightsConfirmed": True}
+
+
+def register_ingredient_routes(app, *, authorized, reply):
+    @app.post("/v1/ingredient-icons/generate")
+    async def generate(request: Request):
+        if not authorized(request):
+            return reply({"error": "unauthorized"}, 401)
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 1024:
+                return reply({"error": "invalid_request"}, 413)
+        try:
+            import json
+            payload = json.loads(body)
+            if not isinstance(payload, dict) or set(payload) != {"label"}:
+                raise ValueError("Invalid request")
+            from starlette.concurrency import run_in_threadpool
+            result = await run_in_threadpool(generate_candidate, payload["label"])
+            return reply(result)
+        except Exception:
+            return reply({"error": "ingredient_generation_unavailable"}, 502)
