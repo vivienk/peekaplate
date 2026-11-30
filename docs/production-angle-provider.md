@@ -99,4 +99,18 @@ A bounded unauthenticated comparison reproduced HTTP 403 for Python-urllib/3.12
 and HTTP 401 for PeekaPlate-Portion-Angle/1.0. The adapter now sends the latter
 explicit client identity; bearer authentication, TLS validation, source bounds,
 and stable idempotency keys are unchanged. The request-boundary regression and
-eight existing approved-composition tests pass. Production acceptance is pending.
+eight existing approved-composition tests pass. Production acceptance is recorded below.
+
+- Production portion Worker: `8a5b758d-f325-4990-a182-e60bae761d5a`.
+- Isolated processor source: `1a77ae13`, based on the prior production source
+  `4036d86e` with only the client header added. The Worker runtime is unchanged.
+- Image digest: `920788fa658dc67d3fcb3129f0fecd6e8eae806b824c762540eef659c9e16e13`.
+- PASS: the built Linux image reproduces default-client 403 and corrected-client
+  401 without credentials; TLS verification remains enabled.
+- PASS: the existing rights-confirmed private production QA draft transitioned
+  from Failed to Processing to Needs review after one retry. The angle Worker
+  returned 200 and the owner editor loaded the composed 512 by 512 preview.
+  The original uploaded photo remains visible alongside it.
+- PASS: nine approved-composition tests and `pnpm verify lint context:check docs:check`.
+- NOT RUN: owner approval, menu publication and downstream diner acceptance for
+  this QA asset. No approval or publication was performed.

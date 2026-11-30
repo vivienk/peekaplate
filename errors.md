@@ -6302,3 +6302,10 @@ resvg-py; installing the pinned service extra resolved that environment error.
 Production end-to-end acceptance remains pending deployment. Container SSH
 diagnostics were unavailable (inactive instance, then gateway 400); no access
 configuration was changed.
+
+The corrected Linux image reproduced the same 403/401 comparison. Its first
+registry push failed with a closed network connection; the bounded upload retry
+succeeded. Deployment 8a5b758d then completed one authenticated saved-photo
+generation through the provider and composition pipeline to Needs review with
+a loaded 512 by 512 preview. No receipt was deleted or paid attempt forcibly
+repeated; owner approval and publication remain unperformed.
