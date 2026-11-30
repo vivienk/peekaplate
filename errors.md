@@ -6290,3 +6290,15 @@ typecheck and browser regression exposed it, and the filter is now removed.
 The one-photo fixture also needed to acknowledge its existing suggested egg
 allergen before generation. Both targeted browser cases now pass, preserving
 the outstanding-suggestion gate rather than bypassing it.
+
+## 2026-11-30 — automatic angle transport failure
+
+A live unauthenticated POST with Python-urllib/3.12 received HTTP 403 before
+the Worker; the same source and PeekaPlate-Portion-Angle/1.0 received the
+expected authenticated-route HTTP 401. The Python adapter now identifies itself
+explicitly. A request-boundary regression failed before the fix and all nine
+approved-composition tests pass after it. The initial local suite also lacked
+resvg-py; installing the pinned service extra resolved that environment error.
+Production end-to-end acceptance remains pending deployment. Container SSH
+diagnostics were unavailable (inactive instance, then gateway 400); no access
+configuration was changed.

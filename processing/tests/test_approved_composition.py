@@ -4,9 +4,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from PIL import Image
-from peekaplate_processing.angle_normalization import CachedAngleProvider
+from peekaplate_processing.angle_normalization import AngleProvider, CachedAngleProvider
 from peekaplate_processing.approved_composition import import_composition
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.generate_model import prepare
@@ -77,6 +77,25 @@ class ApprovedCompositionTests(unittest.TestCase):
         self.export['layers'][1]['base64'] = base64.b64encode(b'corrupt').decode()
         with self.assertRaises(ExtractionError):
             self.run_import()
+
+    def test_http_normalization_reaches_service_with_identified_client(self):
+        # The production edge returns 403 for urllib's default user-agent before
+        # the authenticated Worker runs. Exercise the actual request boundary.
+        from urllib.error import HTTPError
+        def serve(request, timeout):
+            if request.get_header('User-agent') != 'PeekaPlate-Portion-Angle/1.0':
+                raise HTTPError(request.full_url, 403, 'Forbidden', {}, None)
+            self.assertEqual(request.get_header('Authorization'), 'Bearer test-token')
+            self.assertEqual(request.get_header('Idempotency-key'), 'a' * 64)
+            self.assertEqual(request.data, b'source-image')
+            response = io.BytesIO(self.photo.read_bytes())
+            response.status = 200
+            return response
+        with patch('peekaplate_processing.angle_normalization.build_opener') as opener:
+            opener.return_value.open.side_effect = serve
+            result = AngleProvider('https://angle.example/normalize', 'test-token').normalize(
+                b'source-image', 'a' * 64)
+        self.assertEqual(result, self.photo.read_bytes())
 
     def test_cached_normalization_does_not_repeat_provider_submission(self):
         provider = Mock()

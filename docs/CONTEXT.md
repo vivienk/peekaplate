@@ -1188,7 +1188,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "a622b7dff63ee1f499ba956b465f1725f3251cb80af165ab91815140675421a8"
+      "sourceFingerprint": "acc224681f1ef00437d2bf000290a5cf40462d1fd5e5200a10667d206d65e0ee"
     },
     {
       "id": "assets",
@@ -1368,7 +1368,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "processing"
       ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend.",
+      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "backend/wrangler.ocr.production.jsonc",

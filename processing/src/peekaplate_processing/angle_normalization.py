@@ -30,6 +30,7 @@ class AngleProvider:
     def normalize(self, data, request_id):
         request = Request(self.url, data=data, method='POST', headers={
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/octet-stream',
+            'User-Agent': 'PeekaPlate-Portion-Angle/1.0',
             'Idempotency-Key': request_id, 'X-Angle-Instruction': PROMPT})
         try:
             with build_opener(NoRedirect()).open(request, timeout=90) as response:

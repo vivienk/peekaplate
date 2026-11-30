@@ -91,3 +91,12 @@ asking for a manual angle. No approval or publication gate was removed.
   access prevented attaching the test photo. A prior private preview was visible,
   but its provenance was not established and does not prove angle generation.
   No menu or asset was approved or published.
+
+## Python transport correction
+
+The automatic production attempt failed before reaching the angle Worker.
+A bounded unauthenticated comparison reproduced HTTP 403 for Python-urllib/3.12
+and HTTP 401 for PeekaPlate-Portion-Angle/1.0. The adapter now sends the latter
+explicit client identity; bearer authentication, TLS validation, source bounds,
+and stable idempotency keys are unchanged. The request-boundary regression and
+eight existing approved-composition tests pass. Production acceptance is pending.
