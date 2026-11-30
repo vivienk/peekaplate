@@ -105,7 +105,7 @@ describe('Screen 9 (Add dish) form', () => {
     });
     expect(html).toMatch(/aria-disabled="false"[^>]*>Continue to review/);
     expect(html).toContain('class="tag ai"');
-    expect(html).toContain('>AI<');
+    expect(html).toContain('>Suggested<');
   });
 
   it('shows an optional Dietary dropdown below Allergens', () => {

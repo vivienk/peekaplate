@@ -6,12 +6,15 @@ import {
   approvalIssues,
   approveCommand,
   approveSavedReviewCommand,
+  type DishForm,
   dishFromManualDraft,
   dishFromReviewItem,
   emptyManualDish,
   ingredientsFromDescription,
   invalidateChangedCalibration,
+  keepSuggestionMarkers,
   manualSaveCommand,
+  pruneStaleAllergens,
   reviewCorrection,
   unsupportedAllergenMessage,
   unsupportedAllergenNotes,
@@ -176,6 +179,102 @@ describe('allergensFromIngredients', () => {
   it('leaves generic shellfish and gluten unmapped and finds nothing in an empty list', () => {
     expect(codes(['Shellfish', 'Gluten'])).toEqual([]);
     expect(codes([])).toEqual([]);
+  });
+});
+
+describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
+  const codes = (items: string[]) => allergensFromIngredients(items).map((f) => f.allergen);
+
+  it('does not suggest an allergen the ingredient name rules out', () => {
+    expect(codes(['barley flour'])).toEqual([]);
+    expect(codes(['coconut-milk'])).toEqual([]);
+    expect(codes(['wheat-free flour'])).toEqual([]);
+    expect(codes(['egg-free mayo'])).toEqual([]);
+    expect(codes(['Gluten free bread', 'Dairy-free cheese', 'No nuts', 'Vegan mayo'])).toEqual([]);
+    expect(codes(['Rice_flour', 'Oat / milk'])).toEqual([]);
+  });
+
+  it('still suggests the allergens a qualifier does not rule out', () => {
+    expect(codes(['Egg-free brioche'])).toEqual(['wheat']);
+    expect(codes(['Spelt flour'])).toEqual(['wheat']);
+    expect(codes(['Free-range eggs'])).toEqual(['egg']);
+  });
+
+  it('suggests each supported allergen when its own name is the ingredient', () => {
+    for (const code of [
+      'milk',
+      'egg',
+      'fish',
+      'crustacean shellfish',
+      'nuts',
+      'peanut',
+      'wheat',
+      'soy',
+      'sesame',
+    ])
+      expect(codes([code])).toEqual([code]);
+  });
+});
+
+describe('pruneStaleAllergens', () => {
+  it('drops a word-match suggestion once every ingredient that suggested it is gone', () => {
+    expect(
+      pruneStaleAllergens(
+        {
+          alg: ['crustacean shellfish', 'milk', 'egg'],
+          aiAlg: ['crustacean shellfish', 'milk', 'egg'],
+          sources: { 'crustacean shellfish': ['Shrimp'], milk: ['Butter', 'Cheese'] },
+        },
+        ['cheese', 'Rice'],
+      ),
+    ).toEqual({ alg: ['milk', 'egg'], aiAlg: ['milk', 'egg'], sources: { milk: ['Cheese'] } });
+  });
+
+  it('keeps allergens the owner typed or already reviewed', () => {
+    expect(
+      pruneStaleAllergens({ alg: ['milk'], aiAlg: [], sources: { milk: ['Butter'] } }, []),
+    ).toEqual({ alg: ['milk'], aiAlg: [], sources: {} });
+  });
+});
+
+describe('keepSuggestionMarkers', () => {
+  const draft = (allergens: DishForm['allergens']) =>
+    dishFromManualDraft({
+      manual_fields: manualSaveCommand(
+        { ...emptyManualDish(), name: 'Fictional prawn bowl', allergens },
+        1,
+        '00000000-0000-4000-8000-000000000021',
+      ).fields,
+    } as Parameters<typeof dishFromManualDraft>[0]);
+
+  it('reopens a saved proposed allergen tagged and still needing review', () => {
+    const restored = draft({ status: 'proposed', items: ['crustacean shellfish', 'milk'] });
+    expect(restored).toMatchObject({ aiAlg: ['crustacean shellfish', 'milk'], aiUsed: true });
+    const previous = {
+      ...emptyManualDish(),
+      allergens: {
+        status: 'proposed' as const,
+        items: ['crustacean shellfish' as const, 'milk' as const],
+      },
+      aiAlg: ['crustacean shellfish'],
+      allergenSources: { 'crustacean shellfish': ['Shrimp'] },
+      aiUsed: true,
+    };
+    // Only the item that was a suggestion keeps its marker; the owner-typed one stays reviewed.
+    expect(keepSuggestionMarkers(previous, restored)).toMatchObject({
+      allergens: { status: 'proposed', items: ['crustacean shellfish', 'milk'] },
+      aiAlg: ['crustacean shellfish'],
+      allergenSources: { 'crustacean shellfish': ['Shrimp'] },
+      aiUsed: true,
+    });
+  });
+
+  it('keeps no marker once the saved list is confirmed', () => {
+    const restored = draft({ status: 'confirmed', items: ['milk'] });
+    expect(
+      keepSuggestionMarkers({ ...emptyManualDish(), aiAlg: ['milk'], aiUsed: true }, restored)
+        .aiAlg,
+    ).toEqual([]);
   });
 });
 

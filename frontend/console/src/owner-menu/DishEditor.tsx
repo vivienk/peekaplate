@@ -17,6 +17,7 @@ import {
   ingredientsFromDescription,
   invalidateChangedCalibration,
   pilotPriceCurrency,
+  pruneStaleAllergens,
   STAFF_ALLERGY_LINE,
   unsupportedAllergenMessage,
   unsupportedAllergenNotes,
@@ -111,6 +112,8 @@ export function DishEditor({
     alg: value.allergens.items,
     aiIng: value.aiIng ?? [],
     aiAlg: value.aiAlg ?? [],
+    descIng: value.descriptionIngredients ?? [],
+    algFrom: value.allergenSources ?? {},
     diet: (value.dietary ?? []).map((code) => DIETARY_LABELS[code]),
     upload: photoUrl ?? (value.photoId ? 'private-photo' : null),
     rights: licenseConfirmed,
@@ -162,6 +165,7 @@ export function DishEditor({
                 }),
                 ...(confirmAllergens && {
                   aiAlg: [],
+                  allergenSources: {},
                   allergens: { ...value.allergens, status: 'confirmed' as const },
                 }),
               });
@@ -173,12 +177,26 @@ export function DishEditor({
             return;
           }
           const descriptionChanged = dish.desc !== value.description;
+          const fromDescription = dish.descIng ?? value.descriptionIngredients ?? [];
           const discarded = descriptionChanged
-            ? (value.descriptionIngredients ?? []).filter((item) => dish.aiIng.includes(item))
+            ? fromDescription.filter((item) => dish.aiIng.includes(item))
             : [];
           const ingredients = dish.ing.filter((item) => !discarded.includes(item));
           const aiIng = dish.aiIng.filter((item) => ingredients.includes(item));
-          const aiAlg = dish.aiAlg.filter((item) => dish.alg.includes(item));
+          // A word-match allergen suggestion goes when every ingredient that suggested it does.
+          const kept = pruneStaleAllergens(
+            {
+              alg: dish.alg,
+              aiAlg: dish.aiAlg.filter((item) => dish.alg.includes(item)),
+              sources: dish.algFrom ?? value.allergenSources ?? {},
+            },
+            ingredients,
+          );
+          const aiAlg = kept.aiAlg;
+          const keptAllergens = parsed.data.filter((code) => kept.alg.includes(code));
+          const descriptionIngredients = descriptionChanged
+            ? []
+            : fromDescription.filter((item) => aiIng.includes(item));
           change({
             ...value,
             name: dish.name,
@@ -189,8 +207,9 @@ export function DishEditor({
             // Unrelated edits keep any old descriptive serving text unchanged.
             ...(dish.size !== countText ? { servingSize: dish.size, servingCount: dish.size } : {}),
             aiIng,
-            ...(descriptionChanged && { descriptionIngredients: [] }),
+            descriptionIngredients,
             aiAlg,
+            allergenSources: kept.sources,
             aiUsed: dish.aiUsed,
             ...((dietary.data.length > 0 || value.dietary !== undefined) && {
               dietary: dietary.data,
@@ -201,10 +220,13 @@ export function DishEditor({
                 ? value.ingredients
                 : { status: ingredients.length ? 'confirmed' : 'unknown', items: ingredients },
             allergens: aiAlg.length
-              ? { status: 'proposed', items: parsed.data }
-              : JSON.stringify(dish.alg) === JSON.stringify(value.allergens.items)
+              ? { status: 'proposed', items: keptAllergens }
+              : JSON.stringify(keptAllergens) === JSON.stringify(value.allergens.items)
                 ? value.allergens
-                : { status: dish.alg.length ? 'confirmed' : 'unknown', items: parsed.data },
+                : {
+                    status: keptAllergens.length ? 'confirmed' : 'unknown',
+                    items: keptAllergens,
+                  },
           });
           if (dish.aiReviewed !== reviewConfirmed) onReviewConfirmedChange?.(dish.aiReviewed);
         }}
