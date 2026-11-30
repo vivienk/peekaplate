@@ -294,7 +294,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "dd55a79851654e7bd97525391b8f4dbabcb235f967db2b43d3c12c7282244659"
+      "sourceFingerprint": "cc2e00381626d3d65e38bd4578e43ef8eb4484314abf7e20bde08a46e85fd95f"
     },
     {
       "id": "console",
@@ -496,7 +496,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "0fa4792705432515e2043a9e3e31c9598d55f48bac1ea7bba513d37781b9619e"
+      "sourceFingerprint": "8fc48092b1c4253ebbbc9eece7c1f8e1317a4418d2f0aa8b9f60fef396fc997e"
     },
     {
       "id": "backend",
@@ -1366,7 +1366,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/unified-portion-composition.md",
         "docs/adr/0022-approved-estimated-composition.md"
       ],
-      "next": "Review draft implementation evidence; obtain real image, provider configuration and hosted release authorization before acceptance."
+      "next": "PR304 browser follow-up aligns the published comparison selector and waits for automatic save before testing explicit review navigation. Recheck exact-head CI; obtain real image, provider configuration and hosted release authorization before acceptance."
     }
   ]
 }
