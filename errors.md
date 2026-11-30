@@ -5874,3 +5874,16 @@ constraint; the frozen install passed under Node 24.16.0 without dependency edit
 
 Context refresh rejected an overlong console summary; it was condensed to the
 existing 1000-character bound before refresh and verification.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:44:11.273Z","exitCode":1}
+```
+
+The broad check passed lint, types and 2,815 unit tests, then the packaging
+script assertion hit macOS /var versus /private/var aliases. Its source uses
+realpath for the source and resolve for the destination. With canonical
+TMPDIR=/private/tmp, `pnpm verify test context:check docs:check` passed all
+2,815 unit tests (five skipped), 122 script tests, context and documentation
+checks. Seven focused workspace browser cases and the normal console build
+also passed. No packaging source or runtime behavior was changed.
