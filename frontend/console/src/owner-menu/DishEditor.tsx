@@ -44,7 +44,8 @@ export type DishEditorProps = {
     approved?: boolean;
   };
   onApprovePortion?: () => void;
-  onGeneratePortion?: () => void;
+  onGeneratePortion?: (useOriginalAngle?: boolean) => void;
+  allowOriginalAngle?: boolean;
   existing?: boolean;
   categories?: string[];
   onAddCategory?: (category: string) => void;
@@ -78,6 +79,7 @@ export function DishEditor({
   portionReview,
   onApprovePortion,
   onGeneratePortion,
+  allowOriginalAngle = false,
   existing = false,
   categories = [],
   onAddCategory,
@@ -251,9 +253,10 @@ export function DishEditor({
         {...(onAddCategory && { onAddCategory })}
         {...(portionReview ? { portionReview } : {})}
         {...(onApprovePortion ? { onApprovePortion } : {})}
+        allowOriginalAngle={allowOriginalAngle}
         {...(onGeneratePortion
           ? {
-              onGeneratePortion: () => {
+              onGeneratePortion: (useOriginalAngle?: boolean) => {
                 if (
                   busy ||
                   (onLicenseConfirmedChange && !licenseConfirmed) ||
@@ -261,7 +264,7 @@ export function DishEditor({
                   value.allergens.status === 'proposed'
                 )
                   return;
-                onGeneratePortion();
+                onGeneratePortion(useOriginalAngle);
               },
             }
           : {})}

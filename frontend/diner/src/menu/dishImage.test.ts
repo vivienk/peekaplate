@@ -66,16 +66,20 @@ const detailHtml = (value: CompleteDish): string => {
 
 describe('static dish image selection', () => {
   it('accepts the complete legacy portion with one foreground', () => {
-    expect(approvedDishImages(dish({ portion: approved })).legacy?.foreground.url).toBe(CUTOUT);
+    expect(approvedDishImages(dish({ portion: approved })).legacy?.portion).toEqual(approved);
   });
 
   it.each([
     { previewPortion: approved },
     { portion: { ...approved, dish_revision_id: 'old' } },
     { portion: portion([layer(CUTOUT, 0)]) },
-    { portion: portion([layer(CUTOUT, 0), layer(CUTOUT, 0.5), layer(CUTOUT, 1)]) },
-  ])('keeps ineligible, review-only or multi-layer portions out of static images', (overrides) => {
+  ])('keeps ineligible or review-only portions out of static images', (overrides) => {
     expect(approvedDishImages(dish(overrides)).legacy).toBeUndefined();
+  });
+
+  it('accepts all layers of the approved composition', () => {
+    const composed = portion([layer(CUTOUT, 0), layer(CUTOUT, 0.5), layer(CUTOUT, 1)]);
+    expect(approvedDishImages(dish({ portion: composed })).legacy?.portion.layers).toHaveLength(3);
   });
 
   it('keeps the original photo in markup until verification completes', () => {

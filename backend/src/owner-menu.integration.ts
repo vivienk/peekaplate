@@ -606,9 +606,22 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     const path = `https://test/venues/${venue}/drafts/${draftId}/photos/${photo.id}/portion`;
     const headers = { Authorization: 'Bearer synthetic' };
     const exportPortion = () => app.request(`${path}/export`, { headers }, env);
-    expect((await app.request(`${path}/approve`, { method: 'POST', headers }, env)).status).toBe(
-      200,
-    );
+    const review = (await (await app.request(path, { headers }, env)).json()) as {
+      portionReview: { reviewToken: string };
+    };
+    expect(
+      (
+        await app.request(
+          `${path}/approve`,
+          {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ expectedPortionSha256: review.portionReview.reviewToken }),
+          },
+          env,
+        )
+      ).status,
+    ).toBe(200);
 
     const initial = await exportPortion();
     expect(initial.status).toBe(200);
@@ -1331,7 +1344,9 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       },
     );
     expect(preview.status).toBe(200);
-    expect(await preview.json()).toEqual({ portionReview: { ...previewRecord, approved: false } });
+    expect(await preview.json()).toEqual({
+      portionReview: { ...previewRecord, reviewToken: null, approved: false },
+    });
     const changed = (
       await admin.query(
         'SELECT id,draft_version,verification_status FROM app_private.dish_drafts WHERE tenant_id=$1 AND id=$2',

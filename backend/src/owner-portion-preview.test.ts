@@ -6,7 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unstable_dev } from 'wrangler';
 import type { Bindings } from './index';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
-import { previewKey, processPrivateDishPhoto, readPrivatePortion } from './owner-portion-preview';
+import {
+  approvePrivatePortion,
+  exportApprovedPrivatePortion,
+  previewKey,
+  privatePreviewImage,
+  processPrivateDishPhoto,
+  readPrivatePortion,
+} from './owner-portion-preview';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const source = new TextEncoder().encode('synthetic-source');
@@ -30,6 +37,13 @@ function readyPayload() {
       schema_version: 1 as const,
       dish_id: id(2),
       dish_revision_id: id(3),
+      composition: {
+        schema_version: 1 as const,
+        source_sha256: sourceHash,
+        reference_sha256: sha(new TextEncoder().encode('synthetic-normalized-reference')),
+        normalization: 'generated' as const,
+        geometry_is_estimated: true as const,
+      },
       width: 800,
       height: 600,
       layers: [
@@ -235,7 +249,7 @@ describe('private portion service transport', () => {
       () => null,
       (error) => error,
     );
-    await vi.advanceTimersByTimeAsync(220_000);
+    await vi.advanceTimersByTimeAsync(320_000);
     expect(await pending).toMatchObject({ message: 'aborted' });
   });
   it('registers portion processing with executionCtx.waitUntil so client abort does not drop R2 persistence', async () => {
@@ -260,7 +274,7 @@ describe('private portion service transport', () => {
     expect(waitUntil).toHaveBeenCalledOnce();
     await waitUntil.mock.calls[0]?.[0];
     expect(base.bucket.put).toHaveBeenCalledWith(
-      `${previewKey(id(1), id(2), id(3), sourceHash)}/record.json`,
+      `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`,
       expect.any(String),
     );
   });
@@ -343,14 +357,23 @@ describe('private portion service transport', () => {
     expect(absent.status).toBe(404);
     expect(absent.headers.get('Cache-Control')).toBe('no-store');
 
-    await processPrivateDishPhoto(input);
+    await processPrivateDishPhoto({ ...input, composition: {} });
     const before = await app.request(url, { headers }, input.env);
     expect(before.status).toBe(200);
-    await expect(before.json()).resolves.toMatchObject({
+    const beforeBody = (await before.json()) as { portionReview: { reviewToken: string } };
+    expect(beforeBody).toMatchObject({
       portionReview: { status: 'needs_review', approved: false },
     });
 
-    const approval = await app.request(`${url}/approve`, { method: 'POST', headers }, input.env);
+    const approval = await app.request(
+      `${url}/approve`,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedPortionSha256: beforeBody.portionReview.reviewToken }),
+      },
+      input.env,
+    );
     expect(approval.status).toBe(200);
     const after = await app.request(url, { headers }, input.env);
     expect(after.status).toBe(200);
@@ -408,4 +431,89 @@ describe('private portion service transport', () => {
       foreground_sha256: fgHash,
     });
   });
+});
+
+describe('composed portion review', () => {
+  it('verifies every layer for the preview, approval and export', async () => {
+    const input = fixture();
+    const payload = readyPayload();
+    const extra = new TextEncoder().encode('synthetic-second-foreground');
+    const url = 'https://layers.example.test/second.webp';
+    payload.portion.layers.push({ url, sha256: sha(extra), size_bytes: extra.length, depth: 0.5 });
+    (payload.layers as Record<string, string>)[url] = Buffer.from(extra).toString('base64');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(payload)),
+    );
+    const record = await processPrivateDishPhoto({ ...input, composition: {} });
+    const key = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const preview = new TextDecoder().decode(
+      (await privatePreviewImage(input.bucket, key, record))!,
+    );
+    expect(preview.match(/<image /g)).toHaveLength(3);
+    expect(preview.indexOf(Buffer.from(extra).toString('base64'))).toBeLessThan(
+      preview.indexOf(Buffer.from(fgBytes).toString('base64')),
+    );
+    await approvePrivatePortion(input.bucket, key, id(4));
+    const exported = await exportApprovedPrivatePortion(input.bucket, key);
+    expect(exported.layers.map((layer) => layer.name)).toEqual([
+      'background.svg',
+      'layer-1.webp',
+      'layer-2.webp',
+    ]);
+    await input.bucket.put(`${key}/layer-2.webp`, new Uint8Array([0]).buffer);
+    await expect(privatePreviewImage(input.bucket, key, record)).rejects.toThrow();
+    await expect(exportApprovedPrivatePortion(input.bucket, key)).rejects.toThrow();
+  });
+  it('rejects a processor composition bound to a different original', async () => {
+    const input = fixture();
+    const payload = readyPayload();
+    payload.portion.composition.source_sha256 = 'a'.repeat(64);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(payload)),
+    );
+    await expect(processPrivateDishPhoto({ ...input, composition: {} })).rejects.toThrow(
+      'composition_provenance_mismatch',
+    );
+    expect(input.bucket.put).not.toHaveBeenCalled();
+  });
+});
+
+it('keeps an existing generated review separate from an explicit original-angle request', async () => {
+  const input = fixture();
+  const processor = vi.fn(async () => Response.json(readyPayload()));
+  vi.stubGlobal('fetch', processor);
+  await processPrivateDishPhoto({ ...input, composition: {} });
+  await expect(
+    processPrivateDishPhoto({ ...input, composition: { useOriginalAngle: true } }),
+  ).rejects.toThrow('another_angle_already_processed');
+  expect(processor).toHaveBeenCalledOnce();
+});
+
+it('rejects approval of a composition the owner did not preview', async () => {
+  const input = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+  input.env.INGESTION_REPORTS_BUCKET = input.bucket;
+  const payload = readyPayload();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(payload)),
+  );
+  await processPrivateDishPhoto({ ...input, composition: {} });
+  const app = portionApp();
+  const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+  const headers = { Authorization: 'Bearer staff-token', 'Content-Type': 'application/json' };
+  const stale = await app.request(
+    `${url}/approve`,
+    { method: 'POST', headers, body: JSON.stringify({ expectedPortionSha256: 'f'.repeat(64) }) },
+    input.env,
+  );
+  expect(stale.status).toBe(409);
+  expect(
+    (await app.request(`${url}/image?review=${'f'.repeat(64)}`, { headers }, input.env)).status,
+  ).toBe(409);
+  expect(input.bucket.put).not.toHaveBeenCalledWith(
+    expect.stringContaining('/approval.json'),
+    expect.anything(),
+  );
 });

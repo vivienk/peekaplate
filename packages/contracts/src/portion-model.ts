@@ -27,7 +27,9 @@ export const PrivatePortionModelV1Schema = z
     source_photo_id: z.uuid(),
     source_photo_sha256: sha256,
     source_angle_sha256: sha256.optional(),
-    generation_input: z.enum(['source_photo', 'approved_angle']).optional(),
+    source_portion_sha256: sha256.optional(),
+    source_reference_sha256: sha256.optional(),
+    generation_input: z.enum(['source_photo', 'approved_angle', 'approved_composition']).optional(),
     provider: z.enum(['tripo', 'meshy']),
     storage_key: modelKey,
     sha256,
@@ -37,6 +39,14 @@ export const PrivatePortionModelV1Schema = z
     geometry_is_estimated: z.literal(true),
   })
   .superRefine((value, ctx) => {
+    if (
+      value.generation_input === 'approved_composition' &&
+      (!value.source_portion_sha256 || !value.source_reference_sha256)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Composition generation requires approved manifest and flattened reference hashes',
+      });
     if (value.generation_input === 'approved_angle' && !value.source_angle_sha256)
       ctx.addIssue({
         code: 'custom',
@@ -58,7 +68,9 @@ export const PublicPortionModelV1Schema = z
     dish_revision_id: z.uuid(),
     source_photo_sha256: sha256,
     source_angle_sha256: sha256.optional(),
-    generation_input: z.enum(['source_photo', 'approved_angle']).optional(),
+    source_portion_sha256: sha256.optional(),
+    source_reference_sha256: sha256.optional(),
+    generation_input: z.enum(['source_photo', 'approved_angle', 'approved_composition']).optional(),
     owner_approval_id: z.uuid(),
     provider: z.enum(['tripo', 'meshy']),
     url: httpsModelUrl,
@@ -68,6 +80,14 @@ export const PublicPortionModelV1Schema = z
     geometry_is_estimated: z.literal(true),
   })
   .superRefine((value, ctx) => {
+    if (
+      value.generation_input === 'approved_composition' &&
+      (!value.source_portion_sha256 || !value.source_reference_sha256)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Composition generation requires approved manifest and flattened reference hashes',
+      });
     if (value.generation_input === 'approved_angle' && !value.source_angle_sha256) {
       ctx.addIssue({
         code: 'custom',

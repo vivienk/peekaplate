@@ -58,6 +58,7 @@ export default {
         sourceKey: 'source',
         sourceHash: createHash('sha256').update(source).digest('hex'),
         sourceSize: source.byteLength,
+        composition: {},
       });
       return Response.json({ status: record.status, requests, containerRequests });
     } catch {

@@ -6015,3 +6015,80 @@ Post-develop CI found an existing auth walkthrough race: the composer is enabled
 before its async report request completes. Wait for the expected request count
 with expect.poll instead of treating input enablement as report-load evidence.
 Production OCR dry-run successfully built its container without deployment.
+
+## 2026-11-29 #301 local install
+
+`pnpm install --frozen-lockfile` refused Node 24.14.0; this checkout requires
+24.16.0. A diagnostic install uses `--config.engine-strict=false`; it does not
+establish validation on the supported runtime. No dependency versions changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:35:37.018Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T06:41:54.558Z","exitCode":1}
+```
+
+## 2026-11-29 #301 verification observations
+
+Initial focused tests exposed outdated assumptions about standalone angles, a single foreground, and the 220-second deadline. Updated tests cover the new composition and retained legacy behavior. The camera's first-image selection became a real background-selection regression; it now receives a flattened composition. Python retained-photo tests caught a filename regression; original photo extensions were restored. The first full unit run passed 2800 tests but timed out in synthetic-staging-activity and console security-header build tests at five seconds under concurrent local load; isolated reruns are required. The initially reused Python environment lacked Pillow; a dedicated local test environment was installed. CairoSVG required an unavailable native library and was not added to project dependencies; the importer uses pinned resvg-py instead.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T06:48:29.156Z","exitCode":1}
+```
+
+## 2026-11-29 #301 review corrections
+
+Independent review caught the extraction host's binary-only request gate, absent angle configuration/egress, reference-change approval race, composed-path retention omissions and a 10 MB model-import source bound below the 12 MB upload contract. Corrections add the real-host composition transport, explicit opt-in angle egress, manifest tokens on preview/approval, cleanup path coverage and separate source/model bounds. Regressions exercise workerd transport, stale review rejection, generated/manual orphan cleanup and a valid original above 10 MB. Manual references no longer construct an unused angle provider.
+
+The next full unit run passed 2803 tests; script tests exposed macOS `/var` versus `/private/var` temporary-path assumptions in app-site helpers. No app-site code was changed; verification retries with a canonical temporary directory.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T06:52:17.624Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-11-30T06:58:22.611Z","exitCode":1}
+```
+
+The first database run overlapped browser servers, causing port conflicts and timeouts, and exposed legacy private preview/export lookup regressions. Commit c8a1f640 restores legacy lookup only for non-generation reads without a selected reference or new composition record. The approval fixture now obtains the actual manifest token, with explicit response typing. An isolated `pnpm verify test:db` rerun passed all 18 pgTAP suites and 217 integration tests, plus the local Worker smoke check. The corrected token flow also passed all three focused owner browser tests.
+
+The final script pass detected a stale PR147 ingestion fingerprint after processor changes. Regenerated `portion-fixtures.json` through `pnpm ingest:portion-fixtures` with the dedicated Python environment. The generator verified all six original transparent image bytes and unchanged visual layers; only the pipeline fingerprint, derived asset IDs and new non-composition provenance fields changed. `scripts/generate-fixture-portions.test.mjs` is the regression check.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T07:06:31.801Z","exitCode":1}
+```
+
+## 2026-11-30 PR304 browser review follow-up
+
+Exact-head CI fb42c779 failed the published-menu desktop/mobile tests because they still selected the renamed Show review candidate control. The test now selects Show portion preview and retains its subsequent photo-restoration and analytics assertions. The owner-workspace scenario also timed out at Complete verification in CI; it passed in isolation and in a complete 97-test local run, so no application defect was established. Its test now waits for the automatic save before explicit Continue and asserts the review heading, preventing the automatic save notice from standing in for navigation evidence.
+
+After correcting the label, the full published-flow test exposed another outdated assumption: it waited for a foreground 404 although sorted composition loading stops at the first failed background. The response waiter now recognizes any manifest layer failure and retains all original-photo fallback assertions. Both original failures were observed locally before their respective test corrections.
+
+PASS (Node 24.16.0): pnpm exec playwright test --config playwright.workspace.config.ts --workers=2 --reporter=line: 97 tests before the synchronization change. PASS after that change: the same command with --grep "records every connected owner page" --repeat-each=3: six tests. PASS: pnpm exec playwright test --config playwright.portion-published.config.ts --reporter=line: two tests, including analytics, camera, GPC and card/detail fallback.
+
+## 2026-11-30 Single-photo 2.5D review path
+
+Both #304 review lanes found that an already suitable original required a second
+upload or a configured angle provider, and the processor accepted the original
+bytes back as successful generation. A confirmed original now reuses the same
+source, records matching reference provenance and requires the same manifest
+approval. Byte-identical generated responses fall back. The workspace browser
+fixture verifies explicit recovery without another upload, alongside the photo
+rights and suggestion gates. Python model-import tests run on Linux because
+the existing model job lock uses fcntl.
+
+GitHub CI run 46453037421 exposed a fixture that returned the original bytes
+as a successful generated reference. The composition parity test now uses a
+distinct shared reference. A separate regression verifies that an unchanged
+provider response retains the original image and produces no approved layers.
+The same run found a Screen 13 test still expecting the removed static angle on
+legacy menus. It now checks the original image, logo, private asset access and
+absence of a separate angle image.

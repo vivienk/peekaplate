@@ -52,6 +52,7 @@ export function DishFormView({
   portionReview,
   onApprovePortion,
   onGeneratePortion,
+  allowOriginalAngle = false,
 }: {
   ed: Extract<EditState, { step: 'form' | 'review' }>;
   setEd: (e: EditState) => void;
@@ -94,7 +95,8 @@ export function DishFormView({
     approved?: boolean;
   };
   onApprovePortion?: () => void;
-  onGeneratePortion?: () => void;
+  onGeneratePortion?: (useOriginalAngle?: boolean) => void;
+  allowOriginalAngle?: boolean;
 }) {
   const dr = ed.draft;
   const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
@@ -401,6 +403,17 @@ export function DishFormView({
                 )}
                 {onGeneratePortion && !portionReview?.approved && pendingSuggestions && (
                   <p>Review the suggested ingredients and allergens before saving for 2.5D.</p>
+                )}
+                {onGeneratePortion && allowOriginalAngle && portionReview?.status === 'failed' && (
+                  <Btn
+                    kind="outlined"
+                    size="md"
+                    type="button"
+                    disabled={busy || !dr.upload || !dr.rights || pendingSuggestions}
+                    onClick={() => onGeneratePortion(true)}
+                  >
+                    Use original as three-quarter reference
+                  </Btn>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
                   <>
