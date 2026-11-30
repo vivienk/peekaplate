@@ -31,6 +31,9 @@ describe('owner question period', () => {
 
   it.each([
     ['Show the last week dish report', '2026-11-22', '2026-11-29'],
+    ['Give me the last week’s report of dishes', '2026-11-22', '2026-11-29'],
+    ["Give me the past week's report of dishes", '2026-11-23', '2026-11-30'],
+    ['Give me the past week’s report of dishes', '2026-11-23', '2026-11-30'],
     ['Show the dish summary from the past week?', '2026-11-23', '2026-11-30'],
     ['Which dish had the most visits this week?', '2026-11-29', '2026-12-01'],
   ])('retains the existing weekly report intent for %s', (question, start, end) => {

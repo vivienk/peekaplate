@@ -103,7 +103,10 @@ function overviewMetric(summary: OverviewSummary | undefined, key: OverviewMetri
   return {
     value: display(current, false),
     ...(observed && key === 'avg_interaction_time_seconds' ? { unit: 's' } : {}),
-    foot: `Previous period: ${display(summary?.baseline[key])}`,
+    foot:
+      key === 'verified_orders' && current?.status === 'MISSING'
+        ? 'Requires verified order data.'
+        : `Previous period: ${display(summary?.baseline[key])}`,
     tag: <Lab k={observed ? (key === 'verified_orders' ? 'ver' : 'obs') : 'unk'} />,
   };
 }
@@ -761,7 +764,9 @@ export function Report({
             </span>
           </div>
           {live ? (
-            <p className="rpt-rec">No validated suggested action is available here.</p>
+            <p className="rpt-rec">
+              Choose a reporting period with recorded menu visits or dish opens to see a suggestion.
+            </p>
           ) : mode === 'edit' ? (
             <div className="field">
               <label htmlFor="rep-ed">Edit the wording</label>
@@ -1714,7 +1719,7 @@ export function LivePerf({
             ? 'No dishes match your search.'
             : batch
               ? 'Dish metrics appear when enough eligible visits are recorded in a completed batch.'
-              : 'Measurements are unavailable for this report period.'}
+              : 'No measured dish activity for this period. Choose another date range to see recorded activity.'}
         </div>
       </section>
     );

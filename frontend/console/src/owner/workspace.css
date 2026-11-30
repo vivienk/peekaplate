@@ -53,8 +53,8 @@
   font-size: var(--pp-font-size-small);
   line-height: var(--pp-line-height-small);
 }
-/* Preserve the authored mobile stack; desktop panels stay available during central scrolling. */
-@media (min-width: 1100px) {
+/* PR172 places the live AI beside the report above the tablet breakpoint. */
+@media (min-width: 901px) {
   .owner-workspace .owner-shell {
     flex-wrap: nowrap;
     height: 100dvh;
@@ -79,7 +79,7 @@
     flex: 1 1 0;
   }
   .owner-workspace .owner-ai {
-    flex: 0 0 300px;
+    flex: 0 0 360px;
     border-top: 0;
     border-left: 1px solid var(--pp-role-outline-variant);
     overflow: hidden;
@@ -91,14 +91,6 @@
   .owner-workspace .owner-ai__head,
   .owner-workspace .owner-ai__composer {
     flex-shrink: 0;
-  }
-}
-@media (min-width: 1280px) {
-  .owner-workspace .owner-sidebar {
-    flex-basis: 260px;
-  }
-  .owner-workspace .owner-ai {
-    flex-basis: 360px;
   }
 }
 .owner-workspace .stack {
@@ -237,4 +229,88 @@
 }
 .owner-workspace .eyebrow {
   font-size: var(--pp-font-size-small);
+}
+
+@media (min-width: 901px) and (max-width: 1200px) {
+  .owner-workspace .owner-sidebar {
+    flex-basis: 76px;
+    padding-inline: var(--pp-space-12);
+  }
+  .owner-workspace .owner-ai {
+    flex-basis: 320px;
+  }
+  .owner-workspace .owner-brand {
+    display: flex;
+    justify-content: center;
+    padding: 0;
+  }
+  .owner-workspace .owner-brand__name,
+  .owner-workspace .owner-brand__sub,
+  .owner-workspace .owner-identity,
+  .owner-workspace .owner-nav-label,
+  .owner-workspace .owner-nav-hint,
+  .owner-workspace .owner-nav__text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .owner-workspace .owner-nav__item {
+    position: relative;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .owner-workspace .owner-nav__item > img,
+  .owner-workspace .owner-nav__item[aria-current="page"]::after {
+    position: absolute;
+    right: 3px;
+  }
+}
+
+@media (max-width: 900px) {
+  .owner-workspace .owner-shell {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+  .owner-workspace .owner-sidebar {
+    flex: none;
+    border-right: 0;
+  }
+  .owner-workspace .owner-ask-ai {
+    flex: none;
+  }
+  .owner-workspace .scrim {
+    position: fixed;
+    inset: 0;
+    background: color-mix(in srgb, var(--pp-color-gray-900) 35%, transparent);
+    z-index: 40;
+  }
+  .owner-workspace .drawer-p {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(480px, 100vw);
+    display: flex;
+    flex-direction: column;
+    background: var(--pp-role-surface);
+    z-index: 41;
+  }
+  .owner-workspace .owner-ai-drawer__close {
+    padding: var(--pp-space-8) var(--pp-space-16) 0;
+    text-align: right;
+  }
+  .owner-workspace .drawer-p > .owner-ai {
+    flex: 1 1 0;
+    min-height: 0;
+    border: 0;
+  }
+  .owner-workspace .drawer-p .owner-ai__body {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .owner-workspace .drawer-p .owner-ai__head,
+  .owner-workspace .drawer-p .owner-ai__composer {
+    flex-shrink: 0;
+  }
 }

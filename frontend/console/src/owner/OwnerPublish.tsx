@@ -47,6 +47,8 @@ export function OwnerPublish({
   const [menus, setMenus] = useState<PreparedMenu[]>([]);
   const [preview, setPreview] = useState<PreparedMenuPreview | null>(null);
   const [presentation, setPresentation] = useState<PreparedMenuPreview | null>(null);
+  const [previewAssetUrls, setPreviewAssetUrls] = useState<Record<string, string>>({});
+  const [missingPortionAsset, setMissingPortionAsset] = useState(false);
   const previewPhotos = useRef<string[]>([]);
   const clearPreviewPhotos = () => {
     for (const url of previewPhotos.current) URL.revokeObjectURL(url);
@@ -159,6 +161,7 @@ export function OwnerPublish({
   async function loadPreview(client: OwnerMenuClient, valid: () => boolean, menu: PreparedMenu) {
     setPreview(null);
     setPresentation(null);
+    setMissingPortionAsset(false);
     clearPreviewPhotos();
     setLink('');
     setPublished(false);
@@ -168,21 +171,51 @@ export function OwnerPublish({
     // The verified content/hash remains untouched. Only this presentation copy gets object URLs.
     const shown = structuredClone(value);
     try {
-      for (const category of shown.content.categories)
-        for (const dish of category.dishes) {
-          if (!dish.complete || !dish.images) continue;
-          const image = dish.images.card;
-          if (!image.url.startsWith(`${apiBase}/public/prepared-assets/`)) continue;
+      const urls = new Map<string, boolean>();
+      const collect = (value: unknown, optionalPortion = false): void => {
+        if (!value || typeof value !== 'object') return;
+        for (const [key, item] of Object.entries(value)) {
+          if (
+            key === 'url' &&
+            typeof item === 'string' &&
+            item.startsWith(`${apiBase}/public/prepared-assets/`)
+          )
+            urls.set(item, optionalPortion && (urls.get(item) ?? true));
+          else if (typeof item === 'object')
+            collect(
+              item,
+              optionalPortion || ['portion', 'portion_angle', 'portion_model'].includes(key),
+            );
+        }
+      };
+      collect(shown.content);
+      const resolved: Record<string, string> = {};
+      for (const [url, optionalPortion] of urls) {
+        try {
           const blob = await client.readPreparedPreviewAsset(
             venueId,
             menu.menuId,
             menu.menuRevisionId,
-            image.url,
+            url,
           );
           if (!valid()) return;
-          image.url = URL.createObjectURL(blob);
-          previewPhotos.current.push(image.url);
+          const local = URL.createObjectURL(blob);
+          resolved[url] = local;
+          previewPhotos.current.push(local);
+        } catch (reason) {
+          if (!valid()) return;
+          if (
+            !(
+              optionalPortion &&
+              reason instanceof OwnerMenuApiError &&
+              (reason.status === 404 || reason.code === 'invalid_response')
+            )
+          )
+            throw reason;
+          setMissingPortionAsset(true);
         }
+      }
+      setPreviewAssetUrls(resolved);
     } catch (error) {
       clearPreviewPhotos();
       throw error;
@@ -200,7 +233,7 @@ export function OwnerPublish({
   const open = (menu: PreparedMenu) => run((client, valid) => loadPreview(client, valid, menu));
   const publish = () =>
     run(async (client, valid) => {
-      if (!preview) return;
+      if (!preview || missingPortionAsset) return;
       const menu = preview.menu;
       attempt.current ??= { approveId: newCommandId(), publishId: newCommandId() };
       const request = attempt.current;
@@ -303,9 +336,15 @@ export function OwnerPublish({
       dishCount={complete}
       categoryCount={categories.length}
       dinerUrl={link || null}
-      phoneContent={presentation && <DraftMenu preview={presentation} />}
-      dishesMissingDetails={complete === 0 ? Math.max(1, dishes.length) : 0}
-      notReadyBody="None of this menu’s dishes is ready to display yet. Return to your dishes, then prepare the menu again."
+      phoneContent={
+        presentation && <DraftMenu preview={presentation} assetUrls={previewAssetUrls} />
+      }
+      dishesMissingDetails={missingPortionAsset || complete === 0 ? Math.max(1, dishes.length) : 0}
+      notReadyBody={
+        missingPortionAsset
+          ? 'A portion preview could not be verified. The original photos are shown. Return to your dishes and prepare the menu again.'
+          : 'None of this menu’s dishes is ready to display yet. Return to your dishes, then prepare the menu again.'
+      }
       publishing={busy}
       publishFailed={error || false}
       published={published}

@@ -68,7 +68,7 @@ export type Dish = IncompleteDish | CompleteDish;
 export type MenuCategory = { categoryId: string; name: string; dishes: Dish[] };
 
 export type Menu = {
-  source: 'fixture' | 'published';
+  source: 'fixture' | 'published' | 'draft';
   // Visible label screens must show for non-published data, e.g. "Fixture data".
   notice: string | null;
   // Restaurant and menu identity, e.g. so Saved dishes are stored per restaurant (DIN-02).

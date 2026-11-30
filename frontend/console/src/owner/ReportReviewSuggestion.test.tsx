@@ -77,7 +77,7 @@ describe('report review suggestions', () => {
     expect(deriveReportReviewSuggestion(value)?.evidence).not.toContain('restaurant visits');
     value.summary!.current.dish_opens = missing;
     expect(deriveReportReviewSuggestion(value)).toBeNull();
-    for (const status of ['STALE', 'ERROR', 'EMPTY'] as const) {
+    for (const status of ['STALE', 'ERROR'] as const) {
       const unusable = report();
       unusable.report_metadata.report_status = status;
       expect(deriveReportReviewSuggestion(unusable)).toBeNull();
@@ -85,5 +85,29 @@ describe('report review suggestions', () => {
     const stale = report();
     stale.report_metadata.freshness.is_stale = true;
     expect(deriveReportReviewSuggestion(stale)).toBeNull();
+  });
+
+  it('uses recorded restaurant activity when the signed report has no dish measurements', () => {
+    const value = report();
+    value.dishes = [];
+    value.report_metadata.report_status = 'EMPTY';
+    expect(deriveReportReviewSuggestion(value)).toMatchObject({
+      text: 'Review the menu descriptions against the approved dish details.',
+      evidence: expect.stringContaining('92 recorded restaurant visits. 293 recorded dish opens.'),
+    });
+    value.summary!.current.menu_sessions = missing;
+    value.summary!.current.dish_opens = missing;
+    expect(deriveReportReviewSuggestion(value)).toBeNull();
+  });
+
+  it('labels the previous period when the selected period has no observed activity', () => {
+    const value = report();
+    const summary = value.summary!;
+    summary.current = { ...summary.current, menu_sessions: missing, dish_opens: missing };
+    expect(deriveReportReviewSuggestion(value)).toMatchObject({
+      text: 'Review the menu descriptions against the approved dish details.',
+      period: expect.stringContaining('Previous restaurant activity period: Oct 11'),
+      evidence: expect.stringContaining('92 recorded restaurant visits. 293 recorded dish opens.'),
+    });
   });
 });

@@ -26,3 +26,5 @@ Accepted decisions express intent, not proof of completed implementation. Review
 - [0019 — Single-session production owner reporting](0019-production-single-session-reporting.md) — Proposed; removes the minimum session count from the San Francisco day report.
 - [0020 — Today’s Dish Performance in production](0020-production-today-dish-performance.md) — Proposed; measures eligible dish activity within the current Pacific day.
 - [0021 — Single-session measurements in historical ranges](0021-historical-range-opening-days.md) — Proposed; reports one eligible visit in an explicit owner range.
+
+- [0022 — Owner-reviewed estimated portion compositions](0022-approved-estimated-composition.md) — Explicit issue 301 implementation scope; hosted and production acceptance pending.

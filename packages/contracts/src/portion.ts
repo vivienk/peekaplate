@@ -84,6 +84,16 @@ export const PublicPortionSchema = z
     dish_revision_id: z.uuid(),
     width: z.number().int().positive().max(2048),
     height: z.number().int().positive().max(2048),
+    composition: z
+      .strictObject({
+        schema_version: z.literal(1),
+        source_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        reference_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        reference_photo_id: z.uuid().optional(),
+        normalization: z.enum(['manual', 'generated', 'original']),
+        geometry_is_estimated: z.literal(true),
+      })
+      .optional(),
     motion: z
       .strictObject({
         max_yaw_degrees: z.number().min(0).max(3),
@@ -124,6 +134,22 @@ export const PublicPortionSchema = z
   .superRefine((value, ctx) => {
     const measured = value.physical_size;
     if (
+      value.composition &&
+      (measured ||
+        (value.composition.normalization === 'manual') !==
+          Boolean(value.composition.reference_photo_id) ||
+        (value.composition.normalization === 'original' &&
+          value.composition.source_sha256 !== value.composition.reference_sha256) ||
+        (value.composition.normalization === 'generated' &&
+          value.composition.source_sha256 === value.composition.reference_sha256))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Estimated composition requires matching reference provenance and cannot carry original-photo calibration',
+      });
+    }
+    if (
       measured &&
       (value.layers.filter((layer) => layer.depth > 0).length !== 1 ||
         value.layers.find((layer) => layer.depth > 0)?.sha256 !== measured.foreground_sha256 ||
@@ -152,3 +178,11 @@ export const PublicPortionSchema = z
   });
 
 export type PublicPortion = z.infer<typeof PublicPortionSchema>;
+
+/** Stable private storage names; preserve historical two-layer exports. */
+export function portionLayerName(portion: PublicPortion, index: number): string {
+  const layer = portion.layers[index];
+  if (!layer) throw new Error('Invalid portion layer index');
+  if (layer.depth === 0) return 'background.svg';
+  return portion.layers.length === 2 ? 'dish.webp' : `layer-${index}.webp`;
+}

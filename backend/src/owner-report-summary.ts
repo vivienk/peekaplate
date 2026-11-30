@@ -176,6 +176,7 @@ export async function readOwnerReportSummary(
   settledBaseline?: OwnerReportSummary['baseline'],
   dateRange = false,
   rangeDishCutover?: Date,
+  includeCurrentDayTiming = false,
 ): Promise<OwnerReportSummary> {
   const start = new Date(now.getTime() - durationMs);
   const baselineStart = dayBaselineStart ?? new Date(start.getTime() - durationMs);
@@ -209,7 +210,8 @@ export async function readOwnerReportSummary(
     currentRow,
     productionBatch,
     protectSmallCohorts,
-    !dayBaselineStart && (!rangeDishCutover || start >= rangeDishCutover),
+    includeCurrentDayTiming ||
+      (!dayBaselineStart && (!rangeDishCutover || start >= rangeDishCutover)),
   );
   const baseline =
     settledBaseline ??
