@@ -8,6 +8,7 @@ from PIL import Image
 from fastapi import Request
 from .ingredient_icon_generation import GeminiImageProvider, generation_request, complete_generation
 from .ingredient_icons import IconStore
+from .ingredient_openrouter import OpenRouterImageProvider
 
 
 def generate_candidate(label, *, provider=None):
@@ -15,7 +16,9 @@ def generate_candidate(label, *, provider=None):
             or label != " ".join(unicodedata.normalize("NFKC", label).lower().split())
             or any(not (char.isalpha() or char in " '-") for char in label)):
         raise ValueError("Invalid ingredient label")
-    provider = provider or GeminiImageProvider(os.environ.get("GEMINI_API_KEY"))
+    provider = provider or (OpenRouterImageProvider(os.environ["OPENROUTER_API_KEY"])
+                            if os.environ.get("OPENROUTER_API_KEY")
+                            else GeminiImageProvider(os.environ.get("GEMINI_API_KEY")))
     request = generation_request(label, provider=provider.name, model=provider.model)
     data = provider.generate(request)
     # PNG is the approved delivery format. Normalize before storing/reviewing, never after review.

@@ -959,7 +959,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "d5b665e2cc0b43d0b49492992fe69a9f34461ffc3d370bfd172099a93ec5c80f"
+      "sourceFingerprint": "83fe273654830e5a54fd6d25a1ed01b7c43a1082008d6a1648f95d68d5ff3c12"
     },
     {
       "id": "agents",
@@ -1158,7 +1158,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_vision_ingredient_handoff.py",
         "processing/tests/test_vision_structured_output.py",
         "processing/src/peekaplate_processing/ingredient_icon_service.py",
-        "processing/tests/test_ingredient_icon_service.py"
+        "processing/tests/test_ingredient_icon_service.py",
+        "processing/src/peekaplate_processing/ingredient_openrouter.py",
+        "processing/tests/test_ingredient_openrouter.py",
+        "scripts/probe-ingredient-openrouter.py"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -1167,7 +1170,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "565d035bdbbc88705f52f57ab97509926a21a6379a74cd194461039711fbd805"
+      "sourceFingerprint": "5178dda27abfbe3850ceb1df58de86b3ddb2fc41c0f1ad4fe151964ee0354b8f"
     },
     {
       "id": "assets",
