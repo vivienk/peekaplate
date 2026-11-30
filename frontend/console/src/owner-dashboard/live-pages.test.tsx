@@ -94,9 +94,16 @@ describe('authored dashboard pages with live inputs', () => {
     noSamples(html);
   });
 
-  it.each([0, 12.75, 54.992, 15.529411764705882])(
-    'uses the existing cards for validated totals, average %s and explicit prior periods',
-    (average) => {
+  it.each([
+    { average: 0, expectedAverage: '0' },
+    { average: 0.001, expectedAverage: '&lt;0.01' },
+    { average: 0.0049, expectedAverage: '&lt;0.01' },
+    { average: 12.75, expectedAverage: '12.75' },
+    { average: 54.992, expectedAverage: '54.99' },
+    { average: 15.529411764705882, expectedAverage: '15.53' },
+  ])(
+    'uses the existing cards for validated totals, average $average and explicit prior periods',
+    ({ average, expectedAverage }) => {
       const missing = { value: null, status: 'MISSING' as const };
       const current = {
         menu_sessions: { value: 20, status: 'NORMAL' as const },
@@ -134,9 +141,6 @@ describe('authored dashboard pages with live inputs', () => {
       expect(cards[0]).toContain('<div class="v num">20</div>');
       expect(cards[0]).toContain('Previous period: 15');
       expect(cards[1]).toContain('<div class="v num">42</div>');
-      const expectedAverage =
-        average === 54.992 ? '54.99' : average === 15.529411764705882 ? '15.53' : String(average);
-
       expect(cards[2]).toContain(`<div class="v num">${expectedAverage}<small>s</small></div>`);
       expect(cards[2]).toContain('Previous period: Not enough visits yet');
       expect(cards[3]).toContain('Unavailable');

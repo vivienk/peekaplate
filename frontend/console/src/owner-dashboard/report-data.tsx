@@ -1,5 +1,5 @@
 // Report data page: the owner dish report (owner_report.v1) with its display states. Values are
-// shown exactly as the API returns them; nothing is recalculated here. S3-RES-03 connects it to the
+// formatted for display; nothing is recalculated here. S3-RES-03 connects it to the
 // report API (#107). Without the API settings (static previews) it shows a saved copy of a report
 // from Uneeza's synthetic P0 v2 data, labelled as such.
 import {
@@ -13,6 +13,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react';
 import { type LiveMenuRow, LivePerf } from './pages';
 import { fetchOwnerReport, type ReportState } from './report-api';
+import { formatOwnerReportValue } from './report-format';
 import { Note } from './ui';
 import { UNEEZA_REPORT } from './uneeza-report';
 
@@ -35,12 +36,6 @@ const STATUS_TEXT: Record<Exclude<Status, 'NORMAL' | 'VALID_ZERO'>, string> = {
   STALE: 'Out of date',
   EVIDENCE_CHECK_FAILED: 'Couldn’t verify',
 };
-
-export function formatOwnerReportValue(value: number, kind: Kind): string {
-  if (kind === 'rate') return `${Math.round(value * 1000) / 10}%`;
-  if (kind === 'seconds') return `${value.toLocaleString('en-US', { maximumFractionDigits: 2 })} s`;
-  return value.toLocaleString('en-US');
-}
 
 function show(cell: Cell, kind: Kind) {
   if (cell.status !== 'NORMAL' && cell.status !== 'VALID_ZERO') {

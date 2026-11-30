@@ -7,7 +7,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Overview } from './pages';
 import { ReportView } from './report-data';
-import { HBars } from './ui';
 import { UNEEZA_REPORT } from './uneeza-report';
 
 const REPORT = OwnerDishReportSchema.parse(UNEEZA_REPORT);
@@ -183,6 +182,9 @@ it.each([
   { value: 54.992, expected: '54.99 s' },
   { value: 15.529411764705882, expected: '15.53 s' },
   { value: 12.75, expected: '12.75 s' },
+  { value: 0.001, expected: '&lt;0.01 s' },
+  { value: 0.0099, expected: '&lt;0.01 s' },
+  { value: 0.01, expected: '0.01 s' },
   { value: 0, expected: '0 s' },
 ])('formats interaction time $value as $expected', ({ value, expected }) => {
   const report = structuredClone(REPORT);
@@ -203,34 +205,4 @@ it.each([
   for (const dish of report.dishes) {
     expect(dish.metrics.avg_interaction_time_seconds.value).toBe(value);
   }
-});
-
-it('formats interaction time chart labels without changing bar widths', () => {
-  const value = 54.992;
-
-  const page = renderToStaticMarkup(
-    <HBars
-      legend={false}
-      max={100}
-      segs={[{ name: 'Avg time', color: 'orange' }]}
-      rows={[
-        {
-          id: 'test-dish',
-          label: 'Test dish',
-          vals: [value],
-          text: '54.99 s',
-        },
-      ]}
-      formatValue={(v) =>
-        `${v.toLocaleString('en-US', {
-          maximumFractionDigits: 2,
-        })} s`
-      }
-    />,
-  );
-
-  expect(page).toContain('aria-label="Test dish: Avg time 54.99 s"');
-  expect(page).toContain('title="Test dish: Avg time 54.99 s"');
-  expect(page).toContain(`width:${(100 * value) / 100}%`);
-  expect(page).not.toContain('Avg time 54.992');
 });

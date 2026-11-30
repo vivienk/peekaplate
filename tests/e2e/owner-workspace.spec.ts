@@ -1173,6 +1173,11 @@ for (const width of [1440, 390]) {
     workspace.published = () => state.publicationVersion > 0;
     await signIn(page);
     const question = page.getByRole('textbox', { name: 'Ask a report question' });
+    const expectAiAvailable = async () => {
+      if (width <= 900) await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
+      await expect(question).toBeEnabled();
+      if (width <= 900) await page.keyboard.press('Escape');
+    };
     await expect(question).toHaveCount(0);
     await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
     await expect(
@@ -1225,9 +1230,9 @@ for (const width of [1440, 390]) {
     // Figma S13: after publishing, the only action is Go to dashboard.
     await page.getByRole('button', { name: 'Go to dashboard' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toHaveCount(0);
-    await expect(question).toBeEnabled();
+    await expectAiAvailable();
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await expect(question).toBeEnabled();
+    await expectAiAvailable();
     await page.getByRole('button', { name: 'Review and publish' }).click();
     await expect(page.getByRole('heading', { name: 'Your menu is live' })).toBeVisible();
     expect(state.publishes).toHaveLength(1);
@@ -1322,34 +1327,46 @@ test('prepared publication conflict requires a fresh preview and denied access c
   await expect(page.getByRole('textbox', { name: 'Menu link' })).toHaveCount(0);
 });
 
-test('desktop panels stay in place while the middle scrolls, with account actions tucked away', async ({
-  context,
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 1440, height: 650 });
-  await fixture(context);
-  await signIn(page, undefined, false);
-  await expect(page.locator('.owner-progress')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeHidden();
-  const left = await page.locator('.owner-sidebar').boundingBox();
-  const right = await page.locator('.owner-ai').boundingBox();
-  const heading = page.getByRole('heading', { name: 'Welcome to PeekaPlate' });
-  const before = await heading.boundingBox();
-  await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 500));
-  await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThan(before!.y);
-  expect(await page.locator('.owner-sidebar').boundingBox()).toEqual(left);
-  expect(await page.locator('.owner-ai').boundingBox()).toEqual(right);
-  await page.screenshot({
-    path: testInfo.outputPath('desktop-middle-scrolled.png'),
-    fullPage: true,
+for (const width of [1171, 1440]) {
+  test(`desktop panels stay in place at ${width}px while the middle scrolls, with account actions tucked away`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 650 });
+    await fixture(context);
+    await signIn(page, undefined, false);
+    await expect(page.locator('.owner-progress')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeHidden();
+    const left = await page.locator('.owner-sidebar').boundingBox();
+    const right = await page.locator('.owner-ai').boundingBox();
+    const middle = await page.locator('.owner-main').boundingBox();
+    expect(left!.width).toBe(width <= 1200 ? 76 : 260);
+    expect(right!.width).toBe(width <= 1200 ? 320 : 360);
+    expect(right!.y).toBe(0);
+    expect(right!.x).toBeGreaterThanOrEqual(middle!.x + middle!.width - 1);
+    expect(right!.x + right!.width).toBeLessThanOrEqual(width);
+    await expect(page.locator('.owner-ai input')).toBeInViewport();
+    const heading = page.getByRole('heading', { name: 'Welcome to PeekaPlate' });
+    const before = await heading.boundingBox();
+    await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 500));
+    await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThan(before!.y);
+    expect(await page.locator('.owner-sidebar').boundingBox()).toEqual(left);
+    expect(await page.locator('.owner-ai').boundingBox()).toEqual(right);
+    await page.screenshot({
+      path: testInfo.outputPath('desktop-middle-scrolled.png'),
+      fullPage: true,
+    });
+    await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 0));
+    await openAccount(page);
+    await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath('desktop-account-menu.png'),
+      fullPage: true,
+    });
   });
-  await page.locator('.owner-main').evaluate((element) => element.scrollTo(0, 0));
-  await openAccount(page);
-  await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('desktop-account-menu.png'), fullPage: true });
-});
+}
 
 test('long restaurant names fit the dashboard and onboarding account menu', async ({
   context,
@@ -1727,10 +1744,12 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('table')).toBeVisible();
     await capture('owner-report');
     if (process.env.PEEKAPLATE_TEST_OWNER_AI !== 'false') {
+      if (width <= 900) await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
       const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
       await askReportQuestion(panel);
       await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
       await capture('ai-report-synthetic-http');
+      if (width <= 900) await page.keyboard.press('Escape');
     }
     state.reportStatus = 403;
     state.venues = [];
@@ -2691,6 +2710,58 @@ test('the AI panel opens beside the live report and uses only the signed-in owne
   await expect(page.getByRole('complementary', { name: 'PeekaPlate AI' })).toHaveCount(0);
 });
 
+test('live chat uses reference question bubbles, answer cards and evidence for the selected restaurant', async ({
+  context,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1171, height: 800 });
+  const state = await fixture(context, true);
+  state.venues = [venue, otherVenue];
+  state.published = () => true;
+  await signIn(page, undefined, false);
+  await page.getByRole('combobox', { name: 'Restaurant', exact: true }).selectOption(venue.venueId);
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.locator('.owner-overview .kpi').first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('reference-live-overview.png') });
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('button', { name: 'Dish performance', exact: true })
+    .click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  await expect(panel.locator('.owner-chips')).toContainText(venue.name);
+  await expect(panel).not.toContainText('Simple & Quick');
+  await expect(panel.getByRole('button', { name: chartQuestion, exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: chartQuestion, exact: true }).click();
+  const log = panel.getByRole('log', { name: 'Conversation with PeekaPlate AI' });
+  await expect(log.locator('.owner-chat__question')).toHaveText(chartQuestion);
+  await expect(log.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
+  await expect(log.getByText('Matches report', { exact: true })).toBeVisible();
+  await expect(log.getByText('Source: Synthetic test report')).toBeHidden();
+  await log.getByText('Show evidence', { exact: true }).click();
+  await expect(log.getByText('Source: Synthetic test report')).toBeVisible();
+  await expect(
+    log.getByText(`Values checked against the authorized report for ${venue.name}.`),
+  ).toBeVisible();
+  expect(state.analyses).toHaveLength(1);
+  expect(state.analyses[0]?.body).toEqual({ question: chartQuestion });
+  await panel.getByRole('button', { name: 'Show more questions' }).click();
+  const suggestedAction = panel.getByRole('button', {
+    name: 'What is the suggested action?',
+    exact: true,
+  });
+  await expect(suggestedAction).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('reference-live-chat.png'), fullPage: true });
+  await suggestedAction.click();
+  await expect(log.getByRole('heading', { name: 'Suggested action', exact: true })).toBeVisible();
+  expect(state.analyses).toHaveLength(1);
+  await openAccount(page);
+  await page
+    .getByRole('combobox', { name: 'Restaurant', exact: true })
+    .selectOption(otherVenue.venueId);
+  await expect(page.locator('.owner-chat__question')).toHaveCount(0);
+  await expect(page.locator('.owner-chat__answer')).toHaveCount(0);
+});
+
 test('switching restaurant clears the AI result and asks only for the new restaurant', async ({
   context,
   page,
@@ -2754,6 +2825,9 @@ test('the AI answer and requested chart use the displayed report values, includi
 
   await askReportQuestion(panel, 'What was the engagement rate for Bowl?');
   await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
+  await expect(panel.getByText('Unknown', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText(/Values checked against/)).toHaveCount(0);
   await expect(chart).toHaveCount(0);
   await expect(panel.getByText('0%', { exact: true })).toHaveCount(0);
 
@@ -2819,6 +2893,9 @@ test('the AI chart shows recorded dish values with unknown freshness and rejects
   );
   await askReportQuestion(panel, chartQuestion);
   await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
+  await expect(panel.getByText('Unknown', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText(/Values checked against/)).toHaveCount(0);
   await expect(chart).toHaveCount(0);
 });
 
@@ -2836,7 +2913,8 @@ test('an answer for a different period than the report on screen shows no answer
   await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
   await expect(panel.getByText(/Nov 11\s*–\s*12, 2026/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
-  await expect(panel.getByText(/open rate/i)).toHaveCount(0);
+  await expect(panel.locator('.owner-chat__answer').getByText(/open rate/i)).toHaveCount(0);
+  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
   await expect(panel.getByRole('figure')).toHaveCount(0);
 
   // Only the start differs: still no suggestion.
@@ -3281,15 +3359,21 @@ test('a pending analysis cannot restore private output after sign-out and anothe
 test('the live owner AI panel stays usable on mobile with accessible controls', async ({
   context,
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await fixture(context, true);
+  const state = await fixture(context, true);
+  state.published = () => true;
   await signIn(page);
   await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
-  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const launcher = page.getByRole('button', { name: 'Ask AI', exact: true });
+  await expect(launcher).toBeInViewport();
+  await launcher.click();
+  const panel = page.getByRole('dialog', { name: 'Ask PeekaPlate AI' });
   await askReportQuestion(panel, chartQuestion);
-  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeInViewport();
   await expect(panel.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('mobile-live-chat.png') });
   const overflow = await page.evaluate(() => ({
     width: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
@@ -3299,7 +3383,22 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
       .slice(0, 12),
   }));
   expect(overflow.width, JSON.stringify(overflow)).toBeLessThanOrEqual(overflow.viewport);
-  expect((await new AxeBuilder({ page }).include('.owner-ai').analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual(
+    [],
+  );
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(launcher).toBeFocused();
+  await launcher.click();
+  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeInViewport();
+  await page.setViewportSize({ width: 1171, height: 800 });
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(
+    page.getByRole('complementary', { name: 'PeekaPlate AI' }).getByRole('figure', {
+      name: 'Open rate chart',
+    }),
+  ).toBeVisible();
 });
 
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({
@@ -4627,7 +4726,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const historicalDishName = 'Historical Report Bowl';
   const question = `How many visits did ${historicalDishName} have?`;
   const averageQuestion = 'Which dish has more avg time?';
-  const historicalAverage = 27.25;
+  const historicalAverage = 0.001;
   const normal = (value: number) => ({ value, status: 'NORMAL' as const });
   const firstDish = UNEEZA_REPORT.dishes[0]!;
   const historicalDish = {
@@ -4876,8 +4975,26 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
       dishRow.getByRole('cell', { name: String(historicalVisits), exact: true }),
     ).toBeVisible();
     await expect(panel.getByText(/Dish Performance period: Oct 26.*27/)).toBeVisible();
-    const averageValue = `${historicalAverage} s`;
+    const averageValue = '<0.01 s';
     await expect(dishRow.getByRole('cell', { name: averageValue, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Avg time', exact: true }).click();
+    const barName = `${historicalDishName}: Avg time ${averageValue}`;
+    const bar = page.getByRole('img', { name: barName, exact: true }).getByTitle(barName);
+    await expect(bar).toBeVisible();
+    const barWidth = await bar.evaluate((element: HTMLElement) =>
+      Number.parseFloat(element.style.width),
+    );
+    expect(barWidth).toBeCloseTo((100 * historicalAverage) / 12, 7);
+    await page.getByRole('button', { name: 'View as table', exact: true }).click();
+    const timeChart = page
+      .locator('section.card')
+      .filter({ has: page.getByRole('heading', { name: 'Avg time', exact: true }) });
+    await expect(
+      timeChart.getByRole('row').filter({ hasText: historicalDishName }).getByRole('cell', {
+        name: averageValue,
+        exact: true,
+      }),
+    ).toBeVisible();
     await askReportQuestion(panel, averageQuestion);
     await expect(panel.getByRole('listitem').filter({ hasText: historicalDishName })).toContainText(
       averageValue,
