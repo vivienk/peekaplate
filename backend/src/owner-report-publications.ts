@@ -24,6 +24,7 @@ export async function readReportPublications(
   now: Date,
   { start, events }: OwnerReportLiveEvidence,
   earliest: Date,
+  lifetime = false,
 ): Promise<ReportPublication[]> {
   const wanted = await client.query<{ publicationId: string }>(
     `WITH ${TODAY_REPORT_EVIDENCE}
@@ -31,11 +32,11 @@ export async function readReportPublications(
      FROM app_private.owner_observation_v1 obs
      WHERE obs.tenant_id=$1 AND obs.occurred_at >= $2 AND obs.occurred_at < $3
      ${PRODUCTION_REPORT_FILTER}
-     ORDER BY "publicationId" LIMIT ${MAX_PUBLICATIONS + 1}`,
+     ORDER BY "publicationId" ${lifetime ? '' : `LIMIT ${MAX_PUBLICATIONS + 1}`}`,
     [venueId, earliest, now, start, JSON.stringify(events)],
   );
   if (wanted.rows.length === 0) return [];
-  if (wanted.rows.length > MAX_PUBLICATIONS) throw new AuthUnavailableError();
+  if (!lifetime && wanted.rows.length > MAX_PUBLICATIONS) throw new AuthUnavailableError();
 
   const ids = new Set(wanted.rows.map((row) => row.publicationId));
   const published = await client.query<{
@@ -59,8 +60,7 @@ export async function readReportPublications(
        AND e.payload->>'publicationId'=ANY($2::text[])`,
     [venueId, [...ids]],
   );
-  const approved: ReportPublication[] = [];
-  for (const row of published.rows) {
+  async function verify(row: (typeof published.rows)[number]): Promise<ReportPublication> {
     const event = MenuPublicationSchema.safeParse(row.payload);
     if (
       !event.success ||
@@ -78,7 +78,7 @@ export async function readReportPublications(
       bundle: { url: row.url, contentHash: row.hash },
     });
     if (!snapshot) throw new AuthUnavailableError();
-    approved.push({
+    return {
       publicationId: event.data.publicationId,
       dishes: snapshot.content.categories.flatMap((category) =>
         category.dishes
@@ -89,7 +89,14 @@ export async function readReportPublications(
             has_portion: dish.complete && Boolean(dish.portion),
           })),
       ),
-    });
+    };
+  }
+  const approved: ReportPublication[] = [];
+  // Keep several immutable bundle reads in flight without flooding storage on long histories.
+  const batchSize = lifetime ? 4 : 1;
+  for (let i = 0; i < published.rows.length; i += batchSize) {
+    const batch = published.rows.slice(i, i + batchSize);
+    approved.push(...(await Promise.all(batch.map(verify))));
   }
   if (ids.size > 0) throw new AuthUnavailableError();
   return approved;

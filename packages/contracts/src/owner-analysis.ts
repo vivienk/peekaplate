@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OwnerReportRangeSummarySchema } from './owner-report';
 
 export const OwnerAnalysisRequestSchema = z.strictObject({
   dishId: z.uuid(),
@@ -45,6 +46,8 @@ export const OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE =
   'application/vnd.peekaplate.reported-visits+json';
 export const OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE =
   'application/vnd.peekaplate.recorded-report+json';
+export const OWNER_REPORT_DATED_ANALYSIS_MEDIA_TYPE =
+  'application/vnd.peekaplate.dated-analysis+json';
 
 const questionWindow = z.strictObject({ start: z.iso.datetime(), end: z.iso.datetime() });
 const answerPoint = z.strictObject({
@@ -116,6 +119,25 @@ export const OwnerReportQuestionResultSchema = z
       dish_opens: z.number().int().nonnegative().nullable(),
       points: z.array(answerPoint.extend({ value: z.number().int().positive() })).max(20),
       dishWindow: questionWindow.optional(),
+    }),
+    z.strictObject({
+      ...questionReportScope,
+      overview: z.strictObject({ period: z.literal('current') }),
+      status: z.literal('reported_period'),
+      metrics: OwnerReportRangeSummarySchema.shape.current,
+      focus: OwnerReportRangeSummarySchema.shape.current.keyof().optional(),
+    }),
+    z.strictObject({
+      ...questionReportScope,
+      overview: z.undefined().optional(),
+      status: z.literal('reported_dishes'),
+      dishIds: z.array(z.uuid()).min(1).max(20),
+    }),
+    z.strictObject({
+      ...questionReportScope,
+      overview: z.strictObject({ period: z.literal('current') }),
+      status: z.literal('reported_trend'),
+      days: OwnerReportRangeSummarySchema.shape.daily_opens.unwrap().shape.current,
     }),
     z.strictObject({
       ...questionReportScope,

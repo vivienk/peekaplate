@@ -6233,6 +6233,19 @@ Candidate review database tests cover rejection during approval upload, exact
 preview matching, and idempotent approval replay. The legacy replay test now
 selects the exact artwork stream label, keeping other fixtures' events separate.
 
+## 2026-11-30 — owner AI conversation
+
+The first #314 CI run rejected an incomplete PR description. The updated
+description follows the repository template and is checked by `pr:check`.
+The auth and workspace browser configs share a fixed development port, so
+their local checks run in sequence.
+
+The conversation regression covers a valid dated answer followed by a
+reference expiry on the active report. The reload control remains visible and
+the retry draft and earlier answer are retained. The same browser fixture
+checks that a follow-up reads the earlier completed date window and that a
+changed chart point never replaces a valid result.
+
 ## 2026-11-30 — reviewed ingredient generation eligibility
 
 Signed-in production acceptance showed an empty candidate list although reviewed

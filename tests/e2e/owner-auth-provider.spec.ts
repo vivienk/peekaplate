@@ -229,9 +229,10 @@ test('production deep links resume after sign-in and keep orientation through br
     await question.fill(soupQuestion);
     await sendQuestion.click();
     await expect(
-      page.getByText(
-        'There is not enough verified evidence in this report to answer that question.',
-      ),
+      page
+        .locator('[data-chat-turn]')
+        .last()
+        .getByText('There is not enough verified evidence in this report to answer that question.'),
     ).toBeVisible();
   };
   await askAboutSoup();
@@ -634,6 +635,7 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
   await expect(page.getByRole('heading', { name: 'How your menu did this period' })).toBeVisible();
   const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
   const input = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const latest = panel.locator('[data-chat-turn]').last();
   async function ask(question: string) {
     await input.fill(question);
     await panel.getByRole('button', { name: 'Send question' }).click();
@@ -646,18 +648,18 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
   await expect(panel.getByRole('heading', { name: 'Restaurant-wide dish opens' })).toBeVisible();
   await expect(panel.getByText('11', { exact: true })).toBeVisible();
   await ask('Compare dish opens for the current and previous periods');
-  await expect(panel.getByText('11', { exact: true })).toBeVisible();
-  await expect(panel.getByText('10', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/^Current Overview period:/)).toBeVisible();
-  await expect(panel.getByText(/^Previous Overview period:/)).toBeVisible();
+  await expect(latest.getByText('11', { exact: true })).toBeVisible();
+  await expect(latest.getByText('10', { exact: true })).toBeVisible();
+  await expect(latest.getByText(/^Current Overview period:/)).toBeVisible();
+  await expect(latest.getByText(/^Previous Overview period:/)).toBeVisible();
   await ask(restaurantVisitsQuestion);
   await expect(panel.getByRole('heading', { name: 'Restaurant-wide visits' })).toBeVisible();
   await expect(panel.getByText('17', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/^Current Overview period:/)).toBeVisible();
+  await expect(latest.getByText(/^Current Overview period:/)).toBeVisible();
   incorrectVisitsCount = true;
   await ask(restaurantVisitsQuestion);
   await expect(panel.getByText(/not enough verified evidence/)).toBeVisible();
-  await expect(panel.getByText('11', { exact: true })).toHaveCount(0);
+  await expect(latest.getByText('11', { exact: true })).toHaveCount(0);
   incorrectVisitsCount = false;
 
   async function refresh(next: 'zero' | 'missing') {
@@ -670,7 +672,7 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
   await expect(panel.getByText('0', { exact: true })).toBeVisible();
   await ask(restaurantVisitsQuestion);
   await expect(panel.getByRole('heading', { name: 'Restaurant-wide visits' })).toBeVisible();
-  await expect(panel.getByText('0', { exact: true })).toBeVisible();
+  await expect(latest.getByText('0', { exact: true })).toBeVisible();
   await refresh('missing');
   await expect(panel.getByText(/not enough verified evidence/)).toBeVisible();
   await expect(panel.getByText('0', { exact: true })).toHaveCount(0);

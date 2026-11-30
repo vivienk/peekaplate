@@ -33,7 +33,7 @@ import {
 } from './data';
 import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
 import { DateRangeFilter } from './date-range-filter';
-import { formatOwnerReportSeconds } from './report-format';
+import { formatOwnerReportCell, formatOwnerReportSeconds } from './report-format';
 import {
   Btn,
   ChartCard,
@@ -80,28 +80,12 @@ export interface LiveDashboardInput {
 type OverviewSummary = NonNullable<OwnerDishReport['summary']>;
 type OverviewMetric = keyof OverviewSummary['current'];
 function overviewMetric(summary: OverviewSummary | undefined, key: OverviewMetric) {
-  const display = (
-    cell: OverviewSummary['current'][OverviewMetric] | undefined,
-    withUnit = true,
-  ) => {
-    if ((cell?.status === 'NORMAL' || cell?.status === 'VALID_ZERO') && cell.value !== null) {
-      return key === 'avg_interaction_time_seconds'
-        ? formatOwnerReportSeconds(cell.value, withUnit)
-        : cell.value.toLocaleString('en-US');
-    }
-    switch (cell?.status) {
-      case 'SUPPRESSED':
-        return 'Not enough visits yet';
-      case 'NOT_MEASURABLE':
-        return 'Not measurable';
-      case 'STALE':
-        return 'Out of date';
-      case 'EVIDENCE_CHECK_FAILED':
-        return 'Couldn’t verify';
-      default:
-        return 'Unavailable';
-    }
-  };
+  const display = (cell: OverviewSummary['current'][OverviewMetric] | undefined, withUnit = true) =>
+    formatOwnerReportCell(
+      cell,
+      key === 'avg_interaction_time_seconds' ? 'seconds' : 'count',
+      withUnit,
+    );
   const current = summary?.current[key];
   const observed = current?.status === 'NORMAL' || current?.status === 'VALID_ZERO';
   return {
