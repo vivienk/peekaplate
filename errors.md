@@ -6232,3 +6232,21 @@ fix and verifies zero artwork requests once only published menus can poll.
 Candidate review database tests cover rejection during approval upload, exact
 preview matching, and idempotent approval replay. The legacy replay test now
 selects the exact artwork stream label, keeping other fixtures' events separate.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T18:36:33.672Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T18:38:27.165Z","exitCode":1}
+```
+
+## 2026-11-30 — angle-provider verification
+
+The new workerd test initially used the Workers global URL with Node fileURLToPath,
+which strict typechecking rejects. It now imports Node URL explicitly, matching
+the existing harness. Focused unit/workerd tests pass; full verification rerun
+records the final outcome. The verification runner accepts check names only;
+focused Vitest arguments must be passed directly to Vitest.
