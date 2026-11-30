@@ -41,8 +41,14 @@ export const OWNER_REPORT_QUESTION_MAX_LENGTH = 400;
 export const OwnerReportQuestionRequestSchema = z.strictObject({
   question: z.string().trim().min(1).max(OWNER_REPORT_QUESTION_MAX_LENGTH),
 });
+export const OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE =
+  'application/vnd.peekaplate.reported-visits+json';
 
 const questionWindow = z.strictObject({ start: z.iso.datetime(), end: z.iso.datetime() });
+const answerPoint = z.strictObject({
+  label: z.string().min(1).max(160),
+  value: z.number().nonnegative(),
+});
 
 const questionReportScope = {
   schemaVersion: z.literal('owner-report-question.v1'),
@@ -76,13 +82,20 @@ export const OwnerReportQuestionResultSchema = z
         'dish_opens',
         'menu_sessions',
       ]),
+      points: z.array(answerPoint).min(1).max(20),
+      chart: z.boolean(),
+    }),
+    z.strictObject({
+      ...questionReportScope,
+      overview: z.undefined().optional(),
+      status: z.literal('reported'),
+      requested_period: z.literal('this_week'),
+      metric: z.literal('active_sessions'),
       points: z
-        .array(
-          z.strictObject({ label: z.string().min(1).max(160), value: z.number().nonnegative() }),
-        )
+        .array(answerPoint.extend({ value: z.number().int().positive() }))
         .min(1)
         .max(20),
-      chart: z.boolean(),
+      chart: z.literal(false),
     }),
     z.strictObject({
       ...questionReportScope,
@@ -93,7 +106,7 @@ export const OwnerReportQuestionResultSchema = z
   .superRefine((result, context) => {
     const start = Date.parse(result.timeWindow.start);
     const end = Date.parse(result.timeWindow.end);
-    if (start > end || (result.status === 'answered' && start === end)) {
+    if (start > end || (result.status !== 'abstained' && start === end)) {
       context.addIssue({ code: 'custom', path: ['timeWindow'], message: 'Invalid time window' });
     }
     if (result.overview?.period === 'compare') {

@@ -5829,3 +5829,18 @@ viewport because the unbroken photo-credit URL extended beyond its description.
 The [captured-photo browser case](tests/e2e/portion.spec.ts) reproduces the
 overflow with a synthetic credit URL. Wrap long strings within the published
 description and keep the original text intact.
+
+## 2026-11-29 Owner report dates and question availability
+
+The production question panel accepted a prior-period prompt, then declined
+because the signed report had unknown freshness. The Overview date control was
+absent because its preview callback was never connected to the API. The
+[range route tests](backend/src/owner-report-range.test.ts) and the
+[workspace browser cases](tests/e2e/owner-workspace.spec.ts) cover opt-in UTC
+date selection and safe reference renewal. A separate recorded-visits response
+can describe the available dates without claiming verified weekly coverage.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T04:50:45.839Z","exitCode":1}
+```

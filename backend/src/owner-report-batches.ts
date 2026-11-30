@@ -52,7 +52,7 @@ export function ownerReportDishLiveStart(value: string | undefined): Date | unde
   return start;
 }
 
-function restaurantCountsOnly(report: OwnerDishReport): OwnerDishReport {
+export function restaurantCountsOnly(report: OwnerDishReport): OwnerDishReport {
   const missing = { value: null, status: 'MISSING' } as const;
   const restaurantCounts = (metrics: NonNullable<OwnerDishReport['summary']>['current']) => ({
     ...metrics,

@@ -90,7 +90,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "3ccefe4987910e9718533cd24c8bb832d58690144cfb58bed71165629fcd4f00"
+      "sourceFingerprint": "ee14aa81f340624fb62e2119003170d193d417c9989ace9b0dbe6abd27cd5651"
     },
     {
       "id": "tokens",
@@ -298,7 +298,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Date ranges stay in preview until signed reports support them. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. Owners review description ingredient proposals, and the correction command retains dismissals. Typed allergen aliases must identify the stored allergen. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps.",
+      "summary": "Console reuses merged auth, owner shell, S05-S13 and dashboard components. KPI cards and LineChart show validated metrics and gaps. Empty Dish Performance lists saved dishes with unavailable cells. Overview range requests require an advertised API capability and validate the returned dates. The owner question composer keeps drafts editable during reference renewal and responds to greetings without report data. San Francisco day reports retry transient failures. S09 keeps serving count, photo-bound measurements and two owner-selected dietary labels. Owners review description ingredient proposals, and the correction command retains dismissals. Typed allergen aliases must identify the stored allergen. Production email confirmation returns to sign-in and Screen 5 creates the first restaurant. S13 verifies its share URL and shows the published QR code. Staging and local keep their existing entry and confirmation steps.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -326,6 +326,11 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/onboarding/MenuProcessing.test.tsx",
         "frontend/console/src/owner/PublishSuccessDialog.tsx",
         "frontend/console/src/owner-dashboard/report-api.ts",
+        "frontend/console/src/owner-dashboard/report-api.test.tsx",
+        "frontend/console/src/owner-dashboard/date-range.ts",
+        "frontend/console/src/owner-dashboard/date-range-filter.tsx",
+        "frontend/console/src/owner-dashboard/date-range.test.tsx",
+        "frontend/console/src/owner-dashboard/ui.tsx",
         "frontend/console/src/owner-dashboard/pages.tsx",
         "frontend/console/src/owner-dashboard/report-data.tsx",
         "tests/e2e/owner-report-api.spec.ts",
@@ -490,7 +495,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "7bc9fd9a7765506161c01b2748cb314bf4d93dd8067125840230933edee8d053"
+      "sourceFingerprint": "2d6db253835aa73263d56732e5165237d5205ed25dfd852a0f5ce8dc6e93f460"
     },
     {
       "id": "backend",
@@ -523,6 +528,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/dish.integration.ts",
         "backend/src/owner-report.test.ts",
         "backend/src/owner-report.ts",
+        "backend/src/owner-report-range.ts",
+        "backend/src/owner-report-range.test.ts",
         "backend/src/owner-report-freshness.ts",
         "backend/src/owner-report-freshness.test.ts",
         "backend/src/owner-report.data17.test.ts",
@@ -778,7 +785,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "1aea91c351420e5cf9848500d76fe8635a54d6857ac44698aa192ce1970082b2"
+      "sourceFingerprint": "460e62b5f1af6e1313c6fb3cfa684dd4bb95843f39ed4a605516e910e207fc9a"
     },
     {
       "id": "database",
@@ -842,7 +849,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "1e5bf7445999456b43585663a3a33a1eb59e171f41db04ed2b0a476e6cd7be19"
+      "sourceFingerprint": "f3fb934e485e360859e55493cd4cded77eca12c47b62a207554a0a8f78d3ea59"
     },
     {
       "id": "measurement",
@@ -941,7 +948,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "908646439fab15a82e7f26e7bb7faeee731c29e059b39c8c077625644293d587"
+      "sourceFingerprint": "09740c140ef9dc6165a629760ac00cf6ca8ceaf383b2d00a945ad9081f0c2083"
     },
     {
       "id": "agents",
@@ -1185,15 +1192,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-29",
       "modules": [
-        "backend"
+        "backend",
+        "console",
+        "contracts"
       ],
-      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. Provider and PostgreSQL fixtures exercise retries, cached reports and historical evidence.",
+      "summary": "Same-day owner reports accept a malformed PostHog duplicate only when a strict row confirms the same event ID, publication and type. Unmatched malformed rows return 503 before sealing the affected cutoff. The opt-in UTC range report reuses authorized evidence and applies the legacy privacy floor. Overview and signed questions bind the selected range and effective cutoff.",
       "files": [
         "backend/src/owner-report-posthog.ts",
         "backend/src/owner-report-posthog.test.ts",
-        "backend/src/owner-production-report.integration.ts"
+        "backend/src/owner-production-report.integration.ts",
+        "backend/src/owner-report-range.ts",
+        "frontend/console/src/owner-dashboard/report-api.ts"
       ],
-      "next": "Use the redacted failure category to diagnose unavailable cutoffs. Hosted provider responses remain a separate verification step."
+      "next": "Use the redacted failure category to diagnose unavailable cutoffs. Historical range activation needs date-range disclosure review and hosted evidence. Numeric AI needs a trusted checkpoint for the signed range."
     },
     {
       "date": "2026-11-29",
