@@ -1,4 +1,10 @@
 /* PR172 chat presentation, kept independent of the canned demo's data and handlers. */
+.owner-chat__turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pp-space-12);
+  min-width: 0;
+}
 .owner-chat__question {
   align-self: flex-end;
   max-width: 94%;

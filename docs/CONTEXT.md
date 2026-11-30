@@ -511,7 +511,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "52d9e6a419a78985164253ba7f5152e72331e036d1039a4aa527672ae03f042f"
+      "sourceFingerprint": "6298403d5bb69e945d60bb16f1cfa59ef583d302e411c6a2e3a428f23ad7b7b3"
     },
     {
       "id": "backend",
@@ -1386,7 +1386,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "PR #307 brings question bubbles, validated replies and evidence cards from the PR172 design to the existing owner chat, with a compact desktop rail and mobile Ask AI drawer. The report question route also supports signed activity summaries and UTC daily opening charts. Explicit dates use a separate authorized report. Missing chart days remain gaps and measured zeroes are visible.",
+      "summary": "PR #307 brings the PR172 chat design to the existing desktop and mobile owner workspace. Chat keeps up to 12 scoped turns and an unsent draft across pages. Each answer retains its signed evidence. A changed dashboard snapshot clears its dependent turns; a venue or owner switch clears the thread. UTC summaries and daily opening charts share #311 formatting, preserve gaps and zeroes, and support follow-ups for completed signed periods.",
       "files": [
         "frontend/console/src/owner/OwnerChat.tsx",
         "frontend/console/src/owner/owner-chat.css",

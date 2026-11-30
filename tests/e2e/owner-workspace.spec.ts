@@ -88,6 +88,10 @@ async function askReportQuestion(panel: Locator, question = soupQuestion) {
   await panel.getByRole('button', { name: 'Send question' }).click();
 }
 
+function latestChatTurn(panel: Locator) {
+  return panel.locator('[data-chat-turn]').last();
+}
+
 async function fixture(context: BrowserContext, reportReady = false) {
   const state = {
     venues: [venue],
@@ -2773,15 +2777,24 @@ test('live chat uses reference question bubbles, answer cards and evidence for t
   ).toBeVisible();
   expect(state.analyses).toHaveLength(1);
   expect(state.analyses[0]?.body).toEqual({ question: chartQuestion });
+  await expect(panel.getByText('Follow-up questions', { exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Show more questions' }).click();
   const suggestedAction = panel.getByRole('button', {
     name: 'What is the suggested action?',
     exact: true,
   });
   await expect(suggestedAction).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('reference-live-chat.png'), fullPage: true });
+  const input = panel.getByRole('textbox', { name: 'Ask a report question' });
+  await input.fill('An unsent draft');
   await suggestedAction.click();
   await expect(log.getByRole('heading', { name: 'Suggested action', exact: true })).toBeVisible();
+  await expect(input).toHaveValue('An unsent draft');
+  await expect(log.locator('.owner-chat__question')).toHaveText([
+    chartQuestion,
+    'What is the suggested action?',
+  ]);
+  await expect(log.getByRole('figure', { name: 'Open rate chart' })).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('reference-live-chat.png'), fullPage: true });
   expect(state.analyses).toHaveLength(1);
   await openAccount(page);
   await page
@@ -2855,10 +2868,10 @@ test('the AI answer and requested chart use the displayed report values, includi
   await askReportQuestion(panel, 'What was the engagement rate for Bowl?');
   await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
   await expect(panel.getByText('Unknown', { exact: true })).toBeVisible();
-  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
-  await expect(panel.getByText(/Values checked against/)).toHaveCount(0);
-  await expect(chart).toHaveCount(0);
-  await expect(panel.getByText('0%', { exact: true })).toHaveCount(0);
+  await expect(latestChatTurn(panel).getByText('Matches report', { exact: true })).toHaveCount(0);
+  await expect(latestChatTurn(panel).getByText(/Values checked against/)).toHaveCount(0);
+  await expect(chart).toHaveCount(1);
+  await expect(latestChatTurn(panel).getByText('0%', { exact: true })).toHaveCount(0);
 
   await askReportQuestion(panel, 'How much revenue did we earn?');
   await expect(panel.getByText(/This report cannot answer that question/)).toBeVisible();
@@ -2923,9 +2936,9 @@ test('the AI chart shows recorded dish values with unknown freshness and rejects
   await askReportQuestion(panel, chartQuestion);
   await expect(panel.getByText(/There is not enough verified evidence/)).toBeVisible();
   await expect(panel.getByText('Unknown', { exact: true })).toBeVisible();
-  await expect(panel.getByText('Matches report', { exact: true })).toHaveCount(0);
-  await expect(panel.getByText(/Values checked against/)).toHaveCount(0);
-  await expect(chart).toHaveCount(0);
+  await expect(latestChatTurn(panel).getByText('Matches report', { exact: true })).toHaveCount(0);
+  await expect(latestChatTurn(panel).getByText(/Values checked against/)).toHaveCount(0);
+  await expect(chart).toHaveCount(1);
 });
 
 test('an answer for a different period than the report on screen shows no answer or chart', async ({
@@ -2949,7 +2962,9 @@ test('an answer for a different period than the report on screen shows no answer
   // Only the start differs: still no suggestion.
   state.analysisWindow = { start: '2026-10-19T06:00:00Z', end: '2026-10-20T07:00:00Z' };
   await askReportQuestion(panel);
-  await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
+  await expect(
+    latestChatTurn(panel).getByRole('heading', { name: 'Different report period' }),
+  ).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
 
   // The real path: report and analysis each compute a rolling window from their own request time,
@@ -2957,10 +2972,12 @@ test('an answer for a different period than the report on screen shows no answer
   // the message names both periods with exact times because their dates read the same.
   state.analysisWindow = { start: '2026-10-19T07:00:25Z', end: '2026-10-20T07:00:25Z' };
   await askReportQuestion(panel);
-  await expect(panel.getByRole('heading', { name: 'Different report period' })).toBeVisible();
+  await expect(
+    latestChatTurn(panel).getByRole('heading', { name: 'Different report period' }),
+  ).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toHaveCount(0);
   await expect(panel.getByText(/Oct 19, 7:00:25\s*AM UTC/)).toBeVisible();
-  await expect(panel.getByText(/Oct 19, 7:00:00\s*AM UTC/)).toBeVisible();
+  await expect(latestChatTurn(panel).getByText(/Oct 19, 7:00:00\s*AM UTC/)).toBeVisible();
 
   // The same instants written differently (".000Z") count as the same period.
   state.analysisWindow = { start: '2026-10-19T07:00:00.000Z', end: '2026-10-20T07:00:00.000Z' };
@@ -3014,23 +3031,26 @@ test('renewing the same report reference preserves the draft, chart, and pending
   await refresh.click();
   await expect(refresh).toBeEnabled();
   await expect(chart).toBeVisible();
-  await expect(draft).toHaveValue(chartQuestion);
+  await expect(draft).toHaveValue('');
 
   state.delayAnalysis = true;
   await askReportQuestion(panel);
   await expect.poll(() => state.analyses.length).toBe(2);
+  await draft.fill('Unsent follow-up');
   expect(state.analyses[1]?.reference).toBe(reportReference(ownerId, venue.venueId, 1));
   state.reportRevision++;
   await refresh.click();
   await expect(refresh).toBeEnabled();
   await expect(panel.getByRole('status')).toHaveText('Checking the report…');
-  await expect(draft).toHaveValue(soupQuestion);
+  await expect(draft).toHaveValue('Unsent follow-up');
   state.releaseAnalysis();
-  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+  await expect(
+    latestChatTurn(panel).getByRole('heading', { name: 'Open rate', exact: true }),
+  ).toBeVisible();
 
   state.delayAnalysis = false;
   await askReportQuestion(panel, chartQuestion);
-  await expect(chart).toBeVisible();
+  await expect(chart).toHaveCount(2);
   expect(state.analyses[2]?.reference).toBe(reportReference(ownerId, venue.venueId, 2));
 
   state.reportHasReference = false;
@@ -3040,7 +3060,7 @@ test('renewing the same report reference preserves the draft, chart, and pending
   ).toBeVisible();
   await expect(chart).toHaveCount(0);
   await expect(page.getByRole('table')).toBeVisible();
-  await expect(draft).toHaveValue(chartQuestion);
+  await expect(draft).toHaveValue('');
   await expect(draft).toBeEditable();
 });
 
@@ -3076,7 +3096,7 @@ test('the AI draft, answer, and pending question follow the published restaurant
   ]) {
     await open(name);
     await expect(chart).toBeVisible();
-    await expect(draft).toHaveValue(chartQuestion);
+    await expect(draft).toHaveValue('');
   }
 
   await draft.fill(soupQuestion);
@@ -3086,16 +3106,22 @@ test('the AI draft, answer, and pending question follow the published restaurant
   try {
     await panel.getByRole('button', { name: 'Send question' }).click();
     await expect.poll(() => state.analyses.length).toBe(2);
+    await expect(draft).toHaveValue('');
+    await draft.fill('Another unsent question');
     await open('Actions');
     await expect(panel.getByText('Checking the report…')).toBeVisible();
-    await expect(draft).toHaveValue(soupQuestion);
+    await expect(draft).toHaveValue('Another unsent question');
     await open('Menu');
     await expect(panel.getByText('Checking the report…')).toBeVisible();
     state.releaseAnalysis();
-    await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+    await expect(
+      latestChatTurn(panel).getByRole('heading', { name: 'Open rate', exact: true }),
+    ).toBeVisible();
     await open('Overview');
-    await expect(panel.getByText('50%', { exact: true })).toBeVisible();
-    await expect(draft).toHaveValue(soupQuestion);
+    await expect(latestChatTurn(panel).getByText('50%', { exact: true })).toBeVisible();
+    await expect(chart).toBeVisible();
+    await expect(panel.locator('[data-chat-turn]')).toHaveCount(2);
+    await expect(draft).toHaveValue('Another unsent question');
     expect(state.analyses).toHaveLength(2);
     expect(reportReads()).toHaveLength(reads);
   } finally {
@@ -3262,13 +3288,13 @@ test('weekly dish visits show the separately signed period and reject a count fo
   expect(state.analyses[0]?.body).toEqual({ question: weeklyQuestion });
 
   state.weeklyPoints = [{ label: topDish.name, value: dashboardCount }];
-  await panel.getByRole('button', { name: 'Send question' }).click();
+  await askReportQuestion(panel, weeklyQuestion);
   await expect(
     panel.getByText(
       'There is not enough verified evidence in this report to answer that question.',
     ),
   ).toBeVisible();
-  await expect(panel.getByRole('listitem')).toHaveCount(0);
+  await expect(latestChatTurn(panel).getByRole('listitem')).toHaveCount(0);
   expect(weeklyReads).toBe(2);
   expect(state.analyses[1]?.reference).toBe(weeklyReference);
 });
@@ -3328,9 +3354,7 @@ test('refreshing a changed report clears its old chart and sends the replacement
   await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
   await expect(panel.getByText(/Dish Performance period:.*Oct 20\s*–\s*21, 2026/)).toBeVisible();
   await expect(chart).toHaveCount(0);
-  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
-    chartQuestion,
-  );
+  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue('');
   state.analysisStatus = 409;
   await askReportQuestion(panel, chartQuestion);
   await expect(panel.getByRole('alert')).toContainText('The report reference expired or changed');
@@ -3401,7 +3425,15 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   await askReportQuestion(panel, chartQuestion);
   await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeInViewport();
   await expect(panel.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
-  await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toBeInViewport();
+  await askReportQuestion(panel, soupQuestion);
+  await expect(
+    latestChatTurn(panel).getByRole('heading', { name: 'Open rate', exact: true }),
+  ).toBeInViewport();
+  await expect(panel.locator('[data-chat-turn]')).toHaveCount(2);
+  const mobileDraft = panel.getByRole('textbox', { name: 'Ask a report question' });
+  await expect(mobileDraft).toBeInViewport();
+  await expect(mobileDraft).toHaveValue('');
+  await mobileDraft.fill('Mobile unsent draft');
   await page.screenshot({ path: testInfo.outputPath('mobile-live-chat.png') });
   const overflow = await page.evaluate(() => ({
     width: document.documentElement.scrollWidth,
@@ -3419,7 +3451,11 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   await expect(panel).toBeHidden();
   await expect(launcher).toBeFocused();
   await launcher.click();
-  await expect(panel.getByRole('heading', { name: 'Open rate', exact: true })).toBeInViewport();
+  await expect(
+    latestChatTurn(panel).getByRole('heading', { name: 'Open rate', exact: true }),
+  ).toBeInViewport();
+  await expect(panel.locator('[data-chat-turn]')).toHaveCount(2);
+  await expect(mobileDraft).toHaveValue('Mobile unsent draft');
   await page.setViewportSize({ width: 1171, height: 800 });
   await expect(panel).toBeHidden();
   await expect(page.getByRole('main')).toBeFocused();
@@ -4779,8 +4815,10 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const normalizedDatedQuestion = 'How many openings';
   const analysisQuestion = 'Give me an analysis report';
   const trendQuestion = 'Give me a line graph of dish openings';
+  const followUpTrendQuestion = 'Show dish openings by day';
   const datedOpens = 7;
   let trendOpens = datedOpens;
+  let rejectUndatedQuestion = false;
   const { preparedMenu } = await preparedPublication(context);
   const publishedMenu = { ...preparedMenu, publishedRevisionId: preparedMenu.menuRevisionId };
   const privatePlan = 'Review the lunch descriptions with our kitchen team.';
@@ -4914,7 +4952,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   await context.route(`${api}/api/v1/venues/${venue.venueId}/ai/questions`, async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     const prompt = route.request().postDataJSON().question;
-    if (prompt === analysisQuestion || prompt === trendQuestion) {
+    if ([analysisQuestion, trendQuestion, followUpTrendQuestion].includes(prompt)) {
       expect(route.request().headers().accept).toContain(
         'application/vnd.peekaplate.dated-analysis+json',
       );
@@ -4932,7 +4970,10 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
             ? { status: 'reported_period', metrics: metrics(19, datedOpens) }
             : {
                 status: 'reported_trend',
-                days: [{ ...trendDays[0], opens: normal(trendOpens) }, ...trendDays.slice(1)],
+                days:
+                  prompt === trendQuestion
+                    ? [{ ...trendDays[0], opens: normal(trendOpens) }, ...trendDays.slice(1)]
+                    : [{ ...window(20, 21), opens: normal(datedOpens) }],
               }),
         },
       });
@@ -4943,6 +4984,12 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     expect(route.request().headers()['x-owner-report-ref']).toBe(
       dated ? datedReference : historicalReference,
     );
+    if (!dated && rejectUndatedQuestion)
+      return route.fulfill({
+        headers,
+        status: 409,
+        json: { error: 'report_reference_unavailable' },
+      });
     await route.fulfill({
       headers,
       json: {
@@ -5083,9 +5130,9 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     ).toBeVisible();
     await expect(panel.getByText(/Overview period: Oct 26.*27/)).toBeVisible();
     await askReportQuestion(panel, question);
-    await expect(panel.getByRole('listitem').filter({ hasText: historicalDishName })).toContainText(
-      String(historicalVisits),
-    );
+    await expect(
+      latestChatTurn(panel).getByRole('listitem').filter({ hasText: historicalDishName }),
+    ).toContainText(String(historicalVisits));
     expect(requests).toHaveLength(readsOnOverview);
     await nav.getByRole('button', { name: 'Dish performance', exact: true }).click();
     await askReportQuestion(panel, datedQuestion);
@@ -5098,14 +5145,24 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     expect(requests.slice(readsOnOverview)).toEqual([{ start: date(20), end: date(21) }]);
     await nav.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(datedValue).toBeVisible();
-    await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
-      datedQuestion,
-    );
+    await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue('');
     await nav.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
     await expect(datedValue).toBeVisible();
-    await expect(requestedPeriod).toBeVisible();
+    await expect(
+      latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
+    ).toBeVisible();
     await expect(selectedRange).toBeVisible();
     expect(requests).toHaveLength(readsOnOverview + 1);
+    rejectUndatedQuestion = true;
+    await askReportQuestion(panel, question);
+    const expired = panel.getByRole('alert');
+    await expect(expired).toContainText('The report reference expired or changed');
+    await expect(expired.getByRole('button', { name: 'Reload report' })).toBeInViewport();
+    await expect(datedValue).toBeVisible();
+    await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
+      question,
+    );
+    rejectUndatedQuestion = false;
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await expect(card.locator('.v')).toHaveText('63');
 
@@ -5159,14 +5216,26 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(latest).toBeVisible();
     await nav.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
+    await expect(
+      panel.getByRole('button', { name: followUpTrendQuestion + ' on 2026-10-20' }),
+    ).toBeVisible();
+    await askReportQuestion(panel, 'Show that as a line graph');
+    await expect(
+      latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by UTC day' }),
+    ).toBeVisible();
+    await expect(latestChatTurn(panel).getByText(/One day has a measurable count/)).toBeVisible();
+    await expect(
+      latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
+    ).toBeVisible();
+    expect(requests.at(-1)).toEqual({ start: date(20), end: date(21) });
     await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
-    const line = panel.getByRole('img', {
+    const line = latestChatTurn(panel).getByRole('img', {
       name: 'Daily dish openings. Unavailable days are shown as gaps.',
     });
     await expect(line).toBeVisible();
-    await panel.getByText('Daily values', { exact: true }).click();
+    await latestChatTurn(panel).getByText('Daily values', { exact: true }).click();
     const dailyValue = (date: string) =>
-      panel
+      latestChatTurn(panel)
         .getByRole('listitem')
         .filter({ hasText: date + ' UTC' })
         .locator('strong');
@@ -5176,11 +5245,12 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     trendOpens += 1;
     await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
     await expect(
-      panel.getByText(
+      latestChatTurn(panel).getByText(
         'There is not enough verified evidence in this report to answer that question.',
       ),
     ).toBeVisible();
-    await expect(line).toHaveCount(0);
+    await expect(latestChatTurn(panel).getByRole('img')).toHaveCount(0);
+    await expect(panel.getByRole('heading', { name: 'Dish openings by UTC day' })).toHaveCount(2);
   } finally {
     delayed.resolve();
   }
