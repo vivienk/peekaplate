@@ -68,3 +68,26 @@ Both architecture and correctness reviewers reported no supported findings.
   automatically segmented it and produced a ready two-layer composition with
   publication.eligible=false. This used reference input to reuse the one paid
   generation; it does not establish the signed-in production upload path.
+
+## Automatic-angle-only editor release
+
+User-requested follow-up removes the optional three-quarter upload and original-
+angle confirmation from all owner editor states. One confirmed source requests
+a generated three-quarter reference; failure copy retains the original without
+asking for a manual angle. No approval or publication gate was removed.
+
+- Feature review: `050487c99ec5531a1974b1e39df77b7a5921ffde`; both read-only lanes
+  reported no supported findings.
+- PASS: `TMPDIR=/private/tmp pnpm check` (2914 unit cases, 123 script cases),
+  `pnpm verify build`, and three focused owner browser regressions.
+- Production console: `https://59755907.peekaplate-console-production.pages.dev`,
+  release commit `3f83d52f` on `release/automatic-angle-only`. Only the three
+  reviewed editor components were applied to the previous production source
+  `0547c046`; unrelated newer dashboard code was excluded. Public build settings
+  were preserved from the live bundle. Previous deployment: `499b6546`.
+- PASS: authenticated production editor visibly has no manual-angle section and
+  displays the automatic three-quarter explanation.
+- NOT RUN: a fresh automatic upload after this UI release; browser file upload
+  access prevented attaching the test photo. A prior private preview was visible,
+  but its provenance was not established and does not prove angle generation.
+  No menu or asset was approved or published.
