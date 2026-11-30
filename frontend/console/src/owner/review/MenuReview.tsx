@@ -4,7 +4,7 @@
 // "Complete verification" shows the "Menu verified" pop-up (verification does not publish), and its
 // "Go to dashboard" button hands over to the parent, which opens S12 (first dashboard), where step 3
 // (Review and publish) comes next.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../ui';
 import { ICONS } from '../icons';
 import {
@@ -28,6 +28,8 @@ export interface ReviewDishesProps {
   /** When omitted, the trash button is not shown (the owner API has no draft removal yet). */
   onRemoveDish?: (id: string) => void;
   onUndoRemove?: () => void;
+  /** Called once the Dish removed / Dish restored notice has faded out on its own. */
+  onDismissNotice?: () => void;
   /**
    * S8 (Review menu, before verification): a dish with every detail shows "Pending Review" until the
    * whole menu is Ready; then every dish shows "Ready" and the footer offers Complete verification.
@@ -124,6 +126,11 @@ function TrashIcon() {
 
 const dishName = (dish: ReviewDish) => dish.name?.trim() || 'Unnamed dish';
 
+/** How long the Dish removed / Dish restored notice stays before it fades (Jeffin, Nov 30). */
+export const NOTICE_VISIBLE_MS = 6000;
+/** Matches --pp-motion-duration-item, the fade in review.css. */
+export const NOTICE_FADE_MS = 240;
+
 export function ReviewDishes({
   restaurantName,
   state,
@@ -131,6 +138,7 @@ export function ReviewDishes({
   onEditDish,
   onRemoveDish,
   onUndoRemove,
+  onDismissNotice,
   onCancel,
   onSaveAndExit,
   onCompleteVerification,
@@ -142,8 +150,40 @@ export function ReviewDishes({
 }: ReviewDishesProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const lastRemoved = useRef<string | null>(null);
   const removedId = state.removed?.dish.id ?? null;
+  // The notice fades out after a short time instead of staying until the owner leaves the screen.
+  // Hovering it pauses the timer; focus on Undo moves to the heading before it disappears.
+  const noticeKey = state.notice ? `${state.notice}:${removedId ?? ''}` : null;
+  const [fade, setFade] = useState<{ key: string; phase: 'leaving' | 'gone' } | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const phase = fade && fade.key === noticeKey ? fade.phase : 'shown';
+  const dismissRef = useRef(onDismissNotice);
+  dismissRef.current = onDismissNotice;
+  useEffect(() => {
+    if (!noticeKey) setFade(null);
+  }, [noticeKey]);
+  useEffect(() => {
+    if (!noticeKey || hovered || phase !== 'shown' || completing) return;
+    const timer = setTimeout(
+      () => setFade({ key: noticeKey, phase: 'leaving' }),
+      NOTICE_VISIBLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [noticeKey, hovered, phase, completing]);
+  useEffect(() => {
+    if (!noticeKey || phase !== 'leaving') return;
+    const timer = setTimeout(() => {
+      if (rootRef.current?.querySelector('.review-notice-area')?.contains(document.activeElement))
+        headingRef.current?.focus();
+      setFade({ key: noticeKey, phase: 'gone' });
+      setHovered(false);
+      dismissRef.current?.();
+    }, NOTICE_FADE_MS);
+    return () => clearTimeout(timer);
+  }, [noticeKey, phase]);
+  const noticeClass = phase === 'leaving' ? ' review-notice--leaving' : '';
   const ready = isMenuReady(state.dishes);
   const count = state.dishes.length;
 
@@ -180,7 +220,9 @@ export function ReviewDishes({
       <main className="review-card" id="owner-review">
         <div className="review-head">
           <div>
-            <h1>Your dishes</h1>
+            <h1 ref={headingRef} tabIndex={-1}>
+              Your dishes
+            </h1>
             <p className="review-sub">
               {count} dish{count === 1 ? '' : 'es'} in your menu
             </p>
@@ -190,9 +232,15 @@ export function ReviewDishes({
           </Button>
         </div>
 
-        <div className="review-notice-area" role="status" aria-live="polite">
-          {state.notice === 'removed' && (
-            <div className="review-notice review-notice--removed">
+        <div
+          className="review-notice-area"
+          role="status"
+          aria-live="polite"
+          onMouseEnter={() => setHovered(true)}
+          onMouseLeave={() => setHovered(false)}
+        >
+          {state.notice === 'removed' && phase !== 'gone' && (
+            <div className={`review-notice review-notice--removed${noticeClass}`}>
               <strong>Dish removed.</strong>
               <button
                 type="button"
@@ -205,8 +253,8 @@ export function ReviewDishes({
               </button>
             </div>
           )}
-          {state.notice === 'restored' && (
-            <div className="review-notice review-notice--restored">
+          {state.notice === 'restored' && phase !== 'gone' && (
+            <div className={`review-notice review-notice--restored${noticeClass}`}>
               <strong>Dish restored.</strong>
             </div>
           )}

@@ -1248,6 +1248,7 @@ export function OwnerMenuWorkspace({
               refreshLater(active);
             })
           }
+          onDismissNotice={() => setRemoved(null)}
           completing={busy}
           onAddDish={() => {
             setEditBack('review');
