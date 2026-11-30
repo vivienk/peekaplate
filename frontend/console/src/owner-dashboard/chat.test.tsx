@@ -4,8 +4,11 @@ import { OwnerChatSuggestions } from '../owner/OwnerChat';
 import { type Chat, ChatBox, type Message } from './chat';
 import {
   executeChatSubmit,
+  handleComposerKeyDown,
   isNearBottom,
+  MAX_COMPOSER_HEIGHT_PX,
   matchSubmittedSuggestion,
+  syncTextareaHeight,
   visibleSuggestions,
 } from './chat-state';
 import { ANSWERS, QUESTIONS, QUICK } from './data';
@@ -156,6 +159,43 @@ describe('ChatBox rendering and visibility invariants', () => {
     });
     expect(okAsk).toHaveBeenCalledWith('top', true);
     expect(okOutcome).toEqual({ kind: 'submitted', submittedKey: 'top' });
+  });
+  it('auto-resizes composer textarea up to maxHeight and submits on Enter without Shift', () => {
+    const fakeTextarea = {
+      scrollHeight: 84,
+      style: { height: '', overflowY: '' },
+    } as unknown as HTMLTextAreaElement;
+    syncTextareaHeight(fakeTextarea);
+    expect(fakeTextarea.style.height).toBe('84px');
+    expect(fakeTextarea.style.overflowY).toBe('hidden');
+
+    const tallTextarea = {
+      scrollHeight: 240,
+      style: { height: '', overflowY: '' },
+    } as unknown as HTMLTextAreaElement;
+    syncTextareaHeight(tallTextarea);
+    expect(tallTextarea.style.height).toBe(`${MAX_COMPOSER_HEIGHT_PX}px`);
+    expect(tallTextarea.style.overflowY).toBe('auto');
+
+    const requestSubmit = vi.fn();
+    const preventDefault = vi.fn();
+    handleComposerKeyDown({
+      key: 'Enter',
+      shiftKey: false,
+      preventDefault,
+      currentTarget: { form: { requestSubmit } as unknown as HTMLFormElement },
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(requestSubmit).toHaveBeenCalledTimes(1);
+
+    // Shift+Enter inserts a newline instead of submitting.
+    handleComposerKeyDown({
+      key: 'Enter',
+      shiftKey: true,
+      preventDefault,
+      currentTarget: { form: { requestSubmit } as unknown as HTMLFormElement },
+    });
+    expect(requestSubmit).toHaveBeenCalledTimes(1);
   });
 });
 

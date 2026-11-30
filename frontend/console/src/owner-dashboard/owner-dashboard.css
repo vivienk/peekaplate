@@ -474,18 +474,22 @@
     gap: 10px;
     flex-wrap: wrap;
   }
-  .askform input {
+  .askform :is(input, textarea) {
     flex: 1 1 260px;
     min-width: 0;
     border: 1.5px solid var(--line2);
     background: color-mix(in srgb, var(--pp-color-white) 85%, transparent);
-    border-radius: 99px;
+    border-radius: 22px;
     padding: 13px 20px;
     font-size: 16px;
+    line-height: 1.4;
     color: var(--ink);
     min-height: 48px;
+    max-height: 128px;
+    resize: none;
+    overflow-y: hidden;
   }
-  .askform input::placeholder {
+  .askform :is(input, textarea)::placeholder {
     color: var(--muted);
   }
   .chips {
@@ -1141,7 +1145,7 @@
     background: var(--coral-soft);
     color: var(--coral-ink);
   }
-  .composer .askform input {
+  .composer .askform :is(input, textarea) {
     flex: 1 1 180px;
   }
   .followups {
@@ -2353,16 +2357,19 @@
   }
   .chatbox.ai .askform {
     flex-wrap: nowrap;
-    align-items: center;
+    align-items: flex-end;
     gap: 10px;
   }
-  .chatbox.ai .askform input {
+  .chatbox.ai .askform :is(input, textarea) {
     flex: 1 1 auto;
     background: var(--pp-color-white);
     border: 1px solid var(--line2);
     font-size: 14px;
+    line-height: 1.4;
     min-height: 44px;
+    max-height: 128px;
     padding: 10px 18px;
+    border-radius: 20px;
   }
   .sendbtn {
     all: unset;
@@ -2804,16 +2811,16 @@
     font-size: 12.5px;
     min-height: 32px;
   }
-  .chatbox.ai .askform input {
+  .chatbox.ai .askform :is(input, textarea) {
     font-size: 12.5px;
     min-height: 42px;
     padding: 9px 18px;
-    border-radius: 99px;
+    border-radius: 20px;
     border: 1px solid var(--line2);
     background: var(--pp-color-white);
     color: var(--pp-color-gray-900);
   }
-  .chatbox.ai .askform input::placeholder {
+  .chatbox.ai .askform :is(input, textarea)::placeholder {
     color: var(--muted);
   }
   .chatbox.ai .ctx b {
@@ -2845,10 +2852,13 @@
     gap: 8px;
     margin-top: 2px;
   }
-  .chatbox.ai .askform input {
+  .chatbox.ai .askform :is(input, textarea) {
     font-size: 12.5px;
     min-height: 36px;
-    padding: 7px 14px;
+    max-height: 128px;
+    line-height: 1.4;
+    padding: 8px 14px;
+    border-radius: 18px;
   }
   .chatbox.ai .sendbtn {
     width: 32px;

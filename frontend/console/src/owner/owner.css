@@ -654,13 +654,18 @@ body:has(.owner-root) {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 42px; /* Figma composer height: no size token */
-  padding: 0 var(--pp-space-16);
+  max-height: 128px;
+  padding: 10px var(--pp-space-16);
   border: 1px solid var(--pp-role-outline-solid);
-  border-radius: var(--pp-radius-full);
+  border-radius: 20px;
   background: var(--pp-color-neutral-50);
   color: var(--pp-role-on-surface);
   font: inherit;
   font-size: var(--pp-font-size-paragraph-2);
+  line-height: 1.4;
+  resize: none;
+  overflow-y: hidden;
+  box-sizing: border-box;
 }
 .owner-ai__input::placeholder {
   color: var(--pp-role-on-surface-variant);

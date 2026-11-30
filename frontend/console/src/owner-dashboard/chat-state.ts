@@ -1,6 +1,32 @@
 // Pure state and scroll helpers for the AI chat UI so behavior can be tested deterministically.
 
 export const AUTO_SCROLL_THRESHOLD_PX = 48;
+export const MAX_COMPOSER_HEIGHT_PX = 128;
+
+export function syncTextareaHeight(
+  el: HTMLTextAreaElement | null,
+  maxHeight = MAX_COMPOSER_HEIGHT_PX,
+): void {
+  if (!el) return;
+  el.style.height = 'auto';
+  const scrollHeight = el.scrollHeight;
+  if (scrollHeight > 0) {
+    el.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
+  }
+  el.style.overflowY = scrollHeight > maxHeight ? 'auto' : 'hidden';
+}
+
+export function handleComposerKeyDown(event: {
+  key: string;
+  shiftKey: boolean;
+  nativeEvent?: { isComposing?: boolean };
+  preventDefault: () => void;
+  currentTarget: { form: HTMLFormElement | null };
+}): void {
+  if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent?.isComposing) return;
+  event.preventDefault();
+  event.currentTarget.form?.requestSubmit();
+}
 
 export interface ScrollMetrics {
   scrollTop: number;

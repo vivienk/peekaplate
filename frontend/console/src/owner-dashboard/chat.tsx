@@ -1,10 +1,19 @@
 // "PeekaPlate AI" chat for the demo. Answers are canned samples built from data.ts; nothing is
 // sent to any model or server.
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   executeChatSubmit,
+  handleComposerKeyDown,
   isNearBottom,
   type SelectedSuggestion,
+  syncTextareaHeight,
   visibleSuggestions,
 } from './chat-state';
 import { type Answer, INSIGHTS, QUESTIONS, QUICK, REST, SEC } from './data';
@@ -84,9 +93,13 @@ export function ChatBox({
   const submittingRef = useRef(false);
   const shouldAutoScrollRef = useRef(true);
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const ui = !!(panel || drawer);
   const isBusy = busy || submitting;
+
+  useLayoutEffect(() => {
+    syncTextareaHeight(inputRef.current);
+  }, [v]);
 
   const submittedKeys = submittedSuggestions
     ? new Set<string>([...submittedSuggestions, ...localSubmitted])
@@ -289,9 +302,10 @@ export function ChatBox({
           </p>
         )}
         <form className="askform" onSubmit={(e) => void submit(e)}>
-          <input
+          <textarea
             ref={inputRef}
             id={inputId}
+            rows={1}
             aria-label="Ask a question about your menu"
             placeholder={
               ui
@@ -300,6 +314,7 @@ export function ChatBox({
             }
             value={v}
             onChange={(e) => handleInputChange(e.target.value)}
+            onKeyDown={handleComposerKeyDown}
           />
           {ui ? (
             <button

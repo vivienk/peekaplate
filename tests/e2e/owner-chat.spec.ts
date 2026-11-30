@@ -15,16 +15,35 @@ test.describe('Owner Dashboard AI Chat UI', () => {
     const suggestionText = (await firstSuggestion.textContent())?.trim() ?? '';
     expect(suggestionText.length).toBeGreaterThan(0);
 
-    // 1. Selecting a suggestion populates the input without submitting yet.
+    // 1. Selecting a suggestion populates the input without submitting yet and expands height if long.
     await firstSuggestion.click();
     await expect(input).toHaveValue(suggestionText);
     await expect(firstSuggestion).toHaveAttribute('aria-pressed', 'true');
     await expect(panel.locator('.msg.user')).toHaveCount(0);
 
+    // Typing a long custom message expands the composer height, and Enter submits + resets height.
+    const singleLineHeight = await input.evaluate((el) => {
+      const target = el as HTMLTextAreaElement;
+      target.value = '';
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      return target.getBoundingClientRect().height;
+    });
+    await input.fill(
+      'Which dishes are viewed often by diners on weekends but have fewer verified orders compared to last week?',
+    );
+    const expandedHeight = await input.evaluate((el) => el.getBoundingClientRect().height);
+    expect(expandedHeight).toBeGreaterThan(singleLineHeight);
+
+    // Re-select the suggestion and press Enter to submit.
+    await firstSuggestion.click();
+    await expect(input).toHaveValue(suggestionText);
+
     // 2. Pressing Enter submits the message, removes the suggestion, and keeps input visible.
     await input.press('Enter');
     await expect(input).toHaveValue('');
     await expect(input).toBeVisible();
+    const resetHeight = await input.evaluate((el) => el.getBoundingClientRect().height);
+    expect(resetHeight).toBeLessThanOrEqual(singleLineHeight + 2);
     await expect(panel.locator('.msg.user .bubble').first()).toHaveText(suggestionText);
     await expect(panel.locator('.followups .qchip', { hasText: suggestionText })).toHaveCount(0);
 

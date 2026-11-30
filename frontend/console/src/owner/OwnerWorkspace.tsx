@@ -40,6 +40,7 @@ import {
   OwnerAnalysisReferenceError,
 } from '../owner-dashboard/ai-preview/analysis-client';
 import { mergeCategories } from '../owner-dashboard/category-field';
+import { handleComposerKeyDown, syncTextareaHeight } from '../owner-dashboard/chat-state';
 import { Btn } from '../owner-dashboard/controls';
 import { type DateRange, toUtcWindow, type UtcWindow } from '../owner-dashboard/date-range';
 import { DateRangeFilter } from '../owner-dashboard/date-range-filter';
@@ -2084,6 +2085,7 @@ function LiveAiPanel({
   questionState: ReturnType<typeof useOwnerReportQuestion>;
 }) {
   const inputId = useId();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const {
     question,
@@ -2138,6 +2140,9 @@ function LiveAiPanel({
       ),
     [turns],
   );
+  useLayoutEffect(() => {
+    syncTextareaHeight(inputRef.current);
+  }, [question]);
   useLayoutEffect(() => {
     const thread = conversation.current;
     if (!thread || !latest) return;
@@ -2259,11 +2264,14 @@ function LiveAiPanel({
           <label className="owner-visually-hidden" htmlFor={inputId}>
             Ask a report question
           </label>
-          <input
+          <textarea
+            ref={inputRef}
             id={inputId}
+            rows={1}
             className="owner-ai__input"
             value={question}
             onChange={(event) => changeQuestion(event.target.value)}
+            onKeyDown={handleComposerKeyDown}
             placeholder="Ask about your dishes or report…"
             required
             maxLength={OWNER_REPORT_QUESTION_MAX_LENGTH}

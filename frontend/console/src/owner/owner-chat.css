@@ -158,7 +158,7 @@
 }
 .owner-chat__ask {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--pp-space-8);
   margin-top: 2px;
 }
