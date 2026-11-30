@@ -3550,3 +3550,8 @@ missing required Outcome section. The follow-up applies the formatter output,
 refreshes the console source fingerprint, and supplies all required PR sections.
 Owner, diner and routing browser lanes passed on the initial head. Current-head
 quality and browser reruns must confirm the correction before merge.
+
+## 2026-11-30 OpenRouter credential scope
+The existing OPENROUTER_API_KEY belongs to the protected staging environment,
+not repository secrets. Feature-branch probes cannot access it. This main-targeted
+probe preserves the environment/main restrictions and never deploys or retries.
