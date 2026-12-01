@@ -6655,3 +6655,12 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 ```json
 {"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T10:16:51.122Z","exitCode":1}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T10:22:08.889Z","exitCode":2}
+```
+
+The final snapshot lookup now passes the existing default composition version (2)
+explicitly instead of an undefined optional property, satisfying exact optional types.
+The stale generation-button assertion now matches the accurate preview-only label.

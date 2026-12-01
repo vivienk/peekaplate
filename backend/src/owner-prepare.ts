@@ -919,7 +919,7 @@ async function assetBytes(storage: PreparedStorage, row: AssetRow | null) {
       try {
         const prepared = await approvedOwnerPortion(storage, {
           ...row.approvedPortion,
-          compositionVersion,
+          compositionVersion: compositionVersion ?? 2,
         });
         if (canonicalJson(prepared.portion) !== canonicalJson(row.approvedPortion.portion))
           continue;
