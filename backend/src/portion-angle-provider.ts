@@ -13,7 +13,7 @@ export type AngleEnv = {
 const maxBytes = 12_000_000;
 const retention = 7 * 24 * 60 * 60 * 1000;
 const prompt =
-  'Render the same dish from the supplied photo as a natural three-quarter view, approximately 35 degrees above the horizontal tabletop. Preserve the food identity, visible ingredient quantities, colors, arrangement and relative proportions. Preserve the original plate, bowl or serving board and its outline; do not replace it with a different vessel. Show the complete serving vessel and all food, centered, with at least 8% empty margin on every side. Never crop the plate, serving board, food or side bowls. Use a plain uniform neutral background suitable for background removal. Never draw a checkerboard, transparency grid, text, utensils or decorations. Do not add ingredients, garnishes, extra servings or exaggerated food height. Keep natural lighting and perspective; avoid a top-down view or a dramatic low-angle close-up. This is an AI-estimated reference for owner review, not a physical measurement.';
+  'Create a WIDE SHOT, landscape 4:3 image. The ENTIRE serving board, plate or bowl must be visible, with its complete outer outline surrounded by empty background on ALL FOUR sides. The whole serving arrangement must occupy no more than 75 percent of the image width and 75 percent of its height. Zoom the camera OUT; do not reproduce the close crop of the input photograph. Never let food, chips, bowls or the serving vessel touch the image edges. Use a natural three-quarter perspective approximately 35 degrees above the horizontal tabletop. Keep the same food and serving vessel from the supplied photo, preserving visible ingredients, quantities, colors, relative proportions and arrangement. Do not substitute a different vessel or add food, garnishes, utensils, decorations or text. Use a plain uniform light gray background suitable for real alpha removal. Never draw a checkerboard or transparency grid. Avoid a dramatic low-angle close-up or exaggerated food height. This is an AI-estimated reference requiring owner review, not a physical measurement.';
 const error = (code: string, status: number) =>
   Response.json({ error: code }, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function boundedBytes(
@@ -153,7 +153,7 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
           prompt,
           n: 1,
           resolution: '512',
-          aspect_ratio: '1:1',
+          aspect_ratio: '4:3',
           response_format: 'b64_json',
           input_references: [
             {

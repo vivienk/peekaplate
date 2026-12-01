@@ -114,8 +114,9 @@ describe('private angle generation', () => {
     expect(payload.n).toBe(1);
     expect(payload.resolution).toBe('512');
     expect(payload.prompt).toContain('35 degrees above');
-    expect(payload.prompt).toContain('at least 8% empty margin');
-    expect(payload.prompt).toContain('Never crop');
+    expect(payload.aspect_ratio).toBe('4:3');
+    expect(payload.prompt).toContain('75 percent of the image width');
+    expect(payload.prompt).toContain('complete outer outline');
     expect(payload.prompt).toContain('Never draw a checkerboard');
     expect(payload.prompt).toContain('serving board');
   });

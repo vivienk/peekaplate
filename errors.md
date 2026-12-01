@@ -6407,3 +6407,10 @@ was changed.
 After regenerating the fixture export, the full check reached context validation
 with a stale diner fingerprint. Refreshing context resolved it; the separate
 context and documentation checks pass. Code tests passed (2934 unit, 123 script).
+
+The first production PR292 attempt returned another close crop despite the
+requested margin. The new border validator correctly rejected it. The provider
+request now uses the reference's 4:3 landscape framing and foregrounds the wide
+shot requirement, limiting the serving arrangement to 75 percent of each
+dimension. A new explicit prompt version preserves old attempts and the global
+daily budget. Real-image acceptance remains required.
