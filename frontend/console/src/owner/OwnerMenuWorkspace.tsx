@@ -37,7 +37,12 @@ import {
   reviewCorrection,
 } from '../owner-menu/dishForm';
 import { evidenceExcerpts } from '../owner-menu/evidence';
-import { errorMessage, menuProcessingState, portionFailureMessage } from '../owner-menu/jobs';
+import {
+  errorMessage,
+  menuProcessingState,
+  portionFailureMessage,
+  portionProcessingFailureMessage,
+} from '../owner-menu/jobs';
 import {
   type CalibrationPhoto,
   calibrationMatchesPhoto,
@@ -634,8 +639,7 @@ export function OwnerMenuWorkspace({
         if (result.status === 'failed') {
           setPortionReview({
             status: 'failed',
-            message:
-              'We couldn’t generate the three-quarter 2.5D preview. Your original photo is retained. Please try again later.',
+            message: portionProcessingFailureMessage(result.failureReason),
           });
           return;
         }

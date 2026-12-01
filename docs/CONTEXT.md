@@ -13,7 +13,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "contracts",
       "status": "foundation",
-      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
+      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. Private portion failures use allowlisted stage codes with a generic legacy fallback. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
       "paths": [
         "packages/contracts/src/index.ts",
         "packages/contracts/src/index.test.ts",
@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "e391504538a8c5b998679b5ed72c34ff93875118b230335503b88b3ece6b7786"
+      "sourceFingerprint": "0fbde8d9a472a6f7aa927243be16d6154385aa483ff076667dc00f1f172a43c1"
     },
     {
       "id": "tokens",
@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "c9d235b7ad28d02136f14e055e9c4b6fb87bbbadac43bd801d64883b12005c05"
+      "sourceFingerprint": "43d3ea7005604e6c10b3634c90455d36e05a4529a2c519d4d1e282f18ee912b1"
     },
     {
       "id": "backend",
@@ -826,7 +826,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "b938bc0e18db5a76fc7e2f591435da73ae6b2835461f224ab855aa4962bb1388"
+      "sourceFingerprint": "31a306b9de92566254cf955a5e3a554e0afc15e308bfa911f92a4ec8694585d0"
     },
     {
       "id": "database",
@@ -1299,7 +1299,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "processing"
       ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
+      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "backend/wrangler.ocr.production.jsonc",

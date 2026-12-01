@@ -557,3 +557,47 @@ it('rejects approval of a composition the owner did not preview', async () => {
     expect.anything(),
   );
 });
+
+// Processor diagnostics must survive private persistence and authenticated reloads.
+it.each([
+  'angle_normalization_unavailable',
+  'automatic_cutout_unavailable',
+  'invalid_mask',
+  'composition_subject_clipped',
+  'cutout_requires_visible_subject_and_transparent_background',
+  'depth_estimation_unavailable',
+  'delivery_budget_exceeded',
+])('preserves safe processor failure %s on read without regeneration', async (reason) => {
+  const input = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+  input.env.INGESTION_REPORTS_BUCKET = input.bucket;
+  const processor = vi.fn(async () => Response.json({ ...noCutout, reason }));
+  vi.stubGlobal('fetch', processor);
+  const record = await processPrivateDishPhoto({ ...input, composition: {} });
+  expect(record).toMatchObject({ status: 'failed', failureReason: reason });
+  const app = portionApp();
+  const response = await app.request(
+    `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+    { headers: { Authorization: 'Bearer staff-token' } },
+    input.env,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    portionReview: {
+      status: 'failed',
+      failureReason: reason,
+      approved: false,
+      reviewToken: null,
+    },
+  });
+  expect(processor).toHaveBeenCalledOnce();
+});
+it('does not persist unrecognized processor diagnostics', async () => {
+  const input = fixture();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ ...noCutout, reason: 'PRIVATE_PROVIDER_DETAIL' })),
+  );
+  const record = await processPrivateDishPhoto(input);
+  expect(record).toMatchObject({ status: 'failed', failureReason: 'processing_failed' });
+  expect(JSON.stringify(record)).not.toContain('PRIVATE_PROVIDER_DETAIL');
+});

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { type MenuJob, OwnerMenuApiError } from './api';
-import { errorMessage, menuProcessingState, portionFailureMessage } from './jobs';
+import {
+  errorMessage,
+  menuProcessingState,
+  portionFailureMessage,
+  portionProcessingFailureMessage,
+} from './jobs';
 
 const job = (id: string, overrides: Partial<MenuJob> = {}): MenuJob => ({
   id,
@@ -128,4 +133,22 @@ describe('portionFailureMessage', () => {
     expect(message).toContain('could not load');
     expect(message).not.toContain('still processing');
   });
+});
+
+it.each([
+  ['angle_normalization_unavailable', 'angle-generation step'],
+  ['automatic_cutout_unavailable', 'remove the background'],
+  ['invalid_mask', 'unusable mask'],
+  ['composition_subject_clipped', 'touches an image edge'],
+  ['cutout_requires_visible_subject_and_transparent_background', 'transparent background'],
+  ['depth_estimation_unavailable', 'estimate its depth'],
+  ['delivery_budget_exceeded', 'supported asset size'],
+  [undefined, 'specific reason was not recorded'],
+  ['PRIVATE_PROVIDER_DETAIL', 'specific reason was not recorded'],
+])('explains processor failure %s without guessing or disclosing raw details', (reason, copy) => {
+  const message = portionProcessingFailureMessage(reason);
+  expect(message).toContain(copy);
+  expect(message).toContain('Your original photo is retained');
+  expect(message).toContain('Your unsaved edits are still here');
+  expect(message).not.toContain('PRIVATE_PROVIDER_DETAIL');
 });

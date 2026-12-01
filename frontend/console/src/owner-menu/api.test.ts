@@ -509,3 +509,34 @@ it('saves and reloads the Screen 5 profile through the authenticated versioned e
   expect(header(calls[0], 'Authorization')).toBe('Bearer staff-token');
   expect(JSON.parse(String(calls[0]?.init.body))).toEqual(input);
 });
+
+it.each([
+  'depth_estimation_unavailable',
+  'composition_subject_clipped',
+  'PRIVATE_PROVIDER_DETAIL',
+  undefined,
+])(
+  'parses safe failed-preview diagnostics without accepting arbitrary text: %s',
+  async (failureReason) => {
+    const { api } = client([
+      {
+        status: 200,
+        body: {
+          portionReview: {
+            status: 'failed',
+            dish_id: JOB,
+            draft_revision_id: JOB,
+            failureReason,
+          },
+        },
+      },
+    ]);
+    const result = await api.readDraftPortion(VENUE, JOB, JOB);
+    expect(result?.failureReason).toBe(
+      failureReason === 'depth_estimation_unavailable' ||
+        failureReason === 'composition_subject_clipped'
+        ? failureReason
+        : 'processing_failed',
+    );
+  },
+);

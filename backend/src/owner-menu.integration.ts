@@ -1345,7 +1345,12 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     );
     expect(preview.status).toBe(200);
     expect(await preview.json()).toEqual({
-      portionReview: { ...previewRecord, reviewToken: null, approved: false },
+      portionReview: {
+        ...previewRecord,
+        failureReason: 'processing_failed',
+        reviewToken: null,
+        approved: false,
+      },
     });
     const changed = (
       await admin.query(

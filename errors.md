@@ -6524,3 +6524,14 @@ inside the checkout; moving artifacts outside the repository restored lint.
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T07:19:12.764Z","exitCode":1}
 ```
+
+
+## 2026-12-01 · Private portion failure reason dropped
+
+The processor returns a bounded stage reason with fallback results, but the API
+omitted it from private preview records and the owner client discarded it.
+Twelve targeted backend/client regression cases failed before the fix because the
+reason was absent. The fix preserves only shared allowlisted codes; unknown and
+legacy reasons become `processing_failed`. It does not infer a historical
+production cause or automatically retry generation. Regression coverage exercises
+persistence, authenticated read, client parsing, safe copy and unsaved edit retention.
