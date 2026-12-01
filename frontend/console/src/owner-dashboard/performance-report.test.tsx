@@ -70,8 +70,8 @@ describe('authored performance presentation with report API data', () => {
         }}
       />,
     );
-    expect(page).toContain('Current period: Nov 23, 12:00 AM PST – Nov 23, 9:15 PM PST');
-    expect(page).toContain('Previous period: Nov 22, 12:00 AM PST – Nov 23, 12:00 AM PST');
+    expect(page).not.toContain('Current period:');
+    expect(page).not.toContain('Today’s menu visits and dish opens update');
     expect(page).toContain('Today so far');
     expect(page).toContain('Yesterday');
     expect(page).toContain('Menu sessions</span><div class="v num">1</div>');
