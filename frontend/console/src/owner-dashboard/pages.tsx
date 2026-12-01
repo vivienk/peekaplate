@@ -238,8 +238,7 @@ export function Overview({
       : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
   );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
-    bucket.opens.value ??
-    (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
+    bucket.opens.value ?? (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
   const batches = live?.summaryBatch && daily ? [...daily.baseline, ...daily.current] : undefined;
   const dayTotals =
     live?.summaryDay && live.summary
