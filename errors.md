@@ -6299,3 +6299,8 @@ it. The opaque PNG regression reproduced this failure. The corrected service
 uses the existing local cutout model before the same validation. The real
 provider PNG produced a private candidate in the local container in 4.35 seconds.
 The production log alone does not identify the data returned on the earlier call.
+
+The cutout deadline parameter changed the pipeline fingerprint checked by the
+diner build. The existing fixture generator verified the original six image
+files and refreshed only `pipeline_sha256` in the fixture manifest. No image
+bytes, layer data, or provenance records changed.
