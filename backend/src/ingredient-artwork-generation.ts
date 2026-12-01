@@ -3,7 +3,13 @@ import { type ArtworkCandidate, ArtworkCommandSchema } from '@peekaplate/contrac
 import type { Client } from 'pg';
 import type { Bindings } from './index';
 import { IngestionError } from './ingestion/repository';
-import { artworkCandidateKey, readCandidateApproval, reviewedPng } from './ingredient-artwork';
+import {
+  approvePublishedArtwork,
+  artworkCandidateKey,
+  readCandidateApproval,
+  reviewedPng,
+  withArtworkAutomationTransaction,
+} from './ingredient-artwork';
 import { placeholderLabels } from './ingredient-artwork-placeholders';
 import { withOwnerMenuTransaction } from './owner-menu';
 
@@ -21,19 +27,36 @@ async function generationTransaction<T>(
   venue: string,
   work: () => Promise<T>,
 ) {
-  if (actor !== null) return withOwnerMenuTransaction(client, actor, venue, work);
-  await client.query('BEGIN');
-  try {
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [venue]);
-    const value = await work();
-    await client.query('COMMIT');
-    return value;
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  }
+  return actor === null
+    ? withArtworkAutomationTransaction(client, venue, work)
+    : withOwnerMenuTransaction(client, actor, venue, work);
 }
 const bucketFor = (env: Bindings) => env.INGREDIENT_ARTWORK_BUCKET ?? env.INGESTION_REPORTS_BUCKET;
+
+export async function approveNextPublishedCandidate(
+  client: Client,
+  venue: string,
+  labels: ReadonlySet<string>,
+  env: Bindings,
+) {
+  const bucket = bucketFor(env);
+  if (!bucket?.get || !labels.size) return false;
+  const candidate = await withArtworkAutomationTransaction(client, venue, async () => {
+    const result = await client.query<Row>(
+      `SELECT g.id,g.label,g.expected_version,g.status
+       FROM app_private.ingredient_artwork_generation g
+       LEFT JOIN app_private.ingredient_artwork_current c ON c.tenant_id=g.tenant_id AND c.label=g.label
+       WHERE g.tenant_id=$1 AND g.status='needs_review' AND g.label=ANY($2::text[])
+       AND COALESCE(c.version, 0)=g.expected_version
+       ORDER BY g.created_at,g.id LIMIT 1`,
+      [venue, [...labels]],
+    );
+    return result.rows[0];
+  });
+  return Boolean(
+    candidate && (await approvePublishedArtwork(client, venue, candidate, labels, bucket)),
+  );
+}
 
 // These durable limits are independent of OCR's provider budget. Every attempted image counts,
 // including crashes/timeouts. Never reissue an uncertain provider request automatically.

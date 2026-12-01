@@ -17,6 +17,8 @@
 // or partial run is safe to repeat: approvals use deterministic command IDs and a stable dish ID
 // per draft, and already-approved dishes are included again on the next run.
 import {
+  ArtworkLabelSchema,
+  artworkLabel,
   canonicalJson,
   type PlateCalibration,
   type PublicAngledPortionV1,
@@ -596,7 +598,7 @@ async function inPublicRead<T>(client: Client, venueId: string, work: () => Prom
 
 async function readPublishedSnapshot(
   client: Client,
-  storage: PreparedStorage,
+  storage: Pick<PreparedStorage, 'get'>,
   venueId: string,
   menuId: string,
 ) {
@@ -610,7 +612,10 @@ type PublishedSnapshot = Pick<PublicMenuRecord, 'venueId' | 'menuId' | 'menuRevi
   bundle: Pick<PublicMenuRecord['bundle'], 'url' | 'contentHash'>;
 };
 
-export async function verifyPublishedSnapshot(storage: PreparedStorage, menu: PublishedSnapshot) {
+export async function verifyPublishedSnapshot(
+  storage: Pick<PreparedStorage, 'get'>,
+  menu: PublishedSnapshot,
+) {
   const { venueId, menuId } = menu;
   const origin = new URL(menu.bundle.url).origin;
   if (
@@ -636,7 +641,11 @@ export async function verifyPublishedSnapshot(storage: PreparedStorage, menu: Pu
   }
 }
 
-async function* publishedSnapshots(client: Client, storage: PreparedStorage, venueId: string) {
+async function* publishedSnapshots(
+  client: Client,
+  storage: Pick<PreparedStorage, 'get'>,
+  venueId: string,
+) {
   const menus = await inPublicRead(client, venueId, () =>
     client.query<{ menu_id: string }>(
       `SELECT menu_id FROM app_private.menu_publication_current
@@ -649,6 +658,27 @@ async function* publishedSnapshots(client: Client, storage: PreparedStorage, ven
     const snapshot = await readPublishedSnapshot(client, storage, venueId, menu.menu_id);
     if (snapshot) yield snapshot;
   }
+}
+
+/** Only labels in the content-hash-verified publication may be approved automatically. */
+export async function publishedIngredientLabels(
+  client: Client,
+  storage: Pick<PreparedStorage, 'get'>,
+  venueId: string,
+) {
+  const labels = new Set<string>();
+  for await (const { content } of publishedSnapshots(client, storage, venueId)) {
+    for (const category of content.categories) {
+      for (const dish of category.dishes) {
+        if (!dish.complete) continue;
+        for (const ingredient of dish.ingredients) {
+          const parsed = ArtworkLabelSchema.safeParse(artworkLabel(ingredient.name));
+          if (parsed.success) labels.add(parsed.data);
+        }
+      }
+    }
+  }
+  return labels;
 }
 
 /** Public: only the exact currently published revision; withdrawal removes new exposure. */

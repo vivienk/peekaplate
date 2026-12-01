@@ -6414,3 +6414,40 @@ request now uses the reference's 4:3 landscape framing and foregrounds the wide
 shot requirement, limiting the serving arrangement to 75 percent of each
 dimension. A new explicit prompt version preserves old attempts and the global
 daily budget. Real-image acceptance remains required.
+
+## 2026-11-30 — Opaque ingredient illustration from OpenRouter
+
+The production request logged an extraction-side 502. A separate synthetic
+request with the same model returned an RGB PNG with no alpha. Converting it
+to RGBA left all alpha values at 255, so private candidate registration rejected
+it. The opaque PNG regression reproduced this failure. The corrected service
+uses the existing local cutout model before the same validation. The real
+provider PNG produced a private candidate in the local container in 4.35 seconds.
+The production log alone does not identify the data returned on the earlier call.
+
+The cutout deadline parameter changed the pipeline fingerprint checked by the
+diner build. The existing fixture generator verified the original six image
+files and refreshed only `pipeline_sha256` in the fixture manifest. No image
+bytes, layer data, or provenance records changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T04:00:20.737Z","exitCode":2}
+```
+
+The new regression test now awaits the Hono response before reading its JSON,
+and adds the unpublished draft after publication so the existing snapshot
+verification remains valid. Typecheck and all 37 focused database tests passed.
+
+- 2026-11-30 — The first hosted ingredient check on #319 returned request-stage 502. Two bounded traced generation attempts and a third after removing tracing succeeded. The original extractor exception was unavailable. The production QA draft was restored after each probe.
+
+## 2026-11-30 — PR #313 metadata check
+
+Quality run 46559225276 reached the PR body check after context and documentation checks passed. The body used custom section headings in place of the required contract and deferred-work sections. The PR body check requires those headings, the three contract fields, and a verification entry with a backticked command.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T06:01:05.721Z","exitCode":1}
+```
+
+The merge combined both context summaries past the 1,000-character limit. Shortened the console and processing summaries, regenerated the fingerprints, and passed context and documentation checks. The diner fixture export regenerated with only the merged pipeline digest changed and all six source photo bindings verified.
