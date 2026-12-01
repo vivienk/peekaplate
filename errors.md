@@ -6678,3 +6678,11 @@ Tests cover concurrent calls, restart, scope removal, original expiry, conflicts
 in-flight/ready sources, failed recovery lockout, and real workerd SQL/R2 replay.
 
 Validation setup: the initial context summary exceeded the 1000-character limit; shortened without changing scope. The first OCR dry run attempted an unrelated container rebuild and lacked Docker on PATH; use a Worker-only bundle and preserve the live pinned container image for this gateway-only release.
+
+Production deployment observation: the first gateway-only API upload preserved
+settings bindings but omitted `resources.script_runtime.containers`, which is not
+returned by the settings endpoint. OCR container startup reported `Extraction image
+is unavailable`. Restored the prior version immediately, then redeployed the same
+reviewed module with the exact runtime container name/class/digest from the prior
+version. Verified binding equality and container-image equality after deployment.
+Recovery remained disabled throughout this correction; no receipt was reset.
