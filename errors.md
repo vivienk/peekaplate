@@ -6524,3 +6524,24 @@ inside the checkout; moving artifacts outside the repository restored lint.
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T07:19:12.764Z","exitCode":1}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:51:33.813Z","exitCode":1}
+```
+
+## 2026-12-01 confirmed dish artwork regression
+
+`pnpm verify test:db` reproduced provider calls for unverified drafts in both
+upload and background paths, and missing queue work after verification.
+The claim now requires verification and the verification transaction queues the
+venue. Regression cases live in ingredient-artwork-generation.integration.ts
+and owner-menu.integration.ts. The first run also caught a fixture INSERT whose
+new verification column lacked a value; the synthetic fixture was corrected.
+
+Context refresh initially rejected a backend summary over its length limit; condensed the added description before refreshing.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T09:52:41.377Z","exitCode":2}
+```

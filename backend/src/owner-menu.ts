@@ -10,7 +10,7 @@ import {
 import type { Client } from 'pg';
 import { CommandError } from './dish-command';
 import { type DishDraftRow, IngestionError } from './ingestion/repository';
-import { noteDraftArtwork } from './ingredient-artwork-placeholders';
+import { noteDraftArtwork, queueArtworkGeneration } from './ingredient-artwork-placeholders';
 import { authorizeStaffVenue } from './staff-venue';
 
 /**
@@ -849,6 +849,9 @@ export async function verifyOwnerDish(
       [targetStatus, venueId, draftId],
     );
     const updatedDraft = updatedDraftRes.rows[0]!;
+    // Confirmation makes the current ingredients eligible; no provider call runs in this command.
+    // Replays return above, so they cannot resurrect queue work after a later owner decision.
+    if (verified) await queueArtworkGeneration(client, venueId, 1);
 
     // Verification has its own stream; extraction retries have no owner-save history.
     const sequence = await client.query<{ version: number }>(

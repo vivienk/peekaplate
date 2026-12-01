@@ -153,7 +153,13 @@ labels and failed or rejected candidates stay private. Screen 13 preview is unch
 Owner-typed ingredient saves record placeholders with `first_draft_id`; OCR saves record job
 placeholders. Both queue the venue. The 15-minute scheduler reads queued venue ids through a
 restricted security-definer function, then uses tenant-scoped transactions. It considers only
-current, non-rejected drafts from completed uploads or manually entered dishes. Exhausted venues
+owner-verified, current, non-rejected drafts from completed uploads or manually entered dishes.
+Confirmation requeues the venue inside the verification transaction. Saves and extraction can
+record placeholders, but do not authorize a provider call. Editing a dish clears verification;
+its changed ingredients become eligible only after confirmation again. Approved icons are reused
+by normalized ingredient label; diner requests use the published dish ingredients and never
+start generation. Queueing is immediate; processing waits for the next scheduler pass and its
+existing per-run and spending limits. Exhausted venues
 rotate to the end of the queue so they cannot starve other venues.
 
 Each provider call commits a reservation before sending a single label to
@@ -522,8 +528,8 @@ After reconciling develop: PASS `pnpm verify lint typecheck test context:check d
 ## Owner upload integration (November 29, 2026)
 
 The owner workspace now starts decorative generation when an uploaded source has
-finished extraction and the owner reaches dish review. It resumes unclaimed work
-on subsequent workspace visits. Each POST processes one missing label from the
+finished extraction and the owner confirms the dish. The existing scheduler resumes
+unclaimed work independently of workspace visits. Each POST processes one missing label from the
 requested source's effective saved ingredients, including corrections on its active owner review; explicit empty or null corrections clear the original list. Older drafts do not require ingestion-time placeholder rows; the browser cannot submit an arbitrary
 prompt or another venue's source. The authenticated extraction gateway forwards
 the request to the existing Gemini image adapter. It does not rerun OCR or alter
