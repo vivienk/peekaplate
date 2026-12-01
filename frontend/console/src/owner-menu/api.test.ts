@@ -419,6 +419,7 @@ describe('timeouts', () => {
 
     await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toEqual({
       status: 'needs_review',
+      hasRelief: false,
       reviewToken: 'b'.repeat(64),
       approved: true,
     });

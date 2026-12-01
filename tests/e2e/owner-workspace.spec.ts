@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import type { OwnerDishFields, OwnerInsightAction, RestaurantProfile } from '@peekaplate/contracts';
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
@@ -4024,7 +4024,7 @@ test('Review and publish prepares the menu, shows a failure and retries with Pre
   expect(state.publishes).toEqual([]);
 });
 
-test('uses the confirmed original after failed 2.5D generation without a second upload', async ({
+test('retries automatic three-quarter generation after failure without manual angle controls', async ({
   context,
   page,
 }) => {
@@ -4094,9 +4094,7 @@ test('uses the confirmed original after failed 2.5D generation without a second 
           return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
       } else {
         generations++;
-        expect(new URL(route.request().url()).searchParams.get('angle')).toBe(
-          generations === 1 ? null : 'original',
-        );
+        expect(new URL(route.request().url()).searchParams.get('angle')).toBeNull();
         if (generations === 1)
           await new Promise<void>((resolve) => {
             finishFirstGeneration = resolve;
@@ -4140,12 +4138,15 @@ test('uses the confirmed original after failed 2.5D generation without a second 
   finishFirstGeneration!();
   await expect(
     page.getByText(
-      /Perspective normalization or composition unavailable. Your original photo is retained/,
+      /We couldn’t generate the three-quarter 2.5D preview. Your original photo is retained/,
     ),
   ).toBeVisible();
   await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
   expect(generations).toBe(1);
-  await page.getByRole('button', { name: 'Use original as three-quarter reference' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Use original as three-quarter reference' }),
+  ).toHaveCount(0);
+  await generateBtn.click();
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup' }),
   ).toBeVisible();
@@ -4174,190 +4175,171 @@ test('uses the confirmed original after failed 2.5D generation without a second 
   expect(generations).toBe(2);
 });
 
-test('gates Screen 9 photo upload and 2.5D generation on photo-rights confirmation and saves a reviewed angle (S7-VIS-06)', async ({
-  context,
-  page,
-}) => {
-  const state = await fixture(context);
-  const image = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
-    'base64',
-  );
-  let generations = 0;
-  const headers = {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Headers': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  };
-  await context.route(
-    `${api}/venues/${venue.venueId}/drafts/*/photos/*/portion**`,
-    async (route) => {
-      const method = route.request().method();
-      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
-      const parts = new URL(route.request().url()).pathname.split('/');
-      if (parts.at(-1) === 'image') {
-        return route.fulfill({ body: image, contentType: 'image/webp', headers });
-      }
-      if (method === 'GET')
-        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
-      const draftIdx = parts.indexOf('drafts');
-      const draftId = draftIdx >= 0 ? parts[draftIdx + 1] : '';
-      const photoId = draftIdx >= 0 ? parts[draftIdx + 3] : '';
-      generations++;
-      return route.fulfill({
-        json: {
-          portionReview: {
-            reviewToken: 'b'.repeat(64),
-            status: 'needs_review',
-            dish_id: draftId,
-            draft_revision_id: photoId,
-            approved: false,
-          },
-        },
-        headers,
+for (const noWebGL of [false, true])
+  test(`automatically generates the three-quarter 2.5D reference from one rights-confirmed photo (WebGL unavailable=${noWebGL})`, async ({
+    context,
+    page,
+  }) => {
+    if (noWebGL)
+      await page.addInitScript(() => {
+        const original = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type: string, ...args: unknown[]) {
+          if (type.startsWith('webgl')) return null;
+          return original.apply(this, [type, ...args] as any);
+        } as typeof original;
       });
-    },
-  );
-
-  await signIn(page);
-  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
-  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
-  await addCategory(page, 'Breakfast');
-  await page.getByRole('textbox', { name: /^Price/ }).fill('11.50');
-  await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('1');
-  await page.getByRole('textbox', { name: /^Ingredients/ }).fill('Eggs');
-  await page.getByRole('button', { name: 'Add ingredient', exact: true }).click();
-  await page
-    .getByLabel('Dish photo', { exact: true })
-    .setInputFiles({ name: 'omelette.png', mimeType: 'image/png', buffer: image });
-  const pngWithDimensions = async (width: number, height: number) => {
-    const png = await page.evaluate(
-      ({ width, height }) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        return canvas.toDataURL('image/png').split(',')[1]!;
-      },
-      { width, height },
+    const state = await fixture(context);
+    const image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+      'base64',
     );
-    return Buffer.from(png, 'base64');
-  };
-  const anglePicker = page.getByLabel('Three-quarter photo', { exact: true });
-  await anglePicker.setInputFiles({
-    name: 'oversized-angle.png',
-    mimeType: 'image/png',
-    buffer: Buffer.alloc(4_000_001),
-  });
-  await expect(page.getByText('Choose a JPEG or PNG up to 4 MB.')).toBeVisible();
-  for (const [width, height] of [
-    [2049, 1],
-    [1, 2049],
-  ] as const) {
-    await anglePicker.setInputFiles({
-      name: 'out-of-range-angle.png',
-      mimeType: 'image/png',
-      buffer: await pngWithDimensions(width, height),
-    });
+    const foreground = readFileSync('tests/fixtures/portion/foreground.png');
+    const background = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>',
+    );
+    const layers = [background, foreground];
+    let approvedToken: unknown;
+    let generations = 0;
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    };
+    await context.route(
+      `${api}/venues/${venue.venueId}/drafts/*/photos/*/portion**`,
+      async (route) => {
+        const method = route.request().method();
+        if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        const requestUrl = new URL(route.request().url());
+        const parts = requestUrl.pathname.split('/');
+        const draftIdx = parts.indexOf('drafts');
+        const draftId = draftIdx >= 0 ? parts[draftIdx + 1] : '';
+        const photoId = draftIdx >= 0 ? parts[draftIdx + 3] : '';
+        const portion = {
+          schema_version: 1,
+          dish_id: draftId,
+          dish_revision_id: photoId,
+          width: 64,
+          height: 64,
+          composition: {
+            schema_version: 1,
+            source_sha256: 'a'.repeat(64),
+            reference_sha256: 'b'.repeat(64),
+            normalization: 'generated',
+            geometry_is_estimated: true,
+          },
+          layers: layers.map((bytes, depth) => ({
+            url: `https://example.test/layer-${depth}`,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            size_bytes: bytes.length,
+            depth,
+            ...(depth
+              ? {
+                  relief: {
+                    model: 'depth-anything-v2-small',
+                    model_sha256:
+                      'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+                    grid_size: 33,
+                    samples: Array.from({ length: 1089 }, (_, i) => i % 256),
+                  },
+                }
+              : {}),
+          })),
+        };
+        if (parts.at(-1) === 'approve') {
+          approvedToken = route.request().postDataJSON().expectedPortionSha256;
+          expect(route.request().postDataJSON().surfaceReviewToken).toBe('b'.repeat(64));
+          return route.fulfill({ json: { approved: true }, headers });
+        }
+        if (requestUrl.searchParams.get('surface') === '1') {
+          expect(requestUrl.searchParams.get('review')).toBe('b'.repeat(64));
+          return route.fulfill({
+            json: {
+              portion,
+              reviewToken: 'b'.repeat(64),
+              layers: layers.map(
+                (bytes, index) =>
+                  `data:${index ? 'image/webp' : 'image/svg+xml'};base64,${bytes.toString('base64')}`,
+              ),
+            },
+            headers,
+          });
+        }
+        if (parts.at(-1) === 'image') {
+          return route.fulfill({ body: image, contentType: 'image/webp', headers });
+        }
+        if (method === 'GET')
+          return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+        generations++;
+        return route.fulfill({
+          json: {
+            portionReview: {
+              reviewToken: 'b'.repeat(64),
+              status: 'needs_review',
+              portion,
+              dish_id: draftId,
+              draft_revision_id: photoId,
+              approved: false,
+            },
+          },
+          headers,
+        });
+      },
+    );
+
+    await signIn(page);
+    await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+    await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
+    await addCategory(page, 'Breakfast');
+    await page.getByRole('textbox', { name: /^Price/ }).fill('11.50');
+    await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('1');
+    await page.getByRole('textbox', { name: /^Ingredients/ }).fill('Eggs');
+    await page.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+    await page
+      .getByLabel('Dish photo', { exact: true })
+      .setInputFiles({ name: 'omelette.png', mimeType: 'image/png', buffer: image });
+    await expect(page.getByText('Three-quarter photo (optional)', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Three-quarter photo', { exact: true })).toHaveCount(0);
     await expect(
-      page.getByText('Use a photo that is at most 2048 pixels wide and tall.'),
+      page.getByText('My original photo already shows a three-quarter angle.'),
+    ).toHaveCount(0);
+    const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
+    await expect(rights).not.toBeChecked();
+    expect(state.photos.size).toBe(0);
+    expect(generations).toBe(0);
+    await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
+    await rights.check();
+    await expect(
+      page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
     ).toBeVisible();
-  }
-  await acknowledgeDish(page);
-  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
-  const chooseAngle = page.getByRole('button', { name: 'Add three-quarter photo', exact: true });
-  await expect(chooseAngle).toBeFocused();
-  await expect(chooseAngle).toHaveAccessibleDescription(
-    'Use a photo that is at most 2048 pixels wide and tall.',
-  );
-  expect(state.photos.size).toBe(0);
-  const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
-  await rights.uncheck();
-  const alternateImage = await pngWithDimensions(2048, 2048);
-  await anglePicker.setInputFiles({
-    name: 'omelette-angle.png',
-    mimeType: 'image/png',
-    buffer: alternateImage,
+    expect(state.photos.size).toBe(1);
+    expect(generations).toBe(1);
+    expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
+    expect(state.verificationCommands).toHaveLength(0);
+    const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+    const approval = page.getByRole('button', { name: 'Approve 2.5D preview', exact: true });
+    if (noWebGL) {
+      await expect(card.getByRole('status')).toContainText('Depth preview unavailable');
+      await expect(approval).toBeDisabled();
+      expect(approvedToken).toBeUndefined();
+      return;
+    }
+    await expect(card.locator('canvas')).toBeVisible();
+    await expect(approval).toBeEnabled();
+    const before = createHash('sha256')
+      .update(await card.locator('canvas').screenshot())
+      .digest('hex');
+    await card.getByRole('slider', { name: 'Tilt 2.5D review', exact: true }).fill('3');
+    await expect
+      .poll(async () =>
+        createHash('sha256')
+          .update(await card.locator('canvas').screenshot())
+          .digest('hex'),
+      )
+      .not.toBe(before);
+    await approval.click();
+    expect(approvedToken).toBe('b'.repeat(64));
   });
-  const angleRights = page.getByRole('checkbox', {
-    name: /I have the right to use this three-quarter photo/,
-  });
-  await expect(angleRights).toBeVisible();
-  await expect(angleRights).not.toBeChecked();
-
-  await expect(rights).toBeVisible();
-  await expect(rights).not.toBeChecked();
-  const generateBtn = page.getByRole('button', {
-    name: 'Save photo and generate 2.5D',
-    exact: true,
-  });
-  await expect(generateBtn).toBeDisabled();
-  await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
-  const continueButton = page.getByRole('button', { name: 'Continue to review', exact: true });
-  await expect(continueButton).toBeDisabled();
-  expect(state.photos.size).toBe(0);
-  expect(state.apiCalls.some((call) => /\/drafts\/[^/]+\/photos$/.test(call.path))).toBe(false);
-  expect(generations).toBe(0);
-
-  await rights.check();
-  await generateBtn.click();
-  await expect(page.getByText('Confirm the three-quarter photo before saving.')).toBeVisible();
-  await expect(angleRights).toBeFocused();
-  expect(state.photos.size).toBe(0);
-  expect(generations).toBe(0);
-  const photoApprovals = () =>
-    state.apiCalls.filter((call) => /\/photos\/[^/]+\/approve$/.test(call.path));
-  await angleRights.check();
-  // Confirming the selected uploads starts one shared composition automatically.
-  await expect(
-    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
-  ).toBeVisible();
-  expect(state.photos.size).toBe(2);
-  expect(generations).toBe(1);
-  await continueButton.click();
-  await expect(
-    page.getByText('Draft saved. This has not approved or published your menu.'),
-  ).toBeVisible();
-  const savedFields = state.drafts[venue.venueId]?.[0]?.manual_fields;
-  expect(savedFields?.alternatePhoto).toMatchObject({ sourcePhotoId: savedFields?.photoId });
-  const angleId = savedFields?.alternatePhoto?.photoId;
-  expect(state.photos.get(angleId!)).toEqual(alternateImage);
-  expect(state.photos.get(savedFields?.photoId!)).toEqual(image);
-  expect(photoApprovals().map((call) => call.path.split('/').at(-2))).toEqual([angleId]);
-  expect(state.verificationCommands).toHaveLength(0);
-
-  await page.reload();
-  await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Fictional Herb Omelette', exact: true }).click();
-  await expect(
-    page.getByRole('img', { name: 'Three-quarter dish photo', exact: true }),
-  ).toBeVisible();
-  await page
-    .getByLabel('Dish photo', { exact: true })
-    .setInputFiles({ name: 'omelette-replacement.png', mimeType: 'image/png', buffer: image });
-  await expect(
-    page.getByRole('img', { name: 'Three-quarter dish photo', exact: true }),
-  ).toHaveCount(0);
-  await expect(rights).not.toBeChecked();
-  await expect(generateBtn).toBeDisabled();
-  await expect(continueButton).toBeDisabled();
-  expect(state.photos.size).toBe(2);
-  expect(generations).toBe(1);
-
-  await rights.check();
-  await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
-  await expect(
-    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
-  ).toBeVisible();
-  await continueButton.click();
-  await expect(
-    page.getByText('Draft saved. This has not approved or published your menu.'),
-  ).toBeVisible();
-  await expect(continueButton).toHaveCount(0);
-  expect(state.photos.size).toBe(3);
-  expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
-  expect(photoApprovals()).toHaveLength(1);
-  expect(generations).toBe(2);
-});
 
 test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({
   context,
