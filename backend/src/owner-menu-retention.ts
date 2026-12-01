@@ -107,7 +107,7 @@ export async function cleanupStagedMenuPhotos({
     scans.push({
       prefix: 'private-portions/',
       pattern: new RegExp(
-        `^private-portions/${draftScope}/(?<photoId>${uuid})/${sourceHashPattern}/(?:composition-v1/(?:generated|${uuid})/)?(?:approval\\.json|background\\.svg|dish\\.webp|layer-[0-5]\\.webp|record\\.json)$`,
+        `^private-portions/${draftScope}/(?<photoId>${uuid})/${sourceHashPattern}/(?:composition-v[12]/(?:generated|${uuid})/)?(?:approval\\.json|background\\.svg|dish\\.webp|layer-[0-5]\\.webp|record\\.json)$`,
       ),
     });
   }

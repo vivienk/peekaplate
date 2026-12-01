@@ -6267,6 +6267,95 @@ temporary-directory alias in prepare-app-site overlap validation. Re-running wit
 TMPDIR=/private/tmp passed all 123 script tests and 2,888 unit tests; no product
 code change was needed for that environment-specific check.
 
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-11-30T18:36:33.672Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-11-30T18:38:27.165Z","exitCode":1}
+```
+
+## 2026-11-30 — angle-provider verification
+
+The new workerd test initially used the Workers global URL with Node fileURLToPath,
+which strict typechecking rejects. It now imports Node URL explicitly, matching
+the existing harness. Focused unit/workerd tests pass; full verification rerun
+records the final outcome. The verification runner accepts check names only;
+focused Vitest arguments must be passed directly to Vitest.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T18:39:32.761Z","exitCode":1}
+```
+
+The full test suite passed with TMPDIR=/private/tmp: 2914 Vitest cases and
+123 script cases. The initial script failure was the pre-existing macOS
+/private/var versus /var temporary-path comparison in prepare-app-site; no
+application code changed for it. Refreshing context after the test import fix
+resolved the stale backend fingerprint. Context and documentation checks passed.
+
+## 2026-11-30 — automatic angle-only editor
+
+Removing manual-angle state initially left one stale error-filter constant;
+typecheck and browser regression exposed it, and the filter is now removed.
+The one-photo fixture also needed to acknowledge its existing suggested egg
+allergen before generation. Both targeted browser cases now pass, preserving
+the outstanding-suggestion gate rather than bypassing it.
+
+## 2026-11-30 — automatic angle transport failure
+
+A live unauthenticated POST with Python-urllib/3.12 received HTTP 403 before
+the Worker; the same source and PeekaPlate-Portion-Angle/1.0 received the
+expected authenticated-route HTTP 401. The Python adapter now identifies itself
+explicitly. A request-boundary regression failed before the fix and all nine
+approved-composition tests pass after it. The initial local suite also lacked
+resvg-py; installing the pinned service extra resolved that environment error.
+Production end-to-end acceptance remains pending deployment. Container SSH
+diagnostics were unavailable (inactive instance, then gateway 400); no access
+configuration was changed.
+
+The corrected Linux image reproduced the same 403/401 comparison. Its first
+registry push failed with a closed network connection; the bounded upload retry
+succeeded. Deployment 8a5b758d then completed one authenticated saved-photo
+generation through the provider and composition pipeline to Needs review with
+a loaded 512 by 512 preview. No receipt was deleted or paid attempt forcibly
+repeated; owner approval and publication remain unperformed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T00:24:46.775Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T00:26:32.200Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T00:29:56.866Z","exitCode":1}
+```
+
+
+## 2026-11-30 — depth surface and direct portal regression checks
+
+The initial type check caught a duplicate type import and an optional model union containing false; both were corrected. Unit checks passed but the fixture integrity check correctly detected the changed processor fingerprint, requiring regeneration through the existing fixture pipeline. The first browser run exposed a stale portal-offered flag: after closing and reopening View Portion, the intermediate preview remained instead of reopening the portal. Reset the flag per new entry; the published desktop/mobile regression now covers reopen, original-photo access, camera denial and return to details. Verification status is recorded after rerun. A local Python download used an unconfigured system certificate store; the public QA asset was retrieved with normal certificate verification through curl instead. No TLS verification was disabled.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T00:31:09.835Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T00:33:27.012Z","exitCode":1}
+```
+
+
+Depth correction review found three integration gaps before deployment: the private record reader still capped manifests at 4096 bytes; historical signed compositions resolved through the new write key; and owner review displayed only the flat image. The record read/write limit now accommodates the contract's bounded manifest; immutable reads select their snapshot version while owner reads preserve v1 until superseded; and a private token-bound viewer shares the diner's geometry, blocking approval on renderer failure. The new model stage is capped at 30 seconds to fit the existing 320-second outer deadline. Tests cover real-sized records, coexisting v1/v2 approval paths, interactive owner review and WebGL-denied approval. Initial browser failures also exposed fixtures still clicking the removed second entry; they now exercise direct portal entry. Concurrent Playwright configs collided in the default trace directory; subsequent runs use separate output directories. Full regression and production acceptance are still recorded separately.
+
 ## 2026-11-30 — owner sign-in and refresh verification
 
 The sign-in service and workspace each verified the same token, and overlapping
@@ -6290,6 +6379,42 @@ while preserving document errors and the confirmation assertions.
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T21:53:18.488Z","exitCode":1}
 ```
 
+The final portrait-fit review found the test used a farther clipping plane than production. A shared camera factory now derives both distance and far clipping from surface bounds; the regression projects through that exact production camera, including the maximum portrait ratio.
+
+Depth release CI exposed a missing optional dependency in the Python job: depth normalization tests require OpenCV from the cutout extra. CI now installs that existing pinned extra. The auth browser proxy also encountered ECONNRESET while forwarding a local Vite GET; it now permits two network-reset retries while retaining all UI assertions. Production dependencies already included cutout and the actual image passed inference.
+
+
+## 2026-11-30 — PR292 composition framing regression
+
+A transparent foreground touching the image edge was admitted as ready, despite
+the selected PR292 standard requiring the entire serving vessel. The new
+`test_composition_rejects_clipped_subject_and_keeps_original` reproduced this
+(18 ingestion tests, one expected failure before the fix). Composition ingestion
+now rejects substantial foreground pixels at the image boundary and retains the
+original. The provider requests the approximately 35-degree view with an 8 percent
+margin and explicit preservation of the serving vessel. Real generated output
+still requires visual review; this geometric check does not validate food fidelity.
+
+The first fixture refresh used system Python, which lacks pydantic. Rerun with
+`PEEKAPLATE_PROCESSING_PYTHON=processing/.venv/bin/python`; no product dependency
+was changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T01:41:22.844Z","exitCode":1}
+```
+
+After regenerating the fixture export, the full check reached context validation
+with a stale diner fingerprint. Refreshing context resolved it; the separate
+context and documentation checks pass. Code tests passed (2934 unit, 123 script).
+
+The first production PR292 attempt returned another close crop despite the
+requested margin. The new border validator correctly rejected it. The provider
+request now uses the reference's 4:3 landscape framing and foregrounds the wide
+shot requirement, limiting the serving arrangement to 75 percent of each
+dimension. A new explicit prompt version preserves old attempts and the global
+daily budget. Real-image acceptance remains required.
+
 ## 2026-11-30 — Opaque ingredient illustration from OpenRouter
 
 The production request logged an extraction-side 502. A separate synthetic
@@ -6304,6 +6429,59 @@ The cutout deadline parameter changed the pipeline fingerprint checked by the
 diner build. The existing fixture generator verified the original six image
 files and refreshed only `pipeline_sha256` in the fixture manifest. No image
 bytes, layer data, or provenance records changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T04:00:20.737Z","exitCode":2}
+```
+
+The new regression test now awaits the Hono response before reading its JSON,
+and adds the unpublished draft after publication so the existing snapshot
+verification remains valid. Typecheck and all 37 focused database tests passed.
+
+- 2026-11-30 — The first hosted ingredient check on #319 returned request-stage 502. Two bounded traced generation attempts and a third after removing tracing succeeded. The original extractor exception was unavailable. The production QA draft was restored after each probe.
+
+## 2026-11-30 — PR #313 metadata check
+
+Quality run 46559225276 reached the PR body check after context and documentation checks passed. The body used custom section headings in place of the required contract and deferred-work sections. The PR body check requires those headings, the three contract fields, and a verification entry with a backticked command.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T06:01:05.721Z","exitCode":1}
+```
+
+The merge combined both context summaries past the 1,000-character limit. Shortened the console and processing summaries, regenerated the fingerprints, and passed context and documentation checks. The diner fixture export regenerated with only the merged pipeline digest changed and all six source photo bindings verified.
+
+## 2026-11-30 — Owner preview request errors
+
+Three new jobs.test.ts regressions failed before the fix: failed saved-preview
+reads and stale references were called processing failures, and read timeouts
+claimed generation was running. Error copy now distinguishes request phase
+and conflicts. A read-only retry retains editor fields and does not save or
+start generation. Save-conflict copy no longer tells owners to reload away
+unsaved fields. Hosted runtime and full browser evidence are recorded separately.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T03:54:41.112Z","exitCode":1}
+```
+
+The new browser retry fixture initially served image/png on the WebP preview endpoint; the client correctly rejected it. Corrected the fixture MIME type to the existing preview API contract.
+
+The first lint invocation included an unignored custom Playwright output directory. Moved those generated artifacts outside the repository; subsequent focused runs use the standard ignored test-results directory.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T06:13:41.065Z","exitCode":1}
+```
+
+The conflict resolution wrote CRLF into the workspace browser spec. Biome restored the configured LF format. The focused Chromium cases cover both the owner artwork removal and preview retry after reconciliation.
+
+## 2026-11-30 — Shared-key artwork context freshness
+
+CI rejected the processing fingerprint because the ingredient pipeline guide was
+edited after context refresh. Regenerated the fingerprint after the final guide
+edit and reran `pnpm context:check`. Runtime files are unchanged by this correction.
 
 ## 2026-11-30 — PR326 dashboard verification
 
@@ -6341,3 +6519,8 @@ The stable follow-up browser run passed all ten selected cases, including all
 six initial failures plus thumbnail fallback and the new 1440px/390px report
 checks. An extra lint observation came from a temporary browser-output directory
 inside the checkout; moving artifacts outside the repository restored lint.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T07:19:12.764Z","exitCode":1}
+```

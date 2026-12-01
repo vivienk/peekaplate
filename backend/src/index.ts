@@ -214,6 +214,7 @@ export type Bindings = {
   INGREDIENT_ARTWORK_ENABLED?: string;
   /** 'true' lets the scheduled job generate icon candidates (owner approval still required). */
   INGREDIENT_ARTWORK_AUTOGEN?: string;
+  INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE?: string;
   APP_ENV?: string;
   OWNER_WORKFLOW_ENABLED?: string;
   OWNER_PRODUCTION_REPORTS_ENABLED?: string;
@@ -2903,7 +2904,7 @@ export const handleArtworkGeneration = async (
       env,
       ...(fetchImpl ? { fetchImpl } : {}),
     });
-    if (result.attempted)
+    if (result.attempted || result.approved)
       console.log(JSON.stringify({ event: 'ingredient_artwork_autogen', ...result }));
   } catch {
     console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_error' }));

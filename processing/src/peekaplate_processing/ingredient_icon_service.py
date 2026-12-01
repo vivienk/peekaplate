@@ -1,13 +1,16 @@
 """Private Worker-to-processor decorative generation. Never approves artwork or food."""
 import base64
+import hashlib
 import io
 import os
 import tempfile
 import unicodedata
 from PIL import Image
 from fastapi import Request
+from starlette.concurrency import run_in_threadpool
+from .errors import ExtractionError
 from .ingredient_icon_generation import GeminiImageProvider, generation_request, complete_generation
-from .ingredient_icons import IconStore
+from .ingredient_icons import IconStore, validated_artwork_dimensions
 from .ingredient_openrouter import OpenRouterImageProvider
 
 
@@ -47,6 +50,23 @@ def generate_candidate(label, *, provider=None):
 
 
 def register_ingredient_routes(app, *, authorized, reply):
+    @app.post("/v1/ingredient-icons/validate")
+    async def validate(request: Request):
+        if not authorized(request):
+            return reply({"error": "unauthorized"}, 401)
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "image/png":
+            return reply({"error": "unsupported_media_type"}, 415)
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 1_000_000:
+                return reply({"error": "invalid_request"}, 413)
+            body.extend(chunk)
+        try:
+            await run_in_threadpool(validated_artwork_dimensions, bytes(body), png_only=True)
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            return reply({"error": "ingredient_candidate_invalid"}, 400)
+        return reply({"sha256": hashlib.sha256(body).hexdigest()})
+
     @app.post("/v1/ingredient-icons/generate")
     async def generate(request: Request):
         if not authorized(request):
@@ -61,8 +81,9 @@ def register_ingredient_routes(app, *, authorized, reply):
             payload = json.loads(body)
             if not isinstance(payload, dict) or set(payload) != {"label"}:
                 raise ValueError("Invalid request")
-            from starlette.concurrency import run_in_threadpool
             result = await run_in_threadpool(generate_candidate, payload["label"])
             return reply(result)
-        except Exception:
+        except ExtractionError:
             return reply({"error": "ingredient_generation_unavailable"}, 502)
+        except Exception:
+            return reply({"error": "ingredient_candidate_invalid"}, 502)

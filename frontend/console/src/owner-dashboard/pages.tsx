@@ -281,6 +281,16 @@ export function Overview({
           )}
         </div>
         {live?.reportRefresh}
+        {live?.summary && (
+          <p className="sub">
+            {live.period} ·{' '}
+            {live.summaryFreshness == null
+              ? 'Freshness unverified'
+              : live.summaryFreshness
+                ? 'Report may be out of date'
+                : 'Freshness verified'}
+          </p>
+        )}
       </div>
       {empty && !live?.summary && (
         <Note icon="info">
@@ -658,32 +668,31 @@ export function Report({
             <EvidencePanel />
           ))}
       </div>
-      <section className="card" aria-labelledby="rs-h">
-        <div className="row" style={{ gap: 10 }}>
-          <h2 id="rs-h">Summary</h2>
-          {live?.reportEvidence}
-          {!live && (
-            <span className="lab good">
-              <span className="dot" />
-              Evidence checked
-            </span>
+      {(!live || live.reportSummary) && (
+        <section className="card" aria-labelledby="rs-h">
+          <div className="row" style={{ gap: 10 }}>
+            <h2 id="rs-h">Summary</h2>
+            {live?.reportEvidence}
+            {!live && (
+              <span className="lab good">
+                <span className="dot" />
+                Evidence checked
+              </span>
+            )}
+          </div>
+          {live ? (
+            <p className="rpt-sum">{live.reportSummary}</p>
+          ) : (
+            <p className="rpt-sum">
+              During 1–14 Sep 2025, diners opened dish details <B>1,494 times</B> across{' '}
+              <B>5 dishes</B> and started <B>111 comparisons</B>. Harvest Power Bowl received the
+              most detail views (<B>412</B>); Garden Avocado Salad had the most comparison
+              participations: <B>78</B>. Sample order records exist for 3 of 5 dishes; Avocado Toast
+              and Berry Pancake Stack have none (unknown).
+            </p>
           )}
-        </div>
-        {live ? (
-          <p className="rpt-sum">
-            {live.reportSummary ??
-              'Report unavailable. No validated report has been loaded for this restaurant.'}
-          </p>
-        ) : (
-          <p className="rpt-sum">
-            During 1–14 Sep 2025, diners opened dish details <B>1,494 times</B> across{' '}
-            <B>5 dishes</B> and started <B>111 comparisons</B>. Harvest Power Bowl received the most
-            detail views (<B>412</B>); Garden Avocado Salad had the most comparison participations:{' '}
-            <B>78</B>. Sample order records exist for 3 of 5 dishes; Avocado Toast and Berry Pancake
-            Stack have none (unknown).
-          </p>
-        )}
-      </section>
+        </section>
+      )}
       <section className="card" aria-labelledby="rd-h">
         <h2 id="rd-h">Dish numbers</h2>
         {live ? (

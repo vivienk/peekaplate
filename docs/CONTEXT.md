@@ -13,7 +13,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "contracts",
       "status": "foundation",
-      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; model provenance can bind the approved composition and flattened reference.",
+      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
       "paths": [
         "packages/contracts/src/index.ts",
         "packages/contracts/src/index.test.ts",
@@ -75,6 +75,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/src/ingredient-artwork.ts",
         "packages/contracts/src/owner-analysis.ts",
         "packages/contracts/src/portion.ts",
+        "packages/contracts/src/portion-relief.test.ts",
         "packages/contracts/src/restaurant-profile.ts",
         "packages/contracts/src/restaurant-profile.test.ts",
         "packages/contracts/src/dish-assistance.ts",
@@ -93,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "88d74f5e0504acf02d74dcb565fa3d9e9e3b6e15c65f05cb642bf00e6c734e97"
+      "sourceFingerprint": "e391504538a8c5b998679b5ed72c34ff93875118b230335503b88b3ece6b7786"
     },
     {
       "id": "tokens",
@@ -114,19 +115,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "ui",
       "status": "foundation",
-      "summary": "Shared framework-agnostic component CSS (Button, Card, Input, Typography, Nav) on @peekaplate/tokens. Text button uses --pp-role-on-surface for theme-safe contrast. Console wraps classes in React. Consumed via @peekaplate/ui/components.css.",
+      "summary": "Shared component CSS on tokens, plus a separately imported portion-surface renderer. Owner depth review and diner AR share the same bounded relative-depth geometry and materials; static image fallback remains available. Three.js loads only with the explicit surface subpath.",
       "paths": [
         "packages/ui/package.json",
         "packages/ui/src/index.ts",
-        "packages/ui/src/components.css"
+        "packages/ui/src/components.css",
+        "packages/ui/src/portion-surface.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md"
       ],
       "dependsOn": [
-        "tokens"
+        "tokens",
+        "contracts"
       ],
-      "sourceFingerprint": "1479570f1b3584333e12b22847767167494f78c9d12d7a5aa58ff3863310c895"
+      "sourceFingerprint": "08a6c2ca705c6239c59a675cc27eeebd0e560dae1d5272330cd5f00f25797edd"
     },
     {
       "id": "diner",
@@ -245,6 +248,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "scripts/local-model-proxy.mjs",
         "scripts/local-model-proxy.test.mjs",
         "frontend/diner/src/menu/portionRenderer.ts",
+        "frontend/diner/src/menu/portionRelief.ts",
+        "frontend/diner/src/menu/portionRelief.test.ts",
         "frontend/diner/src/menu/portionAssets.ts",
         "frontend/diner/src/menu/portionDemo.ts",
         "frontend/diner/src/menu/fixture-assets/portion-demo/demo.json",
@@ -266,6 +271,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "scripts/generate-fixture-portions.test.mjs",
         "frontend/diner/src/menu/fixture-assets/portion-ingestion-input.json",
         "processing/src/peekaplate_processing/portion_ingestion.py",
+        "processing/src/peekaplate_processing/portion_depth.py",
+        "processing/tests/test_portion_depth.py",
         "processing/src/peekaplate_processing/plate_calibration.py",
         "processing/src/peekaplate_processing/prepare_assets.py",
         "processing/tests/test_portion_ingestion.py",
@@ -298,12 +305,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4d0f68948fc195c8489a13623781ccb7e8f9b520b8f044f06c87efdcff1d87ad"
+      "sourceFingerprint": "898553c0263ef093d78a6b7758db20cb542d8d4c7935083e8b22395d476045db"
     },
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Signed owner checks reuse confirmed tokens for five minutes; workspace loads separately. Analytics shares owner/restaurant dates; chat preserves validated values and dates across routes/retries. KPIs preserve gaps; San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels. Suggestions require approval; edits recheck allergens. Rights-reviewed photos start composition; references need confirmation; reopening is read-only. S05 creates restaurants; production confirmation returns to sign-in. S13 verifies its diner URL/QR and shares the renderer. OCR/typed ingredients share private art review. Menu thumbnails read private 2.5D compositions with photo fallback, never generation. Live insight summaries/tables use visible report cells; action cards lead with recommendations and evidence. Overview omits period/freshness banners.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. One rights-confirmed photo starts composition. Optional references require confirmation. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -500,10 +507,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/owner-chat.css",
         "frontend/console/diner-draft.html",
         "frontend/console/src/publish/draft-frame.ts",
-        "frontend/console/src/owner/IngredientArtwork.tsx",
         "docs/owner-diner-preview.md",
         "frontend/console/src/publish/draft-assets.ts",
         "frontend/console/src/publish/draft-assets.test.ts",
+        "frontend/console/src/owner-menu/PortionSurfacePreview.tsx",
         "frontend/console/src/owner-dashboard/report-summary.ts",
         "frontend/console/src/owner-dashboard/report-summary.test.tsx"
       ],
@@ -516,12 +523,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "9fc774475b2948b1493e51499fdaad27cce222f00655d33ee81e5916b70eb138"
+      "sourceFingerprint": "49f2961e3147b8bdc9a98a930053d617a8faa81073d584bb97d84d302aa08c29"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Private ingredient generation uses tenant authority and active review corrections, honors explicit clears, and needs no legacy placeholders.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -794,12 +801,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/bundle-producer/approved-visuals.ts",
         "backend/src/bundle-producer/approved-visuals.test.ts",
         "backend/src/ingredient-artwork-autogen.ts",
+        "backend/src/ingredient-artwork-luna.ts",
+        "backend/src/ingredient-artwork-luna.test.ts",
+        "migrations/20261130130000_ingredient_artwork_luna_fallback.sql",
         "migrations/20261130120000_ingredient_artwork_candidates.sql",
         "backend/src/ingredient-artwork-generation.ts",
         "backend/src/ingredient-artwork-generation.integration.ts",
         "backend/src/ingredient-artwork-generation.test.ts",
         "migrations/20261130010000_ingredient_artwork_generation.sql",
-        "backend/wrangler.ocr.production.jsonc"
+        "backend/wrangler.ocr.production.jsonc",
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts",
+        "backend/src/portion-angle-provider.workerd-harness.ts"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -813,7 +826,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c4e1dfeff895ffa8cb3a201e32915ff6da57f1b481302d7bd13dcdef587b7e55"
+      "sourceFingerprint": "cad26c56236ff25df328e34ba754462f7a4b9b134b17ccdb4ab661aeca117a4f"
     },
     {
       "id": "database",
@@ -976,7 +989,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "e0916d628a4b4fda0c549b0dc9d7769d5beefdef7b633ba0111b2a51bc1f951f"
+      "sourceFingerprint": "73d163266e55387eb3725d16b76dc180b352a02a6dd0dfdce7f01414ada7e1d8"
     },
     {
       "id": "agents",
@@ -1043,7 +1056,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Providers receive strict V4Batch; vision never upgrades allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Private asset helpers verify hashes; Tripo allows two download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Offline checks establish neither real-menu accuracy, physical scale nor hosted acceptance. Google AI Studio and OpenRouter enforce V4Batch. Authenticated ingredient art cuts out opaque images before private review.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Real-menu accuracy, physical scale and hosted acceptance require live evidence. Authenticated ingredient art cuts out opaque images before private review. New compositions require a pinned depth model in a bounded subprocess and reject foreground clipped at frame edges.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1162,6 +1175,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_generate_model.py",
         "docs/tripo-cutout-to-3d.md",
         "processing/src/peekaplate_processing/portion_ingestion.py",
+        "processing/src/peekaplate_processing/portion_depth.py",
+        "processing/tests/test_portion_depth.py",
         "processing/src/peekaplate_processing/plate_calibration.py",
         "processing/src/peekaplate_processing/cutout.py",
         "processing/tests/test_cutout.py",
@@ -1191,7 +1206,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "0d4247f58f3e4966dd05bd1888226f43d5fcd679d18484dcec10e356de5c061c"
+      "sourceFingerprint": "0141f1bb345fbccc42e42b085e611e8047040f7c56f842f1649324f7e2ca0a31"
     },
     {
       "id": "assets",
@@ -1226,93 +1241,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-25",
-      "modules": [
-        "contracts",
-        "backend",
-        "processing"
-      ],
-      "summary": "Restore the prepared-page dimensions symbol and document the bundle producer's exact-byte output rule and six-field handoff retry comparison.",
-      "files": [
-        "docs/review-candidates.md",
-        "docs/s4-res-bundle-producer.md",
-        "qa-reports/S4-RES-test-plan.md"
-      ],
-      "next": "Use the linked CLI admission regression to verify retries against pre-diagnostics handoffs."
-    },
-    {
-      "date": "2026-11-25",
-      "modules": [
-        "processing"
-      ],
-      "summary": "Vision V4 resumes at the active page on one transient HTTP 429 per provider run. Prior drafts and private attempts survive. Daily quotas and budget denials retain their stop behavior. Explicitly priced additions are excluded from base ingredients while printed descriptions stay intact. Offline cases cover continuation, quota and budget stops, and the review export.",
-      "files": [
-        "processing/src/peekaplate_processing/vision_extraction.py",
-        "processing/src/peekaplate_processing/_vision_projection.py",
-        "processing/src/peekaplate_processing/run_pipeline.py",
-        "processing/tests/test_input_modes.py",
-        "processing/tests/test_vision_ingredients.py"
-      ],
-      "next": "Complete review of the processing patch. S6-VIS-04 live URL/PDF/staging checks and QA-02 holdout scoring remain separate."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
-        "console",
-        "backend"
-      ],
-      "summary": "Screen 6 URL intake keeps its icon spacing, single menu-page hop, shared fetch deadline, and guarded file and Schema.org intake. If no supported file or JSON-LD dishes are found, it can read a bounded static top-level MENU array without executing any scripts. The existing private review job records separate inline_menu_literal provenance and exact dish evidence. Descriptions are plain text; absent currency, ingredient and allergen facts remain unverified.",
-      "files": [
-        "frontend/console/src/onboarding/onboarding.css",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "backend/src/ingestion/intake.ts",
-        "backend/src/ingestion/html-menu.ts",
-        "backend/src/ingestion/static-menu.ts",
-        "backend/src/ingestion/review-bootstrap.ts",
-        "backend/src/ingestion/intake.source.test.ts",
-        "backend/src/retrieval/fetcher.ts",
-        "backend/src/retrieval/security.test.ts"
-      ],
-      "next": "Verify the supported inline source through signed-in production Screen 6 and Review Dishes. Keep imported facts private until the owner verifies them."
-    },
-    {
-      "date": "2026-11-25",
-      "modules": [
-        "contracts",
-        "backend",
-        "console"
-      ],
-      "summary": "Production renders today-to-date dish metrics through the latest settled Pacific cutoff. A separate snapshot prefix and explicit cutover protect the partial first day. CSV and AI use the same report, with dish visits from Dish Performance and restaurant visits and dish opens from Overview. The signed Overview supports previous-period counts and comparisons for restaurant visits and dish opens. Renewing the same snapshot preserves active chat and clears warnings for the replaced reference. A changed snapshot clears the old result. The route checks current owner access and abstains on unknown freshness or missing evidence without calling a model.",
-      "files": [
-        "backend/src/owner-report.ts",
-        "packages/contracts/src/owner-report.ts",
-        "frontend/console/src/owner-dashboard/report-data.tsx",
-        "docs/adr/0020-production-today-dish-performance.md",
-        "backend/src/owner-ai/questions.ts",
-        "backend/src/owner-ai/report-reference.test.ts",
-        "frontend/console/src/owner/OwnerWorkspace.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "tests/e2e/owner-auth-provider.spec.ts"
-      ],
-      "next": "Release the compatible questions API before enabling its console entry. Verify an eligible single-dish event in the actual report window and confirm source completeness for the exact venue and signed window before recording successful production answers."
-    },
-    {
-      "date": "2026-11-27",
-      "modules": [
-        "diner"
-      ],
-      "summary": "Keep dish facts and Back usable while the photo loads. Retain fixture labels and Compare pair evidence under one comparison ID. Search and Saved share the plate illustration, and Clear search remains clickable at mobile width.",
-      "files": [
-        "frontend/diner/src/menu/dishDetail.ts",
-        "frontend/diner/src/menu/menuScreen.ts",
-        "frontend/diner/src/style.css",
-        "tests/e2e/menu-triggers-live.spec.ts",
-        "tests/e2e/compare-result.spec.ts",
-        "tests/e2e/search.spec.ts"
-      ],
-      "next": "Review and verify the pinned PR in hosted CI."
-    },
     {
       "date": "2026-11-27",
       "modules": [
@@ -1389,9 +1317,82 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
+        "backend",
+        "processing"
+      ],
+      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "backend/wrangler.ocr.production.jsonc",
+        "docs/production-angle-provider.md"
+      ],
+      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
         "console"
       ],
-      "summary": "PR326 extends missing-value wording with saved 2.5D menu thumbnails, simplified Overview notices, and PR172-style live report summary/table/action cards. Report cells retain suppression and unknown outcomes; thumbnail reads never generate, approve, or publish.",
+      "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Verify the production owner flow and keep approval/publication explicit."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend",
+        "processing"
+      ],
+      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 35 degrees, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "processing/src/peekaplate_processing/angle_normalization.py",
+        "processing/src/peekaplate_processing/portion_ingestion.py"
+      ],
+      "next": "Verify real-photo generation against the original and selected reference before owner approval and QA publication."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend",
+        "console",
+        "diner"
+      ],
+      "summary": "The scheduler validates private artwork and approves exact labels in hash-verified published menus. The optional Luna image fallback claims one separately metered call per published label after an explicit extractor failure. Artwork does not change recipes, allergens, or menu publication.",
+      "files": [
+        "backend/src/ingredient-artwork-autogen.ts",
+        "backend/src/ingredient-artwork-luna.ts",
+        "backend/src/ingredient-artwork.ts",
+        "backend/src/owner-prepare.integration.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Apply the fallback reservation migration before deploying the extractor and API. Verify the existing owner AI project's image-tool access, then enable the exact QA scope and check published artwork."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Browser tests cover read-only retry after metadata failure or a stale surface token, preserving unsaved fields and rendering verified test layers. Save-conflict copy preserves the open editor.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-menu/jobs.ts",
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Review and test the separate branch before merge; production remains unchanged."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "PR326 refreshes the live insight table and action cards, shows saved 2.5D menu thumbnails with original-photo fallback, and keeps a compact Overview evidence period and freshness label. Report cells preserve suppression and unknown outcomes.",
       "files": [
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "frontend/console/src/owner/ReportReviewSuggestion.tsx",

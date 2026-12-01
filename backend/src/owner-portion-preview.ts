@@ -16,6 +16,7 @@ export function previewKey(
   photoId: string,
   sourceHash: string,
   composition?: { reference_photo_id?: string | undefined },
+  version: 1 | 2 = 2,
 ) {
   for (const value of [venueId, draftId, photoId]) {
     if (!id.test(value)) throw new Error('invalid_identity');
@@ -25,7 +26,7 @@ export function previewKey(
     throw new Error('invalid_reference');
   const base = `private-portions/${venueId}/${draftId}/${photoId}/${sourceHash}`;
   return composition
-    ? `${base}/composition-v1/${composition.reference_photo_id ?? 'generated'}`
+    ? `${base}/composition-v${version}/${composition.reference_photo_id ?? 'generated'}`
     : base;
 }
 
@@ -62,7 +63,7 @@ export async function readPrivatePortion(
   const item = await bucket.get(`${key}/record.json`);
   if (!item) return null;
   const bytes = await item.arrayBuffer();
-  if (bytes.byteLength > 4096) throw new Error('invalid_record');
+  if (bytes.byteLength > 24_000) throw new Error('invalid_record');
   const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
   if (!value || typeof value !== 'object') throw new Error('invalid_record');
   const record = value as PrivatePreview;
@@ -110,6 +111,22 @@ export async function privatePreviewImage(bucket: Bucket, key: string, record: P
   return new TextEncoder().encode(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${portion.width}" height="${portion.height}" viewBox="0 0 ${portion.width} ${portion.height}">${images.join('')}</svg>`,
   );
+}
+
+export async function privatePreviewSurface(bucket: Bucket, key: string, record: PrivatePreview) {
+  if (record.status !== 'needs_review' || !record.portion || !bucket.get) return null;
+  const layers = [];
+  for (const [index, layer] of record.portion.layers.entries()) {
+    const bytes = await objectBytes(
+      await bucket.get(`${key}/${portionLayerName(record.portion, index)}`),
+      layer.size_bytes,
+      layer.sha256,
+    );
+    layers.push(
+      `data:${layer.depth === 0 ? 'image/svg+xml' : 'image/webp'};base64,${Buffer.from(bytes).toString('base64')}`,
+    );
+  }
+  return { portion: record.portion, layers, reviewToken: portionHash(record.portion) };
 }
 
 function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
@@ -288,6 +305,8 @@ export async function processPrivateDishPhoto(input: {
   ) {
     throw new Error('composition_provenance_mismatch');
   }
+  if (portion && composition && !portion.layers.some((layer) => layer.relief))
+    throw new Error('composition_depth_unavailable');
   const layers = result.layers;
   if (portion && (!layers || typeof layers !== 'object')) throw new Error('missing_layers');
   let foreground: Uint8Array | null = null;
@@ -334,7 +353,9 @@ export async function processPrivateDishPhoto(input: {
       },
     });
   }
-  await bucket.put(`${key}/record.json`, JSON.stringify(record));
+  const serialized = JSON.stringify(record);
+  if (new TextEncoder().encode(serialized).byteLength > 24_000) throw new Error('invalid_record');
+  await bucket.put(`${key}/record.json`, serialized);
   return record;
 }
 
@@ -346,6 +367,7 @@ export type PrivatePortionApproval = {
   portion_sha256: string;
   approved_by: string;
   approved_at: string;
+  surface_review_sha256?: string;
 };
 
 export const portionHash = (portion: PublicPortion) =>
@@ -370,6 +392,8 @@ export async function readPrivatePortionApproval(
     value.source_sha256 !== record.photo_sha256 ||
     !record.portion ||
     value.portion_sha256 !== portionHash(record.portion) ||
+    (record.portion.layers.some((layer) => layer.relief) &&
+      value.surface_review_sha256 !== portionHash(record.portion)) ||
     typeof value.approved_by !== 'string' ||
     !id.test(value.approved_by) ||
     !Number.isFinite(Date.parse(value.approved_at))
@@ -384,6 +408,7 @@ export async function approvePrivatePortion(
   key: string,
   actorId: string,
   expectedPortionHash?: string,
+  surfaceReviewToken?: string,
 ): Promise<PrivatePortionApproval> {
   if (!id.test(actorId)) throw new Error('invalid_actor');
   const record = await readPrivatePortion(bucket, key);
@@ -392,6 +417,9 @@ export async function approvePrivatePortion(
   }
   if (expectedPortionHash !== undefined && portionHash(record.portion) !== expectedPortionHash)
     throw new Error('stale_portion_review');
+  const hasRelief = record.portion.layers.some((layer) => layer.relief);
+  if (hasRelief && surfaceReviewToken !== portionHash(record.portion))
+    throw new Error('surface_review_required');
   const previous = await readPrivatePortionApproval(bucket, key, record);
   if (previous) return previous;
   if (!bucket.get) throw new Error('storage_unavailable');
@@ -404,6 +432,7 @@ export async function approvePrivatePortion(
     status: 'approved',
     source_sha256: record.photo_sha256,
     portion_sha256: portionHash(record.portion),
+    ...(hasRelief ? { surface_review_sha256: surfaceReviewToken! } : {}),
     approved_by: actorId,
     approved_at: new Date().toISOString(),
   };

@@ -113,10 +113,33 @@ export function errorMessage(code: string): string {
   return ERROR_COPY[code] ?? 'Something went wrong. Try again, or add the dishes by hand.';
 }
 
-/** Honest copy when a 2.5D generation request fails or times out on the client. */
-export function portionFailureMessage(reason: unknown): string {
-  if (reason instanceof OwnerMenuApiError && reason.code === 'timeout') {
-    return '2.5D preview is still processing or timed out waiting for a response. Please try again in a moment. The original photo is retained.';
+/** Request failures are not evidence that the processor failed. */
+export function portionFailureMessage(
+  reason: unknown,
+  operation: 'load' | 'generate' = 'generate',
+): string {
+  const retained = ' Your unsaved edits are still here. The original photo is retained.';
+  if (reason instanceof OwnerMenuApiError) {
+    if (reason.status === 409) {
+      return (
+        'The saved preview changed. Retry loading the latest preview without changing your edits.' +
+        retained
+      );
+    }
+    if (reason.status === 401 || reason.status === 403) {
+      return 'We could not access the preview. Keep this tab open to preserve your edits and check your sign-in and restaurant access in another tab.';
+    }
+    if (reason.code === 'timeout' && operation === 'generate') {
+      return (
+        '2.5D preview is still processing or timed out waiting for a response. Please try again by loading the saved preview before generating again.' +
+        retained
+      );
+    }
   }
-  return '2.5D processing failed. Please try again or use another photo. The original photo is retained.';
+  return (
+    (operation === 'load'
+      ? 'We could not load the saved 2.5D preview. Retry loading it without generating again.'
+      : 'We could not confirm whether 2.5D generation completed. Retry loading the saved preview before generating again.') +
+    retained
+  );
 }

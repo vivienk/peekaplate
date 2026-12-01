@@ -50,7 +50,7 @@ describe('live insight report', () => {
       <ReportView presentation="insight" state={{ kind: 'ready', report: report() }} />,
     );
     expect(html).toContain('tbl rpt-tbl');
-    expect(html).toContain('Comparisons started');
+    expect(html).toContain('Comparison participations');
     expect(html).toContain('Unknown outcomes:');
     expect(html).not.toContain('Dish report from the report API');
     expect(html).not.toContain('<h1');

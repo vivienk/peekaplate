@@ -391,7 +391,7 @@ function ReportTable({
                     {label}
                   </th>
                 ))}
-                <th className="r">Comparisons started</th>
+                <th className="r">Comparison participations</th>
               </tr>
             </thead>
             <tbody>

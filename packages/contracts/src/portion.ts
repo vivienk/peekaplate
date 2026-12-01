@@ -126,6 +126,18 @@ export const PublicPortionSchema = z
           sha256: z.string().regex(/^[a-f0-9]{64}$/),
           size_bytes: z.number().int().positive().max(180_000),
           depth: z.number().min(0).max(1),
+          // A bounded, reviewed relative-depth surface, row-major from top left.
+          // It is signed with the manifest and never represents measured geometry.
+          relief: z
+            .strictObject({
+              model: z.literal('depth-anything-v2-small'),
+              model_sha256: z.literal(
+                'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+              ),
+              grid_size: z.literal(33),
+              samples: z.array(z.number().int().min(0).max(255)).length(1089),
+            })
+            .optional(),
         }),
       )
       .min(2)
@@ -133,6 +145,9 @@ export const PublicPortionSchema = z
   })
   .superRefine((value, ctx) => {
     const measured = value.physical_size;
+    if (value.layers.some((layer) => layer.relief && (!value.composition || layer.depth === 0))) {
+      ctx.addIssue({ code: 'custom', message: 'Estimated relief requires a composed foreground' });
+    }
     if (
       value.composition &&
       (measured ||
