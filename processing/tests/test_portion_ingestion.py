@@ -118,6 +118,10 @@ class PortionIngestionTests(unittest.TestCase):
         legacy = digest(f'{DISH}/{REVISION}/{digest(source)}'.encode())
         self.assertEqual(first, second)
         self.assertNotEqual(first, legacy)
+        prior = digest(f'three-quarter-35-v2-wide/{DISH}/{REVISION}/{digest(source)}'.encode())
+        expected = digest(f'three-quarter-45-v3-wide/{DISH}/{REVISION}/{digest(source)}'.encode())
+        self.assertNotEqual(first, prior)
+        self.assertEqual(first, expected)
 
     def test_missing_depth_retains_original_instead_of_reporting_cutout_success(self):
         with patch('peekaplate_processing.portion_depth.estimate_relief', side_effect=ExtractionError('unavailable')):
