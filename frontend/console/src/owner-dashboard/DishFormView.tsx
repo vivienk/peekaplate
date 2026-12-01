@@ -53,6 +53,7 @@ export function DishFormView({
   portionReview,
   onApprovePortion,
   onGeneratePortion,
+  onReloadPortion,
 }: {
   ed: Extract<EditState, { step: 'form' | 'review' }>;
   setEd: (e: EditState) => void;
@@ -88,7 +89,7 @@ export function DishFormView({
   portionCalibrationControl?: ReactNode;
   /** Private owner-only preview, never public publication evidence. */
   portionReview?: {
-    status: 'processing' | 'needs_review' | 'failed';
+    status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
     surface?: PortionSurface;
     message?: string;
@@ -96,6 +97,7 @@ export function DishFormView({
   };
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
+  onReloadPortion?: () => void;
 }) {
   const [readySurface, setReadySurface] = useState<PortionSurface | null>(null);
   const dr = ed.draft;
@@ -449,9 +451,13 @@ export function DishFormView({
                     <span className="s09-chip">
                       {portionReview?.status === 'processing'
                         ? 'Processing'
-                        : portionReview?.status === 'failed'
-                          ? 'Failed'
-                          : 'Not available'}
+                        : portionReview?.status === 'loading'
+                          ? 'Loading saved preview'
+                          : portionReview?.status === 'unavailable'
+                            ? 'Preview unavailable'
+                            : portionReview?.status === 'failed'
+                              ? 'Failed'
+                              : 'Not available'}
                     </span>
                     {/* The S07 upload bar (onboarding.css): generation reports no percentage, so it
                         runs while processing and turns red, full width, when it fails. */}
@@ -472,12 +478,32 @@ export function DishFormView({
                         <span className="pp-onboard-progress__fill" />
                       </div>
                     )}
-                    <p role={portionReview?.status === 'failed' ? 'alert' : 'status'}>
+                    <p
+                      role={
+                        portionReview?.status === 'failed' ||
+                        portionReview?.status === 'unavailable'
+                          ? 'alert'
+                          : 'status'
+                      }
+                    >
                       {portionReview?.message ??
                         (portionReview?.status === 'processing'
                           ? 'Preparing the 2.5D preview from the dish photo.'
-                          : 'The original dish photo remains the View Portion fallback until an approved 2.5D preview is published.')}
+                          : portionReview?.status === 'loading'
+                            ? 'Loading the saved preview. Your edits stay here.'
+                            : 'The original dish photo remains the View Portion fallback until an approved 2.5D preview is published.')}
                     </p>
+                    {portionReview?.status === 'unavailable' && onReloadPortion && (
+                      <Btn
+                        kind="outlined"
+                        size="md"
+                        type="button"
+                        onClick={onReloadPortion}
+                        disabled={busy}
+                      >
+                        Retry loading preview
+                      </Btn>
+                    )}
                   </>
                 )}
               </section>

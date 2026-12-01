@@ -521,7 +521,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "aacf0ebb885f264d7ebe4748bb29640b00498e4f2887ba84a372179a235b4364"
+      "sourceFingerprint": "500bf82940f36bb73d161790c9d59246665cbf52f7147b692de77d97b03c238f"
     },
     {
       "id": "backend",
@@ -1261,22 +1261,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-27",
       "modules": [
-        "diner"
-      ],
-      "summary": "Keep dish facts and Back usable while the photo loads. Retain fixture labels and Compare pair evidence under one comparison ID. Search and Saved share the plate illustration, and Clear search remains clickable at mobile width.",
-      "files": [
-        "frontend/diner/src/menu/dishDetail.ts",
-        "frontend/diner/src/menu/menuScreen.ts",
-        "frontend/diner/src/style.css",
-        "tests/e2e/menu-triggers-live.spec.ts",
-        "tests/e2e/compare-result.spec.ts",
-        "tests/e2e/search.spec.ts"
-      ],
-      "next": "Review and verify the pinned PR in hosted CI."
-    },
-    {
-      "date": "2026-11-27",
-      "modules": [
         "console",
         "backend",
         "processing"
@@ -1405,6 +1389,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Apply the fallback reservation migration before deploying the extractor and API. Enable Luna with the scoped key after release approval, then verify a published QA label gains artwork without owner interaction."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Browser tests cover read-only retry after metadata failure or a stale surface token, preserving unsaved fields and rendering verified test layers. Save-conflict copy preserves the open editor.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-menu/jobs.ts",
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Review and test the separate branch before merge; production remains unchanged."
     }
   ]
 }

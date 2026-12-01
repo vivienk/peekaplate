@@ -6451,3 +6451,28 @@ Quality run 46559225276 reached the PR body check after context and documentatio
 ```
 
 The merge combined both context summaries past the 1,000-character limit. Shortened the console and processing summaries, regenerated the fingerprints, and passed context and documentation checks. The diner fixture export regenerated with only the merged pipeline digest changed and all six source photo bindings verified.
+
+## 2026-11-30 — Owner preview request errors
+
+Three new jobs.test.ts regressions failed before the fix: failed saved-preview
+reads and stale references were called processing failures, and read timeouts
+claimed generation was running. Error copy now distinguishes request phase
+and conflicts. A read-only retry retains editor fields and does not save or
+start generation. Save-conflict copy no longer tells owners to reload away
+unsaved fields. Hosted runtime and full browser evidence are recorded separately.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T03:54:41.112Z","exitCode":1}
+```
+
+The new browser retry fixture initially served image/png on the WebP preview endpoint; the client correctly rejected it. Corrected the fixture MIME type to the existing preview API contract.
+
+The first lint invocation included an unignored custom Playwright output directory. Moved those generated artifacts outside the repository; subsequent focused runs use the standard ignored test-results directory.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T06:13:41.065Z","exitCode":1}
+```
+
+The conflict resolution wrote CRLF into the workspace browser spec. Biome restored the configured LF format. The focused Chromium cases cover both the owner artwork removal and preview retry after reconciliation.

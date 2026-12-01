@@ -5811,3 +5811,178 @@ test('ingredient artwork stays out of owner setup and review', async ({ context,
   await expect(page.getByRole('button', { name: 'Approve illustration' })).toHaveCount(0);
   expect(artworkRequests).toEqual([]);
 });
+
+for (const failure of [409, 503, 'surface'] as const) {
+  test(`preview read ${failure} retry preserves unsaved edits without saving or generating`, async ({
+    context,
+    page,
+  }) => {
+    const state = await fixture(context);
+    const id = crypto.randomUUID();
+    const photoId = crypto.randomUUID();
+    const image = readFileSync('frontend/diner/src/menu/fixture-assets/portion-demo/dish.webp');
+    const background = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="853"><rect width="640" height="853" fill="#eee"/></svg>',
+    );
+    state.photos.set(photoId, readFileSync('tests/fixtures/portion/foreground.png'));
+    state.drafts[venue.venueId] = [
+      {
+        id,
+        draft_id: id,
+        job_id: null,
+        origin: 'manual',
+        draft_version: 2,
+        name: 'Fictional Lentil Soup',
+        category: 'Soup',
+        description: 'Slow cooked lentil soup with herbs.',
+        price_amount: '9.50',
+        price_currency: 'CAD',
+        ingredients: ['lentils'],
+        source_text: null,
+        review_warnings: [],
+        review_status: 'pending',
+        verification_status: 'not_verified',
+        manual_fields: {
+          name: 'Fictional Lentil Soup',
+          category: 'Soup',
+          description: 'Slow cooked lentil soup with herbs.',
+          priceAmount: '9.50',
+          priceCurrency: 'CAD',
+          servingSize: '1 bowl',
+          servingCount: 1,
+          ingredients: { status: 'confirmed', items: ['lentils'] },
+          allergens: { status: 'confirmed', items: [] },
+          photoId,
+        },
+      },
+    ];
+
+    let requests = 0;
+    let surfaceReads = 0;
+    let writes = 0;
+    let release: (() => void) | undefined;
+    const currentReviewToken = 'b'.repeat(64);
+    const staleReviewToken = 'c'.repeat(64);
+    const layer = (bytes: Buffer, depth: number) => ({
+      url: `https://assets.example.test/layer-${depth}`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      size_bytes: bytes.length,
+      depth,
+    });
+    const portion = {
+      schema_version: 1,
+      dish_id: id,
+      dish_revision_id: photoId,
+      width: 640,
+      height: 853,
+      composition: {
+        schema_version: 1,
+        source_sha256: 'a'.repeat(64),
+        reference_sha256: 'b'.repeat(64),
+        normalization: 'generated',
+        geometry_is_estimated: true,
+      },
+      layers: [
+        layer(background, 0),
+        {
+          ...layer(image, 1),
+          relief: {
+            model: 'depth-anything-v2-small',
+            model_sha256: 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+            grid_size: 33,
+            samples: Array.from({ length: 1089 }, (_, index) => index % 256),
+          },
+        },
+      ],
+    };
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    };
+    await context.route(
+      `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+      async (route) => {
+        const method = route.request().method();
+        if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (method !== 'GET') writes++;
+        const url = new URL(route.request().url());
+        if (url.searchParams.has('surface')) {
+          surfaceReads++;
+          if (url.searchParams.get('review') === staleReviewToken) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            return route.fulfill({ status: 409, headers, json: { error: 'stale_portion_review' } });
+          }
+          return route.fulfill({
+            headers,
+            json: {
+              reviewToken: currentReviewToken,
+              portion,
+              layers: [
+                `data:image/svg+xml;base64,${background.toString('base64')}`,
+                `data:image/webp;base64,${image.toString('base64')}`,
+              ],
+            },
+          });
+        }
+        if (url.pathname.endsWith('/image'))
+          return route.fulfill({ body: image, contentType: 'image/webp', headers });
+        requests++;
+        if (requests === 1 && failure !== 'surface') {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return route.fulfill({
+            status: failure,
+            json: { error: failure === 409 ? 'version_conflict' : 'unavailable' },
+            headers,
+          });
+        }
+        return route.fulfill({
+          headers,
+          json: {
+            portionReview: {
+              reviewToken:
+                failure === 'surface' && requests === 1 ? staleReviewToken : currentReviewToken,
+              ...(failure === 'surface' ? { portion } : {}),
+              status: 'needs_review',
+              dish_id: id,
+              draft_revision_id: photoId,
+              approved: true,
+            },
+          },
+        });
+      },
+    );
+    await signIn(page);
+    await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await page.getByRole('textbox', { name: /^Dish name/ }).fill('My unsaved soup');
+    await page
+      .getByRole('textbox', { name: 'Description', exact: true })
+      .fill('My unsaved description');
+    release!();
+    const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+    await expect(card.getByRole('alert')).toContainText(
+      failure === 503 ? 'could not load' : 'saved preview changed',
+    );
+    await expect(card.getByRole('progressbar')).toHaveCount(0);
+    await card.getByRole('button', { name: 'Retry loading preview', exact: true }).click();
+    await expect(card.getByText('Approved for publication review')).toBeVisible();
+    if (failure === 'surface') {
+      await expect(card.getByLabel('Interactive estimated 2.5D surface')).toBeVisible();
+      await expect(card.getByRole('slider', { name: 'Tilt 2.5D review' })).toBeVisible();
+      expect(surfaceReads).toBe(2);
+    }
+    await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue('My unsaved soup');
+    await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
+      'My unsaved description',
+    );
+    expect(state.drafts[venue.venueId]![0]!.name).toBe('Fictional Lentil Soup');
+    expect(state.drafts[venue.venueId]![0]!.draft_version).toBe(2);
+    expect(writes).toBe(0);
+    expect(requests).toBe(2);
+  });
+}

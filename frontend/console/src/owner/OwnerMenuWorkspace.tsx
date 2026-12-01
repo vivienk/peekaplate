@@ -248,7 +248,7 @@ export function OwnerMenuWorkspace({
   const [calibrationPhotoUnavailable, setCalibrationPhotoUnavailable] = useState(false);
   const [portionReview, setPortionReview] = useState<
     | {
-        status: 'processing' | 'needs_review' | 'failed';
+        status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
         previewUrl?: string;
         surface?: PortionSurface;
         message?: string;
@@ -257,6 +257,7 @@ export function OwnerMenuWorkspace({
       }
     | undefined
   >(undefined);
+  const [portionReadAttempt, setPortionReadAttempt] = useState(0);
   const autoProcessedPhoto = useRef<File | null>(null);
   const [portionRequest, setPortionRequest] = useState<{
     draftId: string;
@@ -332,7 +333,7 @@ export function OwnerMenuWorkspace({
         setError(
           reason instanceof OwnerMenuApiError
             ? reason.status === 409
-              ? 'Saved data changed. Reload the workspace before trying again; your unsaved fields stay here.'
+              ? 'Saved data changed. Your edits are still here but have not been saved. Keep this tab open while you compare with the latest saved dish in another tab.'
               : errorMessage(reason.code)
             : 'We could not complete that request. Try again.',
         );
@@ -580,13 +581,19 @@ export function OwnerMenuWorkspace({
       portionRequest.photoId === photoId;
     let disposed = false;
     let previewUrl: string | null = null;
-    setPortionReview(generate ? { status: 'processing' } : undefined);
+    setPortionReview({ status: generate ? 'processing' : 'loading' });
+    let operation: 'load' | 'generate' = generate ? 'generate' : 'load';
     const request = generate
       ? active.client.generateDraftPortion(venueId, draftId, photoId)
       : active.client.readDraftPortion(venueId, draftId, photoId);
     void request
       .then(async (result) => {
-        if (!result || disposed || !current(active)) return;
+        if (disposed || !current(active)) return;
+        if (!result) {
+          setPortionReview(undefined);
+          return;
+        }
+        operation = 'load';
         if (result.status === 'failed') {
           setPortionReview({
             status: 'failed',
@@ -623,8 +630,8 @@ export function OwnerMenuWorkspace({
       .catch((reason: unknown) => {
         if (!disposed && current(active)) {
           setPortionReview({
-            status: 'failed',
-            message: portionFailureMessage(reason),
+            status: 'unavailable',
+            message: portionFailureMessage(reason, operation),
           });
         }
       });
@@ -641,6 +648,7 @@ export function OwnerMenuWorkspace({
     venueId,
     current,
     portionRequest,
+    portionReadAttempt,
   ]);
 
   const dirty =
@@ -1394,6 +1402,10 @@ export function OwnerMenuWorkspace({
           photoPending={Boolean(pendingPhoto)}
           calibrationPhotoUnavailable={calibrationPhotoUnavailable}
           {...(portionReview ? { portionReview } : {})}
+          onReloadPortion={() => {
+            setPortionRequest(null);
+            setPortionReadAttempt((attempt) => attempt + 1);
+          }}
           onGeneratePortion={() => {
             if (
               !licenseChecked ||
