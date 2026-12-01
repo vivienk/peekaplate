@@ -12,7 +12,7 @@ on:
         description: Deploy reviewed main, or test one decorative image without deployment
         type: choice
         default: deploy
-        options: [deploy, probe-openrouter]
+        options: [deploy, probe-openrouter, probe-taco-pr319]
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: inputs.operation != 'probe-openrouter' && github.ref == 'refs/heads/main' && vars.STAGING_DEPLOYMENT_APPROVED == 'true'
+    if: inputs.operation == 'deploy' && github.ref == 'refs/heads/main' && vars.STAGING_DEPLOYMENT_APPROVED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: staging
@@ -80,5 +80,53 @@ jobs:
         with:
           name: ingredient-openrouter-probe
           path: outputs/ingredient-openrouter-probe/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  probe-taco-pr319:
+    if: inputs.operation == 'probe-taco-pr319' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - name: Check requested harness revision
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: test "$GITHUB_SHA" = "$EXPECTED_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the reviewed PR319 processor
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fe1caee370e8ff6c27dc9b1ade6006e14dc0b690
+          path: reviewed-processor
+          persist-credentials: false
+      - name: Build pinned processor without provider credentials
+        run: |
+          test "$(git -C reviewed-processor rev-parse HEAD)" = fe1caee370e8ff6c27dc9b1ade6006e14dc0b690
+          docker build -t taco-pr319 reviewed-processor/processing
+          mkdir -p outputs/taco-pr319
+          chmod 0777 outputs/taco-pr319
+      - name: Verify harness offline before any paid calls
+        run: |
+          docker run --rm --network none \
+            --volume "$PWD/scripts:/scripts:ro" \
+            --entrypoint /app/.venv/bin/python taco-pr319 /scripts/test-probe-taco-pr319.py
+      - name: Generate five taco ingredient candidates once each
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          test -n "$OPENROUTER_API_KEY"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            --env OPENROUTER_API_KEY \
+            --volume "$PWD/scripts/probe-taco-pr319.py:/probe.py:ro" \
+            --volume "$PWD/outputs/taco-pr319:/results" \
+            --entrypoint /app/.venv/bin/python taco-pr319 /probe.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: taco-pr319-icons
+          path: outputs/taco-pr319/
           if-no-files-found: ignore
           retention-days: 7

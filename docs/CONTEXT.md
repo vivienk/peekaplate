@@ -807,7 +807,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "1bd57a42128274435da3884463f484362e8e45276ced8f342f3d2e23733f5b36"
+      "sourceFingerprint": "89107d76890e6141bdf018ce0147fb3d4aaa8a57197dc221acc8d43de9b921dd"
     },
     {
       "id": "agents",
@@ -979,7 +979,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/src/peekaplate_processing/portion_service.py",
         "processing/src/peekaplate_processing/ingredient_openrouter.py",
         "processing/tests/test_ingredient_openrouter.py",
-        "scripts/probe-ingredient-openrouter.py"
+        "scripts/probe-ingredient-openrouter.py",
+        "scripts/probe-taco-pr319.py",
+        "scripts/test-probe-taco-pr319.py",
+        "docs/taco-pr319-probe.md"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -988,7 +991,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "656ad370952447130e1a4b5507d99486afef17c4e32bca128e3656254e4a8ab4"
+      "sourceFingerprint": "7ba89e585efcd1715849f5da436da38beec75f59e00569259ce45e620c41e859"
     },
     {
       "id": "assets",
@@ -1023,6 +1026,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "processing",
+        "delivery"
+      ],
+      "summary": "Prepared manual protected-main taco icon probe using the exact PR319 processor at fe1caee370e8ff6c27dc9b1ade6006e14dc0b690. Five labels, one provider call each, no tenant writes or deployment. Hosted execution remains pending.",
+      "files": [
+        "scripts/probe-taco-pr319.py",
+        "scripts/test-probe-taco-pr319.py",
+        ".github/workflows/deploy-extraction-staging.yml",
+        "docs/taco-pr319-probe.md"
+      ],
+      "next": "Review and merge this test harness to main, dispatch probe-taco-pr319 at the merged harness SHA, and obtain the existing staging reviewer approval. Inspect saved icons before any artwork approval."
+    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1154,21 +1172,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       ],
       "summary": "Fix S13 handoff: retain preparation menu identity and load that exact snapshot in the existing PR208 MenuPreview. No screen/CSS replacement, auto-publication, or backend change.",
       "next": "Verify direct preview and safe retry on staging; provider credentials and report completeness remain separate AI gates."
-    },
-    {
-      "date": "2026-11-17",
-      "modules": [
-        "console",
-        "backend"
-      ],
-      "summary": "Promote PR233 and PR234. Typed report questions select existing analysis goals. Both Responses callers use a bounded transport and safe server diagnostics. The prepared-preview test waits for the loaded draft dish before checking the snapshot request.",
-      "files": [
-        "frontend/console/src/owner/OwnerWorkspace.tsx",
-        "backend/src/owner-ai/provider.ts",
-        "docs/owner-ai-responses.md",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Verify the pinned staging release and capture an authorized synthetic request with its safe diagnostic. Historical provider status remains unknown."
     }
   ]
 }
