@@ -1,9 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Bindings } from './index';
+import { lunaFallbackLabels } from './ingredient-artwork-autogen';
 import { generateNextCandidate } from './ingredient-artwork-generation';
 
 const venue = '11111111-1111-4111-8111-111111111111';
 const reservationId = '33333333-3333-4333-8333-333333333333';
+
+it('only enables the Luna scheduler for an explicit venue and up to two labels', () => {
+  const labels = new Set(['maple syrup', 'coconut']);
+  const scope = JSON.stringify({ venueId: venue, labels: ['maple syrup', 'pancakes'] });
+  expect(lunaFallbackLabels(undefined, venue, labels).size).toBe(0);
+  expect(lunaFallbackLabels('true', venue, labels).size).toBe(0);
+  expect(lunaFallbackLabels(scope, reservationId, labels).size).toBe(0);
+  expect(lunaFallbackLabels(scope, venue, labels)).toEqual(new Set(['maple syrup']));
+  const tooBroad = JSON.stringify({
+    venueId: venue,
+    labels: ['maple syrup', 'pancakes', 'coconut'],
+  });
+  expect(lunaFallbackLabels(tooBroad, venue, labels).size).toBe(0);
+});
 
 // Mirrors the queries claimCandidate runs. Only the reservation insert returns a row.
 function database() {
@@ -36,7 +51,22 @@ type Logged = { stage: string; reason: string; httpStatus?: number };
 describe('generateNextCandidate provider failure', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  const failures: Array<[string, () => Promise<Response>, Logged]> = [
+  const failures: Array<[string, () => Promise<Response>, Logged, boolean?]> = [
+    [
+      'a definite 502 from the extraction service',
+      async () =>
+        new Response('unavailable', {
+          status: 502,
+          headers: { 'X-Peekaplate-Artwork-Failure': 'reported' },
+        }),
+      { stage: 'request', reason: 'generation_failed', httpStatus: 502 },
+      true,
+    ],
+    [
+      'an unclassified gateway 502',
+      async () => new Response('unavailable', { status: 502 }),
+      { stage: 'request', reason: 'generation_failed', httpStatus: 502 },
+    ],
     [
       'an HTTP error from the extraction service',
       async () => new Response('boom', { status: 500 }),
@@ -59,7 +89,7 @@ describe('generateNextCandidate provider failure', () => {
 
   it.each(failures)(
     'marks the reservation failed, logs a safe reason and stores nothing after %s',
-    async (_name, respond, expected) => {
+    async (_name, respond, expected, eligible) => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       const db = database();
       const { env, bucket } = environment();
@@ -70,7 +100,7 @@ describe('generateNextCandidate provider failure', () => {
         generateNextCandidate(db as never, null, venue, null, env, fetcher as never),
       ).resolves.toBe(true);
 
-      // One paid request, never retried automatically.
+      // One paid request in this invocation.
       expect(fetcher).toHaveBeenCalledTimes(1);
       const [endpoint, init] = fetcher.mock.calls[0] as unknown as [URL, RequestInit];
       expect(endpoint.href).toBe('https://extraction.example.invalid/v1/ingredient-icons/generate');
@@ -96,7 +126,7 @@ describe('generateNextCandidate provider failure', () => {
       );
       expect(updates).toHaveLength(1);
       expect(updates[0]?.[0]).toContain("status='failed'");
-      expect(updates[0]?.[1]).toEqual([venue, reservationId]);
+      expect(updates[0]?.[1]).toEqual([venue, reservationId, eligible ?? false]);
       expect(db.query.mock.calls.some(([sql]) => sql.includes("status='needs_review'"))).toBe(
         false,
       );
