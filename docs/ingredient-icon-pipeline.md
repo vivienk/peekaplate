@@ -608,3 +608,5 @@ that acceptance. The earlier staging probe was cancelled after the scope correct
 ### Explicit recovery accounting
 
 Operator-authorized recovery appends a timestamp to `recovery_attempted_at` on the existing generation reservation before each provider request. A database trigger prevents erasing or rewriting earlier timestamps. Original and fallback reservations remain intact. Source, rolling 24-hour and global UTC-day budgets include every additional timestamp irrespective of outcome. This migration adds no public retry endpoint and does not automatically retry uncertain calls. Operators must retain published-label and current-artwork version guards.
+
+Completed Luna responses may contain one finished image plus an empty generating placeholder. The adapter accepts exactly one completed image, ignores only generating entries without a result, and still rejects extra image results, unfinished-only responses and unknown states. Saved provider responses can be revalidated during explicit operator recovery without another paid generation call.

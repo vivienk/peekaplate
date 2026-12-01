@@ -6708,3 +6708,12 @@ was absent. The forward migration preserves recovery timestamps with an
 append-only trigger; all 252 integration tests then passed. The initial formatter
 command named unavailable prettier; this repository uses Biome, so verification
 was rerun with the repository tool. No production data changed during those checks.
+
+## 2026-12-01 completed image plus empty placeholder
+
+A live recovery response contained one completed image and one empty generating
+entry. The adapter rejected it as multiple images. A synthetic regression failed
+before the fix (1 failing, 7 passing), then focused provider/generation/workerd
+tests passed. The parser still rejects multiple results and unfinished-only output.
+A separate recovery validation failure succeeded when replaying the same saved
+image; no additional provider call was made and the transient cause is unproven.
