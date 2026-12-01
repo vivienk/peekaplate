@@ -10,7 +10,6 @@ import { AuthUnavailableError } from './auth';
 import { CommandError, ReplayError } from './dish-command';
 import { IngestionError } from './ingestion/repository';
 import { withOwnerMenuTransaction } from './owner-menu';
-import { authorizeStaffVenue } from './staff-venue';
 
 export const artworkKey = (venue: string, sha: string) => `ingredient-artwork/${venue}/${sha}.png`;
 export const artworkCandidateKey = (venue: string, id: string) =>
@@ -27,6 +26,37 @@ export type ArtworkStorage = {
 
 type ArtworkApproval = Extract<ArtworkCommand, { status: 'approved' }>;
 type CandidateRow = { id: string; label: string; expected_version: number; status: string };
+const artworkSchedulerId = '00000000-0000-0000-0000-000000000000';
+const automaticApprovalReason =
+  'Automatic approval of validated decorative artwork for a published ingredient';
+
+export async function withArtworkAutomationTransaction<T>(
+  client: Client,
+  venue: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  await client.query('BEGIN');
+  try {
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [venue]);
+    const value = await work();
+    await client.query('COMMIT');
+    return value;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
+}
+
+function withArtworkReviewTransaction<T>(
+  client: Client,
+  actor: string | null,
+  venue: string,
+  work: () => Promise<T>,
+) {
+  return actor === null
+    ? withArtworkAutomationTransaction(client, venue, work)
+    : withOwnerMenuTransaction(client, actor, venue, work);
+}
 
 export function reviewedPng(input: ArtworkApproval): Uint8Array {
   const data = Buffer.from(input.pngBase64, 'base64');
@@ -182,7 +212,7 @@ export function replayArtwork(events: readonly ArtEvent[]): ArtworkState | null 
 
 async function preflightArtworkReview(
   client: Client,
-  actor: string,
+  actor: string | null,
   venue: string,
   input: ArtworkCommand,
   requestHash: string,
@@ -190,38 +220,26 @@ async function preflightArtworkReview(
 ): Promise<{ cached?: ArtworkState; candidate?: CandidateRow }> {
   // Use a writable transaction because authorizeStaffVenue acquires FOR SHARE
   // on app_private.staff_membership, which PostgreSQL rejects in READ ONLY mode.
-  await client.query('BEGIN');
-  try {
-    await authorizeStaffVenue(client, actor, venue, true);
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [venue]);
+  return withArtworkReviewTransaction(client, actor, venue, async () => {
     const candidate =
       input.status === 'approved' ? await candidateRow(client, venue, input.commandId) : undefined;
     if (requireCandidate && !candidate) throw new IngestionError('not_found', 404);
     const receipt = await client.query<{ request_hash: string; result: unknown }>(
       'SELECT request_hash,result FROM app_private.es_command WHERE tenant_id=$1 AND actor_id=$2 AND idempotency_key=$3',
-      [venue, actor, input.commandId],
+      [venue, actor ?? artworkSchedulerId, input.commandId],
     );
     if (receipt.rows[0]) {
       if (receipt.rows[0].request_hash !== requestHash)
         throw new CommandError('command_conflict', 409);
       const cached = ArtworkStateSchema.parse(receipt.rows[0].result);
-      await client.query('COMMIT');
       return { cached };
     }
     if (candidate && input.status === 'approved') checkCandidateApproval(input, candidate);
     const current = await currentArtwork(client, venue, input.label);
     if ((current?.version ?? 0) !== input.expectedVersion)
       throw new CommandError('version_conflict', 409);
-    await client.query('COMMIT');
     return candidate ? { candidate } : {};
-  } catch (error) {
-    try {
-      await client.query('ROLLBACK');
-    } catch {
-      /* Preserve the preflight failure. */
-    }
-    throw error;
-  }
+  });
 }
 
 async function uploadImmutableArtwork(
@@ -271,9 +289,36 @@ export async function reviewArtwork(
   storage: ArtworkStorage,
   requireCandidate = false,
 ): Promise<ArtworkState> {
+  return commitArtworkReview(client, actor, venue, raw, storage, requireCandidate);
+}
+
+/** Internal scheduler only. The stored image must match a published ingredient. */
+export async function approvePublishedArtwork(
+  client: Client,
+  venue: string,
+  candidate: Pick<CandidateRow, 'id' | 'label' | 'expected_version'>,
+  publishedLabels: ReadonlySet<string>,
+  storage: ArtworkStorage,
+): Promise<ArtworkState | null> {
+  if (!publishedLabels.has(candidate.label)) return null;
+  const approval = await readCandidateApproval(storage, venue, candidate);
+  if (!approval) throw new IngestionError('invalid_candidate', 503);
+  return commitArtworkReview(client, null, venue, approval, storage, true);
+}
+
+async function commitArtworkReview(
+  client: Client,
+  actor: string | null,
+  venue: string,
+  raw: ArtworkCommand,
+  storage: ArtworkStorage,
+  requireCandidate: boolean,
+): Promise<ArtworkState> {
   const input = ArtworkCommandSchema.parse(raw);
   const bytes = input.status === 'approved' ? reviewedPng(input) : null;
-  const metadata = artworkReviewMetadata(input);
+  const candidateMetadata = artworkReviewMetadata(input);
+  const metadata =
+    actor === null ? { ...candidateMetadata, reason: automaticApprovalReason } : candidateMetadata;
   const hash = artworkReviewHash(metadata);
 
   // Phase A: Preflight auth, idempotency, and expectedVersion without holding a write tx.
@@ -290,7 +335,7 @@ export async function reviewArtwork(
   if (candidate) {
     const preview = await readCandidateApproval(storage, venue, candidate);
     if (!preview) throw new IngestionError('invalid_candidate', 503);
-    if (artworkReviewHash(artworkReviewMetadata(preview)) !== hash)
+    if (artworkReviewHash(artworkReviewMetadata(preview)) !== artworkReviewHash(candidateMetadata))
       throw new IngestionError('candidate_conflict', 409);
   }
 
@@ -300,13 +345,14 @@ export async function reviewArtwork(
   }
 
   // Phase C: Short write transaction revalidating auth, idempotency, and expectedVersion.
-  return withOwnerMenuTransaction(client, actor, venue, async () => {
+  const commandActor = actor ?? artworkSchedulerId;
+  return withArtworkReviewTransaction(client, actor, venue, async () => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      `command:${venue}:${actor}:${input.commandId}`,
+      `command:${venue}:${commandActor}:${input.commandId}`,
     ]);
     const receipt = await client.query<{ request_hash: string; result: unknown }>(
       'SELECT request_hash,result FROM app_private.es_command WHERE tenant_id=$1 AND actor_id=$2 AND idempotency_key=$3',
-      [venue, actor, input.commandId],
+      [venue, commandActor, input.commandId],
     );
     if (receipt.rows[0]) {
       if (receipt.rows[0].request_hash !== hash) throw new CommandError('command_conflict', 409);
@@ -350,7 +396,11 @@ export async function reviewArtwork(
         stream,
         state.version,
         JSON.stringify(state),
-        JSON.stringify({ actorId: actor, ...metadata }),
+        JSON.stringify({
+          actorId: actor,
+          ...metadata,
+          ...(actor === null ? { source: 'ingredient_artwork_automation' } : {}),
+        }),
       ],
     );
     await client.query(
@@ -364,7 +414,7 @@ export async function reviewArtwork(
       [
         randomUUID(),
         venue,
-        actor,
+        commandActor,
         input.commandId,
         JSON.stringify(metadata),
         hash,

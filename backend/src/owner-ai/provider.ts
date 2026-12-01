@@ -174,6 +174,10 @@ function providerCode(data: unknown): string | null {
   return typeof error.code === 'string' && providerCodes.has(error.code) ? error.code : null;
 }
 
+export async function readOpenAiErrorCode(response: Response, signal: AbortSignal) {
+  return providerCode(await readBoundedJson(response, signal).catch(() => null));
+}
+
 /** One request, one whole-response deadline, no retry and no redirect following. */
 export async function requestOwnerAiResponse(options: {
   apiKey: string;

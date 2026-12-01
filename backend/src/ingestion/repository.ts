@@ -605,7 +605,7 @@ export async function listDishDrafts(
     await client.query("SELECT set_config('app.tenant_id', $1, true);", [params.tenantId]);
     const result = await client.query<DishDraftRow>(
       `SELECT * FROM app_private.dish_drafts
-       WHERE tenant_id = $1
+       WHERE tenant_id = $1 AND NOT preview_only
          AND ($2::text IS NULL OR review_status = $2)
          AND ($3::uuid IS NULL OR job_id = $3)
        ORDER BY created_at DESC, draft_index ASC;`,

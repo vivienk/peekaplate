@@ -66,6 +66,8 @@ export interface LiveDashboardInput {
   restaurantName: string;
   period?: string | undefined;
   reportContent?: ReactNode;
+  reportSummary?: ReactNode;
+  reportEvidence?: ReactNode;
   reportRefresh?: ReactNode;
   summary?: OwnerDishReport['summary'];
   summaryFreshness?: boolean | null | undefined;
@@ -238,8 +240,7 @@ export function Overview({
       : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
   );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
-    bucket.opens.value ??
-    (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'Unavailable');
+    bucket.opens.value ?? (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
   const batches = live?.summaryBatch && daily ? [...daily.baseline, ...daily.current] : undefined;
   const dayTotals =
     live?.summaryDay && live.summary
@@ -256,7 +257,7 @@ export function Overview({
           },
         ]
       : undefined;
-  const windowLabel = live?.summaryDay ? pacificWindow : overviewWindow;
+
   const batchLabels = batches?.map(
     ({ end_time }) => `${end_time.slice(5, 10)} ${end_time.slice(11, 16)} UTC`,
   );
@@ -280,28 +281,25 @@ export function Overview({
           )}
         </div>
         {live?.reportRefresh}
+        {live?.summary && (
+          <p className="sub">
+            {live.period} ·{' '}
+            {live.summaryFreshness == null
+              ? 'Freshness unverified'
+              : live.summaryFreshness
+                ? 'Report may be out of date'
+                : 'Freshness verified'}
+          </p>
+        )}
       </div>
-      {empty && (
+      {empty && !live?.summary && (
         <Note icon="info">
           <span aria-live={live ? 'polite' : undefined}>
             {live
-              ? live.summary
-                ? `Current period: ${windowLabel(live.summary.periods.current)}. Previous period: ${windowLabel(live.summary.periods.baseline)}. ${live.summaryFreshness === null || live.summaryFreshness === undefined ? 'Freshness not known.' : live.summaryFreshness ? 'Report is out of date.' : 'Report is up to date.'}`
-                : (live.rangeStatus ??
-                  'Summary unavailable. Your saved dishes are listed below; no measurements are inferred.')
+              ? (live.rangeStatus ??
+                'Summary unavailable. Your saved dishes are listed below; no measurements are inferred.')
               : 'No diner data yet. Your dishes are listed below with no numbers. Data appears once diners use the menu.'}
           </span>
-        </Note>
-      )}
-      {live?.summary && live.summarySource === 'production' && !live.summaryRange && (
-        <Note icon="info">
-          {live.summaryToday
-            ? 'Today’s visits and dish opens update as activity settles. Dish Performance shows verified dish metrics for the range on that page.'
-            : live.summaryDay
-              ? 'Today’s menu visits and dish opens update as activity settles. Dish performance, active time and 2.5D previews use the previous completed San Francisco day.'
-              : live.summaryBatch
-                ? 'Refresh shows the latest completed five-minute batch. Dish-level rates need enough visits.'
-                : 'Today counts PostHog events matched to our records. Earlier UTC days use Supabase. Allow for delivery delays when comparing periods.'}
         </Note>
       )}
       {(live || !empty) && (
@@ -435,7 +433,7 @@ export function Overview({
                   ? (daily?.current.map((bucket, i) => [
                       dailyLabels![i],
                       dailyValue(bucket),
-                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'Unavailable',
+                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'N/A',
                     ]) ?? [])
                   : DAYS.map((d, i) => [d, DAILY_NOW[i], DAILY_PREV[i]])
             }
@@ -670,32 +668,31 @@ export function Report({
             <EvidencePanel />
           ))}
       </div>
-      <section className="card" aria-labelledby="rs-h">
-        <div className="row" style={{ gap: 10 }}>
-          <h2 id="rs-h">Summary</h2>
-          {!live && (
-            <span className="lab good">
-              <span className="dot" />
-              Evidence checked
-            </span>
+      {(!live || live.reportSummary) && (
+        <section className="card" aria-labelledby="rs-h">
+          <div className="row" style={{ gap: 10 }}>
+            <h2 id="rs-h">Summary</h2>
+            {live?.reportEvidence}
+            {!live && (
+              <span className="lab good">
+                <span className="dot" />
+                Evidence checked
+              </span>
+            )}
+          </div>
+          {live ? (
+            <p className="rpt-sum">{live.reportSummary}</p>
+          ) : (
+            <p className="rpt-sum">
+              During 1–14 Sep 2025, diners opened dish details <B>1,494 times</B> across{' '}
+              <B>5 dishes</B> and started <B>111 comparisons</B>. Harvest Power Bowl received the
+              most detail views (<B>412</B>); Garden Avocado Salad had the most comparison
+              participations: <B>78</B>. Sample order records exist for 3 of 5 dishes; Avocado Toast
+              and Berry Pancake Stack have none (unknown).
+            </p>
           )}
-        </div>
-        {live ? (
-          <p className="rpt-sum">
-            {live.reportContent
-              ? 'Report availability and dish measurements are shown below. No aggregate totals or generated recommendations are inferred.'
-              : 'Report unavailable. No validated report has been loaded for this restaurant.'}
-          </p>
-        ) : (
-          <p className="rpt-sum">
-            During 1–14 Sep 2025, diners opened dish details <B>1,494 times</B> across{' '}
-            <B>5 dishes</B> and started <B>111 comparisons</B>. Harvest Power Bowl received the most
-            detail views (<B>412</B>); Garden Avocado Salad had the most comparison participations:{' '}
-            <B>78</B>. Sample order records exist for 3 of 5 dishes; Avocado Toast and Berry Pancake
-            Stack have none (unknown).
-          </p>
-        )}
-      </section>
+        </section>
+      )}
       <section className="card" aria-labelledby="rd-h">
         <h2 id="rd-h">Dish numbers</h2>
         {live ? (

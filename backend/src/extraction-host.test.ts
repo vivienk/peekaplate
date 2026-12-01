@@ -1321,6 +1321,37 @@ describe('private ingredient generation bridge', () => {
     expect(forward).toHaveBeenCalledTimes(1);
     expect(await forward.mock.calls[0]![0].json()).toEqual({ label: 'coconut' });
   });
+
+  it('forwards only the PNG and internal credential to the private validator', async () => {
+    const { env, forward } = setup();
+    const sha256 = 'a'.repeat(64);
+    const png = Uint8Array.of(137, 80, 78, 71);
+    forward.mockResolvedValue(Response.json({ sha256 }));
+    const request = (authorization: string) =>
+      new Request('https://host.invalid/v1/ingredient-icons/validate', {
+        method: 'POST',
+        headers: {
+          Authorization: authorization,
+          'Content-Type': 'image/png',
+          'OpenAI-Project': 'proj_do_not_forward',
+        },
+        body: png,
+      });
+
+    expect((await host.fetch(request('Bearer wrong'), env)).status).toBe(401);
+    expect(forward).not.toHaveBeenCalled();
+    const response = await host.fetch(request(`Bearer ${secret}`), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ sha256 });
+    expect(forward).toHaveBeenCalledTimes(1);
+    const [validated] = forward.mock.calls[0]!;
+    expect([...validated.headers]).toEqual([
+      ['authorization', `Bearer ${secret}`],
+      ['content-type', 'image/png'],
+    ]);
+    expect(new Uint8Array(await validated.arrayBuffer())).toEqual(png);
+  });
+
   it('keeps the production portion-only host isolated from paid generation', async () => {
     const { env, forward } = setup();
     const response = await host.fetch(

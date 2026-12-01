@@ -13,67 +13,8 @@ export async function mountPublished3d(
   const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
   signal.throwIfAborted();
 
-  const response = await fetch(model.url, {
-    signal,
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-  });
-  if (!response.ok || !response.body) throw new Error('3D model unavailable');
-  const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
-  if (type && !['model/gltf-binary', 'application/octet-stream'].includes(type)) {
-    throw new Error('3D model content type mismatch');
-  }
-  const reader = response.body.getReader();
-  const bytes = new Uint8Array(model.size_bytes);
-  let offset = 0;
-  try {
-    while (true) {
-      signal.throwIfAborted();
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (offset + value.length > bytes.length) throw new Error('3D model exceeds approved size');
-      bytes.set(value, offset);
-      offset += value.length;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  if (offset !== bytes.length) throw new Error('3D model size mismatch');
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
-    .map((n) => n.toString(16).padStart(2, '0'))
-    .join('');
-  if (hash !== model.sha256) throw new Error('3D model hash mismatch');
-  const view = new DataView(bytes.buffer);
-  if (
-    bytes.byteLength < 20 ||
-    view.getUint32(0, true) !== 0x46546c67 ||
-    view.getUint32(4, true) !== 2 ||
-    view.getUint32(8, true) !== bytes.byteLength ||
-    view.getUint32(16, true) !== 0x4e4f534a
-  ) {
-    throw new Error('Invalid GLB header');
-  }
-  const jsonLength = view.getUint32(12, true);
-  if (jsonLength < 2 || 20 + jsonLength > bytes.byteLength)
-    throw new Error('Invalid GLB JSON chunk');
-  const glbDocument = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength))) as {
-    buffers?: { uri?: string }[];
-    images?: { uri?: string }[];
-    extensionsUsed?: string[];
-  };
-  if (
-    glbDocument.buffers?.some((buffer) => !!buffer.uri) ||
-    glbDocument.images?.some((image) => !!image.uri) ||
-    glbDocument.extensionsUsed?.some((ext) =>
-      ['KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(ext),
-    )
-  ) {
-    // Only self-contained GLB assets; no hidden fetches or decoder downloads.
-    throw new Error('External GLB resources are not permitted');
-  }
-  signal.throwIfAborted();
-  const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
+  const bytes = await readPublishedModel(model, signal);
+  const gltf = await new GLTFLoader().parseAsync(bytes, '');
   const releaseModel = () => {
     const geometry = new Set<import('three').BufferGeometry>();
     const materials = new Set<import('three').Material>();
@@ -203,4 +144,72 @@ export async function mountPublished3d(
   resize.observe(stage);
   render();
   return dispose;
+}
+
+/** Validate approved bytes before either viewer can parse a GLB or fetch its resources. */
+export async function readPublishedModel(
+  model: PublicPortionModelV1,
+  signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  const response = await fetch(model.url, {
+    signal,
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+  });
+  if (!response.ok || !response.body) throw new Error('3D model unavailable');
+  const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
+  if (type && !['model/gltf-binary', 'application/octet-stream'].includes(type)) {
+    throw new Error('3D model content type mismatch');
+  }
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(model.size_bytes);
+  let offset = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (offset + value.length > bytes.length) throw new Error('3D model exceeds approved size');
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  if (offset !== bytes.length) throw new Error('3D model size mismatch');
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('');
+  if (hash !== model.sha256) throw new Error('3D model hash mismatch');
+  const view = new DataView(bytes.buffer);
+  if (
+    bytes.byteLength < 20 ||
+    view.getUint32(0, true) !== 0x46546c67 ||
+    view.getUint32(4, true) !== 2 ||
+    view.getUint32(8, true) !== bytes.byteLength ||
+    view.getUint32(16, true) !== 0x4e4f534a
+  ) {
+    throw new Error('Invalid GLB header');
+  }
+  const jsonLength = view.getUint32(12, true);
+  if (jsonLength < 2 || 20 + jsonLength > bytes.byteLength)
+    throw new Error('Invalid GLB JSON chunk');
+  const glbDocument = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength))) as {
+    buffers?: { uri?: string }[];
+    images?: { uri?: string }[];
+    extensionsUsed?: string[];
+  };
+  if (
+    glbDocument.buffers?.some((buffer) => !!buffer.uri) ||
+    glbDocument.images?.some((image) => !!image.uri) ||
+    glbDocument.extensionsUsed?.some((ext) =>
+      ['KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(ext),
+    )
+  ) {
+    // Only self-contained GLB assets; no hidden fetches or decoder downloads.
+    throw new Error('External GLB resources are not permitted');
+  }
+  signal.throwIfAborted();
+  return bytes.buffer;
 }

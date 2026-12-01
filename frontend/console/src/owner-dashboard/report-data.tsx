@@ -13,7 +13,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react';
 import { type LiveMenuRow, LivePerf } from './pages';
 import { fetchOwnerReport, type ReportState } from './report-api';
-import { formatOwnerReportValue } from './report-format';
+import { formatOwnerReportCell, formatOwnerReportValue } from './report-format';
 import { Note } from './ui';
 import { UNEEZA_REPORT } from './uneeza-report';
 
@@ -260,7 +260,7 @@ export function ReportView({
   refreshing?: boolean;
   refreshControl?: ReactNode;
   dateFilter?: ReactNode;
-  presentation?: 'data' | 'performance';
+  presentation?: 'data' | 'performance' | 'insight';
 }) {
   const content =
     state.kind === 'ready' ? (
@@ -312,7 +312,7 @@ export function ReportView({
       </div>
     );
   }
-  if (state.kind === 'ready') return content;
+  if (state.kind === 'ready' || presentation === 'insight') return content;
   return (
     <div className="stack">
       <div className="pagehead">
@@ -338,7 +338,7 @@ export function ReportData({
   onAccessFailure?: (kind: 'signed_out' | 'denied') => void;
   /** The report on screen, or null while none is (loading, failed or denied). */
   onReport?: (report: OwnerDishReport | null, reference?: string) => void;
-  presentation?: 'data' | 'performance';
+  presentation?: 'data' | 'performance' | 'insight';
 }) {
   const { state, retry, refreshing } = useOwnerReport(source);
   useEffect(() => {
@@ -371,12 +371,59 @@ function ReportTable({
   report: OwnerDishReport;
   savedMenu: readonly Pick<LiveMenuRow, 'id' | 'name'>[];
   saved: boolean;
-  presentation: 'data' | 'performance';
+  presentation: 'data' | 'performance' | 'insight';
   refreshControl?: ReactNode;
 }) {
   const m = r.report_metadata;
   const reportDay = isOwnerProductionCalendarVersion(m.calculation_version);
   const zone = reportDay ? OWNER_REPORT_TIME_ZONE : 'UTC';
+  if (presentation === 'insight')
+    return (
+      <>
+        {r.source === 'synthetic' && <Note kind="warn">Synthetic test data. Not real diners.</Note>}
+        <div className="scrollx">
+          <table className="tbl rpt-tbl">
+            <thead>
+              <tr>
+                <th>Dish</th>
+                {COLUMNS.map(([key, label]) => (
+                  <th key={key} className="r">
+                    {label}
+                  </th>
+                ))}
+                <th className="r">Comparison participations</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.dishes.map((dish) => (
+                <tr key={dish.dish_id}>
+                  <td>{dish.name}</td>
+                  {COLUMNS.map(([key, , kind]) => (
+                    <td key={key} className="r num">
+                      {formatOwnerReportCell(dish.metrics[key], kind)}
+                    </td>
+                  ))}
+                  <td className="r num">
+                    {formatOwnerReportCell(dish.display_actions?.comparisons_started, 'count')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {r.dishes.length === 0 && <p className="empty">No dish measurements for this period.</p>}
+        <p className="rpt-note">
+          Dish measurements: {formatOwnerReportTime(m.date_window.start_time, zone)} –{' '}
+          {formatOwnerReportTime(m.date_window.end_time, zone)}.{' '}
+          {m.coverage.measurable_dishes_count} of {m.coverage.total_dishes_monitored} dishes
+          measurable.
+        </p>
+        <p className="rpt-note">
+          <b>Unknown outcomes:</b> Dish-level ordered quantities and repeat-open counts are not
+          available in this report. Missing values are not measured zeros.
+        </p>
+      </>
+    );
   if (presentation === 'performance')
     return (
       <LivePerf

@@ -23,7 +23,7 @@ export function formatOwnerReportCell(
     case 'EVIDENCE_CHECK_FAILED':
       return 'Couldn’t verify';
     default:
-      return 'Unavailable';
+      return 'N/A';
   }
 }
 

@@ -19,6 +19,12 @@ REVISION = UUID('22222222-2222-4222-8222-222222222222')
 
 class PortionIngestionTests(unittest.TestCase):
     def setUp(self):
+        self.depth = patch('peekaplate_processing.portion_depth.estimate_relief', return_value={
+            'model': 'depth-anything-v2-small',
+            'model_sha256': 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+            'grid_size': 33, 'samples': [i % 256 for i in range(1089)]})
+        self.depth.start()
+        self.addCleanup(self.depth.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.source = self.root / 'dish.webp'
@@ -75,6 +81,54 @@ class PortionIngestionTests(unittest.TestCase):
         self.assertEqual(generated['portion']['composition']['reference_sha256'], digest(reference.read_bytes()))
         self.assertNotEqual(generated['asset_id'], manual['asset_id'])
         self.assertNotIn('physical_size', generated['portion'])
+        self.assertEqual(generated['portion']['layers'][1]['relief'], manual['portion']['layers'][1]['relief'])
+        self.assertEqual(len(generated['portion']['layers'][1]['relief']['samples']), 1089)
+
+    def test_composition_rejects_each_clipped_edge_and_keeps_original(self):
+        reference = self.root / 'clipped.png'
+        for box in [(0, 15, 60, 45), (20, 0, 60, 45), (20, 15, 80, 45), (20, 15, 60, 60)]:
+            with self.subTest(box=box):
+                with Image.new('RGBA', (80, 60), (0, 0, 0, 0)) as photo:
+                    for x in range(box[0], box[2]):
+                        for y in range(box[1], box[3]):
+                            photo.putpixel((x, y), (120, 80, 40, 255))
+                    photo.save(reference)
+                directory, result = self.ingest(normalize_angle=True, reference_path=reference)
+                self.assertEqual(result['status'], 'fallback_retained')
+                self.assertEqual(result['reason'], 'composition_subject_clipped')
+                self.assertIsNone(result['portion'])
+                self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
+    def test_faint_edge_halo_does_not_reject_complete_subject(self):
+        reference = self.root / 'halo.png'
+        with Image.open(self.source) as photo:
+            photo.putpixel((0, 25), (120, 80, 40, 31))
+            photo.save(reference)
+        _, result = self.ingest(normalize_angle=True, reference_path=reference)
+        self.assertEqual(result['status'], 'ready')
+
+    def test_angle_standard_identity_is_stable_and_separate_from_legacy(self):
+        provider = Mock()
+        # An unchanged response fails safely after request identity is captured.
+        source = self.source.read_bytes()
+        provider.normalize.return_value = source
+        self.ingest(normalize_angle=True, angle_provider=provider)
+        self.ingest(normalize_angle=True, angle_provider=provider)
+        first, second = [call.args[1] for call in provider.normalize.call_args_list]
+        legacy = digest(f'{DISH}/{REVISION}/{digest(source)}'.encode())
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, legacy)
+        prior = digest(f'three-quarter-35-v2-wide/{DISH}/{REVISION}/{digest(source)}'.encode())
+        expected = digest(f'three-quarter-45-v3-wide/{DISH}/{REVISION}/{digest(source)}'.encode())
+        self.assertNotEqual(first, prior)
+        self.assertEqual(first, expected)
+
+    def test_missing_depth_retains_original_instead_of_reporting_cutout_success(self):
+        with patch('peekaplate_processing.portion_depth.estimate_relief', side_effect=ExtractionError('unavailable')):
+            _, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'depth_estimation_unavailable')
+        self.assertIsNone(result['portion'])
 
     def test_unchanged_provider_reference_retains_original_fallback(self):
         provider = Mock()

@@ -1,0 +1,249 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath, URL } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { unstable_dev } from 'wrangler';
+
+vi.mock('cloudflare:workers', () => ({
+  DurableObject: class {
+    constructor(
+      public ctx: unknown,
+      public env: unknown,
+    ) {}
+  },
+}));
+
+import { type AngleEnv, angleRoute, PortionAngleGenerator } from './portion-angle-provider';
+
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lS8AAAAASUVORK5CYII=',
+  'base64',
+);
+const token = 'synthetic-angle-token-'.repeat(4);
+afterEach(() => vi.unstubAllGlobals());
+function setup(limit = '20') {
+  const db = new DatabaseSync(':memory:');
+  const objects = new Map<string, { body: Buffer; httpMetadata: { contentType: string } }>();
+  const storage = {
+    sql: {
+      exec: (query: string, ...bindings: (string | number)[]) => ({
+        toArray: () => db.prepare(query).all(...bindings),
+      }),
+    },
+    transactionSync: <T>(fn: () => T) => {
+      db.exec('BEGIN');
+      try {
+        const value = fn();
+        db.exec('COMMIT');
+        return value;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    setAlarm: vi.fn(async () => {}),
+    getAlarm: vi.fn(async () => null),
+  };
+  // Execute non-select SQL immediately, just like DurableObject SQL cursors.
+  storage.sql.exec = (query, ...bindings) => {
+    const rows = db.prepare(query).all(...bindings);
+    return { toArray: () => rows };
+  };
+  const bucket = {
+    get: vi.fn(async (key: string) => objects.get(key) ?? null),
+    put: vi.fn(
+      async (key: string, body: Buffer, options: { httpMetadata: { contentType: string } }) => {
+        objects.set(key, { body, ...options });
+      },
+    ),
+    delete: vi.fn(async (key: string) => {
+      objects.delete(key);
+    }),
+  };
+  const env = {
+    OPENROUTER_API_KEY: 'synthetic-provider-key',
+    PORTION_ANGLE_SERVICE_TOKEN: token,
+    PORTION_ANGLE_DAILY_LIMIT: limit,
+    ANGLE_CACHE_BUCKET: bucket,
+  } as unknown as AngleEnv;
+  const makeActor = () =>
+    new PortionAngleGenerator({ storage } as unknown as DurableObjectState, env);
+  let actor = makeActor();
+  env.ANGLE_GENERATOR = { getByName: () => actor };
+  const provider = vi.fn(async () =>
+    Response.json({ data: [{ b64_json: png.toString('base64'), media_type: 'image/png' }] }),
+  );
+  vi.stubGlobal('fetch', provider);
+  const request = (id = 'a', bytes = png, auth = token, prefix = '') =>
+    new Request('https://host.invalid/v1/portion-angles', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${auth}`,
+        'Idempotency-Key': prefix + id.repeat(64),
+        'Content-Type': 'application/octet-stream',
+      },
+      body: bytes,
+    });
+  return {
+    env,
+    request,
+    provider,
+    bucket,
+    storage,
+    db,
+    restart: () => {
+      actor = makeActor();
+    },
+    actor,
+  };
+}
+describe('private angle generation', () => {
+  it('authenticates before spending and sends the exact source with a fixed prompt', async () => {
+    const s = setup();
+    expect((await angleRoute(s.request('a', png, 'wrong'), s.env)).status).toBe(401);
+    expect(s.provider).not.toHaveBeenCalled();
+    expect(
+      (await angleRoute(s.request('a', png, token, 'three-quarter-45-v3-wide:'), s.env)).status,
+    ).toBe(200);
+    const init = (s.provider.mock.calls[0] as unknown as [string, RequestInit])[1];
+    const payload = JSON.parse(String(init.body));
+    expect(init.redirect).toBe('manual');
+    expect(payload.input_references[0].image_url.url).toBe(
+      `data:image/png;base64,${png.toString('base64')}`,
+    );
+    expect(payload.n).toBe(1);
+    expect(payload.resolution).toBe('512');
+    expect(payload.prompt).toContain('45 degrees above the horizontal tabletop');
+    expect(payload.prompt).toContain('do not merely rotate or tilt the original flat photo');
+    expect(payload.aspect_ratio).toBe('4:3');
+    expect(payload.prompt).toContain('75 percent of the image width');
+    expect(payload.prompt).toContain('complete outer outline');
+    expect(payload.prompt).toContain('Never draw a checkerboard');
+    expect(payload.prompt).toContain('serving board');
+  });
+  it('keeps 35-degree and 45-degree receipts distinct under one spend budget', async () => {
+    const s = setup('2');
+    const elevated = s.request('a', png, token, 'three-quarter-45-v3-wide:');
+    expect((await angleRoute(s.request('a', png, token, 'unknown:'), s.env)).status).toBe(400);
+    expect(s.provider).not.toHaveBeenCalled();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect((await angleRoute(elevated, s.env)).status).toBe(200);
+    const prompts = s.provider.mock.calls.map(
+      (call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)).prompt,
+    );
+    expect(prompts[0]).toContain('35 degrees above the horizontal tabletop');
+    expect(prompts[1]).toContain('45 degrees above the horizontal tabletop');
+    s.restart();
+    const replay = await angleRoute(s.request('a', png, token, 'three-quarter-45-v3-wide:'), s.env);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
+  it('replays cached bytes across restarts, rejects a changed source and reserves concurrent requests once', async () => {
+    const s = setup();
+    const responses = await Promise.all([
+      angleRoute(s.request(), s.env),
+      angleRoute(s.request(), s.env),
+    ]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+    s.restart();
+    const replay = await angleRoute(s.request(), s.env);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect(
+      (await angleRoute(s.request('a', Buffer.concat([png, Buffer.from('different')])), s.env))
+        .status,
+    ).toBe(409);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+  });
+  it('never retries an ambiguous failure and counts it toward the daily cap', async () => {
+    const s = setup('1');
+    s.provider.mockRejectedValueOnce(new Error('PRIVATE_PROVIDER_DETAIL'));
+    const result = await angleRoute(s.request(), s.env);
+    expect(result.status).toBe(502);
+    expect(await result.text()).not.toContain('PRIVATE');
+    s.restart();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+  });
+  it('rejects invalid input and unsafe responses without fetching result URLs', async () => {
+    const s = setup();
+    expect((await angleRoute(s.request('a', Buffer.from('not an image')), s.env)).status).toBe(415);
+    expect(s.provider).not.toHaveBeenCalled();
+    s.provider.mockResolvedValueOnce(
+      Response.json({ data: [{ url: 'https://private.invalid/image' }] }),
+    );
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+    expect(s.bucket.put).not.toHaveBeenCalled();
+  });
+  it('expires private cached images while retaining spend tombstones', async () => {
+    const s = setup();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    s.db.exec('UPDATE attempts SET created_at = 0');
+    await s.actor.alarm();
+    expect(s.bucket.delete).toHaveBeenCalledTimes(1);
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('angle provider workerd integration', () => {
+  it('persists a real SQL receipt and R2 result through authenticated requests', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'angle-workerd-'));
+    const config = join(directory, 'wrangler.json');
+    await writeFile(
+      config,
+      JSON.stringify({
+        name: 'angle-test',
+        compatibility_date: '2026-10-13',
+        compatibility_flags: ['nodejs_compat'],
+        vars: {
+          PORTION_ANGLE_SERVICE_TOKEN: token,
+          OPENROUTER_API_KEY: 'synthetic',
+          PORTION_ANGLE_DAILY_LIMIT: '1',
+        },
+        durable_objects: {
+          bindings: [{ name: 'ANGLE_GENERATOR', class_name: 'PortionAngleGenerator' }],
+        },
+        migrations: [{ tag: 'v1', new_sqlite_classes: ['PortionAngleGenerator'] }],
+        r2_buckets: [{ binding: 'ANGLE_CACHE_BUCKET', bucket_name: 'synthetic-cache' }],
+      }),
+    );
+    const worker = await unstable_dev(
+      fileURLToPath(new URL('./portion-angle-provider.workerd-harness.ts', import.meta.url)),
+      {
+        config,
+        local: true,
+        ip: '127.0.0.1',
+        port: 0,
+        inspectorPort: 0,
+        logLevel: 'error',
+        experimental: {
+          disableExperimentalWarning: true,
+          forceLocal: true,
+          watch: false,
+          disableDevRegistry: true,
+        },
+      },
+    );
+    try {
+      const call = (id: string) =>
+        worker.fetch('http://fixture.test/v1/portion-angles', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': id.repeat(64) },
+          body: png,
+        });
+      const first = await call('a');
+      expect(first.status).toBe(200);
+      expect(Buffer.from(await first.arrayBuffer())).toEqual(png);
+      expect((await call('a')).status).toBe(200);
+      expect((await call('b')).status).toBe(429);
+    } finally {
+      await worker.stop();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

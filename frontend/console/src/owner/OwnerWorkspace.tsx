@@ -40,6 +40,11 @@ import {
   OwnerAnalysisReferenceError,
 } from '../owner-dashboard/ai-preview/analysis-client';
 import { mergeCategories } from '../owner-dashboard/category-field';
+import {
+  handleComposerKeyDown,
+  isNearBottom,
+  syncTextareaHeight,
+} from '../owner-dashboard/chat-state';
 import { Btn } from '../owner-dashboard/controls';
 import { type DateRange, toUtcWindow, type UtcWindow } from '../owner-dashboard/date-range';
 import { DateRangeFilter } from '../owner-dashboard/date-range-filter';
@@ -52,6 +57,7 @@ import {
   useOwnerReport,
 } from '../owner-dashboard/report-data';
 import { formatOwnerReportCell, formatOwnerReportValue } from '../owner-dashboard/report-format';
+import { reportSummary } from '../owner-dashboard/report-summary';
 import { LineChart } from '../owner-dashboard/ui';
 import { createOwnerMenuClient, newCommandId, OwnerMenuApiError } from '../owner-menu/api';
 import { Button, Input } from '../ui';
@@ -881,7 +887,7 @@ function LiveDashboardReport({
       refreshing={refreshing}
       refreshControl={page === 'performance' ? reportRefresh : undefined}
       dateFilter={page === 'performance' ? dateFilter : undefined}
-      presentation={page === 'performance' ? 'performance' : 'data'}
+      presentation={page === 'performance' ? 'performance' : 'insight'}
     />
   );
   const version = report?.report_metadata.calculation_version;
@@ -889,6 +895,26 @@ function LiveDashboardReport({
   const live = {
     restaurantName,
     reportContent,
+    reportSummary: report ? reportSummary(report) : undefined,
+    reportEvidence: report ? (
+      <span
+        className={
+          report.report_metadata.freshness.is_stale === false &&
+          report.report_metadata.report_status === 'NORMAL'
+            ? 'lab good'
+            : 'lab st'
+        }
+      >
+        <span className="dot" />
+        {report.report_metadata.report_status === 'STALE' ||
+        report.report_metadata.freshness.is_stale === true
+          ? 'Out of date'
+          : report.report_metadata.freshness.is_stale === false &&
+              report.report_metadata.report_status === 'NORMAL'
+            ? 'Evidence checked'
+            : 'Evidence limited'}
+      </span>
+    ) : undefined,
     reportRefresh,
     summary: report?.summary,
     summaryFreshness: report?.report_metadata.freshness.is_stale,
@@ -1105,6 +1131,7 @@ type ReportTurn = {
   question: string;
   reply: Reply;
   independent: boolean;
+  contextualQuestion?: string;
 };
 const MAX_REPORT_TURNS = 12;
 
@@ -1603,14 +1630,26 @@ function useOwnerReportQuestion({
         : thread.turns.filter(({ independent }) => independent);
   if (thread.scope !== scope || thread.key !== replyKey) setThread({ scope, key: replyKey, turns });
   const turnSequence = useRef(0);
-  function beginTurn(text: string, reply: Reply, independent: boolean, typed: boolean) {
+  function beginTurn(
+    text: string,
+    reply: Reply,
+    independent: boolean,
+    typed: boolean,
+    contextualQuestion?: string,
+  ) {
     const id = ++turnSequence.current;
     if (typed) setComposer((current) => ({ ...current, question: '' }));
     setThread((current) => ({
       ...current,
       turns: [
         ...current.turns.slice(1 - MAX_REPORT_TURNS),
-        { id, question: text, reply, independent },
+        {
+          id,
+          question: text,
+          reply,
+          independent,
+          ...(contextualQuestion && { contextualQuestion }),
+        },
       ],
     }));
     return id;
@@ -1643,15 +1682,15 @@ function useOwnerReportQuestion({
     [apiBase, venueId, getAccessToken],
   );
   const guidance = reportQuestionGuidance(question, canSelectDates);
-  const latestReply = turns.at(-1)?.reply;
+  const latestTurn = turns.at(-1);
   const hasExplicitPeriod = useMemo(
     () =>
       resolveOwnerQuestionPeriod(
-        (canSelectDates ? contextualReportQuestion(question.trim(), latestReply) : undefined) ??
+        (canSelectDates ? contextualReportQuestion(question.trim(), latestTurn) : undefined) ??
           question,
         new Date(),
       ) !== null,
-    [question, canSelectDates, latestReply],
+    [question, canSelectDates, latestTurn],
   );
   const independentInput =
     hasExplicitPeriod || (canSelectDates && !mentionsDashboardReport(question));
@@ -1690,7 +1729,7 @@ function useOwnerReportQuestion({
       return;
     }
     const now = new Date();
-    const followUp = canSelectDates ? contextualReportQuestion(text, latestReply) : undefined;
+    const followUp = canSelectDates ? contextualReportQuestion(text, latestTurn) : undefined;
     const period = resolveOwnerQuestionPeriod(followUp ?? text, now);
     if (period?.kind === 'invalid') {
       beginTurn(text, { kind: 'period-error', invalid: true }, true, typed);
@@ -1708,7 +1747,11 @@ function useOwnerReportQuestion({
       key: independent ? null : replyKey,
       ...(typed && { typedQuestion: text }),
     };
-    const turn = beginTurn(text, { kind: 'loading' }, independent, typed);
+    const turn = beginTurn(text, { kind: 'loading' }, independent, typed, followUp);
+    const failTurn = (reply: Extract<Reply, { kind: 'error' | 'period-error' }>) => {
+      settleTurn(turn, reply);
+      if (typed) restoreDraft(text);
+    };
     try {
       let prompt = text;
       let selectedReport = report;
@@ -1738,11 +1781,11 @@ function useOwnerReportQuestion({
           return;
         }
         if (read.kind !== 'ready' || !read.reference) {
-          settleTurn(turn, period ? { kind: 'period-error' } : { kind: 'error' });
+          failTurn(period ? { kind: 'period-error' } : { kind: 'error' });
           return;
         }
         if (period && !matchesQuestionRange(read.report, period.range, now)) {
-          settleTurn(turn, { kind: 'period-error' });
+          failTurn({ kind: 'period-error' });
           return;
         }
         prompt = period?.question ?? text;
@@ -1761,12 +1804,9 @@ function useOwnerReportQuestion({
       }
       const answer = await askReport(prompt, selectedReference, controller.signal);
       if (!controller.signal.aborted) {
-        settleTurn(
-          turn,
-          answer.source === selectedReport.source
-            ? { kind: 'result', result: answer, answerReport: selectedReport }
-            : { kind: 'error' },
-        );
+        if (answer.source === selectedReport.source)
+          settleTurn(turn, { kind: 'result', result: answer, answerReport: selectedReport });
+        else failTurn({ kind: 'error' });
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -1774,13 +1814,13 @@ function useOwnerReportQuestion({
           settleTurn(turn, null);
           onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
         } else if (independent) {
-          settleTurn(turn, period ? { kind: 'period-error' } : { kind: 'error' });
+          failTurn(period ? { kind: 'period-error' } : { kind: 'error' });
         } else if (error instanceof OwnerAnalysisReferenceError) {
           setComposer((current) => ({ ...current, rejectedReference: reportReference }));
           settleTurn(turn, null);
           if (typed) restoreDraft(text);
         } else {
-          settleTurn(turn, { kind: 'error' });
+          failTurn({ kind: 'error' });
         }
       }
     } finally {
@@ -2011,7 +2051,13 @@ function answerDateClause(result: OwnerReportQuestionResult, report: OwnerDishRe
   return start === end ? `on ${start}` : `from ${start} through ${end}`;
 }
 
-function contextualReportQuestion(question: string, prior: Reply | undefined) {
+function contextualReportQuestion(question: string, lastTurn: ReportTurn | undefined) {
+  const prior = lastTurn?.reply;
+  if (
+    lastTurn?.question === question &&
+    (prior?.kind === 'error' || prior?.kind === 'period-error')
+  )
+    return lastTurn.contextualQuestion;
   const text = question.toLowerCase().replace(/[.!?]+$/, '');
   const wantsSummary =
     /^(?:give me |show me )?(?:an? |the )?(?:analysis report|summary) (?:of|for) (?:that|it)$/.test(
@@ -2084,7 +2130,9 @@ function LiveAiPanel({
   questionState: ReturnType<typeof useOwnerReportQuestion>;
 }) {
   const inputId = useId();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
+  const followedScrollTop = useRef<number | null>(0);
   const {
     question,
     turns,
@@ -2129,15 +2177,27 @@ function LiveAiPanel({
         ? reportFollowUps(lastSettled.result, lastSettled.answerReport)
         : []
       : undefined;
+  const submittedQuestions = useMemo(
+    () =>
+      new Set(
+        turns
+          .filter((turn) => turn.reply.kind !== 'error' && turn.reply.kind !== 'period-error')
+          .map((turn) => turn.question.trim()),
+      ),
+    [turns],
+  );
+  useLayoutEffect(() => {
+    syncTextareaHeight(inputRef.current);
+  }, [question]);
   useLayoutEffect(() => {
     const thread = conversation.current;
-    if (!thread || !latest) return;
-    const lastTurn = thread.lastElementChild;
-    const start = referenceExpired
-      ? thread.lastElementChild
-      : (lastTurn?.querySelector('.owner-chat__answer') ?? lastTurn);
-    if (start)
-      thread.scrollTop += start.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+    const previous = followedScrollTop.current;
+    if (!thread || !latest || previous === null) return;
+    const bottom = Math.max(0, thread.scrollHeight - thread.clientHeight);
+    // The user can move before the browser delivers its asynchronous scroll event.
+    if (thread.scrollTop < Math.min(previous, bottom) - 1) return;
+    thread.scrollTop = bottom;
+    followedScrollTop.current = thread.scrollTop;
   }, [latest, referenceExpired]);
 
   return (
@@ -2179,6 +2239,10 @@ function LiveAiPanel({
       </div>
       <div
         ref={conversation}
+        onScroll={(event) => {
+          const thread = event.currentTarget;
+          followedScrollTop.current = isNearBottom(thread) ? thread.scrollTop : null;
+        }}
         className="owner-ai__body"
         role="log"
         aria-label="Conversation with PeekaPlate AI"
@@ -2215,7 +2279,7 @@ function LiveAiPanel({
             </Button>
           </div>
         )}
-        {canSelectDates && (
+        {canSelectDates && turns.length === 0 && (
           <p className="owner-muted">
             Ask about your restaurant. Include dates if you want a specific period.
           </p>
@@ -2240,6 +2304,7 @@ function LiveAiPanel({
         <OwnerChatSuggestions
           overview={showOverviewPeriod}
           followUps={followUps}
+          submittedQuestions={submittedQuestions}
           disabled={
             busy || (!canSelectDates && (refreshing || !reportReference || referenceExpired))
           }
@@ -2249,11 +2314,14 @@ function LiveAiPanel({
           <label className="owner-visually-hidden" htmlFor={inputId}>
             Ask a report question
           </label>
-          <input
+          <textarea
+            ref={inputRef}
             id={inputId}
+            rows={1}
             className="owner-ai__input"
             value={question}
             onChange={(event) => changeQuestion(event.target.value)}
+            onKeyDown={handleComposerKeyDown}
             placeholder="Ask about your dishes or report…"
             required
             maxLength={OWNER_REPORT_QUESTION_MAX_LENGTH}

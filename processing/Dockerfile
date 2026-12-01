@@ -7,6 +7,8 @@ COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 RUN uv sync --frozen --extra service --extra cutout --no-dev --no-editable --no-cache \
     && /app/.venv/bin/python -c "from rembg.sessions.u2netp import U2netpSession; U2netpSession.download_models()" \
+    && /app/.venv/bin/python -c "import hashlib, urllib.request; from pathlib import Path; from peekaplate_processing.portion_depth import MODEL_URL, MODEL_SHA; data=urllib.request.urlopen(MODEL_URL, timeout=120).read(); assert hashlib.sha256(data).hexdigest() == MODEL_SHA; Path('/app/models/depth-anything-v2-small.onnx').write_bytes(data)" \
+    && chmod 0444 /app/models/depth-anything-v2-small.onnx \
     && chmod 0555 /app/models && chmod 0444 /app/models/u2netp.onnx \
     && useradd --uid 10001 --create-home extractor
 USER extractor

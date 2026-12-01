@@ -25,9 +25,9 @@ export async function readRestaurantSetup(client: Client, actor: string, venue: 
     const result = await client.query(
       `SELECT v.id AS "venueId",COALESCE(p.fields->>'name',v.name) AS "restaurantName",
          COALESCE(p.status,'missing') AS "detailsStatus",
-         EXISTS(SELECT 1 FROM app_private.dish_drafts d WHERE d.tenant_id=v.id AND d.removed_at IS NULL AND d.review_status NOT IN ('rejected','superseded')) AS "menuAdded",
-         NOT EXISTS(SELECT 1 FROM app_private.dish_drafts d WHERE d.tenant_id=v.id AND d.removed_at IS NULL AND d.review_status NOT IN ('rejected','superseded') AND d.verification_status <> 'verified')
-           AND EXISTS(SELECT 1 FROM app_private.dish_drafts d WHERE d.tenant_id=v.id AND d.removed_at IS NULL AND d.review_status NOT IN ('rejected','superseded')) AS "menuVerified",
+         EXISTS(SELECT 1 FROM app_private.dish_drafts d WHERE d.tenant_id=v.id AND d.removed_at IS NULL AND NOT d.preview_only AND d.review_status NOT IN ('rejected','superseded')) AS "menuAdded",
+         NOT EXISTS(SELECT 1 FROM app_private.dish_drafts d WHERE d.tenant_id=v.id AND d.removed_at IS NULL AND NOT d.preview_only AND d.review_status NOT IN ('rejected','superseded') AND d.verification_status <> 'verified')
+           AND EXISTS(SELECT 1 FROM app_private.dish_drafts d WHERE d.tenant_id=v.id AND d.removed_at IS NULL AND NOT d.preview_only AND d.review_status NOT IN ('rejected','superseded')) AS "menuVerified",
          EXISTS(SELECT 1 FROM app_private.menu_publication_current m WHERE m.tenant_id=v.id AND m.status='published') AS published
        FROM app_private.venues v LEFT JOIN app_private.restaurant_profile p ON p.tenant_id=v.id WHERE v.id=$1`,
       [venue],

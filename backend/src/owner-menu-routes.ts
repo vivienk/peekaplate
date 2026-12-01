@@ -51,6 +51,7 @@ import {
   portionHash,
   previewKey,
   privatePreviewImage,
+  privatePreviewSurface,
   processPrivateDishPhoto,
   readPrivatePortion,
   readPrivatePortionApproval,
@@ -211,7 +212,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const draft = await services.database(c.env, (client) =>
       withOwnerMenuTransaction(client, actor, venue, async () => {
         const result = await client.query<DishDraftRow>(
-          'SELECT * FROM app_private.dish_drafts WHERE tenant_id=$1 AND id=$2',
+          'SELECT * FROM app_private.dish_drafts WHERE tenant_id=$1 AND id=$2 AND NOT preview_only',
           [venue, scope.data.draftId],
         );
         return result.rows[0];
@@ -230,8 +231,15 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     if (!bucket) throw new AuthUnavailableError();
     const upload = await readMenuUpload(c.req.raw);
     const photo = await services.database(c.env, (client) =>
-      storeDraftPhoto(client, actor, venue, scope.data.draftId, upload, type!, (key, bytes) =>
-        bucket.put(key, bytes),
+      storeDraftPhoto(
+        client,
+        actor,
+        venue,
+        scope.data.draftId,
+        upload,
+        type!,
+        (key, bytes) => bucket.put(key, bytes),
+        c.req.query('purpose') === 'preview',
       ),
     );
     return c.json(
@@ -251,34 +259,14 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
   });
 
   // S09 private 2.5D review. These routes do not approve/promote/publicly expose images.
-  // A draft's active photo ID and the authenticated venue are checked for every operation.
+  // Private previews may use an unattached upload; approval/export require the active photo.
   const portionScope = async (c: Context<{ Bindings: Bindings }>) => {
     const { actor, venue } = await identity(c);
     const scope = DraftPhotoScopeSchema.safeParse(c.req.param());
     if (!scope.success) throw new IngestionError('invalid_request', 400);
     const draftId = scope.data.draftId.toLowerCase();
     const photoId = scope.data.photoId.toLowerCase();
-    const photo = await services.database(c.env, (client) =>
-      withOwnerMenuTransaction(client, actor, venue, async () => {
-        const row = await client.query<
-          DraftPhoto & {
-            reference_selection?: { photoId?: string; sourcePhotoId?: string };
-            reference?: DraftPhoto;
-          }
-        >(
-          `SELECT p.*, CASE WHEN d.origin='manual' THEN d.manual_fields->'alternatePhoto'
-              ELSE (SELECT review.corrected_fields->'alternate_photo'
-                FROM app_private.extraction_review_session s
-                JOIN app_private.candidate_review_current review ON review.tenant_id=s.tenant_id
-                  AND review.extraction_id=s.extraction_id AND review.candidate_id=d.candidate_id
-                WHERE s.tenant_id=d.tenant_id AND s.job_id=d.job_id LIMIT 1)
-              END AS reference_selection FROM app_private.dish_draft_photo p
-             JOIN app_private.dish_drafts d ON d.tenant_id=p.tenant_id
-               AND d.id=p.draft_id
-            WHERE p.tenant_id=$1 AND p.draft_id=$2 AND p.id=$3
-              AND d.removed_at IS NULL
-              AND p.verification_status<>'rejected'
-              AND (
+    const activePhotoSql = `(
                 lower(d.manual_fields->>'photoId')=p.id::text
                 OR EXISTS (
                   SELECT 1 FROM app_private.extraction_review_session s
@@ -290,12 +278,39 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
                     AND s.job_id=d.job_id
                     AND lower(review.corrected_fields->>'photo_id')=p.id::text
                 )
-              )`,
-          [venue, draftId, photoId],
+              )`;
+    const privatePreview = ['portion', 'image'].includes(
+      new URL(c.req.url).pathname.split('/').at(-1)!,
+    );
+    const automaticReference = privatePreview && c.req.query('reference') === 'generated';
+    const photo = await services.database(c.env, (client) =>
+      withOwnerMenuTransaction(client, actor, venue, async () => {
+        const row = await client.query<
+          DraftPhoto & {
+            active_photo: boolean;
+            reference_selection?: { photoId?: string; sourcePhotoId?: string };
+            reference?: DraftPhoto;
+          }
+        >(
+          `SELECT p.*, ${activePhotoSql} AS active_photo, CASE WHEN d.origin='manual' THEN d.manual_fields->'alternatePhoto'
+              ELSE (SELECT review.corrected_fields->'alternate_photo'
+                FROM app_private.extraction_review_session s
+                JOIN app_private.candidate_review_current review ON review.tenant_id=s.tenant_id
+                  AND review.extraction_id=s.extraction_id AND review.candidate_id=d.candidate_id
+                WHERE s.tenant_id=d.tenant_id AND s.job_id=d.job_id LIMIT 1)
+              END AS reference_selection FROM app_private.dish_draft_photo p
+             JOIN app_private.dish_drafts d ON d.tenant_id=p.tenant_id
+               AND d.id=p.draft_id
+            WHERE p.tenant_id=$1 AND p.draft_id=$2 AND p.id=$3
+              AND d.removed_at IS NULL
+              AND p.verification_status<>'rejected'
+              AND ($4::boolean OR ${activePhotoSql})`,
+          [venue, draftId, photoId, privatePreview],
         );
         const primary = row.rows[0];
-        const selected = primary?.reference_selection;
-        if (selected) {
+        const selected =
+          primary?.active_photo && !automaticReference ? primary.reference_selection : undefined;
+        if (primary && selected) {
           if (
             !selected.photoId ||
             selected.sourcePhotoId !== photoId ||
@@ -327,10 +342,18 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
       : {};
     let key = previewKey(venue, draftId, photoId, photo.source_hash, composition);
     const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
+    const generatedKey = previewKey(venue, draftId, photoId, photo.source_hash, composition, 3);
+    if (
+      automaticReference ||
+      (!generating && !photo.reference && (await bucket.get(`${generatedKey}/record.json`)))
+    )
+      key = generatedKey;
     // Preserve historical review/export reads until a new composition exists.
     // A selected alternate never inherits the original photo's legacy approval.
-    if (!generating && !photo.reference && !(await bucket.get(`${key}/record.json`))) {
-      key = previewKey(venue, draftId, photoId, photo.source_hash);
+    if (!generating && !automaticReference && !(await bucket.get(`${key}/record.json`))) {
+      key = previewKey(venue, draftId, photoId, photo.source_hash, composition, 1);
+      if (!photo.reference && !(await bucket.get(`${key}/record.json`)))
+        key = previewKey(venue, draftId, photoId, photo.source_hash);
     }
     return {
       composition,
@@ -359,7 +382,11 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         sourceKey: scope.photo.storage_key,
         sourceHash: scope.photo.source_hash,
         sourceSize: scope.photo.size_bytes,
-        composition: { ...scope.composition, useOriginalAngle },
+        composition: {
+          ...scope.composition,
+          useOriginalAngle,
+          requireGeneratedAngle: c.req.query('reference') === 'generated',
+        },
       });
       // Cloudflare waitUntil allows up to 30s for processing and R2 writes after disconnect.
       try {
@@ -400,7 +427,10 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
   app.post('/venues/:venueId/drafts/:draftId/photos/:photoId/portion/approve', async (c) => {
     const scope = await portionScope(c);
     try {
-      const input = (await json(c)) as { expectedPortionSha256?: unknown };
+      const input = (await json(c)) as {
+        expectedPortionSha256?: unknown;
+        surfaceReviewToken?: unknown;
+      };
       if (
         typeof input?.expectedPortionSha256 !== 'string' ||
         !/^[a-f0-9]{64}$/.test(input.expectedPortionSha256)
@@ -411,6 +441,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         scope.key,
         scope.actor,
         input.expectedPortionSha256,
+        typeof input.surfaceReviewToken === 'string' ? input.surfaceReviewToken : undefined,
       );
       c.header('Cache-Control', 'no-store');
       return c.json({ approved: true, approvedAt: approval.approved_at });
@@ -478,6 +509,11 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     if (!record) return c.json({ error: 'not_found' }, 404);
     if (!record.portion || c.req.query('review') !== portionHash(record.portion))
       return c.json({ error: 'stale_portion_review' }, 409);
+    if (c.req.query('surface') === '1') {
+      c.header('Cache-Control', 'private, no-store');
+      const surface = await privatePreviewSurface(scope.bucket, scope.key, record);
+      return surface ? c.json(surface) : c.json({ error: 'not_found' }, 404);
+    }
     const image = await privatePreviewImage(scope.bucket, scope.key, record);
     if (!image) return c.json({ error: 'not_found' }, 404);
     c.header('Content-Type', 'image/svg+xml');

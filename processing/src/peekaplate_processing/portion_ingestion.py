@@ -18,7 +18,7 @@ from peekaplate_processing.assets import read_source
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.spatial import open_layer_image
 
-RECIPE = 'photo-to-portion-v3'
+RECIPE = 'photo-to-portion-v5-35-degree'
 MAX_BUDGET = 180_000
 
 
@@ -64,7 +64,8 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
             else:
                 if angle_provider is None:
                     raise ExtractionError('Angle normalization unavailable')
-                reference = angle_provider.normalize(data, digest(f'{dish_id}/{revision_id}/{source_hash}'.encode()))
+                from peekaplate_processing.angle_normalization import ANGLE_STANDARD
+                reference = angle_provider.normalize(data, digest(f'{ANGLE_STANDARD}/{dish_id}/{revision_id}/{source_hash}'.encode()))
                 normalization = 'generated'
                 if digest(reference) == source_hash:
                     raise ExtractionError('Angle provider returned the original unchanged')
@@ -103,7 +104,8 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                 mask_bytes, automatic = automatic_mask(image)
             except ExtractionError:
                 segmentation_failed = True
-    identity = {'recipe': RECIPE, 'dish_id': dish_id, 'revision_id': revision_id,
+    recipe = 'photo-to-portion-v6-45-degree' if composition and composition['normalization'] == 'generated' else RECIPE
+    identity = {'recipe': recipe, 'dish_id': dish_id, 'revision_id': revision_id,
                 'source_sha256': source_hash, 'mask_sha256': digest(mask_bytes) if mask_bytes else None,
                 'budget_bytes': budget_bytes, 'capture_evidence': capture_evidence,
                 'composition': composition, 'normalization_failed': normalization_failed,
@@ -132,9 +134,29 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
 
             alpha = rgba.getchannel('A')
             low, high = alpha.getextrema()
+            # A transparent image can still be a clipped close-up. Do not call it
+            # a complete three-quarter composition when its subject touches an edge.
+            # Ignore faint segmentation halos, but never invent missing edge pixels.
+            with alpha.point(lambda value: 255 if value >= 32 else 0) as solid:
+                bounds = solid.getbbox()
             alpha.close()
+            if reason is None and composition and bounds and (
+                    bounds[0] == 0 or bounds[1] == 0 or
+                    bounds[2] == rgba.width or bounds[3] == rgba.height):
+                reason = 'composition_subject_clipped'
             if reason is None and (low != 0 or high == 0):
                 reason = 'cutout_requires_visible_subject_and_transparent_background'
+            relief = None
+            if reason is None and composition:
+                from peekaplate_processing.portion_depth import estimate_relief
+                try:
+                    relief = estimate_relief(rgba)
+                except ExtractionError:
+                    reason = 'depth_estimation_unavailable'
+            identity['relief'] = relief
+            identity['depth_failed'] = reason == 'depth_estimation_unavailable'
+            asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
+            prefix = f'https://portion-ingestion.invalid/{asset_id}/'
             if reason is None:
                 # Reuse exact transparent WebP bytes if no orientation/resize/mask is needed.
                 def candidates():
@@ -167,6 +189,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                                           for name, depth in [('background.svg', 0), ('dish.webp', 1)]]}
                     if composition:
                         portion['composition'] = composition
+                        portion['layers'][1]['relief'] = relief
                     if plate is not None:
                         portion['physical_size'] = {'plate': plate, 'source': 'owner',
                             'validation_status': 'pending', 'foreground_sha256': digest(foreground)}

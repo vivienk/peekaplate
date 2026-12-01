@@ -223,7 +223,7 @@ async function assertCurrentOwnerSnapshot(
         AND c.extraction_id = j.active_review_extraction_id
         AND c.candidate_id = COALESCE(d.candidate_id, d.draft_id)
       WHERE d.tenant_id = $1
-        AND d.removed_at IS NULL
+        AND d.removed_at IS NULL AND NOT d.preview_only
         AND d.review_status NOT IN ('rejected', 'superseded')
         AND (c.review_status IS NULL OR c.review_status <> 'rejected')
       FOR SHARE OF d`,
