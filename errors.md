@@ -6233,6 +6233,19 @@ Candidate review database tests cover rejection during approval upload, exact
 preview matching, and idempotent approval replay. The legacy replay test now
 selects the exact artwork stream label, keeping other fixtures' events separate.
 
+## 2026-11-30 — owner AI conversation
+
+The first #314 CI run rejected an incomplete PR description. The updated
+description follows the repository template and is checked by `pr:check`.
+The auth and workspace browser configs share a fixed development port, so
+their local checks run in sequence.
+
+The conversation regression covers a valid dated answer followed by a
+reference expiry on the active report. The reload control remains visible and
+the retry draft and earlier answer are retained. The same browser fixture
+checks that a follow-up reads the earlier completed date window and that a
+changed chart point never replaces a valid result.
+
 ## 2026-11-30 — reviewed ingredient generation eligibility
 
 Signed-in production acceptance showed an empty candidate list although reviewed
@@ -6342,3 +6355,26 @@ The initial type check caught a duplicate type import and an optional model unio
 
 
 Depth correction review found three integration gaps before deployment: the private record reader still capped manifests at 4096 bytes; historical signed compositions resolved through the new write key; and owner review displayed only the flat image. The record read/write limit now accommodates the contract's bounded manifest; immutable reads select their snapshot version while owner reads preserve v1 until superseded; and a private token-bound viewer shares the diner's geometry, blocking approval on renderer failure. The new model stage is capped at 30 seconds to fit the existing 320-second outer deadline. Tests cover real-sized records, coexisting v1/v2 approval paths, interactive owner review and WebGL-denied approval. Initial browser failures also exposed fixtures still clicking the removed second entry; they now exercise direct portal entry. Concurrent Playwright configs collided in the default trace directory; subsequent runs use separate output directories. Full regression and production acceptance are still recorded separately.
+
+## 2026-11-30 — owner sign-in and refresh verification
+
+The sign-in service and workspace each verified the same token, and overlapping
+reads after the reuse window each started a provider check. The auth regression
+tests reproduced two checks on sign-in and four through the revalidation case.
+The corrected runtime shares one actor-bound result and drops it when the
+session changes. The workspace browser test also counts one check on fresh
+sign-in and one on reload.
+
+The cross-tab password-reset browser fixture returned the switched owner for
+both users' tokens. A returning owner was therefore denied by the actor match
+before the sign-out step. The fixture now returns the second owner only for
+that owner's token, so the test exercises the actual session switch.
+
+The browser's test-only Vite relay could finish a static asset after the
+confirmation test navigated away. It ignores the cancelled subresource route
+while preserving document errors and the confirmation assertions.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T21:53:18.488Z","exitCode":1}
+```

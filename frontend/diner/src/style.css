@@ -1658,26 +1658,6 @@ img.pp-dish-image--cutout {
   column-gap: 12px;
 }
 
-.pp-compare[data-dish-count="3"] .pp-compare__pair {
-  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr) 1px minmax(0, 1fr);
-  column-gap: 4px;
-}
-
-.pp-compare[data-dish-count="3"] .pp-compare__view {
-  padding: 4px 6px;
-  justify-content: center;
-}
-
-.pp-compare[data-dish-count="3"] .pp-compare__view span {
-  display: none;
-}
-
-.pp-compare[data-dish-count="3"] .pp-compare__replace {
-  max-width: 100%;
-  padding-inline: 4px;
-  overflow-wrap: anywhere;
-}
-
 .pp-compare__divider {
   background: rgba(113, 115, 122, 0.3);
 }

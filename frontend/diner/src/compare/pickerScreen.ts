@@ -10,7 +10,7 @@ import { navButtonMarkup } from '../menu/navButton';
 import { formatPrice } from '../menu/price';
 import { SEARCH_STAFF_LINE, searchEmptyMarkup } from '../menu/searchView';
 import type { CompleteDish, Menu } from '../menu/types';
-import { isSelectable, type PickerExclusions, pickerOptions, selectOption } from './picker';
+import { type PickerExclusions, pickerOptions, selectOption } from './picker';
 
 export type PickerViewState = {
   options: CompleteDish[];
@@ -59,7 +59,6 @@ export type ComparePickerOptions = {
   exclude?: PickerExclusions;
   onClose(): void;
   onConfirm?: (pickedDishIds: readonly string[]) => void;
-  selectionLimit: 1 | 2;
   // "Compare" when starting a comparison, "Replace Dish" when replacing one side (DIN-02.4).
   confirmLabel?: string;
   // Screen title: "Compare Dish", or "Replace Dish" after Replace (Rania, Nov 15; Azoz review #14).
@@ -118,11 +117,11 @@ export function renderComparePicker(
   container: HTMLElement,
   options: ComparePickerOptions,
 ): () => void {
-  const { menu, keptDishes, onClose, onConfirm, selectionLimit } = options;
+  const { menu, keptDishes, onClose, onConfirm } = options;
   const confirmLabel = options.confirmLabel ?? 'Compare';
   const exclude = options.exclude ?? keptDishes.map((dish) => dish.dishId);
   let query = '';
-  let selectedIds: string[] = [];
+  let selectedId: string | null = null;
   const initial = pickerViewState(menu, exclude, query);
 
   container.innerHTML = `
@@ -148,12 +147,12 @@ export function renderComparePicker(
       </section>
 
       <section class="pp-picker__choose-section" aria-labelledby="pp-picker-choose-label">
-        <p class="pp-picker__label" id="pp-picker-choose-label">${selectionLimit === 1 ? 'Choose a dish to compare' : 'Choose up to two dishes to compare'}</p>
+        <p class="pp-picker__label" id="pp-picker-choose-label">Choose a dish to compare</p>
         ${
           initial.noOptions
             ? `<p class="pp-picker__none">There are no other dishes to compare on this menu yet.</p>`
             : `
-              <p class="pp-picker__hint">${selectionLimit === 1 ? 'Select another dish from the menu to compare side by side.' : 'Select one or two dishes to compare side by side.'}</p>
+              <p class="pp-picker__hint">Select another dish from the menu to compare side by side.</p>
               <form class="pp-search-bar pp-picker__search" role="search" aria-label="Search dishes to compare">
                 <span class="pp-picker__search-icon" aria-hidden="true"></span>
                 <label class="pp-sr-only" for="pp-picker-search-input">Search dishes or ingredients</label>
@@ -161,7 +160,6 @@ export function renderComparePicker(
               </form>
               <p class="pp-search-staff" hidden>${SEARCH_STAFF_LINE}</p>
               <p class="pp-sr-only" id="pp-picker-status" role="status" aria-live="polite"></p>
-              <p class="pp-picker__hint" id="pp-picker-limit" role="status" hidden>Two dishes selected. Deselect one to change your choices.</p>
               <div class="pp-picker__list" role="group" aria-labelledby="pp-picker-choose-label"></div>
               ${searchEmptyMarkup()}
             `
@@ -181,7 +179,7 @@ export function renderComparePicker(
     ?.addEventListener('click', onClose);
   const confirm = container.querySelector<HTMLButtonElement>('.pp-picker__confirm');
   confirm?.addEventListener('click', () => {
-    if (selectedIds.length && onConfirm) onConfirm(selectedIds);
+    if (selectedId) onConfirm?.([selectedId]);
   });
   container.querySelector<HTMLElement>('.pp-picker')?.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
@@ -206,33 +204,28 @@ export function renderComparePicker(
   const list = container.querySelector<HTMLElement>('.pp-picker__list');
   const staff = container.querySelector<HTMLElement>('.pp-search-staff');
   const status = container.querySelector<HTMLElement>('#pp-picker-status');
-  const limit = container.querySelector<HTMLElement>('#pp-picker-limit');
   const empty = container.querySelector<HTMLElement>('.pp-search-empty');
   const clear = container.querySelector<HTMLButtonElement>('.pp-search-empty__clear');
   if (!form || !input || !list || !staff || !status || !empty || !clear) return stopImages;
 
   const updateConfirm = () => {
-    if (confirm) confirm.disabled = selectedIds.length === 0 || !onConfirm;
-    const full = selectionLimit === 2 && selectedIds.length === selectionLimit;
-    if (limit) limit.hidden = !full;
+    if (confirm) confirm.disabled = selectedId === null || !onConfirm;
     for (const card of list.querySelectorAll<HTMLElement>('.pp-picker__option')) {
-      const selected =
-        card.dataset.dishId !== undefined && selectedIds.includes(card.dataset.dishId);
+      const selected = card.dataset.dishId === selectedId;
       const button = card.querySelector<HTMLButtonElement>('.pp-picker__choose');
       card.classList.toggle('pp-picker__option--selected', selected);
       button?.setAttribute('aria-pressed', String(selected));
-      button?.setAttribute('aria-disabled', String(full && !selected));
     }
   };
 
   const renderOptions = () => {
     const state = pickerViewState(menu, exclude, query);
-    // Clear choices hidden by search, so Compare only confirms visible dishes.
-    selectedIds = selectedIds.filter((id) => state.options.some((dish) => dish.dishId === id));
+    // Clear a choice hidden by search, so Compare only confirms a visible dish.
+    if (!state.options.some((dish) => dish.dishId === selectedId)) selectedId = null;
     optionImages.stop();
     optionImages = createDishImageScope();
     list.innerHTML = state.options
-      .map((dish) => optionMarkup(dish, selectedIds.includes(dish.dishId)))
+      .map((dish) => optionMarkup(dish, dish.dishId === selectedId))
       .join('');
     list.hidden = state.options.length === 0;
     const slots = list.querySelectorAll<HTMLElement>('.pp-picker__option-image');
@@ -245,14 +238,7 @@ export function renderComparePicker(
   };
 
   const select = (dishId: string) => {
-    if (selectionLimit === 1) {
-      const selectedId = selectOption(menu, exclude, selectedIds[0] ?? null, dishId);
-      selectedIds = selectedId ? [selectedId] : [];
-    } else if (selectedIds.includes(dishId)) {
-      selectedIds = selectedIds.filter((id) => id !== dishId);
-    } else if (selectedIds.length < selectionLimit && isSelectable(menu, exclude, dishId)) {
-      selectedIds = [...selectedIds, dishId];
-    }
+    selectedId = selectOption(menu, exclude, selectedId, dishId);
     updateConfirm();
   };
 

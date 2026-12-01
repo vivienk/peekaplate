@@ -4,9 +4,11 @@ import {
   OWNER_PRODUCTION_BATCH_VERSION,
   OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
   OwnerDishReportSchema,
+  type OwnerReportLifetimeRequest,
   type OwnerReportSummary,
   PRIVACY_FLOOR_SESSIONS,
 } from '@peekaplate/contracts/owner-report';
@@ -16,6 +18,7 @@ import { CommandError } from './dish-command';
 import { verifySyntheticCompleteness } from './owner-ai/synthetic-completeness';
 import type { PreparedStorage } from './owner-prepare';
 import {
+  latestOwnerReportBatchEnd,
   OWNER_BATCH_MS,
   OWNER_BATCH_SETTLE_MS,
   readBatchedOwnerReport,
@@ -53,7 +56,9 @@ type ReportOptions = {
   productionToday?: boolean;
   productionDishDayStart?: Date | undefined;
   productionDishLiveStart?: Date | undefined;
-  dateRange?: { start: Date; end: Date; asOf: Date };
+  dateRange?: { start: Date; end: Date; asOf: Date; lifetime?: true };
+  lifetime?: OwnerReportLifetimeRequest;
+  lifetimeEvidence?: OwnerReportLiveEvidence;
 };
 
 type DailyScope = {
@@ -73,7 +78,7 @@ export async function readOwnerReport(
   let started = false;
   try {
     await client.query(
-      options.includeSummary || options.syntheticSeal || options.dateRange
+      options.includeSummary || options.syntheticSeal || options.dateRange || options.lifetime
         ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
         : 'BEGIN READ ONLY',
     );
@@ -95,13 +100,51 @@ export async function readOwnerReport(
     // Tenant scope is set only after the owner permission is confirmed.
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [venueId]);
 
-    const { productionDishDayStart, productionDishLiveStart, dateRange } = options;
+    const { productionDishDayStart, productionDishLiveStart } = options;
+    let dateRange = options.lifetime
+      ? await retainedReportRange(
+          client,
+          venueId,
+          now,
+          source,
+          options.lifetime,
+          options.trafficClass,
+        )
+      : options.dateRange;
     if (
       dateRange &&
       source === 'production' &&
       (!options.readTodayEvents || !options.productionPublications)
     )
       throw new AuthUnavailableError();
+    // Resolve the first production observation only after the same publication and
+    // same-day corroboration checks used by the totals. A replay keeps its signed start.
+    const lifetimeEvidence =
+      source === 'production' && dateRange?.lifetime
+        ? await readReportEvidence(
+            client,
+            venueId,
+            dateRange.start,
+            dateRange.end,
+            false,
+            options,
+            dateRange.start,
+            dateRange.asOf,
+            true,
+          )
+        : undefined;
+    if (dateRange && lifetimeEvidence && !options.lifetime?.start_time) {
+      dateRange = {
+        ...dateRange,
+        start: await firstEligibleProductionDay(
+          client,
+          venueId,
+          dateRange.start,
+          dateRange.end,
+          lifetimeEvidence,
+        ),
+      };
+    }
     const legacyCutover =
       productionDishLiveStart &&
       (!productionDishDayStart || productionDishLiveStart < productionDishDayStart)
@@ -113,7 +156,7 @@ export async function readOwnerReport(
           venueId,
           dateRange.end,
           source,
-          options,
+          { ...options, dateRange, ...(lifetimeEvidence ? { lifetimeEvidence } : {}) },
           dateRange.end.getTime() - dateRange.start.getTime(),
           undefined,
           source === 'production' ? (legacyCutover ?? dateRange.end) : undefined,
@@ -177,6 +220,38 @@ export async function readOwnerReport(
   }
 }
 
+async function retainedReportRange(
+  client: Client,
+  venueId: string,
+  now: Date,
+  source: OwnerReportSource,
+  lifetime: OwnerReportLifetimeRequest,
+  trafficClass: ReportOptions['trafficClass'],
+): Promise<NonNullable<ReportOptions['dateRange']>> {
+  const end = new Date(latestOwnerReportBatchEnd(now));
+  let start = lifetime.start_time ? new Date(lifetime.start_time) : undefined;
+  if (!start) {
+    const view = trafficClass === 'test' ? 'owner_test_observation_v1' : 'owner_observation_v1';
+    const canonical =
+      source === 'production'
+        ? `AND obs.authorized_publication_id=obs.publication_revision_id
+         AND EXISTS (SELECT 1 FROM app_private.observation_event canonical
+           WHERE canonical.tenant_id=obs.tenant_id AND canonical.event_id=obs.event_id
+             AND canonical.source_environment='production')`
+        : '';
+    const first = await client.query<{ occurred_at: Date }>(
+      `SELECT obs.occurred_at FROM app_private.${view} obs
+       WHERE obs.tenant_id=$1 AND obs.occurred_at<$2 ${canonical}
+       ORDER BY obs.occurred_at LIMIT 1`,
+      [venueId, end],
+    );
+    start = new Date(first.rows[0]?.occurred_at ?? end.getTime() - 1);
+    start.setUTCHours(0, 0, 0, 0);
+  }
+  if (!(start < end)) throw new AuthUnavailableError();
+  return { start, end, asOf: now, lifetime: true };
+}
+
 async function readReportEvidence(
   client: Client,
   venueId: string,
@@ -186,6 +261,7 @@ async function readReportEvidence(
   options: ReportOptions,
   publicationStart = start,
   asOf?: Date,
+  lifetime = false,
 ): Promise<OwnerReportLiveEvidence> {
   if (!options.productionPublications || !options.readTodayEvents) throw new AuthUnavailableError();
   const { storage, origin } = options.productionPublications;
@@ -207,8 +283,32 @@ async function readReportEvidence(
       end,
       evidence,
       publicationStart,
+      lifetime,
     ),
   };
+}
+
+async function firstEligibleProductionDay(
+  client: Client,
+  venueId: string,
+  start: Date,
+  end: Date,
+  evidence: OwnerReportLiveEvidence,
+) {
+  const first = await client.query<{ occurred_at: Date }>(
+    `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}
+     SELECT obs.occurred_at FROM app_private.owner_observation_v1 obs
+     WHERE obs.tenant_id=$1 AND obs.occurred_at >= $2 AND obs.occurred_at < $3
+       ${PRODUCTION_REPORT_FILTER} ${REPORT_PUBLICATION_FILTER}
+       AND (obs.dish_id IS NULL OR EXISTS (
+         SELECT 1 FROM app_private.dish_current d WHERE d.tenant_id=obs.tenant_id AND d.dish_id=obs.dish_id
+       ))
+     ORDER BY obs.occurred_at LIMIT 1`,
+    [venueId, start, end, ...liveEvidenceParameters(evidence)],
+  );
+  const day = new Date(first.rows[0]?.occurred_at ?? end.getTime() - 1);
+  day.setUTCHours(0, 0, 0, 0);
+  return day;
 }
 
 async function advanceDailyReport(
@@ -251,11 +351,14 @@ async function measureReport(
   rangeDishCutover?: Date,
 ) {
   const dateRange = options.dateRange;
+  const lifetime = dateRange?.lifetime === true;
   const isBatch = !dateRange && (Boolean(day) || durationMs === OWNER_BATCH_MS);
   const productionDay = source === 'production' && day !== undefined;
   const productionToday = productionDay && day.settledBaseline !== undefined;
   const windowStart = new Date(now.getTime() - durationMs);
-  const baselineStart = day?.baselineStart ?? new Date(windowStart.getTime() - durationMs);
+  const baselineStart = lifetime
+    ? windowStart
+    : (day?.baselineStart ?? new Date(windowStart.getTime() - durationMs));
   const dishWindowAvailable = !rangeDishCutover || rangeDishCutover < now;
   const dishStart =
     day?.dishStart ??
@@ -263,7 +366,8 @@ async function measureReport(
       ? rangeDishCutover
       : windowStart);
   const liveEvidence =
-    source === 'production' && options.readTodayEvents
+    options.lifetimeEvidence ??
+    (source === 'production' && options.readTodayEvents
       ? await readReportEvidence(
           client,
           venueId,
@@ -273,8 +377,9 @@ async function measureReport(
           options,
           productionToday ? windowStart : baselineStart,
           dateRange?.asOf,
+          lifetime,
         )
-      : undefined;
+      : undefined);
   const query = liveEvidence
     ? PRODUCTION_OWNER_REPORT_QUERY
     : options.trafficClass === 'test'
@@ -305,6 +410,7 @@ async function measureReport(
           Boolean(dateRange),
           rangeDishCutover,
           productionToday && durationMs > 0 && dishStart.getTime() === windowStart.getTime(),
+          lifetime,
         )
       : undefined;
   if (summary && dateRange && rangeDishCutover && liveEvidence && options.includeDisplayActions) {
@@ -320,7 +426,9 @@ async function measureReport(
     summary = {
       ...summary,
       current: { ...summary.current, portion_previews_shown: portions.current },
-      baseline: { ...summary.baseline, portion_previews_shown: portions.baseline },
+      baseline: lifetime
+        ? summary.baseline
+        : { ...summary.baseline, portion_previews_shown: portions.baseline },
     };
   }
   const complete =
@@ -374,13 +482,15 @@ async function measureReport(
     now,
     source,
     now.getTime() - dishStart.getTime(),
-    dateRange
-      ? OWNER_REPORT_RANGE_VERSION
-      : productionToday
-        ? OWNER_PRODUCTION_TODAY_VERSION
-        : productionDay
-          ? OWNER_PRODUCTION_DAY_VERSION
-          : undefined,
+    lifetime
+      ? OWNER_REPORT_LIFETIME_VERSION
+      : dateRange
+        ? OWNER_REPORT_RANGE_VERSION
+        : productionToday
+          ? OWNER_PRODUCTION_TODAY_VERSION
+          : productionDay
+            ? OWNER_PRODUCTION_DAY_VERSION
+            : undefined,
   );
   const batchFreshness =
     isBatch && liveEvidence
@@ -734,9 +844,10 @@ function buildInternalReport(
   version?:
     | typeof OWNER_PRODUCTION_DAY_VERSION
     | typeof OWNER_PRODUCTION_TODAY_VERSION
-    | typeof OWNER_REPORT_RANGE_VERSION,
+    | typeof OWNER_REPORT_RANGE_VERSION
+    | typeof OWNER_REPORT_LIFETIME_VERSION,
 ) {
-  const range = version === OWNER_REPORT_RANGE_VERSION;
+  const range = version === OWNER_REPORT_RANGE_VERSION || version === OWNER_REPORT_LIFETIME_VERSION;
   const productionDay = version !== undefined && !range;
   const allowSingleSession = productionDay || range;
   const start = new Date(now.getTime() - durationMs);
