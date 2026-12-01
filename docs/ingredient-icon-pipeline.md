@@ -181,6 +181,11 @@ Missing or invalid scope disables Luna. Historical failures stay ineligible by d
 can mark a specific failed row eligible after checking the exact reservation's request-stage 502
 log and confirming that it has no private candidate bytes or current artwork decision.
 
+On an OpenAI fallback failure, the API Worker logs a fixed failure category,
+HTTP status when available, an allowlisted OpenAI code, and a strictly formatted
+request ID. It discards the provider message, response body, API key, and project
+identifier. A failed claim still counts as the label's single fallback attempt.
+
 Candidates retain their original command ID and expected artwork version. The existing review
 command returns the original receipt on replay; it does not mint a fresh approval against the
 latest version. A replay after revocation or replacement therefore cannot restore stale artwork.

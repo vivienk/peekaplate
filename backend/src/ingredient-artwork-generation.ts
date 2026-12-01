@@ -10,7 +10,7 @@ import {
   reviewedPng,
   withArtworkAutomationTransaction,
 } from './ingredient-artwork';
-import { generateLunaArtwork } from './ingredient-artwork-luna';
+import { generateLunaArtwork, LunaArtworkFailure } from './ingredient-artwork-luna';
 import { placeholderLabels } from './ingredient-artwork-placeholders';
 import { isOwnerAiProjectId } from './owner-ai/provider';
 import { withOwnerMenuTransaction } from './owner-menu';
@@ -295,13 +295,16 @@ export async function generateNextCandidate(
       );
     });
   } catch (error) {
+    const luna = error instanceof LunaArtworkFailure ? error : undefined;
     console.error(
       JSON.stringify({
         event: 'ingredient_artwork_generation_failed',
         reservationId: row.id,
         stage,
-        reason: failureReason(error),
-        ...(httpStatus === undefined ? {} : { httpStatus }),
+        reason: luna?.reason ?? failureReason(error),
+        httpStatus: luna?.httpStatus ?? httpStatus,
+        openaiErrorCode: luna?.errorCode,
+        openaiRequestId: luna?.requestId,
       }),
     );
     await generationTransaction(client, actor, venue, async () => {

@@ -25,6 +25,18 @@ function database() {
   const query = vi.fn(async (sql: string, _params?: unknown[]) => {
     if (sql.includes('ingredient_artwork_attempts_today')) return { rows: [{ count: 0 }] };
     if (sql.includes('per_job')) return { rows: [{ per_job: 0, per_day: 0 }] };
+    if (sql.includes('SELECT g.id,g.label,g.status,g.expected_version,g.job_id'))
+      return {
+        rows: [
+          {
+            id: reservationId,
+            label: 'cheese',
+            status: 'failed',
+            expected_version: 0,
+            job_id: null,
+          },
+        ],
+      };
     if (sql.includes('app_private.dish_drafts'))
       return { rows: [{ ingredients: ['cheese', 'rice'] }] };
     if (sql.includes('INSERT INTO app_private.ingredient_artwork_generation'))
@@ -135,4 +147,40 @@ describe('generateNextCandidate provider failure', () => {
       expect(db.query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
     },
   );
+
+  it('logs bounded OpenAI details and records a failed Luna claim without publishing', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const db = database();
+    const { env, bucket } = environment();
+    env.OWNER_AI_OPENAI_API_KEY = 'synthetic-luna-key';
+    env.OWNER_AI_OPENAI_PROJECT_ID = 'proj_synthetic';
+    const id = 'req_' + 'a'.repeat(32);
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        { error: { code: 'credit_balance_exhausted', message: 'private upstream report' } },
+        { status: 429, headers: { 'x-request-id': id } },
+      ),
+    );
+    await expect(
+      generateNextCandidate(db as never, null, venue, null, env, fetcher, new Set(['cheese'])),
+    ).resolves.toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(bucket.put).not.toHaveBeenCalled();
+    const diagnostic = String(log.mock.calls[0]?.[0]);
+    expect(JSON.parse(diagnostic)).toEqual({
+      event: 'ingredient_artwork_generation_failed',
+      reservationId,
+      stage: 'request',
+      reason: 'openai_http_error',
+      httpStatus: 429,
+      openaiErrorCode: 'credit_balance_exhausted',
+      openaiRequestId: id,
+    });
+    expect(diagnostic).not.toContain('private upstream report');
+    const failure = db.query.mock.calls.find(([sql]) =>
+      sql.includes("SET status='failed', fallback_eligible"),
+    );
+    expect(failure?.[1]).toEqual([venue, reservationId, false]);
+    expect(db.query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+  });
 });

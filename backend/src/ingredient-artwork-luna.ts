@@ -1,12 +1,23 @@
 import { createHash } from 'node:crypto';
 import { ArtworkLabelSchema } from '@peekaplate/contracts';
 import { z } from 'zod';
-import { isOwnerAiProjectId } from './owner-ai/provider';
+import { isOwnerAiProjectId, readOpenAiErrorCode } from './owner-ai/provider';
 
 const responseLimit = 1_400_000;
 const pngLimit = 1_000_000;
 const model = 'gpt-6-luna';
 const styleVersion = 'figma-149-2169.v1';
+
+export class LunaArtworkFailure extends Error {
+  constructor(
+    readonly reason: 'openai_http_error' | 'openai_transport_error' | 'openai_invalid_response',
+    readonly httpStatus: number | undefined,
+    readonly requestId: string | undefined,
+    readonly errorCode?: string,
+  ) {
+    super('Luna ingredient artwork unavailable');
+  }
+}
 const imageTool = {
   type: 'image_generation',
   model: 'gpt-image-2.5-flare',
@@ -78,9 +89,11 @@ export async function generateLunaArtwork({
     'square canvas. No words, border, plate, background, or other objects. Ingredient: ' +
     JSON.stringify(label);
   const signal = AbortSignal.timeout(120_000);
+  let response: Response | undefined;
+  let requestId: string | undefined;
 
   try {
-    const response = await fetchImpl('https://api.openai.com/v1/responses', {
+    response = await fetchImpl('https://api.openai.com/v1/responses', {
       method: 'POST',
       redirect: 'error',
       signal,
@@ -99,6 +112,18 @@ export async function generateLunaArtwork({
         max_tool_calls: 1,
       }),
     });
+    const candidateId = response.headers.get('x-request-id');
+    requestId = candidateId && /^req_[a-f0-9]{32}$/.test(candidateId) ? candidateId : undefined;
+    if (!response.ok) {
+      const diagnosticsSignal = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
+      const code = await readOpenAiErrorCode(response, diagnosticsSignal);
+      throw new LunaArtworkFailure(
+        'openai_http_error',
+        response.status,
+        requestId,
+        code ?? undefined,
+      );
+    }
     const result = await readBoundedResponse(response);
     const images = result.output.filter(({ type }) => type === 'image_generation_call');
     if (images.length !== 1) throw new Error('Expected one Luna image');
@@ -133,9 +158,13 @@ export async function generateLunaArtwork({
       rightsConfirmed: true as const,
       recipe,
     };
-  } catch {
-    // Avoid propagating provider content, credential metadata, or request details.
+  } catch (error) {
+    if (error instanceof LunaArtworkFailure) throw error;
     if (signal.aborted) throw new DOMException('Luna image request timed out', 'TimeoutError');
-    throw new Error('Luna ingredient artwork unavailable');
+    throw new LunaArtworkFailure(
+      response ? 'openai_invalid_response' : 'openai_transport_error',
+      response?.status,
+      requestId,
+    );
   }
 }

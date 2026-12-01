@@ -110,9 +110,42 @@ describe('Luna ingredient artwork adapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(
       async () => new Response('private provider diagnostic', { status: 403 }),
     );
-    await expect(generateLunaArtwork({ ...input, fetchImpl })).rejects.toThrow(
-      'Luna ingredient artwork unavailable',
-    );
+    await expect(generateLunaArtwork({ ...input, fetchImpl })).rejects.toMatchObject({
+      message: 'Luna ingredient artwork unavailable',
+      reason: 'openai_http_error',
+      httpStatus: 403,
+    });
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    [
+      'credit_balance_exhausted',
+      'req_' + 'a'.repeat(32),
+      'credit_balance_exhausted',
+      'req_' + 'a'.repeat(32),
+    ],
+    ['private-provider-detail', 'untrusted-request-header', undefined, undefined],
+  ])(
+    'keeps only allowlisted provider diagnostics',
+    async (code, requestId, expectedCode, expectedId) => {
+      const fetchImpl = vi.fn<typeof fetch>(async () =>
+        Response.json(
+          { error: { code, message: 'private response body' } },
+          {
+            status: 429,
+            headers: { 'x-request-id': requestId },
+          },
+        ),
+      );
+      await expect(generateLunaArtwork({ ...input, fetchImpl })).rejects.toMatchObject({
+        message: 'Luna ingredient artwork unavailable',
+        reason: 'openai_http_error',
+        httpStatus: 429,
+        errorCode: expectedCode,
+        requestId: expectedId,
+      });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    },
+  );
 });
