@@ -36,7 +36,6 @@ const pipelineVariables = [
   'GEMINI_MODEL',
   'OPENROUTER_API_KEY',
   'INGREDIENT_OPENROUTER_API_KEY',
-  'INGREDIENT_OPENAI_API_KEY',
   'NARA_ROUTER_KEY',
   'NARA_ROUTER_URL',
   'NARA_ROUTER_MODEL',
@@ -541,6 +540,37 @@ export default {
         if (url.pathname === '/health' && request.method === 'GET')
           return await env.EXTRACTOR.getByName(containerName).fetch(request);
         return json('not_found', 404);
+      }
+      if (url.pathname === '/v1/ingredient-icons/validate' && request.method === 'POST') {
+        if (!/^image\/png(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? ''))
+          return json('unsupported_media_type', 415);
+        const signal = AbortSignal.timeout(30_000);
+        const body = await readPortionBytes(request.body, 1_000_000, signal);
+        if (!body) return json('invalid_request', 413);
+        if (!body.byteLength) return json('invalid_request', 400);
+        const response = await env.EXTRACTOR.getByName(containerName).fetch(
+          new Request(url, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'image/png' },
+            body,
+            signal,
+            redirect: 'manual',
+          }),
+        );
+        const bytes = await readPortionBytes(response.body, 1024, signal);
+        if (response.status === 400) return json('ingredient_candidate_invalid', 400);
+        if (!response.ok || !bytes) return json('ingredient_validation_unavailable', 502);
+        const result: unknown = await new Response(bytes).json().catch(() => null);
+        if (
+          !record(result) ||
+          typeof result.sha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(result.sha256)
+        )
+          return json('ingredient_validation_unavailable', 502);
+        return Response.json(
+          { sha256: result.sha256 },
+          { headers: { 'Cache-Control': 'no-store' } },
+        );
       }
       if (url.pathname === '/v1/ingredient-icons/generate' && request.method === 'POST') {
         // Main API owns authenticated tenant/job reservations and image spend limits.

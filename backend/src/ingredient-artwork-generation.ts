@@ -10,7 +10,9 @@ import {
   reviewedPng,
   withArtworkAutomationTransaction,
 } from './ingredient-artwork';
+import { generateLunaArtwork } from './ingredient-artwork-luna';
 import { placeholderLabels } from './ingredient-artwork-placeholders';
+import { isOwnerAiProjectId } from './owner-ai/provider';
 import { withOwnerMenuTransaction } from './owner-menu';
 
 type Row = {
@@ -198,6 +200,8 @@ export async function generateNextCandidate(
     throw new IngestionError('artwork_generation_unavailable', 503);
   // Only the tenant-scoped scheduler can request an alternate provider.
   if (fallbackLabels && (actor !== null || job !== null || !fallbackLabels.size)) return false;
+  const { OWNER_AI_OPENAI_API_KEY: apiKey, OWNER_AI_OPENAI_PROJECT_ID: projectId } = env;
+  if (fallbackLabels && (!apiKey || !isOwnerAiProjectId(projectId))) return false;
   const row = fallbackLabels
     ? await claimFallback(client, venue, fallbackLabels)
     : await claimCandidate(client, actor, venue, job);
@@ -207,16 +211,40 @@ export async function generateNextCandidate(
   let httpStatus: number | undefined;
   let fallbackEligible = false;
   try {
-    const response = await fetcher(endpoint, {
-      method: 'POST',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(150_000),
-      headers: {
-        Authorization: `Bearer ${env.EXTRACTION_SERVICE_SECRET}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ label: row.label, ...(fallbackLabels ? { provider: 'openai' } : {}) }),
-    });
+    let response: Response;
+    if (fallbackLabels) {
+      const candidate = await generateLunaArtwork({
+        label: row.label,
+        apiKey,
+        projectId,
+        fetchImpl: fetcher,
+      });
+      stage = 'validate';
+      const verified = await fetcher(new URL('/v1/ingredient-icons/validate', endpoint), {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+        headers: {
+          Authorization: `Bearer ${env.EXTRACTION_SERVICE_SECRET}`,
+          'Content-Type': 'image/png',
+        },
+        body: new Uint8Array(Buffer.from(candidate.pngBase64, 'base64')),
+      });
+      if (!verified.ok || (await verified.json<{ sha256: string }>()).sha256 !== candidate.sha256)
+        throw new Error('invalid_candidate');
+      response = Response.json(candidate);
+    } else {
+      response = await fetcher(endpoint, {
+        method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(150_000),
+        headers: {
+          Authorization: `Bearer ${env.EXTRACTION_SERVICE_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ label: row.label }),
+      });
+    }
     httpStatus = response.status;
     fallbackEligible =
       !fallbackLabels &&

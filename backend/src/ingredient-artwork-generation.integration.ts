@@ -49,6 +49,11 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     EXTRACTION_SERVICE_SECRET: 'synthetic',
     INGREDIENT_ARTWORK_BUCKET: bucket,
   } as unknown as Bindings;
+  const lunaEnv = {
+    ...env,
+    OWNER_AI_OPENAI_API_KEY: 'synthetic-owner-ai-key',
+    OWNER_AI_OPENAI_PROJECT_ID: 'proj_syntheticowner',
+  };
   beforeAll(async () => {
     await admin.connect();
     await db.connect();
@@ -200,25 +205,42 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
           headers: { 'X-Peekaplate-Artwork-Failure': 'reported' },
         }),
     );
-    const fallback = vi.fn(async (_url: unknown, init?: RequestInit) => {
-      expect(JSON.parse(String(init?.body))).toEqual({ label: 'coconut', provider: 'openai' });
-      return Response.json(asset);
+    const fallback = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (String(url) === 'https://processor.example/v1/ingredient-icons/validate') {
+        expect(headers.get('Authorization')).toBe('Bearer synthetic');
+        expect(headers.get('OpenAI-Project')).toBeNull();
+        expect(Buffer.from(init?.body as Uint8Array).equals(png)).toBe(true);
+        return Response.json({ sha256: asset.sha256 });
+      }
+      expect(String(url)).toBe('https://api.openai.com/v1/responses');
+      expect(headers.get('Authorization')).toBe('Bearer synthetic-owner-ai-key');
+      expect(headers.get('OpenAI-Project')).toBe('proj_syntheticowner');
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'gpt-6-luna' });
+      return Response.json({
+        status: 'completed',
+        output: [{ type: 'image_generation_call', status: 'completed', result: asset.pngBase64 }],
+      });
     });
     const dailyCount = async () =>
       (await admin.query('SELECT app_private.ingredient_artwork_attempts_today() AS count')).rows[0]
         .count;
     const initial = await dailyCount();
     expect(await generateNextCandidate(db, actor, venue, job, env, primary)).toBe(true);
+    expect(await generateNextCandidate(db, null, venue, null, env, fallback, labels)).toBe(false);
+    expect(await dailyCount()).toBe(initial + 1);
     expect(
-      await generateNextCandidate(db, null, venue, null, env, fallback, new Set(['onion'])),
+      await generateNextCandidate(db, null, venue, null, lunaEnv, fallback, new Set(['onion'])),
     ).toBe(false);
-    expect(await generateNextCandidate(db, actor, venue, job, env, fallback, labels)).toBe(false);
+    expect(await generateNextCandidate(db, actor, venue, job, lunaEnv, fallback, labels)).toBe(
+      false,
+    );
     const claims = await Promise.all([
-      generateNextCandidate(db, null, venue, null, env, fallback, labels),
-      generateNextCandidate(second, null, venue, null, env, fallback, labels),
+      generateNextCandidate(db, null, venue, null, lunaEnv, fallback, labels),
+      generateNextCandidate(second, null, venue, null, lunaEnv, fallback, labels),
     ]);
     expect(claims.filter(Boolean)).toHaveLength(1);
-    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledTimes(2);
     expect(await dailyCount()).toBe(initial + 2);
     expect(await readArtwork(db, venue, ['coconut'])).toEqual([]);
     expect(await approveNextPublishedCandidate(db, venue, labels, env)).toBe(true);
@@ -230,6 +252,37 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     );
     for (let i = 0; i < 20; i++) expect(await claimCandidate(db, actor, venue, job)).not.toBeNull();
     expect(await claimCandidate(db, actor, venue, job)).toBeNull();
+  });
+  it('keeps a Luna candidate private when the processor cannot attest its exact bytes', async () => {
+    const { venue, job } = await seed();
+    const labels = new Set(['coconut']);
+    const primary = vi.fn(
+      async () =>
+        new Response('', {
+          status: 502,
+          headers: { 'X-Peekaplate-Artwork-Failure': 'reported' },
+        }),
+    );
+    const provider = vi.fn(async (url: unknown) =>
+      String(url) === 'https://api.openai.com/v1/responses'
+        ? Response.json({
+            status: 'completed',
+            output: [
+              { type: 'image_generation_call', status: 'completed', result: asset.pngBase64 },
+            ],
+          })
+        : Response.json({ sha256: '0'.repeat(64) }),
+    );
+    await generateNextCandidate(db, actor, venue, job, env, primary);
+    expect(await generateNextCandidate(db, null, venue, null, lunaEnv, provider, labels)).toBe(
+      true,
+    );
+    expect((await listCandidates(db, actor, venue, env))[0]?.status).toBe('failed');
+    expect(await approveNextPublishedCandidate(db, venue, labels, env)).toBe(false);
+    expect(await readArtwork(db, venue, ['coconut'])).toEqual([]);
+    expect(await generateNextCandidate(db, null, venue, null, lunaEnv, provider, labels)).toBe(
+      false,
+    );
   });
   it('queues manually typed labels and generates them through the existing candidate contract', async () => {
     const { venue, job } = await seed(['chickpea']);
@@ -318,7 +371,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     expect(await generateNextCandidate(db, null, venue, null, env, provider)).toBe(false);
     expect(await generateNextCandidate(db, actor, venue, job, env, provider)).toBe(false);
     expect(
-      await generateNextCandidate(db, null, venue, null, env, provider, new Set(['paprika'])),
+      await generateNextCandidate(db, null, venue, null, lunaEnv, provider, new Set(['paprika'])),
     ).toBe(false);
     expect(provider).toHaveBeenCalledTimes(1);
   });

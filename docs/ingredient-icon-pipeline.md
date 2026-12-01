@@ -171,9 +171,12 @@ storage failures and lost replies do not qualify. The usual PNG validation and p
 checks still control automatic approval, and existing artwork decisions block fallback generation.
 
 Apply `20261130130000_ingredient_artwork_luna_fallback.sql` before the compatible API rollout.
-Deploy the extractor and processor with the optional scoped `INGREDIENT_OPENAI_API_KEY` secret.
-Configure `INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` on the API only after verifying the credential
-can call the Responses image tool. Its JSON specifies one `venueId` and up to two exact normalized
+Deploy the extractor and processor for explicit failure classification. Luna calls the Responses
+image tool from the API Worker using its existing `OWNER_AI_OPENAI_API_KEY` and
+`OWNER_AI_OPENAI_PROJECT_ID` bindings. It sends the candidate PNG, with the existing service
+credential, to the processor for full image decoding and transparency validation. Configure
+`INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` on the
+API after verifying that the project permits the image tool. Its JSON specifies one `venueId` and up to two exact normalized
 ingredient `labels`. Missing or invalid scope disables Luna. Historical failures stay ineligible by default. An operator
 can mark a specific failed row eligible after checking the exact reservation's request-stage
 502 log and confirming that it has no private candidate bytes or current artwork decision.
