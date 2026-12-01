@@ -4,11 +4,11 @@ Follow-up to #292, based on develop. This is implementation evidence, not a prod
 
 ## Generation and approval
 
-Screen 9 starts processing one selected upload after photo-rights confirmation and review of outstanding AI suggestions. A selected optional same-serving reference must also be confirmed. An owner can confirm the original already shows a three-quarter angle before generation or after a failed attempt. This processes the same saved bytes and does not require a second upload or provider call. Opening a saved editor is read-only. Failed generation retains the original and exposes an explicit retry.
+Screen 9 starts processing one selected upload after photo-rights confirmation and review of outstanding AI suggestions. The provider generates the three-quarter reference automatically; owners do not upload or confirm a separate angle. Opening a saved editor is read-only. Failed generation retains the original and exposes an explicit retry. Legacy saved references remain readable, while a new generation clears their association before requesting the automatic reference.
 
 The authenticated backend resolves the active original and optional verified reference inside the venue/draft scope. It sends those exact hash-verified bytes to the existing portion service. Both manual and generated references enter `ingest_dish_photo` before segmentation. Normalized output includes source/reference hashes and estimated-geometry provenance, plus a transparent foreground and a composited shadow background. Missing normalization cannot pass as successful cutout-only 2.5D.
 
-New private records use `composition-v1/generated` or `composition-v1/<reference-photo-id>` below the existing photo-hash prefix. Legacy records remain separate. A new reference does not inherit the old approval. Preview, approval and export verify every layer. Screen 9 displays a flattened SVG of the actual sorted layers. The image request and approval carry the exact manifest review token, so another tab cannot approve a newly selected unseen reference. Approval binds the complete manifest hash; publication still independently requires current approved dish/photo facts and the existing signed bundle boundary.
+New private records use `composition-v2/generated` or `composition-v2/<reference-photo-id>` below the existing photo-hash prefix. Legacy records remain separate. A new reference does not inherit the old approval. Preview, approval and export verify every layer. Screen 9 displays a flattened SVG of the actual sorted layers. The image request and approval carry the exact manifest review token, so another tab cannot approve a newly selected unseen reference. Approval binds the complete manifest hash; publication still independently requires current approved dish/photo facts and the existing signed bundle boundary.
 
 Original-photo calibration is not attached to normalized geometry. A serving count never scales estimated geometry. Historic legacy portions retain their original calibration rules.
 
@@ -26,9 +26,9 @@ If no angle provider is configured, an unconfirmed source returns an explicit or
 
 ## Diner and model handoff
 
-Cards, details, Search, Saved and Compare flatten all verified layers in depth order. The interactive viewer uses those same layers with bounded depth-dependent motion; the camera receives the flattened composition. The fallback order is approved GLB, approved interactive composition, original photo. There is no separate three-quarter photograph viewing mode. Legacy approved cutouts remain usable; angle-only bundles retain their original photo.
+Cards, details, Search, Saved and Compare flatten all verified layers in depth order. The interactive viewer uses those same layers with bounded depth-dependent motion; the camera portal preserves each approved depth surface. The fallback order is approved GLB, approved interactive composition, original photo. There is no separate three-quarter photograph viewing mode. Legacy approved cutouts remain usable; angle-only bundles retain their original photo.
 
-Deploy the compatible diner first, then the portion host and API, then the owner console. Older diners require a reload before opening a newly composed signed bundle. After publishing one, keep a compatible reader available through rollback. A new failed review cannot inherit an earlier private cutout approval. Existing signed menus remain available.
+Deploy compatible diner and owner readers first, then the API and portion host. Relief approval requires a separate surface-review token recorded in its approval receipt; old console requests lacking that token are rejected. Older diners require a reload before opening a newly composed signed bundle. After publishing one, keep a compatible reader available through rollback. A new failed review cannot inherit an earlier private cutout approval. Existing signed menus remain available.
 
 The private model importer verifies the authenticated owner export, source photo, approval manifest hash and every layer before rasterizing the composition. SVG backgrounds reject external resources. [resvg-py API](https://resvg-py.readthedocs.io/en/latest/api.html) supplies the bounded SVG-to-PNG rasterization; foregrounds use Pillow. In the authorized tenant's private review root:
 
@@ -62,3 +62,14 @@ PR147 fixture export was regenerated using the existing ingestion tool; all six 
 - Exercise S09 through verification, Screen 13 and a newly published menu on an authorized hosted environment; collect mobile before/after screenshots and deployed SHA.
 - Verify a real provider-produced GLB separately from the synthetic test GLBs. Meshy remains an explicit integration gap.
 - Obtain release authorization and dependency review before production deployment. No merge or deployment is part of this work.
+
+
+## Depth-surface correction (November 30)
+
+The original composition was a foreground plane and a shadow; successful delivery did not prove internal depth. New compositions include a 33-by-33 relative-depth grid from Depth Anything V2 Small, pinned to ONNX SHA-256 `afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c`. The grid is part of the approved/signed manifest, requires estimated composition provenance, and is never physical calibration. The model is Apache-2.0, from [the pinned conversion](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d). It runs in a disposable CPU subprocess with a 30-second limit and verifies provisioned weight bytes. Missing/invalid depth retains the original photo. Legacy approved portions remain readable, with no invented retrofit depth.
+
+View Portion opens the existing AR portal directly. Each approved foreground can become a textured relief surface instead of being flattened into one plane; static cards/Compare still use the complete flattened composition. The portal retains verified approved 3D preference, original-photo access, camera-denied rendering and return to dish details. Relief is a limited-view approximation, not a recovered full 3D model; unseen sides are not supplied.
+
+Owners review the same relief geometry in a private interactive viewer bound to the manifest review token; approval stays disabled if that viewer fails. Historical v1 compositions retain their own storage paths, including after a v2 review exists.
+
+Local real-image inference and a separate visual comparison have run. Production deployment and regeneration/reapproval of the QA item remain pending; do not treat the existing flat published asset as acceptance of this correction.

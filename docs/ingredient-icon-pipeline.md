@@ -175,11 +175,11 @@ Deploy the extractor and processor for explicit failure classification. Luna cal
 image tool from the API Worker using its existing `OWNER_AI_OPENAI_API_KEY` and
 `OWNER_AI_OPENAI_PROJECT_ID` bindings. It sends the candidate PNG, with the existing service
 credential, to the processor for full image decoding and transparency validation. Configure
-`INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` on the
-API after verifying that the project permits the image tool. Its JSON specifies one `venueId` and up to two exact normalized
-ingredient `labels`. Missing or invalid scope disables Luna. Historical failures stay ineligible by default. An operator
-can mark a specific failed row eligible after checking the exact reservation's request-stage
-502 log and confirming that it has no private candidate bytes or current artwork decision.
+`INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` on the API after verifying that the project permits the
+image tool. Its JSON specifies one `venueId` and up to two exact normalized ingredient `labels`.
+Missing or invalid scope disables Luna. Historical failures stay ineligible by default. An operator
+can mark a specific failed row eligible after checking the exact reservation's request-stage 502
+log and confirming that it has no private candidate bytes or current artwork decision.
 
 Candidates retain their original command ID and expected artwork version. The existing review
 command returns the original receipt on replay; it does not mint a fresh approval against the
@@ -215,7 +215,7 @@ label keeps the first job that saw it.
 A placeholder carries no image and approves nothing: it is a separate table, so
 the event-sourced `ingredient_artwork_current` review flow, its versions and the
 diner are unchanged. The diner keeps its fallback (bundled Figma icon or the
-ingredient name) until a person approves artwork. Runtime may only read and
+ingredient name) until validated artwork is approved. Runtime may only read and
 insert placeholders (no update or delete), under forced tenant RLS.
 
 `GET /venues/:venueId/ingredient-icons/pending` (signed-in staff of that venue,

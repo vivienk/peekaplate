@@ -11,7 +11,7 @@ const productionOrigin = 'https://peekaplate.app';
 async function serveConsole(route: Route) {
   const request = route.request();
   const { pathname, search } = new URL(request.url());
-  const response = await route.fetch({ url: `${origin}${pathname}${search}` });
+  const response = await route.fetch({ url: `${origin}${pathname}${search}`, maxRetries: 2 });
   try {
     await route.fulfill({ response });
   } catch (error) {

@@ -1,3 +1,4 @@
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 // Live values and evidence on #172's authored Screen 9; demo providers stay in menu.tsx.
 
 import {
@@ -31,21 +32,21 @@ import './dishEditor.css';
 export type DishEditorProps = {
   value: DishForm;
   photo?: ReactNode;
-  alternatePhoto?: ReactNode;
   photoUrl?: string | null;
   calibrationPhoto?: CalibrationPhoto;
   photoPending?: boolean;
   calibrationPhotoUnavailable?: boolean;
   /** Private generated portion preview; never grants publication authority. */
   portionReview?: {
-    status: 'processing' | 'needs_review' | 'failed';
+    status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
+    surface?: PortionSurface;
     message?: string;
     approved?: boolean;
   };
   onApprovePortion?: () => void;
-  onGeneratePortion?: (useOriginalAngle?: boolean) => void;
-  allowOriginalAngle?: boolean;
+  onGeneratePortion?: () => void;
+  onReloadPortion?: () => void;
   existing?: boolean;
   categories?: string[];
   onAddCategory?: (category: string) => void;
@@ -71,7 +72,6 @@ export type DishEditorProps = {
 export function DishEditor({
   value,
   photo,
-  alternatePhoto,
   photoUrl,
   calibrationPhoto,
   photoPending = false,
@@ -79,7 +79,7 @@ export function DishEditor({
   portionReview,
   onApprovePortion,
   onGeneratePortion,
-  allowOriginalAngle = false,
+  onReloadPortion,
   existing = false,
   categories = [],
   onAddCategory,
@@ -253,10 +253,10 @@ export function DishEditor({
         {...(onAddCategory && { onAddCategory })}
         {...(portionReview ? { portionReview } : {})}
         {...(onApprovePortion ? { onApprovePortion } : {})}
-        allowOriginalAngle={allowOriginalAngle}
+        {...(onReloadPortion ? { onReloadPortion } : {})}
         {...(onGeneratePortion
           ? {
-              onGeneratePortion: (useOriginalAngle?: boolean) => {
+              onGeneratePortion: () => {
                 if (
                   busy ||
                   (onLicenseConfirmedChange && !licenseConfirmed) ||
@@ -264,7 +264,7 @@ export function DishEditor({
                   value.allergens.status === 'proposed'
                 )
                   return;
-                onGeneratePortion(useOriginalAngle);
+                onGeneratePortion();
               },
             }
           : {})}
@@ -284,7 +284,6 @@ export function DishEditor({
         imageFor={() => photoUrl ?? (value.photoId ? 'private-photo' : null)}
         onSelectPhoto={() => {}}
         photo={photo}
-        alternatePhoto={alternatePhoto}
         currency={pilotPriceCurrency(value.priceCurrency)}
         allowZeroPrice
         requireReviewBox={Boolean(onReviewConfirmedChange)}

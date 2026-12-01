@@ -118,6 +118,7 @@ type OwnerPortionSource = {
   sourceContentType: string;
   origin: string;
   composition?: { reference_photo_id?: string | undefined };
+  compositionVersion?: 1 | 2;
   portionCalibration?: PlateCalibration | null;
   servingCount?: number | null;
 };
@@ -129,6 +130,7 @@ async function approvedOwnerPortion(storage: PreparedStorage, expected: OwnerPor
     expected.photoId,
     expected.sourceHash,
     expected.composition,
+    expected.compositionVersion,
   );
   const artifact = await exportApprovedPrivatePortion(portionStorage(storage), key);
   // The measurements come from approved facts (or the exact immutable published snapshot).
@@ -462,7 +464,12 @@ export async function prepareOwnerMenu(
     const composition = source.approvedAlternatePhoto
       ? { reference_photo_id: source.approvedAlternatePhoto.photoId }
       : {};
-    const composedKey = previewKey(venueId, draft.id, photo.photoId, photo.sha256, composition);
+    let compositionVersion: 1 | 2 = 2;
+    let composedKey = previewKey(venueId, draft.id, photo.photoId, photo.sha256, composition);
+    if (!(await storage.get(`${composedKey}/record.json`))) {
+      compositionVersion = 1;
+      composedKey = previewKey(venueId, draft.id, photo.photoId, photo.sha256, composition, 1);
+    }
     const composed = Boolean(await storage.get(`${composedKey}/approval.json`));
     // A newer review, including a failed attempt, must not silently republish a legacy cutout.
     if (
@@ -476,7 +483,10 @@ export async function prepareOwnerMenu(
     try {
       portions.set(
         source.dishId,
-        await approvedOwnerPortion(storage, { ...expected, ...(composed ? { composition } : {}) }),
+        await approvedOwnerPortion(storage, {
+          ...expected,
+          ...(composed ? { composition, compositionVersion } : {}),
+        }),
       );
     } catch {
       throw new IngestionError('approved_portion_unavailable', 409);
@@ -824,7 +834,7 @@ async function snapshotAsset(
         if (!available.rows[0]) return null;
       }
       return {
-        storage_key: `${previewKey(content.venue_id, row.draft_id, assetId, row.source_hash, dish.portion.composition)}/${portionLayerName(dish.portion, dish.portion.layers.indexOf(layer))}`,
+        storage_key: `${previewKey(content.venue_id, row.draft_id, assetId, row.source_hash, dish.portion.composition, dish.portion.layers.some((layer) => layer.relief) ? 2 : 1)}/${portionLayerName(dish.portion, dish.portion.layers.indexOf(layer))}`,
         hash: file,
         content_type: layer.depth === 0 ? 'image/svg+xml' : 'image/webp',
         approvedPortion: {
@@ -834,7 +844,14 @@ async function snapshotAsset(
           draftId: row.draft_id,
           photoId: assetId,
           sourceHash: row.source_hash,
-          ...(dish.portion.composition ? { composition: dish.portion.composition } : {}),
+          ...(dish.portion.composition
+            ? {
+                composition: dish.portion.composition,
+                compositionVersion: dish.portion.layers.some((layer) => layer.relief)
+                  ? (2 as const)
+                  : (1 as const),
+              }
+            : {}),
           sourceStorageKey: row.storage_key,
           sourceContentType: row.content_type,
           ...(dish.portion.physical_size

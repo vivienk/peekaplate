@@ -11,9 +11,8 @@ from .errors import ExtractionError
 from .spatial import open_layer_image
 from .sources import MAX_SOURCE_BYTES
 
-PROMPT = ("Render this same dish, serving and plate at a three-quarter perspective. "
-          "Preserve food identity, ingredients, quantities and plating. Do not add food. "
-          "Return a single image without text. Geometry is estimated and requires owner review.")
+ANGLE_STANDARD = 'three-quarter-35-v2-wide'
+PROMPT = 'Create a WIDE SHOT, landscape 4:3 image. The ENTIRE serving board, plate or bowl must be visible, with its complete outer outline surrounded by empty background on ALL FOUR sides. The whole serving arrangement must occupy no more than 75 percent of the image width and 75 percent of its height. Zoom the camera OUT; do not reproduce the close crop of the input photograph. Never let food, chips, bowls or the serving vessel touch the image edges. Use a natural three-quarter perspective approximately 35 degrees above the horizontal tabletop. Keep the same food and serving vessel from the supplied photo, preserving visible ingredients, quantities, colors, relative proportions and arrangement. Do not substitute a different vessel or add food, garnishes, utensils, decorations or text. Use a plain uniform light gray background suitable for real alpha removal. Never draw a checkerboard or transparency grid. Avoid a dramatic low-angle close-up or exaggerated food height. This is an AI-estimated reference requiring owner review, not a physical measurement.'
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -30,6 +29,7 @@ class AngleProvider:
     def normalize(self, data, request_id):
         request = Request(self.url, data=data, method='POST', headers={
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/octet-stream',
+            'User-Agent': 'PeekaPlate-Portion-Angle/1.0',
             'Idempotency-Key': request_id, 'X-Angle-Instruction': PROMPT})
         try:
             with build_opener(NoRedirect()).open(request, timeout=90) as response:
