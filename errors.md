@@ -6482,3 +6482,45 @@ The conflict resolution wrote CRLF into the workspace browser spec. Biome restor
 CI rejected the processing fingerprint because the ingredient pipeline guide was
 edited after context refresh. Regenerated the fingerprint after the final guide
 edit and reran `pnpm context:check`. Runtime files are unchanged by this correction.
+
+## 2026-11-30 — PR326 dashboard verification
+
+Initial dependency setup was blocked by the host Node 24.14.0 versus the required
+24.16.0. Checks use Node 24.16.0 through the package runner. The first focused
+unit run passed 415 tests and failed one assertion expecting an Overview notice
+that this change intentionally removes. Updated that assertion to verify the
+notice stays absent while the calendar chart still shows its day labels.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T06:59:53.199Z","exitCode":1}
+```
+
+The full check passed lint/types and 2,933 unit tests; one synthetic-activity test
+timed out under concurrent browser/build load and passed in isolation. Script
+tests, context/docs checks and builds passed separately. The initial browser
+run passed 104/110: one portion-read count assertion needed to include list reads;
+remaining failures involved timeouts or a Vite reload during local edits. The
+new visual fixture initially lacked the published-workspace flag required for
+action approval; its published menu alone was insufficient. The fixture now
+sets both, preserving the existing production approval guard.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T07:05:04.499Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T07:07:09.567Z","exitCode":1}
+```
+
+The stable follow-up browser run passed all ten selected cases, including all
+six initial failures plus thumbnail fallback and the new 1440px/390px report
+checks. An extra lint observation came from a temporary browser-output directory
+inside the checkout; moving artifacts outside the repository restored lint.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T07:19:12.764Z","exitCode":1}
+```

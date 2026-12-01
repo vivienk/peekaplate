@@ -108,9 +108,12 @@ function SavedDishThumbnail({
     [],
   );
   useEffect(() => {
-    if (!photoId || !thumbnail.current || objectUrl.current) return;
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    objectUrl.current = null;
+    setUrl(null);
+    if (!photoId || !thumbnail.current) return;
     let disposed = false;
-    // These are private originals. Read each one only when its menu row scrolls into view.
+    // Read private prepared cutouts only when their menu row scrolls into view.
     const observer = new IntersectionObserver(([entry]) => {
       if (disposed || !entry?.isIntersecting) return;
       observer.disconnect();
@@ -305,6 +308,34 @@ export function OwnerMenuWorkspace({
     async (draftId: string, photoId: string) => {
       const active = runtime.current;
       if (!active) return null;
+      // Read the saved three-quarter composition; never generate or approve on a list read.
+      try {
+        const portion = await active.client.readDraftPortion(venueId, draftId, photoId);
+        if (!current(active)) return null;
+        if (portion?.status === 'needs_review' && portion.reviewToken) {
+          const image = await active.client.readDraftPortionImage(
+            venueId,
+            draftId,
+            photoId,
+            portion.reviewToken,
+          );
+          const url = URL.createObjectURL(image);
+          try {
+            const preview = new Image();
+            preview.src = url;
+            await preview.decode();
+            return current(active) ? image : null;
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        }
+      } catch (error) {
+        if (!current(active)) return null;
+        // Access denial must not start another private read. Missing/corrupt previews may
+        // still use the original captured photo, as the dish editor and diner do.
+        if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403))
+          throw error;
+      }
       const blob = await active.client.readDraftPhoto(venueId, draftId, photoId);
       return current(active) ? blob : null;
     },

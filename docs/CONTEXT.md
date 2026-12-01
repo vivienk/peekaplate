@@ -305,7 +305,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "898553c0263ef093d78a6b7758db20cb542d8d4c7935083e8b22395d476045db"
+      "sourceFingerprint": "b1edafd7427e4b4759266f4ae40326ec9c97f85a7771e89e57205a7f0b63d495"
     },
     {
       "id": "console",
@@ -510,7 +510,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/owner-diner-preview.md",
         "frontend/console/src/publish/draft-assets.ts",
         "frontend/console/src/publish/draft-assets.test.ts",
-        "frontend/console/src/owner-menu/PortionSurfacePreview.tsx"
+        "frontend/console/src/owner-menu/PortionSurfacePreview.tsx",
+        "frontend/console/src/owner-dashboard/report-summary.ts",
+        "frontend/console/src/owner-dashboard/report-summary.test.tsx"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -521,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "ed63c2970c64340f605f50d67f87348b0371f43b7bc53c6c8d09d189162b0385"
+      "sourceFingerprint": "c9d235b7ad28d02136f14e055e9c4b6fb87bbbadac43bd801d64883b12005c05"
     },
     {
       "id": "backend",
@@ -824,7 +826,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "cad26c56236ff25df328e34ba754462f7a4b9b134b17ccdb4ab661aeca117a4f"
+      "sourceFingerprint": "a3725fec03c533de30bc876e29e69542c00d5ed0f9d6d514f189df1cd0352d29"
     },
     {
       "id": "database",
@@ -1204,7 +1206,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "0141f1bb345fbccc42e42b085e611e8047040f7c56f842f1649324f7e2ca0a31"
+      "sourceFingerprint": "48a68e82ae7dafbc27dee905705413be9b1246df98398809e3d5596c25d26ca9"
     },
     {
       "id": "assets",
@@ -1239,27 +1241,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-27",
-      "modules": [
-        "console",
-        "backend",
-        "processing"
-      ],
-      "summary": "PR #274 keeps the 240s client timeout and local cutout subprocess settings. After a disconnect, an overlapping retry rechecks R2 across 30s of busy responses within the existing API deadline. Screen 9 reopens previews read-only and generates only when the owner confirms rights for the selected photo and requests generation. Saving for review retains its navigation. Focused local tests cover a late R2 write and unchecked fresh, saved and replacement photos; hosted cutout and publication acceptance remain pending.",
-      "files": [
-        "frontend/console/src/owner-menu/api.ts",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "backend/src/owner-menu-routes.ts",
-        "backend/src/owner-portion-preview.ts",
-        "processing/src/peekaplate_processing/cutout.py",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Deploy updated portion container, API Worker, and console in order, then rerun hosted S09 through Diner View Portion end-to-end QA."
-    },
     {
       "date": "2026-11-29",
       "modules": [
@@ -1345,7 +1326,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "processing"
       ],
-      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 35 degrees, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
+      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 45 degrees above the tabletop in the generated image itself, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "processing/src/peekaplate_processing/angle_normalization.py",
@@ -1384,6 +1365,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Review and test the separate branch before merge; production remains unchanged."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "PR326 refreshes the live insight table and action cards, shows saved 2.5D menu thumbnails with original-photo fallback, and keeps a compact Overview evidence period and freshness label. Report cells preserve suppression and unknown outcomes.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
+        "frontend/console/src/owner-dashboard/report-summary.ts",
+        "frontend/console/src/owner-dashboard/report-data.tsx"
+      ],
+      "next": "Verify hosted restaurant assets and live report after deployment; local synthetic checks do not establish production acceptance."
     },
     {
       "date": "2026-12-01",
