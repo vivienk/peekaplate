@@ -971,7 +971,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "playwright.portion-published.config.ts",
         "scripts/staging-secrets.mjs",
         "scripts/staging-secrets.test.mjs",
-        "docs/production-release.md"
+        "docs/production-release.md",
+        ".github/workflows/tripo-model-review.yml"
       ],
       "adrs": [
         "docs/adr/0007-delivery-and-recovery.md",
@@ -982,7 +983,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "73d163266e55387eb3725d16b76dc180b352a02a6dd0dfdce7f01414ada7e1d8"
+      "sourceFingerprint": "356c8a7225fd25a0aeb3e9a773c9fbb9623706f9d1ec6a7d30699e680c5de0ef"
     },
     {
       "id": "agents",
@@ -1049,7 +1050,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds printed text, and leaves currency and food facts for review. Asset helpers verify hashes; Tripo restricts download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Manual and generated angle references share ingestion. New compositions require a pinned depth model in a bounded subprocess; missing normalization or depth retains the original. Approved composition import feeds Tripo; Meshy generation remains unimplemented. Offline checks do not establish real-menu accuracy, measured scale or hosted acceptance. Provider outputs use strict V4Batch; ingredient artwork remains private with frozen-byte provenance. New compositions use the PR292 approximately 35-degree full-serving reference standard and reject foreground clipped at frame edges.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds printed text, and leaves currency and food facts for review. Asset helpers verify hashes; Tripo restricts download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Manual and generated angle references share ingestion. New compositions require a pinned depth model in a bounded subprocess; missing normalization or depth retains the original. Approved composition import feeds Tripo; Meshy generation remains unimplemented. Offline checks do not establish real-menu accuracy, measured scale or hosted acceptance. Provider outputs use strict V4Batch; ingredient artwork remains private with frozen-byte provenance. New compositions use the PR292 approximately 35-degree full-serving reference standard and reject foreground clipped at frame edges. Manual Tripo probes flatten published layers without approval.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1190,7 +1191,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_ingredient_icon_service.py",
         "processing/src/peekaplate_processing/ingredient_openrouter.py",
         "processing/tests/test_ingredient_openrouter.py",
-        "scripts/probe-ingredient-openrouter.py"
+        "scripts/probe-ingredient-openrouter.py",
+        "processing/src/peekaplate_processing/published_model_probe.py",
+        "processing/tests/test_published_model_probe.py",
+        "docs/tripo-published-composition-review.md"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -1199,7 +1203,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "be7aa66e92180af77ad1ca35561092dd7443a244ff3dd1ac1d5188aa196f3d6a"
+      "sourceFingerprint": "80802d789acca1f65a19e36ff1991276e12ed68bd5863b41ce5610d38b3216e6"
     },
     {
       "id": "assets",
