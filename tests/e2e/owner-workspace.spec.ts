@@ -4135,6 +4135,7 @@ for (const noWebGL of [false, true])
         };
         if (parts.at(-1) === 'approve') {
           approvedToken = route.request().postDataJSON().expectedPortionSha256;
+          expect(route.request().postDataJSON().surfaceReviewToken).toBe('b'.repeat(64));
           return route.fulfill({ json: { approved: true }, headers });
         }
         if (requestUrl.searchParams.get('surface') === '1') {

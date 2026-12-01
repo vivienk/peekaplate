@@ -649,6 +649,7 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       draftId: string,
       photoId: string,
       reviewToken: string,
+      surfaceReviewToken?: string,
     ) {
       return request(
         venuePath(
@@ -657,7 +658,7 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         ),
         {
           method: 'POST',
-          body: JSON.stringify({ expectedPortionSha256: reviewToken }),
+          body: JSON.stringify({ expectedPortionSha256: reviewToken, surfaceReviewToken }),
           headers: { 'Content-Type': 'application/json' },
         },
         (body) => {

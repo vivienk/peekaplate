@@ -161,6 +161,7 @@ function snapshot(
         status: 'approved',
         source_sha256: sourceHash,
         portion_sha256: sha(json(privatePortion)),
+        ...(compositionVersion === 2 ? { surface_review_sha256: sha(json(privatePortion)) } : {}),
         approved_by: actor,
         approved_at: '2026-11-17T19:00:00.000Z',
       }),

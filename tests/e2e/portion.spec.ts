@@ -358,9 +358,27 @@ for (const fail of [false, true])
     await expect(portal.locator('canvas')).toBeVisible();
     await expect(portal).toHaveAttribute('data-visual', fail ? 'photo' : '3d');
     if (fail) await expect(portal.locator('.pp-ar__original')).toBeVisible();
+    else {
+      await portal.getByRole('button', { name: 'Original photo', exact: true }).click();
+      await expect(portal.locator('.pp-ar__original')).toBeVisible();
+      await portal.getByRole('button', { name: 'Return to 3D', exact: true }).click();
+      await expect(portal).toHaveAttribute('data-visual', '3d');
+    }
     await portal.getByRole('button', { name: 'Back to dish details', exact: true }).click();
     await expect(page.getByRole('button', { name: 'View Portion', exact: true })).toBeFocused();
   });
+
+test('reduced-motion model-only portal keeps an accessible 3D entry', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openMenu(page, 'model-only');
+  await openPortion(page);
+  const portal = page.getByRole('dialog', { name: 'Dish on your table' });
+  await expect(portal).toHaveAttribute('data-visual', 'photo');
+  const enter = portal.getByRole('button', { name: 'Show 3D', exact: true });
+  await expect(enter).toBeEnabled();
+  await enter.click();
+  await expect(portal).toHaveAttribute('data-visual', '3d');
+});
 
 test('a captured angle does not create a separate viewing mode', async ({ page }) => {
   await openMenu(page, 'captured-angle');

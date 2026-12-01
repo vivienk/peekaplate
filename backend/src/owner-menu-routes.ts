@@ -403,7 +403,10 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
   app.post('/venues/:venueId/drafts/:draftId/photos/:photoId/portion/approve', async (c) => {
     const scope = await portionScope(c);
     try {
-      const input = (await json(c)) as { expectedPortionSha256?: unknown };
+      const input = (await json(c)) as {
+        expectedPortionSha256?: unknown;
+        surfaceReviewToken?: unknown;
+      };
       if (
         typeof input?.expectedPortionSha256 !== 'string' ||
         !/^[a-f0-9]{64}$/.test(input.expectedPortionSha256)
@@ -414,6 +417,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         scope.key,
         scope.actor,
         input.expectedPortionSha256,
+        typeof input.surfaceReviewToken === 'string' ? input.surfaceReviewToken : undefined,
       );
       c.header('Cache-Control', 'no-store');
       return c.json({ approved: true, approvedAt: approval.approved_at });

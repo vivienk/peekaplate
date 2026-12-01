@@ -1420,6 +1420,7 @@ export function OwnerMenuWorkspace({
                 id,
                 photoId,
                 portionReview!.reviewToken!,
+                portionReview!.surface ? portionReview!.reviewToken! : undefined,
               );
               if (current(active)) {
                 setPortionReview((previous) =>

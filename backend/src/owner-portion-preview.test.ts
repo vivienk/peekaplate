@@ -378,12 +378,25 @@ describe('private portion service transport', () => {
       portionReview: { status: 'needs_review', approved: false },
     });
 
-    const approval = await app.request(
+    const oldClient = await app.request(
       `${url}/approve`,
       {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ expectedPortionSha256: beforeBody.portionReview.reviewToken }),
+      },
+      input.env,
+    );
+    expect(oldClient.status).toBe(409);
+    const approval = await app.request(
+      `${url}/approve`,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expectedPortionSha256: beforeBody.portionReview.reviewToken,
+          surfaceReviewToken: beforeBody.portionReview.reviewToken,
+        }),
       },
       input.env,
     );
@@ -472,7 +485,16 @@ describe('composed portion review', () => {
     expect(preview.indexOf(Buffer.from(extra).toString('base64'))).toBeLessThan(
       preview.indexOf(Buffer.from(fgBytes).toString('base64')),
     );
-    await approvePrivatePortion(input.bucket, key, id(4));
+    await expect(
+      approvePrivatePortion(input.bucket, key, id(4), surface!.reviewToken),
+    ).rejects.toThrow('surface_review_required');
+    await approvePrivatePortion(
+      input.bucket,
+      key,
+      id(4),
+      surface!.reviewToken,
+      surface!.reviewToken,
+    );
     const exported = await exportApprovedPrivatePortion(input.bucket, key);
     expect(exported.layers.map((layer) => layer.name)).toEqual([
       'background.svg',

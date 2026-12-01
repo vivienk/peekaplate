@@ -77,6 +77,7 @@ export function bindPortionAR(
       dialog.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
     button('landscape').hidden =
       typeof (screen.orientation as ScreenOrientation & { lock?: unknown })?.lock !== 'function';
+    let photoFallback = false;
     const original = document.createElement('img');
     original.className = 'pp-ar__original';
     original.hidden = true;
@@ -92,6 +93,10 @@ export function bindPortionAR(
     dialog.append(original);
     if (composition?.onClose) button('close').setAttribute('aria-label', 'Back to dish details');
     button('original').addEventListener('click', () => {
+      if (photoFallback) {
+        if (model && renderer) mode.click();
+        return;
+      }
       original.hidden = !original.hidden;
       button('original').textContent = original.hidden ? 'Original photo' : 'Return to AR';
       button('original').setAttribute('aria-pressed', String(!original.hidden));
@@ -174,6 +179,7 @@ export function bindPortionAR(
     };
     const approvedLayers = composition?.layers() ?? [];
     const fallbackKind = composition && !approvedLayers.length ? 'photo' : '2.5d';
+    photoFallback = fallbackKind === 'photo';
     const visualLayers = approvedLayers.length ? approvedLayers : [{ image, depth: 0 }];
     const cutout = createPortionSurface(
       width,
@@ -563,7 +569,7 @@ export function bindPortionAR(
       dialog.dataset.visual = use3d ? '3d' : fallbackKind;
       if (fallbackKind === 'photo') {
         original.hidden = use3d;
-        button('original').textContent = use3d ? 'Original photo' : 'Return to AR';
+        button('original').textContent = use3d ? 'Original photo' : 'Return to 3D';
         button('original').setAttribute('aria-pressed', String(!use3d));
         dialog.classList.toggle('pp-ar--original', !use3d);
       }
@@ -571,7 +577,9 @@ export function bindPortionAR(
     dialog.dataset.visual = fallbackKind;
     if (fallbackKind === 'photo' && originalPhoto?.src) {
       original.hidden = false;
-      button('original').hidden = true;
+      button('original').hidden = false;
+      button('original').disabled = true;
+      button('original').textContent = 'Loading 3D…';
       dialog.classList.add('pp-ar--original');
     }
     updateScaleStatus();
@@ -638,12 +646,20 @@ export function bindPortionAR(
           model.position.y = tracked ? modelDimensions.y / 2 : 0;
           model.visible = false;
           content.add(model);
-          mode.disabled = false;
-          mode.textContent = 'Show 3D';
+          mode.disabled = !renderer;
+          mode.textContent = renderer ? 'Show 3D' : '3D unavailable';
+          if (photoFallback) {
+            button('original').disabled = !renderer;
+            button('original').textContent = renderer ? 'Show 3D' : 'Original photo';
+          }
           if (composition?.model && !matchMedia('(prefers-reduced-motion: reduce)').matches)
             mode.click();
         } catch {
           if (live) {
+            if (photoFallback) {
+              button('original').disabled = true;
+              button('original').textContent = 'Original photo';
+            }
             mode.textContent =
               fallbackKind === 'photo'
                 ? '3D unavailable · showing photo'

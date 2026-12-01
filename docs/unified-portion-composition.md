@@ -26,9 +26,9 @@ If no angle provider is configured, an unconfirmed source returns an explicit or
 
 ## Diner and model handoff
 
-Cards, details, Search, Saved and Compare flatten all verified layers in depth order. The interactive viewer uses those same layers with bounded depth-dependent motion; the camera receives the flattened composition. The fallback order is approved GLB, approved interactive composition, original photo. There is no separate three-quarter photograph viewing mode. Legacy approved cutouts remain usable; angle-only bundles retain their original photo.
+Cards, details, Search, Saved and Compare flatten all verified layers in depth order. The interactive viewer uses those same layers with bounded depth-dependent motion; the camera portal preserves each approved depth surface. The fallback order is approved GLB, approved interactive composition, original photo. There is no separate three-quarter photograph viewing mode. Legacy approved cutouts remain usable; angle-only bundles retain their original photo.
 
-Deploy the compatible diner first, then the portion host and API, then the owner console. Older diners require a reload before opening a newly composed signed bundle. After publishing one, keep a compatible reader available through rollback. A new failed review cannot inherit an earlier private cutout approval. Existing signed menus remain available.
+Deploy compatible diner and owner readers first, then the API and portion host. Relief approval requires a separate surface-review token recorded in its approval receipt; old console requests lacking that token are rejected. Older diners require a reload before opening a newly composed signed bundle. After publishing one, keep a compatible reader available through rollback. A new failed review cannot inherit an earlier private cutout approval. Existing signed menus remain available.
 
 The private model importer verifies the authenticated owner export, source photo, approval manifest hash and every layer before rasterizing the composition. SVG backgrounds reject external resources. [resvg-py API](https://resvg-py.readthedocs.io/en/latest/api.html) supplies the bounded SVG-to-PNG rasterization; foregrounds use Pillow. In the authorized tenant's private review root:
 

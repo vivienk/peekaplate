@@ -367,6 +367,7 @@ export type PrivatePortionApproval = {
   portion_sha256: string;
   approved_by: string;
   approved_at: string;
+  surface_review_sha256?: string;
 };
 
 export const portionHash = (portion: PublicPortion) =>
@@ -391,6 +392,8 @@ export async function readPrivatePortionApproval(
     value.source_sha256 !== record.photo_sha256 ||
     !record.portion ||
     value.portion_sha256 !== portionHash(record.portion) ||
+    (record.portion.layers.some((layer) => layer.relief) &&
+      value.surface_review_sha256 !== portionHash(record.portion)) ||
     typeof value.approved_by !== 'string' ||
     !id.test(value.approved_by) ||
     !Number.isFinite(Date.parse(value.approved_at))
@@ -405,6 +408,7 @@ export async function approvePrivatePortion(
   key: string,
   actorId: string,
   expectedPortionHash?: string,
+  surfaceReviewToken?: string,
 ): Promise<PrivatePortionApproval> {
   if (!id.test(actorId)) throw new Error('invalid_actor');
   const record = await readPrivatePortion(bucket, key);
@@ -413,6 +417,9 @@ export async function approvePrivatePortion(
   }
   if (expectedPortionHash !== undefined && portionHash(record.portion) !== expectedPortionHash)
     throw new Error('stale_portion_review');
+  const hasRelief = record.portion.layers.some((layer) => layer.relief);
+  if (hasRelief && surfaceReviewToken !== portionHash(record.portion))
+    throw new Error('surface_review_required');
   const previous = await readPrivatePortionApproval(bucket, key, record);
   if (previous) return previous;
   if (!bucket.get) throw new Error('storage_unavailable');
@@ -425,6 +432,7 @@ export async function approvePrivatePortion(
     status: 'approved',
     source_sha256: record.photo_sha256,
     portion_sha256: portionHash(record.portion),
+    ...(hasRelief ? { surface_review_sha256: surfaceReviewToken! } : {}),
     approved_by: actorId,
     approved_at: new Date().toISOString(),
   };
