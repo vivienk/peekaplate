@@ -6681,3 +6681,17 @@ previously claimed provider requests.
 ```
 
 The new harness test initially mixed Worker and Node URL types; importing Node URL alongside fileURLToPath fixes the test-only typecheck error.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T10:28:35.565Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T10:30:02.469Z","exitCode":1}
+```
+
+The full run hit a 5-second timeout in the existing owner-prepare import test
+under concurrent load (2,963 passing tests). Its isolated 9-test suite passed;
+context/docs checks and builds passed separately. A full test rerun follows.
