@@ -6556,3 +6556,14 @@ after moving to develop (UI could not resolve its declared contracts/three
 dependencies). Restore the frozen lockfile installation before rerunning.
 The strict owner-approval test double also needed the verification queue INSERT
 and SAVEPOINT commands; real database coverage verifies their behavior.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T09:55:33.194Z","exitCode":1}
+```
+
+After the frozen install, lint/types and 2,963 unit tests passed. One existing
+app-site script test hit macOS /var versus /private/var temporary-path aliases
+when checking source/output overlap. Rerun with canonical TMPDIR=/private/tmp;
+no app-site implementation is changed in this icon-trigger patch.
+The real database lane passed all 246 integration tests and its local smoke check.
