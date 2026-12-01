@@ -98,11 +98,7 @@ export async function mountSurfaceReview(
     images,
   );
   scene.add(group);
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 10);
-  camera.position.z = reviewCameraDistance(
-    0.3,
-    (0.3 * surface.portion.height) / surface.portion.width,
-  );
+  const camera = createReviewCamera(0.3, (0.3 * surface.portion.height) / surface.portion.width);
   const label = document.createElement('label');
   label.textContent = 'Tilt preview ';
   const tilt = document.createElement('input');
@@ -163,4 +159,11 @@ export function reviewCameraDistance(width: number, height: number): number {
   return (
     (Math.max(width, height) / (2 * Math.tan(THREE.MathUtils.degToRad(20)))) * 1.1 + width * 0.13
   );
+}
+
+export function createReviewCamera(width: number, height: number): THREE.PerspectiveCamera {
+  const distance = reviewCameraDistance(width, height);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, distance + Math.max(width, height));
+  camera.position.z = distance;
+  return camera;
 }

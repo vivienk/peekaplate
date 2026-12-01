@@ -6378,3 +6378,5 @@ while preserving document errors and the confirmation assertions.
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T21:53:18.488Z","exitCode":1}
 ```
+
+The final portrait-fit review found the test used a farther clipping plane than production. A shared camera factory now derives both distance and far clipping from surface bounds; the regression projects through that exact production camera, including the maximum portrait ratio.

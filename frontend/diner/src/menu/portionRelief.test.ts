@@ -1,6 +1,6 @@
 import type { PublicPortion } from '@peekaplate/contracts';
-import { reviewCameraDistance } from '@peekaplate/ui/portion-surface';
-import { PerspectiveCamera, Vector3 } from 'three';
+import { createReviewCamera } from '@peekaplate/ui/portion-surface';
+import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { reliefGeometry } from './portionRelief';
 
@@ -36,8 +36,7 @@ it.each([
   [0.6, 0.3],
   [0.3, 9.6],
 ])('fits the complete owner surface including relief: %j by %j', (width, height) => {
-  const camera = new PerspectiveCamera(40, 1, 0.01, 100);
-  camera.position.z = reviewCameraDistance(width, height);
+  const camera = createReviewCamera(width, height);
   camera.updateMatrixWorld();
   for (const x of [-width / 2, width / 2])
     for (const y of [-height / 2, height / 2])
