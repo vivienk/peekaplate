@@ -310,7 +310,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05\u2013S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. One rights-confirmed photo starts composition. Optional references require confirmation. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Private 2.5D generation uploads photos independently of text saves and ingredient review, preserving edits and showing upload progress. New uploads require saving the photo selection before approval.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D uploads run independently of text saves and ingredient review, preserving edits with upload progress. New uploads require saving the photo selection before approval.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -523,12 +523,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "43d3ea7005604e6c10b3634c90455d36e05a4529a2c519d4d1e282f18ee912b1"
+      "sourceFingerprint": "4b6d8d3eb04a1b150bbb78fe5c78fba07c320adeedf349f16184d4d0849e67de"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Authenticated private portion generation and reads accept draft-owned unattached uploads; approval/export still require the active photo.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private portion previews accept draft-owned uploads; approval/export require the active photo.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -826,7 +826,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "31a306b9de92566254cf955a5e3a554e0afc15e308bfa911f92a4ec8694585d0"
+      "sourceFingerprint": "8c0be184dcc47aa2c47be77a0a4ca53e94dcd2b1ded8e846ef92fc4509ef7f2f"
     },
     {
       "id": "database",

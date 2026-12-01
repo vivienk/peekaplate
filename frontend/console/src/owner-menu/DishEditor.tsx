@@ -258,13 +258,7 @@ export function DishEditor({
         {...(onGeneratePortion
           ? {
               onGeneratePortion: () => {
-                if (
-                  busy ||
-                  (onLicenseConfirmedChange && !licenseConfirmed) ||
-                  value.aiIng?.length ||
-                  value.allergens.status === 'proposed'
-                )
-                  return;
+                if (busy || (onLicenseConfirmedChange && !licenseConfirmed)) return;
                 onGeneratePortion();
               },
             }

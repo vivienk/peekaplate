@@ -102,7 +102,6 @@ export function DishFormView({
 }) {
   const [readySurface, setReadySurface] = useState<PortionSurface | null>(null);
   const dr = ed.draft;
-  const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
   const latest = useRef(ed);
   latest.current = ed;
   const mounted = useRef(true);

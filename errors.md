@@ -6556,3 +6556,18 @@ require the active saved photo. Browser assertions were updated for retained dir
 edits and their leave confirmation. An initial typecheck caught nullable photo
 lookup narrowing and was corrected. The first DB run lacked Docker on the explicit
 PATH; the rerun includes its installed directory.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T09:15:39.680Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T09:17:20.537Z","exitCode":1}
+```
+
+Independent review found a second ingredient/allergen guard in DishEditor.
+The proposed-suggestions browser regression failed before removing that wrapper
+guard and passed afterward. Context summaries were shortened to the graph's
+1000-character limit; refreshed context and documentation checks pass.
