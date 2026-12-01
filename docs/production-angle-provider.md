@@ -182,7 +182,7 @@ After inspecting the failure and obtaining approval for one additional paid atte
 an operator may set `PORTION_ANGLE_RECOVERY_REQUEST_ID` on the angle Worker to the
 **exact** original idempotency key. Never use a wildcard or reset a receipt. The next
 authenticated request with matching original bytes may reserve one child attempt.
-It shares the original daily cap, preserves the original receipt, and atomically
+By default it shares the original daily cap, preserves the original receipt, and atomically
 records a permanent original-to-recovery mapping. Concurrent requests, restarts,
 removing/reapplying the setting and failed recovery replays cannot reserve another
 replacement. In-flight, successful, expired and source-conflicting original attempts
@@ -199,3 +199,12 @@ to bypass the duplicate-charge guard.
 This is an operator recovery facility, not automatic retries or an owner-facing
 unlimited retry button. If the original error was discarded, approval must acknowledge
 that an earlier charge cannot be ruled out. A second failed recovery stays locked.
+
+If the daily cap is already exhausted, explicit approval for an additional, bounded
+paid recovery may be represented by a second setting,
+`PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID`, equal to the **same exact original key**.
+This never admits ordinary requests over the cap. It admits only that request's one
+child, still counts it in daily usage, and cannot bypass its existing child receipt.
+Verify current model/resolution pricing against the approved amount before setting
+it. Remove both temporary settings after the attempt. Do not raise the normal daily
+limit or configure this exception as a default.

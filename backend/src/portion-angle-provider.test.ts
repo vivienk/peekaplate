@@ -235,6 +235,32 @@ describe('private angle generation', () => {
     expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
     expect(s.provider).toHaveBeenCalledTimes(2);
   });
+  it('requires a second exact scope for one explicitly approved over-cap recovery', async () => {
+    const s = setup('1');
+    s.provider.mockRejectedValueOnce(new Error('ambiguous'));
+    await angleRoute(s.request(), s.env);
+    Object.assign(s.env, {
+      PORTION_ANGLE_RECOVERY_REQUEST_ID: 'a'.repeat(64),
+      PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID: 'b'.repeat(64),
+    });
+    expect((await angleRoute(s.request(), s.env)).status).toBe(429);
+    Object.assign(s.env, { PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID: 'a'.repeat(64) });
+    const results = await Promise.all([
+      angleRoute(s.request(), s.env),
+      angleRoute(s.request(), s.env),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+    expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 2 });
+    Object.assign(s.env, {
+      PORTION_ANGLE_RECOVERY_REQUEST_ID: undefined,
+      PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID: undefined,
+    });
+    s.restart();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
   it('retains safe provider failure diagnostics without retaining error bodies', async () => {
     const s = setup();
     s.provider.mockResolvedValueOnce(new Response('PRIVATE_PROVIDER_BODY', { status: 402 }));

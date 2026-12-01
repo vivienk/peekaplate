@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "f1de2c9e992f9a141a857526fee7503e64198d74ef7e32619d62d5da00fd5b9c"
+      "sourceFingerprint": "8938bf94d291a8d4cf6324f37db0222862b2f1c43a6e733b8baeb06601d8ae2c"
     },
     {
       "id": "database",
@@ -1379,7 +1379,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "backend"
       ],
-      "summary": "Add one bounded operator recovery for an exact failed angle request. Preserve original receipts, original-source binding, daily limits, concurrent replay and sanitized failure diagnostics. Failed recovery remains locked.",
+      "summary": "Add one operator recovery for an exact failed angle request. Preserve source-bound receipts and concurrent replay. Daily limits remain the default; a second exact operator scope permits one explicitly approved extra recovery, counted in usage. Failed recovery stays locked.",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "backend/src/portion-angle-provider.test.ts",

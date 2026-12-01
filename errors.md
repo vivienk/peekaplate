@@ -6686,3 +6686,9 @@ is unavailable`. Restored the prior version immediately, then redeployed the sam
 reviewed module with the exact runtime container name/class/digest from the prior
 version. Verified binding equality and container-image equality after deployment.
 Recovery remained disabled throughout this correction; no receipt was reset.
+
+The authorized live recovery then returned HTTP 429 before a provider call because
+the 20-attempt daily cap was exhausted. The temporary scope was removed. The user
+had explicitly approved one additional recovery up to $0.10; a separate exact-key
+over-cap scope now permits only that one child while ordinary requests stay capped
+and usage still increments. The over-cap regression failed before this correction.

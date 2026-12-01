@@ -9,6 +9,8 @@ export type AngleEnv = {
   PORTION_ANGLE_DAILY_LIMIT?: string;
   // Operator-only approval for one replacement attempt; never supplied by a browser.
   PORTION_ANGLE_RECOVERY_REQUEST_ID?: string;
+  // A separately approved extra attempt; must match the exact recovery scope.
+  PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID?: string;
   ANGLE_CACHE_BUCKET?: R2Bucket;
   ANGLE_GENERATOR?: { getByName(name: string): { fetch(request: Request): Promise<Response> } };
 };
@@ -150,7 +152,11 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
       const used =
         sql.exec<{ used: number }>('SELECT used FROM daily_budget WHERE day = ?', day).toArray()[0]
           ?.used ?? 0;
-      if (used >= limit) return 'budget';
+      if (
+        used >= limit &&
+        (attemptId === id || this.env.PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID !== id)
+      )
+        return 'budget';
       if (attemptId !== id) {
         sql.exec(
           'INSERT INTO attempt_recoveries (original_id, recovery_id) VALUES (?, ?)',
