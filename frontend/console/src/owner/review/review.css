@@ -95,6 +95,22 @@
   font-size: var(--pp-font-size-h5);
   line-height: var(--pp-line-height-h5);
 }
+.review-notice--leaving {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--pp-space-8)));
+  transition:
+    opacity var(--pp-motion-duration-item) var(--pp-motion-ease-out),
+    transform var(--pp-motion-duration-item) var(--pp-motion-ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-notice--leaving {
+    transform: none;
+    transition: none;
+  }
+}
+#owner-review h1:focus {
+  outline: none;
+}
 .review-notice--removed {
   background: var(--pp-color-error-100);
   color: var(--pp-color-error-700);

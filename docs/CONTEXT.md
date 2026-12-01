@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "49f2961e3147b8bdc9a98a930053d617a8faa81073d584bb97d84d302aa08c29"
+      "sourceFingerprint": "c9d235b7ad28d02136f14e055e9c4b6fb87bbbadac43bd801d64883b12005c05"
     },
     {
       "id": "backend",
@@ -1242,27 +1242,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-11-27",
-      "modules": [
-        "console",
-        "backend",
-        "processing"
-      ],
-      "summary": "PR #274 keeps the 240s client timeout and local cutout subprocess settings. After a disconnect, an overlapping retry rechecks R2 across 30s of busy responses within the existing API deadline. Screen 9 reopens previews read-only and generates only when the owner confirms rights for the selected photo and requests generation. Saving for review retains its navigation. Focused local tests cover a late R2 write and unchecked fresh, saved and replacement photos; hosted cutout and publication acceptance remain pending.",
-      "files": [
-        "frontend/console/src/owner-menu/api.ts",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "backend/src/owner-menu-routes.ts",
-        "backend/src/owner-portion-preview.ts",
-        "processing/src/peekaplate_processing/cutout.py",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Deploy updated portion container, API Worker, and console in order, then rerun hosted S09 through Diner View Portion end-to-end QA."
-    },
-    {
       "date": "2026-11-29",
       "modules": [
         "contracts",
@@ -1400,6 +1379,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/report-data.tsx"
       ],
       "next": "Verify hosted restaurant assets and live report after deployment; local synthetic checks do not establish production acceptance."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "console"
+      ],
+      "summary": "S10 fades remove and restore notices after inactivity. Pointer hover, keyboard focus, and in-flight commands preserve Undo. Expiry and leaving review clear only the local receipt; the existing versioned remove and restore commands persist results.",
+      "files": [
+        "frontend/console/src/owner/review/MenuReview.tsx",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "tests/e2e/menu-review.spec.ts"
+      ],
+      "next": "Verify remove and restore on a disposable production draft."
     }
   ]
 }

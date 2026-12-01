@@ -279,6 +279,12 @@ export function OwnerMenuWorkspace({
     dish: ReturnType<typeof draftToReviewDish>;
     index: number;
   } | null>(null);
+  const [dishRestored, setDishRestored] = useState(false);
+  useEffect(() => {
+    if (view === 'review') return;
+    if (removed) setRemoved(null);
+    if (dishRestored) setDishRestored(false);
+  }, [view, removed, dishRestored]);
   const [details, setDetails] = useState<Details | null>(null);
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [profile, setProfile] = useState<RestaurantProfile | null>(null);
@@ -1202,7 +1208,7 @@ export function OwnerMenuWorkspace({
           state={{
             ...initialReview(reviewDishes),
             removed: removed ? { dish: removed.dish, index: removed.index } : null,
-            notice: removed ? 'removed' : null,
+            notice: removed ? 'removed' : dishRestored ? 'restored' : null,
           }}
           onRemoveDish={(id) =>
             void run(async (active) => {
@@ -1219,6 +1225,7 @@ export function OwnerMenuWorkspace({
                 commandId: command('remove', [id, input]),
               });
               if (!current(active)) return;
+              setDishRestored(false);
               setRemoved({ draft: saved, dish, index: reviewDrafts.indexOf(draft) });
               setVerified(false);
               setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
@@ -1240,10 +1247,15 @@ export function OwnerMenuWorkspace({
               });
               if (!current(active)) return;
               setRemoved(null);
+              setDishRestored(true);
               setDrafts((rows) => rows.map((row) => (row.id === draft.id ? saved : row)));
               refreshLater(active);
             })
           }
+          onDismissNotice={() => {
+            setRemoved((active) => (active === removed ? null : active));
+            setDishRestored(false);
+          }}
           completing={busy}
           onAddDish={() => {
             setEditBack('review');

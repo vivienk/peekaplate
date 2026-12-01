@@ -3671,6 +3671,7 @@ test('authored S10 verifies actual saved drafts without publication and preserve
   state.delayJobs = false;
   state.releaseJobs();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.getByText('Dish restored.', { exact: true })).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Remove Fictional Salad', exact: true }),
   ).toBeVisible();
