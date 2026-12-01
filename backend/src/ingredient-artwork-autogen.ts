@@ -1,7 +1,11 @@
-// Scheduled generation uses the same private candidate and durable budget as owner uploads.
+// Scheduled generation and approval reuse the private candidate, budget and artwork stream.
 import type { Client } from 'pg';
 import type { Bindings } from './index';
-import { generateNextCandidate } from './ingredient-artwork-generation';
+import {
+  approveNextPublishedCandidate,
+  generateNextCandidate,
+} from './ingredient-artwork-generation';
+import { publishedIngredientLabels } from './owner-prepare';
 
 export const ARTWORK_GENERATION_CRON = '*/15 * * * *';
 type AutogenEnv = Pick<
@@ -25,7 +29,7 @@ export async function generateArtworkCandidates({
   env: AutogenEnv;
   fetchImpl?: typeof fetch;
 }) {
-  const result = { attempted: 0 };
+  const result = { attempted: 0, approved: 0 };
   if (!autogenEnabled(env)) return result;
   const venues = await client.query<{ venue: string }>(
     'SELECT venue FROM app_private.ingredient_artwork_queued_venues(10) AS venue',
@@ -33,8 +37,23 @@ export async function generateArtworkCandidates({
   for (const { venue } of venues.rows) {
     // One call per venue per run keeps a slow provider within the scheduled worker lifetime.
     if (result.attempted >= 4) break;
-    if (await generateNextCandidate(client, null, venue, null, env as Bindings, fetchImpl))
-      result.attempted++;
+    try {
+      const storage = env.INGESTION_REPORTS_BUCKET;
+      const labels = storage?.get
+        ? await publishedIngredientLabels(client, { get: (key) => storage.get!(key) }, venue)
+        : new Set<string>();
+      if (await approveNextPublishedCandidate(client, venue, labels, env as Bindings)) {
+        result.approved++;
+      } else if (
+        await generateNextCandidate(client, null, venue, null, env as Bindings, fetchImpl)
+      ) {
+        result.attempted++;
+        if (await approveNextPublishedCandidate(client, venue, labels, env as Bindings))
+          result.approved++;
+      }
+    } catch {
+      console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_venue_error' }));
+    }
     // Rotate even exhausted venues; a capped or invalid venue must not starve later work.
     await client.query('BEGIN');
     try {

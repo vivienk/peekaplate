@@ -2903,7 +2903,7 @@ export const handleArtworkGeneration = async (
       env,
       ...(fetchImpl ? { fetchImpl } : {}),
     });
-    if (result.attempted)
+    if (result.attempted || result.approved)
       console.log(JSON.stringify({ event: 'ingredient_artwork_autogen', ...result }));
   } catch {
     console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_error' }));

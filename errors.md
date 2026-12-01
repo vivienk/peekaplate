@@ -6304,3 +6304,14 @@ The cutout deadline parameter changed the pipeline fingerprint checked by the
 diner build. The existing fixture generator verified the original six image
 files and refreshed only `pipeline_sha256` in the fixture manifest. No image
 bytes, layer data, or provenance records changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T04:00:20.737Z","exitCode":2}
+```
+
+The new regression test now awaits the Hono response before reading its JSON,
+and adds the unpublished draft after publication so the existing snapshot
+verification remains valid. Typecheck and all 37 focused database tests passed.
+
+- 2026-11-30 — The first hosted ingredient check on #319 returned request-stage 502. Two bounded traced generation attempts and a third after removing tracing succeeded. The original extractor exception was unavailable. The production QA draft was restored after each probe.

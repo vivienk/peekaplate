@@ -5801,114 +5801,31 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
   expect(state.verificationCommands).toHaveLength(1);
 });
 
-for (const mode of ['new', 'running', 'manual']) {
-  const alreadyRunning = mode !== 'new';
-  const manual = mode === 'manual';
-  test(`uploaded menu generates private ingredient candidates and waits for owner approval (${mode})`, async ({
-    context,
-    page,
-  }) => {
-    const state = await fixture(context);
-    if (manual) await page.clock.install();
-    state.jobs[venue.venueId] = manual
-      ? []
-      : [
-          {
-            id: JOB,
-            source_type: 'pdf',
-            status: 'complete',
-            attempt_count: 1,
-            max_attempts: 3,
-            error_code: null,
-            draft_count: 1,
-            created_at: '2026-11-29T00:00:00Z',
-            started_at: '2026-11-29T00:00:01Z',
-            finished_at: '2026-11-29T00:00:02Z',
-          },
-        ];
-    const candidateId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-    let generated = alreadyRunning,
-      approved = false,
-      generationCalls = 0,
-      approvals = 0;
-    const png =
-      'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAJElEQVR4nO3MMQEAAAgDoEU0ju01hIcPBCABADiarrkeAEA+LbVgAsefyYE+AAAAAElFTkSuQmCC';
-    const approval = {
-      commandId: candidateId,
-      label: 'coconut',
-      expectedVersion: 0,
-      status: 'approved',
-      sha256: createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex'),
-      pngBase64: png,
-      sourceAssetId: 'a'.repeat(64),
-      styleVersion: 'figma-149-2169.v1',
-      rightsConfirmed: true,
-      recipe: 'synthetic',
-      reason: 'Reviewed illustration',
-    };
-    let candidateReads = 0;
-    let previewReads = 0;
-    await context.route(`${api}/venues/${venue.venueId}/ingredient-icons/**`, async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      expect(route.request().headers().authorization).toMatch(/^Bearer /);
-      const candidate = {
-        id: candidateId,
-        label: 'coconut',
-        status: approved ? 'approved' : 'needs_review',
-      };
-      if (path.endsWith('/generate')) {
-        expect(route.request().postDataJSON()).toEqual({ jobId: JOB });
-        generationCalls++;
-        const processed = !generated;
-        generated = true;
-        return route.fulfill({ json: { processed } });
-      }
-      if (path.endsWith('/candidates')) {
-        candidateReads++;
-        if (manual && candidateReads === 1) return route.fulfill({ json: { candidates: [] } });
-        if (manual && candidateReads === 2) return route.fulfill({ status: 503 });
-        if (alreadyRunning && candidateReads < 3) candidate.status = 'generating';
-        return route.fulfill({ json: { candidates: generated ? [candidate] : [] } });
-      }
-      if (path.endsWith(candidateId)) {
-        const preview =
-          manual && ++previewReads === 1 ? { ...approval, pngBase64: 'eA==' } : approval;
-        return route.fulfill({ json: { ...candidate, approval: preview } });
-      }
-      if (path.endsWith(`/candidates/${candidateId}/approve`)) {
-        expect(route.request().postDataJSON()).toEqual(approval);
-        approvals++;
-        approved = true;
-        return route.fulfill({
-          json: {
-            state: { label: 'coconut', status: 'approved', version: 1, sha256: approval.sha256 },
-          },
-        });
-      }
-      return route.abort();
-    });
-    await signIn(page);
-    if (manual) {
-      await expect.poll(() => candidateReads).toBe(2);
-      await page.clock.runFor(31_000);
-    }
-    await expect(page.getByRole('button', { name: 'Review coconut' })).toBeVisible();
-    expect(approvals).toBe(0);
-    await page.getByRole('button', { name: 'Review coconut' }).click();
-    if (manual) {
-      await expect(page.getByText(/This preview could not be displayed/)).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Approve illustration' })).toBeDisabled();
-      expect(approvals).toBe(0);
-      await page.getByRole('button', { name: 'Review coconut' }).click();
-    }
-    const icon = page.getByRole('img', { name: 'coconut illustration awaiting review' });
-    await expect(icon).toBeVisible();
-    await expect
-      .poll(() => icon.evaluate((element: HTMLImageElement) => element.naturalWidth))
-      .toBeGreaterThan(0);
-    await page.getByRole('button', { name: 'Approve illustration' }).click();
-    await expect(page.getByText('coconut — approved')).toBeVisible();
-    expect(approvals).toBe(1);
-    expect(generationCalls).toBe(manual ? 0 : alreadyRunning ? 1 : 2);
+test('ingredient artwork stays out of owner setup and review', async ({ context, page }) => {
+  const state = await fixture(context);
+  state.jobs[venue.venueId] = [
+    {
+      id: JOB,
+      source_type: 'pdf',
+      status: 'complete',
+      attempt_count: 1,
+      max_attempts: 3,
+      error_code: null,
+      draft_count: 1,
+      created_at: '2026-11-29T00:00:00Z',
+      started_at: '2026-11-29T00:00:01Z',
+      finished_at: '2026-11-29T00:00:02Z',
+    },
+  ];
+  const artworkRequests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.includes('/ingredient-icons/'))
+      artworkRequests.push(request.method());
   });
-}
+  await signIn(page);
+  await expect(page.getByRole('region', { name: 'Ingredient illustrations' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload artwork' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Approve illustration' })).toHaveCount(0);
+  expect(artworkRequests).toEqual([]);
+});

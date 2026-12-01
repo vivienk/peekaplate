@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Signed owner checks share a request and reuse the same confirmed token for up to five minutes. Workspace loads separately. Analytics shares dates per owner/restaurant. Chat keeps validated values and scroll across routes and retries with the original report dates. Demo suggestions stay in their thread. KPIs preserve gaps. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require approval, ingredient edits recheck allergens and dismissals persist. One photo starts composition after rights review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code and shares the diner renderer. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Signed owner checks share a request and reuse the same confirmed token for up to five minutes. Workspace loads separately. Analytics shares dates per owner/restaurant. Chat keeps validated values and scroll across routes and retries with the original report dates. Demo suggestions stay in their thread. KPIs preserve gaps. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require approval, ingredient edits recheck allergens and dismissals persist. One photo starts composition after rights review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code and shares the diner renderer. Staging/local retain entry steps. Typed allergen aliases match stored codes. Decorative ingredient art runs in the background.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -500,7 +500,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/owner-chat.css",
         "frontend/console/diner-draft.html",
         "frontend/console/src/publish/draft-frame.ts",
-        "frontend/console/src/owner/IngredientArtwork.tsx",
         "docs/owner-diner-preview.md",
         "frontend/console/src/publish/draft-assets.ts",
         "frontend/console/src/publish/draft-assets.test.ts"
@@ -514,12 +513,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "9b5acad83e96d29d0aba20eeac2de3e4f369dd89e3ffde4ebed6fa82c2964fe4"
+      "sourceFingerprint": "80357af001e893108e4314241aaa303668b16e3c8d49f16731548a09b2fe1bd8"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Private ingredient generation uses tenant authority and active review corrections, honors explicit clears, and needs no legacy placeholders.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -811,7 +810,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c4e1dfeff895ffa8cb3a201e32915ff6da57f1b481302d7bd13dcdef587b7e55"
+      "sourceFingerprint": "4a8e18ee4c76b0ddeb8e3d836015554cdd07f2b457eb34a55e40d8548d346a30"
     },
     {
       "id": "database",
@@ -1189,7 +1188,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "0d4247f58f3e4966dd05bd1888226f43d5fcd679d18484dcec10e356de5c061c"
+      "sourceFingerprint": "29ac9cc96bbaf7b4e7e016432e9ad6003d9f61a3c973ccb404c60125eae65c3f"
     },
     {
       "id": "assets",
@@ -1224,26 +1223,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-29",
-      "modules": [
-        "contracts",
-        "backend",
-        "console",
-        "diner"
-      ],
-      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch to interactive 2.5D or the original photo. Menu, Detail, Compare and Saved prefer the verified published angle, then a verified single foreground from the legacy manifest, then the original photo and placeholder. List work waits for viewport proximity, and leaving a surface aborts verification and releases its images. Detail wraps long text such as published photo-credit URLs at narrow widths.",
-      "files": [
-        "packages/contracts/src/portion-angle.ts",
-        "backend/src/owner-prepare.ts",
-        "backend/src/owner-prepare.integration.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/diner/src/menu/portionPreview.ts",
-        "frontend/diner/src/menu/dishImage.ts",
-        "tests/e2e/portion.spec.ts"
-      ],
-      "next": "Roll out the compatible diner before the API and console. Publish a same-plate real capture pair on the production QA menu and check both the capture and 2.5D."
-    },
     {
       "date": "2026-11-25",
       "modules": [
@@ -1403,6 +1382,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_ingredient_icon_service.py"
       ],
       "next": "After an approved extraction image rollout, verify a fresh extracted label reaches owner review before any deliberate recovery of earlier failed reservations."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend",
+        "console",
+        "diner"
+      ],
+      "summary": "Remove the owner illustration panel. The existing scheduler validates private candidates and approves exact labels in current hash-verified published menus. Owners still verify food facts and publish menus explicitly. Automated review records its source and never replaces a revoked illustration.",
+      "files": [
+        "backend/src/ingredient-artwork-autogen.ts",
+        "backend/src/ingredient-artwork.ts",
+        "backend/src/owner-prepare.integration.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Enable the existing artwork scheduler on the approved production API before deploying the console, then verify a published QA label gains artwork without owner interaction."
     }
   ]
 }
