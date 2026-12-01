@@ -6599,7 +6599,48 @@ fixtures needed their layers copied with the record. Five old browser expectatio
 still assumed automatic text saves and were updated to assert explicit-save behavior.
 Legacy-reference generation now selects its own generated cache explicitly.
 
+The final review extended the hidden-stage filter to setup, preparation and
+publication readiness; list filtering alone was insufficient. Save now uses the
+same private upload purpose as generation, so a committed upload with a lost
+response replays instead of conflicting. Explicit automatic generation also rejects
+an original-angle cache; its unit regression failed before that guard. The browser
+lost-response and save/reopen/approve regressions pass. A generated-cache integration
+fixture initially reused the source hash, violating existing provenance validation;
+it now supplies a distinct synthetic reference hash without relaxing the schema.
+An approved original-angle cache also reproduced invalid_approval after replacement.
+Automatic regeneration now removes the old private approval before changing layers
+and checks generated provenance in the response. The regression passes with fresh
+approval required; all 26 processor tests pass.
+Concurrent broad local runs exceeded deadlines; reruns are sequential. The script
+suite on macOS requires canonical TMPDIR=/private/tmp to avoid the pre-existing
+symlink-path assertion mismatch in prepare-app-site.test.mjs.
+
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:55:22.170Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T09:57:19.505Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:e2e:workspace","timestamp":"2026-12-01T10:01:48.894Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T10:02:11.516Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T10:11:09.701Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T10:13:06.458Z","exitCode":1}
 ```

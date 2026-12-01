@@ -276,7 +276,7 @@ async function readOwnerPhotos(
        FROM app_private.dish_drafts d
        JOIN app_private.dish_draft_photo p ON p.tenant_id = d.tenant_id AND p.draft_id = d.id
       WHERE d.tenant_id = $1 AND d.published_dish_id = ANY($2::uuid[])
-        AND d.review_status = 'accepted' AND d.removed_at IS NULL
+        AND d.review_status = 'accepted' AND d.removed_at IS NULL AND NOT d.preview_only
         AND p.id = ANY($3::uuid[]) AND p.verification_status = 'verified'
         AND p.storage_key = 'menu-assets/' || d.tenant_id || '/' || p.id || '/' || p.source_hash`,
     [
@@ -376,7 +376,7 @@ export async function prepareOwnerMenu(
            LEFT JOIN app_private.candidate_review_current c
              ON c.tenant_id = d.tenant_id AND c.extraction_id = j.active_review_extraction_id
             AND c.candidate_id = COALESCE(d.candidate_id, d.draft_id)
-          WHERE d.tenant_id = $1 AND d.removed_at IS NULL
+          WHERE d.tenant_id = $1 AND d.removed_at IS NULL AND NOT d.preview_only
             AND d.review_status IN ('pending', 'accepted')
             AND (c.review_status IS NULL OR c.review_status <> 'rejected')
           ORDER BY d.category NULLS LAST, d.draft_index, d.id

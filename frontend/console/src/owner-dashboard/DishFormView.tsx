@@ -404,7 +404,7 @@ export function DishFormView({
                   >
                     {portionReview?.approved && !portionReview.surface
                       ? 'Generate depth preview'
-                      : 'Save photo and generate 2.5D'}
+                      : 'Generate 2.5D preview'}
                   </Btn>
                 )}
                 {portionReview?.approvalBlocked && portionReview.status === 'needs_review' && (

@@ -637,6 +637,24 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
       dietary: ['vegan', 'gluten-free'],
     }));
 
+    const beforePrivatePreview = await readRestaurantSetup(runtime, owner, venue);
+    const privateBytes = png(3, 3);
+    await storeDraftPhoto(
+      runtime,
+      owner,
+      venue,
+      crypto.randomUUID(),
+      {
+        bytes: privateBytes,
+        sourceHash: sha(privateBytes),
+        idempotencyKey: crypto.randomUUID(),
+      },
+      'image/png',
+      storage.put,
+      true,
+    );
+    expect(await readRestaurantSetup(runtime, owner, venue)).toEqual(beforePrivatePreview);
+
     await expect(prepare(venue, editor)).rejects.toMatchObject({ status: 403 });
     const first = await prepare(venue);
     expect(first.status).toBe('inserted');
@@ -956,6 +974,24 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
       (await admin.query('SELECT id FROM app_private.dish_drafts WHERE tenant_id=$1', [venue]))
         .rowCount,
     ).toBe(0);
+    const emptySetup = await readRestaurantSetup(runtime, owner, venue);
+    const privateBytes = png(3, 3);
+    await storeDraftPhoto(
+      runtime,
+      owner,
+      venue,
+      crypto.randomUUID(),
+      {
+        bytes: privateBytes,
+        sourceHash: sha(privateBytes),
+        idempotencyKey: crypto.randomUUID(),
+      },
+      'image/png',
+      storage.put,
+      true,
+    );
+    expect(await readRestaurantSetup(runtime, owner, venue)).toEqual(emptySetup);
+    await expect(prepare(venue)).rejects.toMatchObject({ code: 'nothing_to_prepare' });
   });
 
   it('refuses while any active dish is unverified, and an editor cannot prepare', async () => {

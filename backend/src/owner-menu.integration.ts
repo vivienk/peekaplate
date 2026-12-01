@@ -40,6 +40,7 @@ import {
 } from './owner-menu';
 import { cleanupStagedMenuPhotos } from './owner-menu-retention';
 import { previewKey } from './owner-portion-preview';
+import { readRestaurantSetup } from './restaurant-profile';
 import { saveCandidateReviewCommand } from './review-command';
 
 const runtimeUrl = process.env.PEEKAPLATE_DB_TEST_URL;
@@ -502,11 +503,13 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     const id = crypto.randomUUID();
     const upload = image();
     const put = vi.fn(async () => {});
+    const setup = await readRestaurantSetup(runtime, actor, venue);
     const photo = await storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put, true);
     expect(
       await storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put, true),
     ).toEqual(JSON.parse(JSON.stringify(photo)));
     expect(put).toHaveBeenCalledTimes(1);
+    expect(await readRestaurantSetup(runtime, actor, venue)).toEqual(setup);
     expect((await listDishDrafts(runtime, { tenantId: venue })).some((row) => row.id === id)).toBe(
       false,
     );
@@ -527,6 +530,10 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       expectedDraftVersion: 1,
       confirmed: true,
     });
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET verification_status='verified' WHERE id=$1",
+      [id],
+    );
     const before = (await admin.query('SELECT * FROM app_private.dish_drafts WHERE id=$1', [id]))
       .rows[0];
     await storeDraftPhoto(runtime, actor, venue, id, image(), 'image/png', async () => {}, true);
@@ -726,6 +733,18 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       if (name.startsWith(`${key}/`))
         await storage.put(`${generatedKey}/${name.slice(key.length + 1)}`, data);
     }
+    const generatedRecord = JSON.parse(
+      new TextDecoder().decode(objects.get(`${generatedKey}/record.json`)!),
+    );
+    generatedRecord.portion.composition = {
+      schema_version: 1,
+      source_sha256: original.sourceHash,
+      reference_sha256: createHash('sha256').update('synthetic generated reference').digest('hex'),
+      normalization: 'generated',
+      geometry_is_estimated: true,
+    };
+    await storage.put(`${generatedKey}/record.json`, JSON.stringify(generatedRecord));
+    objects.delete(`${generatedKey}/approval.json`);
     expect(
       (await app.request(`${path}?reference=generated`, { method: 'POST', headers }, env)).status,
     ).toBe(200);
@@ -736,6 +755,9 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       [draftId],
     );
 
+    for (const name of [...objects.keys()]) {
+      if (name.startsWith(`${generatedKey}/`)) objects.delete(name);
+    }
     // Private preview reads survive an unsaved/replaced selection, but cannot be approved/exported.
     await save(draftId, { ...fields, photoId: nextPhoto.id }, 2);
     expect((await app.request(path, { headers }, env)).status).toBe(200);

@@ -4188,7 +4188,7 @@ test('retries automatic three-quarter generation after failure without manual an
   await edit.click();
   const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
   const generateBtn = page.getByRole('button', {
-    name: 'Save photo and generate 2.5D',
+    name: 'Generate 2.5D preview',
     exact: true,
   });
   await expect.poll(() => reads + generations).toBe(2);
@@ -5935,7 +5935,7 @@ test('generates 2.5D with proposed allergens and saves reviewed facts only on Co
     .getByLabel('Dish photo', { exact: true })
     .setInputFiles({ name: 'prawns.png', mimeType: 'image/png', buffer: image });
   await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
-  const generate = page.getByRole('button', { name: 'Save photo and generate 2.5D', exact: true });
+  const generate = page.getByRole('button', { name: 'Generate 2.5D preview', exact: true });
   const review = page.getByRole('checkbox', { name: /^I reviewed the text/ });
   const saved = () => state.drafts[venue.venueId]?.[0]?.manual_fields;
   await expect(
@@ -5974,6 +5974,60 @@ test('generates 2.5D with proposed allergens and saves reviewed facts only on Co
   await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Menu verified' })).toBeVisible();
   expect(state.verificationCommands).toHaveLength(1);
+});
+
+test('Continue replays a committed private upload after its response is lost', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const photoId = crypto.randomUUID();
+  const attempts: { key: string | undefined; purpose: string | null }[] = [];
+  await context.route(`${api}/venues/${venue.venueId}/drafts/*/photos**`, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() !== 'POST' || !url.pathname.endsWith('/photos')) return route.fallback();
+    const bytes = request.postDataBuffer()!;
+    attempts.push({
+      key: request.headers()['idempotency-key'],
+      purpose: url.searchParams.get('purpose'),
+    });
+    state.photos.set(photoId, bytes);
+    if (attempts.length === 1) return route.abort('failed');
+    return route.fulfill({
+      status: 201,
+      headers: { 'Access-Control-Allow-Origin': origin },
+      json: {
+        photo: {
+          id: photoId,
+          draftId: url.pathname.split('/')[4],
+          contentType: 'image/png',
+          sizeBytes: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          verificationStatus: 'not_verified',
+          storageKey: 'synthetic/private.png',
+        },
+      },
+    });
+  });
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional retry soup');
+  await completeRequiredDish(page);
+  await expect(
+    page.getByText(
+      'We could not upload the photo for 2.5D. Your edits are still here. Try generating again.',
+    ),
+  ).toBeVisible();
+  expect(state.drafts[venue.venueId]?.length ?? 0).toBe(0);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
+  expect(attempts[0]?.purpose).toBe('preview');
+  expect(state.photos.size).toBe(1);
+  expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.photoId).toBe(photoId);
+  expect(state.drafts[venue.venueId]?.[0]?.draft_version).toBe(1);
 });
 
 test('ingredient artwork stays out of owner setup and review', async ({ context, page }) => {

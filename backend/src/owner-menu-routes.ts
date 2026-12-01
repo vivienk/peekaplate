@@ -212,7 +212,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const draft = await services.database(c.env, (client) =>
       withOwnerMenuTransaction(client, actor, venue, async () => {
         const result = await client.query<DishDraftRow>(
-          'SELECT * FROM app_private.dish_drafts WHERE tenant_id=$1 AND id=$2',
+          'SELECT * FROM app_private.dish_drafts WHERE tenant_id=$1 AND id=$2 AND NOT preview_only',
           [venue, scope.data.draftId],
         );
         return result.rows[0];
@@ -376,7 +376,11 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         sourceKey: scope.photo.storage_key,
         sourceHash: scope.photo.source_hash,
         sourceSize: scope.photo.size_bytes,
-        composition: { ...scope.composition, useOriginalAngle },
+        composition: {
+          ...scope.composition,
+          useOriginalAngle,
+          requireGeneratedAngle: c.req.query('reference') === 'generated',
+        },
       });
       // Cloudflare waitUntil allows up to 30s for processing and R2 writes after disconnect.
       try {

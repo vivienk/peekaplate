@@ -170,6 +170,7 @@ export async function processPrivateDishPhoto(input: {
     referenceKey?: string;
     referenceSize?: number;
     useOriginalAngle?: boolean;
+    requireGeneratedAngle?: boolean;
   };
   busyRetryDelaysMs?: readonly number[];
 }) {
@@ -190,6 +191,11 @@ export async function processPrivateDishPhoto(input: {
   const readReady = async () => {
     const record = await readPrivatePortion(bucket, key);
     if (record?.status !== 'needs_review') return null;
+    if (
+      composition?.requireGeneratedAngle &&
+      record.portion?.composition?.normalization !== 'generated'
+    )
+      return null;
     if (composition?.useOriginalAngle && record.portion?.composition?.normalization !== 'original')
       throw new Error('another_angle_already_processed');
     return record;
@@ -308,6 +314,7 @@ export async function processPrivateDishPhoto(input: {
     (!portion.composition ||
       portion.composition.source_sha256 !== sourceHash ||
       portion.composition.reference_photo_id !== composition.reference_photo_id ||
+      (composition.requireGeneratedAngle && portion.composition.normalization !== 'generated') ||
       (composition.useOriginalAngle && portion.composition.normalization !== 'original') ||
       (composition.referenceHash &&
         portion.composition.reference_sha256 !== composition.referenceHash))
@@ -356,6 +363,12 @@ export async function processPrivateDishPhoto(input: {
   };
   const completed = await readReady();
   if (completed) return completed;
+  // Replacing a historical original-angle record requires fresh owner approval.
+  // Remove its approval before changing any referenced layer or manifest.
+  if (composition?.requireGeneratedAngle && (await bucket.get?.(`${key}/approval.json`))) {
+    if (!bucket.delete) throw new Error('storage_unavailable');
+    await bucket.delete(`${key}/approval.json`);
+  }
   for (const layer of privateLayers) {
     await bucket.put(`${key}/${layer.filename}`, layer.bytes.buffer as ArrayBuffer, {
       httpMetadata: {

@@ -14,6 +14,7 @@ import {
   privatePreviewSurface,
   processPrivateDishPhoto,
   readPrivatePortion,
+  readPrivatePortionApproval,
 } from './owner-portion-preview';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -109,6 +110,9 @@ function fixture(overrides: Partial<Bindings> = {}, failed = false) {
           : null;
       }),
       put,
+      delete: vi.fn(async (key: string) => {
+        values.delete(key);
+      }),
     } as unknown as NonNullable<Bindings['INGESTION_REPORTS_BUCKET']>,
     venueId: id(1),
     draftId: id(2),
@@ -232,6 +236,45 @@ describe('private portion service transport', () => {
     await processPrivateDishPhoto(fixture({}, true));
     expect(fetcher).toHaveBeenCalledOnce();
   });
+  it('does not reuse an original-angle cache for explicit automatic generation', async () => {
+    const input = fixture();
+    const original = readyPayload();
+    let payload: unknown = {
+      ...original,
+      portion: {
+        ...original.portion,
+        composition: {
+          ...original.portion.composition,
+          normalization: 'original',
+          reference_sha256: sourceHash,
+        },
+      },
+    };
+    const fetcher = vi.fn(async () => Response.json(payload));
+    vi.stubGlobal('fetch', fetcher);
+    const originalRecord = await processPrivateDishPhoto({
+      ...input,
+      composition: { useOriginalAngle: true },
+    });
+    const key = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const surface = await privatePreviewSurface(input.bucket, key, originalRecord);
+    await approvePrivatePortion(
+      input.bucket,
+      key,
+      id(4),
+      surface!.reviewToken,
+      surface!.reviewToken,
+    );
+    payload = readyPayload();
+    const generated = await processPrivateDishPhoto({
+      ...input,
+      composition: { requireGeneratedAngle: true },
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(generated.portion?.composition?.normalization).toBe('generated');
+    expect(await readPrivatePortionApproval(input.bucket, key, generated)).toBeNull();
+  });
+
   it('bounds the response before parsing or storing it', async () => {
     const input = fixture();
     vi.stubGlobal(

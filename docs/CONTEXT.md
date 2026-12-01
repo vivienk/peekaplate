@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "788ada27fc3a0ae3304f9207f3c0fca0097cf7b603fd2927dccf5c3d338f1f91"
+      "sourceFingerprint": "3c75ba2eebcf2f895db90b3f88d1a89d7318d221f7d766c783b97951f45b7539"
     },
     {
       "id": "backend",
@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "269affb8aa5532ed9c0bdf7442da8acc291f758817c19752c74dbc8986b22664"
+      "sourceFingerprint": "9ec78f43dbfce68b4b857b6b51475692647b4ed201e2754fc7cbc6eac7634a31"
     },
     {
       "id": "database",
@@ -1379,7 +1379,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "summary": "Coordinator fixes isolate private uploads from accepted dish state, hide unsaved preview identities, explicitly select automatic reference previews, and clarify full-save approval flow. DB regressions cover state preservation, staging replay/list visibility and legacy cache selection; browser coverage includes explicit save/reopen/approve. Production unchanged.",
+      "summary": "Coordinator fixes isolate private uploads from accepted dish state and menu readiness, hide unsaved preview identities, explicitly generate automatic reference previews, and clarify full-save approval flow. Save replays the same private upload after a lost response. DB regressions cover state preservation, staging replay/readiness and legacy cache selection; browser coverage includes retry and explicit save/reopen/approve. Production unchanged.",
       "files": [
         "backend/src/owner-menu.ts",
         "backend/src/owner-menu-routes.ts",

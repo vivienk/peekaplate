@@ -953,6 +953,7 @@ export function OwnerMenuWorkspace({
             editing.id,
             pendingPhoto,
             photoAttempt.current.key,
+            true,
           );
           if (!stillEditing()) return null;
           form = { ...form, photoId: photo.id };
@@ -966,13 +967,6 @@ export function OwnerMenuWorkspace({
           input.commandId = command('dish', [editing.id, input.expectedVersion, input.fields]);
           return active.client.saveManualDraft(venueId, editing.id, input);
         };
-        // A new draft must exist before photos can be uploaded to it.
-        if (!saved && pendingPhoto) {
-          saved = await saveManual(editing.form, 0);
-          if (!stillEditing()) return;
-          const form = keepSuggestionMarkers(editing.form, dishFromManualDraft(saved));
-          setEditing({ ...editing, draft: saved, form, saved: JSON.stringify(form) });
-        }
         const savedForm = await withSelectedPhotos(editing.form);
         if (!savedForm) return;
         saved = await saveManual(savedForm, saved?.draft_version ?? 0);
