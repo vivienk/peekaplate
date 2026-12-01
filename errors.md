@@ -6545,3 +6545,14 @@ Context refresh initially rejected a backend summary over its length limit; cond
 ```json
 {"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T09:52:41.377Z","exitCode":2}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T09:53:35.540Z","exitCode":1}
+```
+
+The follow-up unit/type checks exposed stale installed workspace dependencies
+after moving to develop (UI could not resolve its declared contracts/three
+dependencies). Restore the frozen lockfile installation before rerunning.
+The strict owner-approval test double also needed the verification queue INSERT
+and SAVEPOINT commands; real database coverage verifies their behavior.

@@ -525,11 +525,14 @@ Final verification rerun: PASS — 538 Python tests in 51.950 seconds, including
 After reconciling develop: PASS `pnpm verify lint typecheck test context:check docs:check` — 1,584 unit tests (4 skipped) and 79 script tests. Node 24.16 and installed frozen dependencies were used with automatic dependency reinstallation disabled (`pnpm_config_verify_deps_before_run=`). The indexed-PNG regression passes in both backend (7 focused cases) and Python delivery (6 focused cases). No application conflict occurred; context and append-only error records were reconciled.
 
 
-## Owner upload integration (November 29, 2026)
+## Historical owner upload integration (November 29, 2026)
+
+The background-generation section above supersedes this initial workspace trigger
+and manual artwork review flow. Current generation requires dish confirmation.
 
 The owner workspace now starts decorative generation when an uploaded source has
-finished extraction and the owner confirms the dish. The existing scheduler resumes
-unclaimed work independently of workspace visits. Each POST processes one missing label from the
+finished extraction and the owner reaches dish review. It resumes unclaimed work
+on subsequent workspace visits. Each POST processes one missing label from the
 requested source's effective saved ingredients, including corrections on its active owner review; explicit empty or null corrections clear the original list. Older drafts do not require ingestion-time placeholder rows; the browser cannot submit an arbitrary
 prompt or another venue's source. The authenticated extraction gateway forwards
 the request to the existing Gemini image adapter. It does not rerun OCR or alter
