@@ -38,11 +38,12 @@ export type DishEditorProps = {
   calibrationPhotoUnavailable?: boolean;
   /** Private generated portion preview; never grants publication authority. */
   portionReview?: {
-    status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
+    status: 'uploading' | 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
     surface?: PortionSurface;
     message?: string;
     approved?: boolean;
+    approvalBlocked?: boolean;
   };
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;

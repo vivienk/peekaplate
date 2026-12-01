@@ -252,34 +252,14 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
   });
 
   // S09 private 2.5D review. These routes do not approve/promote/publicly expose images.
-  // A draft's active photo ID and the authenticated venue are checked for every operation.
+  // Private previews may use an unattached upload; approval/export require the active photo.
   const portionScope = async (c: Context<{ Bindings: Bindings }>) => {
     const { actor, venue } = await identity(c);
     const scope = DraftPhotoScopeSchema.safeParse(c.req.param());
     if (!scope.success) throw new IngestionError('invalid_request', 400);
     const draftId = scope.data.draftId.toLowerCase();
     const photoId = scope.data.photoId.toLowerCase();
-    const photo = await services.database(c.env, (client) =>
-      withOwnerMenuTransaction(client, actor, venue, async () => {
-        const row = await client.query<
-          DraftPhoto & {
-            reference_selection?: { photoId?: string; sourcePhotoId?: string };
-            reference?: DraftPhoto;
-          }
-        >(
-          `SELECT p.*, CASE WHEN d.origin='manual' THEN d.manual_fields->'alternatePhoto'
-              ELSE (SELECT review.corrected_fields->'alternate_photo'
-                FROM app_private.extraction_review_session s
-                JOIN app_private.candidate_review_current review ON review.tenant_id=s.tenant_id
-                  AND review.extraction_id=s.extraction_id AND review.candidate_id=d.candidate_id
-                WHERE s.tenant_id=d.tenant_id AND s.job_id=d.job_id LIMIT 1)
-              END AS reference_selection FROM app_private.dish_draft_photo p
-             JOIN app_private.dish_drafts d ON d.tenant_id=p.tenant_id
-               AND d.id=p.draft_id
-            WHERE p.tenant_id=$1 AND p.draft_id=$2 AND p.id=$3
-              AND d.removed_at IS NULL
-              AND p.verification_status<>'rejected'
-              AND (
+    const activePhotoSql = `(
                 lower(d.manual_fields->>'photoId')=p.id::text
                 OR EXISTS (
                   SELECT 1 FROM app_private.extraction_review_session s
@@ -291,12 +271,37 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
                     AND s.job_id=d.job_id
                     AND lower(review.corrected_fields->>'photo_id')=p.id::text
                 )
-              )`,
-          [venue, draftId, photoId],
+              )`;
+    const privatePreview = ['portion', 'image'].includes(
+      new URL(c.req.url).pathname.split('/').at(-1)!,
+    );
+    const photo = await services.database(c.env, (client) =>
+      withOwnerMenuTransaction(client, actor, venue, async () => {
+        const row = await client.query<
+          DraftPhoto & {
+            active_photo: boolean;
+            reference_selection?: { photoId?: string; sourcePhotoId?: string };
+            reference?: DraftPhoto;
+          }
+        >(
+          `SELECT p.*, ${activePhotoSql} AS active_photo, CASE WHEN d.origin='manual' THEN d.manual_fields->'alternatePhoto'
+              ELSE (SELECT review.corrected_fields->'alternate_photo'
+                FROM app_private.extraction_review_session s
+                JOIN app_private.candidate_review_current review ON review.tenant_id=s.tenant_id
+                  AND review.extraction_id=s.extraction_id AND review.candidate_id=d.candidate_id
+                WHERE s.tenant_id=d.tenant_id AND s.job_id=d.job_id LIMIT 1)
+              END AS reference_selection FROM app_private.dish_draft_photo p
+             JOIN app_private.dish_drafts d ON d.tenant_id=p.tenant_id
+               AND d.id=p.draft_id
+            WHERE p.tenant_id=$1 AND p.draft_id=$2 AND p.id=$3
+              AND d.removed_at IS NULL
+              AND p.verification_status<>'rejected'
+              AND ($4::boolean OR ${activePhotoSql})`,
+          [venue, draftId, photoId, privatePreview],
         );
         const primary = row.rows[0];
-        const selected = primary?.reference_selection;
-        if (selected) {
+        const selected = primary?.active_photo ? primary.reference_selection : undefined;
+        if (primary && selected) {
           if (
             !selected.photoId ||
             selected.sourcePhotoId !== photoId ||

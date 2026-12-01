@@ -310,7 +310,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. One rights-confirmed photo starts composition. Optional references require confirmation. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05\u2013S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. One rights-confirmed photo starts composition. Optional references require confirmation. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Private 2.5D generation uploads photos independently of text saves and ingredient review, preserving edits and showing upload progress. New uploads require saving the photo selection before approval.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -528,7 +528,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Authenticated private portion generation and reads accept draft-owned unattached uploads; approval/export still require the active photo.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -1242,24 +1242,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-11-29",
-      "modules": [
-        "contracts",
-        "backend",
-        "console",
-        "diner",
-        "processing"
-      ],
-      "summary": "The owner flow shares one approved 2.5D composition path and a private diner renderer in S13. Upload review uses separate private ingredient artwork candidates.",
-      "files": [
-        "docs/unified-portion-composition.md",
-        "docs/adr/0022-approved-estimated-composition.md",
-        "docs/ingredient-icon-pipeline.md",
-        "docs/owner-diner-preview.md"
-      ],
-      "next": "Verify S09 composition and S13 private preview on the merged candidate. Ingredient art requires its own migration and OCR service readiness. Real-image and provider evidence remain separate."
-    },
-    {
       "date": "2026-11-30",
       "modules": [
         "contracts",
@@ -1392,6 +1374,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/menu-review.spec.ts"
       ],
       "next": "Verify remove and restore on a disposable production draft."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "console"
+      ],
+      "summary": "Separated private 2.5D upload/generation from dish-text saves and ingredient review. Blank new draft identities do not persist unreviewed text. Upload progress, unsaved edits, active-photo approval/export and rejected-photo guards are covered by focused tests. Hosted acceptance remains pending.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "backend/src/owner-menu-routes.ts",
+        "backend/src/owner-menu.integration.ts",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Review the separate branch and validate hosted real-photo generation before merge/deployment."
     }
   ]
 }

@@ -256,7 +256,7 @@ export function OwnerMenuWorkspace({
   const [calibrationPhotoUnavailable, setCalibrationPhotoUnavailable] = useState(false);
   const [portionReview, setPortionReview] = useState<
     | {
-        status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
+        status: 'uploading' | 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
         previewUrl?: string;
         surface?: PortionSurface;
         message?: string;
@@ -607,14 +607,15 @@ export function OwnerMenuWorkspace({
     };
   }, [pendingPhoto, editing?.form.photoId, editing?.id, venueId, current, failure]);
 
-  // Opening the editor only reads saved previews. The explicit save-and-generate action
-  // queues generation for the confirmed photo after its attachment is saved.
+  // Private previews are photo-bound and independent of unsaved dish text.
   useEffect(() => {
     const active = runtime.current;
     const draftId = editing?.id;
     const photoId = editing?.form.photoId;
     if (view !== 'edit' || !active || !draftId || !photoId || pendingPhoto) {
-      setPortionReview(undefined);
+      setPortionReview((previous) =>
+        view === 'edit' && pendingPhoto && previous?.status === 'uploading' ? previous : undefined,
+      );
       return;
     }
     const generate =
@@ -928,7 +929,7 @@ export function OwnerMenuWorkspace({
     setUploads([]);
     if (files.length) uploadFiles(files);
   };
-  const saveDish = (stayOnEditor = false) => {
+  const saveDish = () => {
     if (!editing || running.current) return;
     if ((pendingPhoto || editing.form.photoId) && !licenseChecked) {
       setError('Confirm you have the right to use this photo.');
@@ -950,9 +951,8 @@ export function OwnerMenuWorkspace({
           if (!stillEditing()) return null;
           form = { ...form, photoId: photo.id };
         }
-        return stayOnEditor ? { ...form, alternatePhoto: null } : form;
+        return form;
       };
-      let photoId = editing.form.photoId;
       if (editing.form.origin === 'manual') {
         let saved = editing.draft;
         const saveManual = (form: DishForm, version: number) => {
@@ -974,7 +974,6 @@ export function OwnerMenuWorkspace({
         const form = keepSuggestionMarkers(editing.form, dishFromManualDraft(saved));
         setPendingPhoto(null);
         setEditing({ ...editing, draft: saved, form, saved: JSON.stringify(form) });
-        photoId = form.photoId;
       } else if (editing.session && editing.form.source) {
         const session = editing.session;
         const item = session.items.find(
@@ -1009,7 +1008,6 @@ export function OwnerMenuWorkspace({
             editing.form,
             dishFromReviewItem(session.extractionResult.extraction_id, updated),
           );
-          photoId = form.photoId;
           setEditing({
             ...editing,
             form,
@@ -1023,8 +1021,6 @@ export function OwnerMenuWorkspace({
           });
         }
       }
-      if (stayOnEditor && photoId)
-        setPortionRequest({ draftId: editing.id, photoId, editorGeneration });
       await load(active);
       if (!stillEditing()) return;
       // An extracted dish counts as reviewed once it is saved with both boxes ticked.
@@ -1032,17 +1028,87 @@ export function OwnerMenuWorkspace({
         setReviewedIds((ids) => new Set(ids).add(editing.id));
       setNotice('Draft saved. This has not approved or published your menu.');
       // Normal Continue to review retains the authored S09 -> S10 navigation.
-      if (!stayOnEditor) {
-        setEditing(null);
-        setPendingPhoto(null);
-        setEditBack(null);
-        setView('review');
-      }
+      setEditing(null);
+      setPendingPhoto(null);
+      setEditBack(null);
+      setView('review');
     });
   };
 
-  // Start once after the single upload's rights confirmation. Failed runs retain
-  // the photo and use the explicit retry control, never an automatic paid loop.
+  const generatePortion = async () => {
+    const active = runtime.current;
+    if (
+      !active ||
+      !editing ||
+      running.current ||
+      !licenseChecked ||
+      portionReview?.status === 'uploading' ||
+      portionReview?.status === 'processing'
+    )
+      return;
+    const generation = viewGeneration.current;
+    const selectedPhoto = pendingPhoto;
+    if (!selectedPhoto && !editing.form.photoId) return;
+    setPortionReview({ status: selectedPhoto ? 'uploading' : 'processing' });
+    if (!selectedPhoto && editing.form.photoId) {
+      setPortionRequest({
+        draftId: editing.id,
+        photoId: editing.form.photoId,
+        editorGeneration: generation,
+      });
+      return;
+    }
+    if (!selectedPhoto) return;
+    const succeeded = await run(async () => {
+      let draft = editing.draft;
+      // A private upload needs a draft identity, but must not persist unreviewed text.
+      if (!draft && editing.form.origin === 'manual') {
+        const input = manualSaveCommand(emptyManualDish(), 0, newCommandId());
+        input.commandId = command('portion-draft', editing.id);
+        draft = await active.client.saveManualDraft(venueId, editing.id, input);
+      }
+      if (!current(active) || generation !== viewGeneration.current) return;
+      if (draft && !editing.draft) {
+        setEditing((latest) =>
+          latest?.id === editing.id
+            ? { ...latest, draft, saved: JSON.stringify(dishFromManualDraft(draft!)) }
+            : latest,
+        );
+      }
+      if (photoAttempt.current?.file !== selectedPhoto)
+        photoAttempt.current = { file: selectedPhoto, key: newIdempotencyKey() };
+      const photo = await active.client.uploadDraftPhoto(
+        venueId,
+        editing.id,
+        selectedPhoto,
+        photoAttempt.current.key,
+      );
+      if (!current(active) || generation !== viewGeneration.current) return;
+      setEditing((latest) =>
+        latest?.id === editing.id
+          ? {
+              ...latest,
+              form: {
+                ...latest.form,
+                photoId: photo.id,
+                alternatePhoto: null,
+                portionCalibration: null,
+              },
+            }
+          : latest,
+      );
+      setPendingPhoto(null);
+      setPortionRequest({ draftId: editing.id, photoId: photo.id, editorGeneration: generation });
+    });
+    if (!succeeded && current(active) && generation === viewGeneration.current)
+      setPortionReview({
+        status: 'unavailable',
+        message:
+          'We could not upload the photo for 2.5D. Your edits are still here. Try generating again.',
+      });
+  };
+
+  // Photo rights are the generation gate; ingredient/icon review belongs to saving.
   useEffect(() => {
     if (
       view !== 'edit' ||
@@ -1050,22 +1116,12 @@ export function OwnerMenuWorkspace({
       !licenseChecked ||
       busy ||
       running.current ||
-      !editing?.form.name.trim() ||
-      Boolean(editing.form.aiIng?.length || editing.form.aiAlg?.length) ||
       autoProcessedPhoto.current === pendingPhoto
     )
       return;
     autoProcessedPhoto.current = pendingPhoto;
-    saveDish(true);
-  }, [
-    view,
-    pendingPhoto,
-    licenseChecked,
-    busy,
-    editing?.form.name,
-    editing?.form.aiIng,
-    editing?.form.aiAlg,
-  ]);
+    void generatePortion();
+  }, [view, pendingPhoto, licenseChecked, busy]);
 
   const reviewDrafts = drafts.filter(
     (draft) => !draft.removed_at && !['rejected', 'superseded'].includes(draft.review_status),
@@ -1448,19 +1504,21 @@ export function OwnerMenuWorkspace({
             calibrationPhoto.photoId === editing.form.photoId && { calibrationPhoto })}
           photoPending={Boolean(pendingPhoto)}
           calibrationPhotoUnavailable={calibrationPhotoUnavailable}
-          {...(portionReview ? { portionReview } : {})}
+          {...(portionReview
+            ? {
+                portionReview: {
+                  ...portionReview,
+                  approvalBlocked:
+                    editing.form.photoId !== (JSON.parse(editing.saved) as DishForm).photoId,
+                },
+              }
+            : {})}
           onReloadPortion={() => {
             setPortionRequest(null);
             setPortionReadAttempt((attempt) => attempt + 1);
           }}
           onGeneratePortion={() => {
-            if (
-              !licenseChecked ||
-              (!pendingPhoto && !editing.form.photoId) ||
-              portionReview?.status === 'processing'
-            )
-              return;
-            saveDish(true);
+            void generatePortion();
           }}
           onApprovePortion={() => {
             const id = editing.id;

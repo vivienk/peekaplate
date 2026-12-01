@@ -6535,3 +6535,24 @@ reason was absent. The fix preserves only shared allowlisted codes; unknown and
 legacy reasons become `processing_failed`. It does not infer a historical
 production cause or automatically retry generation. Regression coverage exercises
 persistence, authenticated read, client parsing, safe copy and unsaved edit retention.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T09:12:10.368Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:12:52.474Z","exitCode":1}
+```
+
+## 2026-12-01 · 2.5D generation coupled to full dish save
+
+A stale text revision prevented the save-and-generate action from reaching the
+processor. The focused browser reproducer timed out waiting for generation.
+Generation now uses draft-owned private photo uploads without saving text or
+requiring ingredient review. Progress includes uploading; approval/export still
+require the active saved photo. Browser assertions were updated for retained dirty
+edits and their leave confirmation. An initial typecheck caught nullable photo
+lookup narrowing and was corrected. The first DB run lacked Docker on the explicit
+PATH; the rerun includes its installed directory.

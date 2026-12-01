@@ -2232,7 +2232,9 @@ test('a stale draft save leaves the current edit visible instead of reporting su
   await acknowledgeDish(page);
   await completeRequiredDish(page);
   await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Saved data changed');
+  await expect(page.getByRole('alert').filter({ hasText: 'Saved data changed' })).toContainText(
+    'Saved data changed',
+  );
   await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue(
     'Unsaved fictional soup',
   );
@@ -4195,8 +4197,15 @@ test('retries automatic three-quarter generation after failure without manual an
   await rights.check();
   await expect(generateBtn).toBeEnabled();
   expect(generations).toBe(0);
+  // Generation must not save or discard unrelated edits, even when the draft is stale.
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Unsaved fictional soup edit');
+  state.conflictSave = true;
   await generateBtn.click();
   await expect.poll(() => Boolean(finishFirstGeneration)).toBe(true);
+  await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue(
+    'Unsaved fictional soup edit',
+  );
+  expect(state.drafts[venue.venueId]?.[0]?.name).toBe('Fictional Lentil Soup');
   await expect(page.getByLabel('Dish photo', { exact: true })).toBeEnabled();
   await expect(generateBtn).toBeDisabled();
   expect(generations).toBe(1);
@@ -4217,11 +4226,13 @@ test('retries automatic three-quarter generation after failure without manual an
   ).toHaveCount(0);
   await generateBtn.click();
   await expect(
-    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup' }),
+    page.getByRole('img', {
+      name: /Review-only 2.5D preview of (Unsaved fictional soup edit|Fictional Lentil Soup)$/,
+    }),
   ).toBeVisible();
   const portionCard = page.getByRole('region', { name: '2.5D preview', exact: true });
   const portionImage = portionCard.getByRole('img', {
-    name: 'Review-only 2.5D preview of Fictional Lentil Soup',
+    name: /Review-only 2.5D preview of (Unsaved fictional soup edit|Fictional Lentil Soup)$/,
   });
   await expect(portionImage).toBeVisible();
   const imageBounds = await portionImage.boundingBox();
@@ -4230,6 +4241,7 @@ test('retries automatic three-quarter generation after failure without manual an
   expect(generations).toBe(2);
   await page.getByRole('button', { name: 'Approve 2.5D preview', exact: true }).click();
   await expect(portionCard.getByText('Approved for publication review')).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect.poll(() => reads).toBe(3);
   await edit.click();
@@ -4357,6 +4369,14 @@ for (const noWebGL of [false, true])
       },
     );
 
+    let finishUpload: (() => void) | undefined;
+    await context.route(`${api}/venues/${venue.venueId}/drafts/*/photos`, async (route) => {
+      if (route.request().method() === 'POST')
+        await new Promise<void>((resolve) => {
+          finishUpload = resolve;
+        });
+      await route.fallback();
+    });
     await signIn(page);
     await page.getByRole('button', { name: 'Add dish', exact: true }).click();
     await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
@@ -4379,12 +4399,21 @@ for (const noWebGL of [false, true])
     expect(generations).toBe(0);
     await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
     await rights.check();
+    await expect.poll(() => Boolean(finishUpload)).toBe(true);
+    await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+    await expect(page.getByText('Uploading photo', { exact: true })).toBeVisible();
+    finishUpload!();
+
     await expect(
       page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
     ).toBeVisible();
     expect(state.photos.size).toBe(1);
     expect(generations).toBe(1);
-    expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
+    expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.photoId).toBeNull();
+    expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.name).toBeNull();
+    await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue(
+      'Fictional Herb Omelette',
+    );
     expect(state.verificationCommands).toHaveLength(0);
     const card = page.getByRole('region', { name: '2.5D preview', exact: true });
     const approval = page.getByRole('button', { name: 'Approve 2.5D preview', exact: true });
@@ -4395,7 +4424,7 @@ for (const noWebGL of [false, true])
       return;
     }
     await expect(card.locator('canvas')).toBeVisible();
-    await expect(approval).toBeEnabled();
+    await expect(approval).toBeDisabled();
     const before = createHash('sha256')
       .update(await card.locator('canvas').screenshot())
       .digest('hex');
@@ -4407,8 +4436,8 @@ for (const noWebGL of [false, true])
           .digest('hex'),
       )
       .not.toBe(before);
-    await approval.click();
-    expect(approvedToken).toBe('b'.repeat(64));
+    expect(approvedToken).toBeUndefined();
+    await expect(card.getByText(/Save this photo with Continue to review/)).toBeVisible();
   });
 
 test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({

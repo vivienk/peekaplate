@@ -666,6 +666,23 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect(await afterReplacement.json()).toEqual({ error: 'approved_dish_revision_unavailable' });
     expect(await afterRemoval.json()).toEqual({ error: 'approved_dish_revision_unavailable' });
 
+    // Private preview reads survive an unsaved/replaced selection, but cannot be approved/exported.
+    await save(draftId, { ...fields, photoId: nextPhoto.id }, 2);
+    expect((await app.request(path, { headers }, env)).status).toBe(200);
+    expect(
+      (
+        await app.request(
+          `${path}/image?review=${review.portionReview.reviewToken}`,
+          { headers },
+          env,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await app.request(`${path}/approve`, { method: 'POST', headers }, env)).status).toBe(
+      404,
+    );
+    expect((await exportPortion()).status).toBe(404);
+
     await rejectDraftPhoto(runtime, actor, venue, draftId, photo.id, crypto.randomUUID());
     for (const url of [path, `${path}/approve`]) {
       const rejected = await app.request(url, { method: 'POST', headers }, env);
