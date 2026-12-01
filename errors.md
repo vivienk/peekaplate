@@ -6380,3 +6380,5 @@ while preserving document errors and the confirmation assertions.
 ```
 
 The final portrait-fit review found the test used a farther clipping plane than production. A shared camera factory now derives both distance and far clipping from surface bounds; the regression projects through that exact production camera, including the maximum portrait ratio.
+
+Depth release CI exposed a missing optional dependency in the Python job: depth normalization tests require OpenCV from the cutout extra. CI now installs that existing pinned extra. The auth browser proxy also encountered ECONNRESET while forwarding a local Vite GET; it now permits two network-reset retries while retaining all UI assertions. Production dependencies already included cutout and the actual image passed inference.
