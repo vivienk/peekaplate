@@ -1110,6 +1110,7 @@ type ReportTurn = {
   question: string;
   reply: Reply;
   independent: boolean;
+  contextualQuestion?: string;
 };
 const MAX_REPORT_TURNS = 12;
 
@@ -1608,14 +1609,26 @@ function useOwnerReportQuestion({
         : thread.turns.filter(({ independent }) => independent);
   if (thread.scope !== scope || thread.key !== replyKey) setThread({ scope, key: replyKey, turns });
   const turnSequence = useRef(0);
-  function beginTurn(text: string, reply: Reply, independent: boolean, typed: boolean) {
+  function beginTurn(
+    text: string,
+    reply: Reply,
+    independent: boolean,
+    typed: boolean,
+    contextualQuestion?: string,
+  ) {
     const id = ++turnSequence.current;
     if (typed) setComposer((current) => ({ ...current, question: '' }));
     setThread((current) => ({
       ...current,
       turns: [
         ...current.turns.slice(1 - MAX_REPORT_TURNS),
-        { id, question: text, reply, independent },
+        {
+          id,
+          question: text,
+          reply,
+          independent,
+          ...(contextualQuestion && { contextualQuestion }),
+        },
       ],
     }));
     return id;
@@ -1648,15 +1661,15 @@ function useOwnerReportQuestion({
     [apiBase, venueId, getAccessToken],
   );
   const guidance = reportQuestionGuidance(question, canSelectDates);
-  const latestReply = turns.at(-1)?.reply;
+  const latestTurn = turns.at(-1);
   const hasExplicitPeriod = useMemo(
     () =>
       resolveOwnerQuestionPeriod(
-        (canSelectDates ? contextualReportQuestion(question.trim(), latestReply) : undefined) ??
+        (canSelectDates ? contextualReportQuestion(question.trim(), latestTurn) : undefined) ??
           question,
         new Date(),
       ) !== null,
-    [question, canSelectDates, latestReply],
+    [question, canSelectDates, latestTurn],
   );
   const independentInput =
     hasExplicitPeriod || (canSelectDates && !mentionsDashboardReport(question));
@@ -1695,7 +1708,7 @@ function useOwnerReportQuestion({
       return;
     }
     const now = new Date();
-    const followUp = canSelectDates ? contextualReportQuestion(text, latestReply) : undefined;
+    const followUp = canSelectDates ? contextualReportQuestion(text, latestTurn) : undefined;
     const period = resolveOwnerQuestionPeriod(followUp ?? text, now);
     if (period?.kind === 'invalid') {
       beginTurn(text, { kind: 'period-error', invalid: true }, true, typed);
@@ -1713,7 +1726,7 @@ function useOwnerReportQuestion({
       key: independent ? null : replyKey,
       ...(typed && { typedQuestion: text }),
     };
-    const turn = beginTurn(text, { kind: 'loading' }, independent, typed);
+    const turn = beginTurn(text, { kind: 'loading' }, independent, typed, followUp);
     const failTurn = (reply: Extract<Reply, { kind: 'error' | 'period-error' }>) => {
       settleTurn(turn, reply);
       if (typed) restoreDraft(text);
@@ -2017,7 +2030,13 @@ function answerDateClause(result: OwnerReportQuestionResult, report: OwnerDishRe
   return start === end ? `on ${start}` : `from ${start} through ${end}`;
 }
 
-function contextualReportQuestion(question: string, prior: Reply | undefined) {
+function contextualReportQuestion(question: string, lastTurn: ReportTurn | undefined) {
+  const prior = lastTurn?.reply;
+  if (
+    lastTurn?.question === question &&
+    (prior?.kind === 'error' || prior?.kind === 'period-error')
+  )
+    return lastTurn.contextualQuestion;
   const text = question.toLowerCase().replace(/[.!?]+$/, '');
   const wantsSummary =
     /^(?:give me |show me )?(?:an? |the )?(?:analysis report|summary) (?:of|for) (?:that|it)$/.test(

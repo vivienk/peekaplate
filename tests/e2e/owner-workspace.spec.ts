@@ -4900,6 +4900,8 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const analysisQuestion = 'Give me an analysis report';
   const trendQuestion = 'Give me a line graph of dish openings';
   const followUpTrendQuestion = 'Show dish openings by day';
+  let followUpFailuresRemaining = 2;
+  const followUpPosts: string[] = [];
   const datedOpens = 7;
   let trendOpens = datedOpens;
   let rejectUndatedQuestion = false;
@@ -5106,6 +5108,13 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
         'application/vnd.peekaplate.dated-analysis+json',
       );
       expect(route.request().headers()['x-owner-report-ref']).toBe(datedReference);
+      if (prompt === followUpTrendQuestion) {
+        followUpPosts.push(sentReference);
+        if (followUpFailuresRemaining > 0) {
+          followUpFailuresRemaining--;
+          return route.fulfill({ status: 500, headers, json: { error: 'internal_error' } });
+        }
+      }
       await route.fulfill({
         headers,
         json: {
@@ -5385,7 +5394,14 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(
       panel.getByRole('button', { name: followUpTrendQuestion + ' on 2026-10-20' }),
     ).toBeVisible();
-    await askReportQuestion(panel, 'Show that as a line graph');
+    const followUpText = 'Show that as a line graph';
+    const readsBeforeFollowUp = requests.length;
+    await askReportQuestion(panel, followUpText);
+    const followUpComposer = panel.getByRole('textbox', { name: 'Ask a report question' });
+    for (let retry = 0; retry < 2; retry++) {
+      await expect(followUpComposer).toHaveValue(followUpText);
+      await followUpComposer.press('Enter');
+    }
     await expect(
       latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by UTC day' }),
     ).toBeVisible();
@@ -5393,7 +5409,10 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(
       latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
     ).toBeVisible();
-    expect(requests.at(-1)).toEqual({ start: date(20), end: date(21) });
+    expect(requests.slice(readsBeforeFollowUp)).toEqual(
+      Array.from({ length: 3 }, () => ({ start: date(20), end: date(21) })),
+    );
+    expect(followUpPosts).toEqual([datedReference, datedReference, datedReference]);
     await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
     const line = latestChatTurn(panel).getByRole('img', {
       name: 'Daily dish openings. Unavailable days are shown as gaps.',

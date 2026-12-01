@@ -101,9 +101,7 @@ export function ChatBox({
     syncTextareaHeight(inputRef.current);
   }, [v]);
 
-  const submittedKeys = submittedSuggestions
-    ? new Set<string>([...submittedSuggestions, ...localSubmitted])
-    : localSubmitted;
+  const submittedKeys = submittedSuggestions ?? localSubmitted;
 
   const lastMessage = msgs[msgs.length - 1];
   const lastMessageSignature = lastMessage
@@ -180,12 +178,14 @@ export function ChatBox({
       });
       if (outcome.kind === 'submitted' && outcome.submittedKey) {
         const key = outcome.submittedKey;
-        setLocalSubmitted((prev) => {
-          if (prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.add(key);
-          return next;
-        });
+        if (!submittedSuggestions) {
+          setLocalSubmitted((prev) => {
+            if (prev.has(key)) return prev;
+            const next = new Set(prev);
+            next.add(key);
+            return next;
+          });
+        }
         onSuggestionSubmitted?.(key);
       } else if (outcome.kind === 'failed') {
         setV(outcome.restoredInput);

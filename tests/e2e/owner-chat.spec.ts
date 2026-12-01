@@ -13,12 +13,16 @@ test.describe('Owner Dashboard AI Chat UI', () => {
     const input = panel.getByRole('textbox', { name: 'Ask a question about your menu' });
     const firstSuggestion = panel.locator('.followups .qchip').first();
     const suggestionText = (await firstSuggestion.textContent())?.trim() ?? '';
+    const unselectedBackground = await firstSuggestion.evaluate(
+      (chip) => getComputedStyle(chip).backgroundColor,
+    );
     expect(suggestionText.length).toBeGreaterThan(0);
 
     // 1. Selecting a suggestion populates the input without submitting yet and expands height if long.
     await firstSuggestion.click();
     await expect(input).toHaveValue(suggestionText);
     await expect(firstSuggestion).toHaveAttribute('aria-pressed', 'true');
+    await expect(firstSuggestion).not.toHaveCSS('background-color', unselectedBackground);
     await expect(panel.locator('.msg.user')).toHaveCount(0);
 
     // Typing a long custom message expands the composer height, and Enter submits + resets height.
@@ -54,6 +58,10 @@ test.describe('Owner Dashboard AI Chat UI', () => {
     await expect(input).toBeVisible();
 
     // 4. Suggestion does not reappear after rerendering (navigating pages / toggling views).
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(panel.locator('.followups .qchip', { hasText: suggestionText })).toHaveCount(0);
+    await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
+    await expect(panel.locator('.followups .qchip', { hasText: suggestionText })).toBeVisible();
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await expect(panel.locator('.followups .qchip', { hasText: suggestionText })).toHaveCount(0);
   });
