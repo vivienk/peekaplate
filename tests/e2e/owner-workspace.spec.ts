@@ -4168,6 +4168,7 @@ test('retries automatic three-quarter generation after failure without manual an
           portionReview: {
             reviewToken: 'b'.repeat(64),
             status: generations === 1 ? 'failed' : 'needs_review',
+            failureReason: generations === 1 ? 'depth_estimation_unavailable' : undefined,
             dish_id: id,
             draft_revision_id: photoId,
             approved,
@@ -4199,12 +4200,16 @@ test('retries automatic three-quarter generation after failure without manual an
   await expect(page.getByLabel('Dish photo', { exact: true })).toBeEnabled();
   await expect(generateBtn).toBeDisabled();
   expect(generations).toBe(1);
+  await page
+    .getByRole('textbox', { name: 'Description', exact: true })
+    .fill('Keep my unsaved description');
   finishFirstGeneration!();
   await expect(
-    page.getByText(
-      /We couldn’t generate the three-quarter 2.5D preview. Your original photo is retained/,
-    ),
+    page.getByText(/The reference image was prepared, but we could not estimate its depth/),
   ).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
+    'Keep my unsaved description',
+  );
   await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
   expect(generations).toBe(1);
   await expect(

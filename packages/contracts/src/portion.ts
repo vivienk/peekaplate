@@ -1,5 +1,21 @@
 import { z } from 'zod';
 
+// Private processing diagnostics only. Never expose provider text or credentials.
+export const PortionFailureReasonSchema = z.enum([
+  'angle_normalization_unavailable',
+  'automatic_cutout_unavailable',
+  'invalid_mask',
+  'composition_subject_clipped',
+  'cutout_requires_visible_subject_and_transparent_background',
+  'depth_estimation_unavailable',
+  'delivery_budget_exceeded',
+  'processing_failed',
+]);
+export type PortionFailureReason = z.infer<typeof PortionFailureReasonSchema>;
+export function parsePortionFailureReason(value: unknown): PortionFailureReason {
+  return PortionFailureReasonSchema.safeParse(value).data ?? 'processing_failed';
+}
+
 // Number of people served; never a physical scale multiplier.
 export const ServingCountSchema = z.number().int().min(1).max(100);
 

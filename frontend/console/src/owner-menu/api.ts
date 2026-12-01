@@ -26,6 +26,7 @@ import {
   PreparedMenusSchema,
   type PublishMenu,
   PublishMenuSchema,
+  parsePortionFailureReason,
   RestaurantProfileResponseSchema,
   RestaurantSetupSchema,
   type ReviewCandidateCommand,
@@ -257,6 +258,9 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
     throw new Error('portion review token');
   return {
     status: record.status,
+    ...(record.status === 'failed'
+      ? { failureReason: parsePortionFailureReason(record.failureReason) }
+      : {}),
     approved: record.approved === true,
     hasRelief:
       PublicPortionSchema.safeParse(record.portion).data?.layers.some((layer) => !!layer.relief) ===
