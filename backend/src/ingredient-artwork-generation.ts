@@ -71,9 +71,12 @@ async function hasArtworkBudget(client: Client, venue: string, job: string | nul
   if ((total.rows[0]?.count ?? 200) >= 200) return false;
   const budget = await client.query<{ per_job: number; per_day: number }>(
     `SELECT (count(*) FILTER (WHERE job_id=$2) +
-              count(fallback_claimed_at) FILTER (WHERE job_id=$2))::int AS per_job,
+              count(fallback_claimed_at) FILTER (WHERE job_id=$2) +
+              COALESCE(sum(cardinality(recovery_attempted_at)) FILTER (WHERE job_id=$2),0))::int AS per_job,
        (count(*) FILTER (WHERE created_at >= now() - interval '24 hours') +
-        count(*) FILTER (WHERE fallback_claimed_at >= now() - interval '24 hours'))::int AS per_day
+        count(*) FILTER (WHERE fallback_claimed_at >= now() - interval '24 hours') +
+        COALESCE(sum((SELECT count(*) FROM unnest(recovery_attempted_at) AS attempted_at
+          WHERE attempted_at >= now() - interval '24 hours')),0))::int AS per_day
      FROM app_private.ingredient_artwork_generation WHERE tenant_id=$1`,
     [venue, job],
   );
@@ -147,7 +150,7 @@ async function claimFallback(client: Client, venue: string, labels: ReadonlySet<
          AND NOT EXISTS (SELECT 1 FROM app_private.ingredient_artwork_current c
                          WHERE c.tenant_id=g.tenant_id AND c.label=g.label)
          AND (g.job_id IS NULL OR (
-           SELECT count(*) + count(j.fallback_claimed_at)
+           SELECT count(*) + count(j.fallback_claimed_at) + COALESCE(sum(cardinality(j.recovery_attempted_at)),0)
            FROM app_private.ingredient_artwork_generation j
            WHERE j.tenant_id=g.tenant_id AND j.job_id=g.job_id
          ) < 20)
@@ -222,7 +225,7 @@ export async function generateNextCandidate(
       stage = 'validate';
       const verified = await fetcher(new URL('/v1/ingredient-icons/validate', endpoint), {
         method: 'POST',
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(30_000),
         headers: {
           Authorization: `Bearer ${env.EXTRACTION_SERVICE_SECRET}`,
