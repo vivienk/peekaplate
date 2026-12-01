@@ -512,7 +512,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/publish/draft-assets.test.ts",
         "frontend/console/src/owner-menu/PortionSurfacePreview.tsx",
         "frontend/console/src/owner-dashboard/report-summary.ts",
-        "frontend/console/src/owner-dashboard/report-summary.test.tsx"
+        "frontend/console/src/owner-dashboard/report-summary.test.tsx",
+        "frontend/console/src/owner/review/priceOptions.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -523,7 +524,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "2b90fa1552e251186e32ab7489c7394f67d9ffab9f897eca0df9136b5c3e311c"
     },
     {
       "id": "backend",
