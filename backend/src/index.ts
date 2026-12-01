@@ -214,7 +214,7 @@ export type Bindings = {
   INGREDIENT_ARTWORK_ENABLED?: string;
   /** 'true' lets the scheduled job generate icon candidates (owner approval still required). */
   INGREDIENT_ARTWORK_AUTOGEN?: string;
-  INGREDIENT_ARTWORK_LUNA_FALLBACK?: string;
+  INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE?: string;
   APP_ENV?: string;
   OWNER_WORKFLOW_ENABLED?: string;
   OWNER_PRODUCTION_REPORTS_ENABLED?: string;

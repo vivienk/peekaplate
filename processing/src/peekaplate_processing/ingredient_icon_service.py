@@ -6,6 +6,7 @@ import tempfile
 import unicodedata
 from PIL import Image
 from fastapi import Request
+from .errors import ExtractionError
 from .ingredient_icon_generation import GeminiImageProvider, generation_request, complete_generation
 from .ingredient_icons import IconStore
 from .ingredient_openrouter import OpenRouterImageProvider
@@ -73,5 +74,7 @@ def register_ingredient_routes(app, *, authorized, reply):
             from starlette.concurrency import run_in_threadpool
             result = await run_in_threadpool(generate_candidate, payload["label"], provider=provider)
             return reply(result)
-        except Exception:
+        except ExtractionError:
             return reply({"error": "ingredient_generation_unavailable"}, 502)
+        except Exception:
+            return reply({"error": "ingredient_candidate_invalid"}, 502)

@@ -163,8 +163,8 @@ lost replies. An uncertain call is never automatically retried. Limits are 40 at
 per rolling 24 hours, 200 globally per UTC day, and 20 per uploaded source for owner-triggered
 calls. The background scheduler attempts at most four labels (one per venue) per run.
 
-GPT-6 Luna is an opt-in fallback for a published label after the processor reports a generation
-failure before any candidate bytes are stored. It uses the Responses image-generation tool
+GPT-6 Luna is an opt-in fallback for a published label after the processor reports a provider
+or background-removal failure before candidate bytes are stored. It uses the Responses image tool
 with GPT Image 2.5 Flare and requests a transparent PNG. Each label gets at most one fallback
 reservation. It counts against the same venue, global, and source budgets. Validation or
 storage failures and lost replies do not qualify. The usual PNG validation and published-label
@@ -172,8 +172,9 @@ checks still control automatic approval, and existing artwork decisions block fa
 
 Apply `20261130130000_ingredient_artwork_luna_fallback.sql` before the compatible API rollout.
 Deploy the extractor and processor with the optional scoped `INGREDIENT_OPENAI_API_KEY` secret.
-Enable `INGREDIENT_ARTWORK_LUNA_FALLBACK=true` on the API only after verifying the credential
-can call the Responses image tool. Historical failures stay ineligible by default. An operator
+Configure `INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` on the API only after verifying the credential
+can call the Responses image tool. Its JSON specifies one `venueId` and up to two exact normalized
+ingredient `labels`. Missing or invalid scope disables Luna. Historical failures stay ineligible by default. An operator
 can mark a specific failed row eligible after checking the exact reservation's request-stage
 502 log and confirming that it has no private candidate bytes or current artwork decision.
 

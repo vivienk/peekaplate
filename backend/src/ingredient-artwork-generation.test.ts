@@ -1,9 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Bindings } from './index';
+import { lunaFallbackLabels } from './ingredient-artwork-autogen';
 import { generateNextCandidate } from './ingredient-artwork-generation';
 
 const venue = '11111111-1111-4111-8111-111111111111';
 const reservationId = '33333333-3333-4333-8333-333333333333';
+
+it('only enables the Luna scheduler for an explicit venue and up to two labels', () => {
+  const labels = new Set(['maple syrup', 'coconut']);
+  const scope = JSON.stringify({ venueId: venue, labels: ['maple syrup', 'pancakes'] });
+  expect(lunaFallbackLabels(undefined, venue, labels).size).toBe(0);
+  expect(lunaFallbackLabels('true', venue, labels).size).toBe(0);
+  expect(lunaFallbackLabels(scope, reservationId, labels).size).toBe(0);
+  expect(lunaFallbackLabels(scope, venue, labels)).toEqual(new Set(['maple syrup']));
+  const tooBroad = JSON.stringify({
+    venueId: venue,
+    labels: ['maple syrup', 'pancakes', 'coconut'],
+  });
+  expect(lunaFallbackLabels(tooBroad, venue, labels).size).toBe(0);
+});
 
 // Mirrors the queries claimCandidate runs. Only the reservation insert returns a row.
 function database() {
