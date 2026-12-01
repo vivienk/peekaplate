@@ -104,7 +104,8 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                 mask_bytes, automatic = automatic_mask(image)
             except ExtractionError:
                 segmentation_failed = True
-    identity = {'recipe': RECIPE, 'dish_id': dish_id, 'revision_id': revision_id,
+    recipe = 'photo-to-portion-v6-45-degree' if composition and composition['normalization'] == 'generated' else RECIPE
+    identity = {'recipe': recipe, 'dish_id': dish_id, 'revision_id': revision_id,
                 'source_sha256': source_hash, 'mask_sha256': digest(mask_bytes) if mask_bytes else None,
                 'budget_bytes': budget_bytes, 'capture_evidence': capture_evidence,
                 'composition': composition, 'normalization_failed': normalization_failed,

@@ -92,7 +92,7 @@ class ApprovedCompositionTests(unittest.TestCase):
             if request.get_header('User-agent') != 'PeekaPlate-Portion-Angle/1.0':
                 raise HTTPError(request.full_url, 403, 'Forbidden', {}, None)
             self.assertEqual(request.get_header('Authorization'), 'Bearer test-token')
-            self.assertEqual(request.get_header('Idempotency-key'), 'a' * 64)
+            self.assertEqual(request.get_header('Idempotency-key'), 'three-quarter-45-v3-wide:' + 'a' * 64)
             self.assertEqual(request.data, b'source-image')
             self.assertIn('45 degrees above the horizontal tabletop', request.get_header('X-angle-instruction'))
             self.assertIn('do not merely rotate or tilt the original flat photo', request.get_header('X-angle-instruction'))

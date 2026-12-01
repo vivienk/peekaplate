@@ -12,8 +12,15 @@ export type AngleEnv = {
 };
 const maxBytes = 12_000_000;
 const retention = 7 * 24 * 60 * 60 * 1000;
-const prompt =
-  'Create a WIDE SHOT, landscape 4:3 image. The ENTIRE serving board, plate or bowl must be visible, with its complete outer outline surrounded by empty background on ALL FOUR sides. The whole serving arrangement must occupy no more than 75 percent of the image width and 75 percent of its height. Zoom the camera OUT; do not reproduce the close crop of the input photograph. Never let food, chips, bowls or the serving vessel touch the image edges. Use a natural three-quarter perspective approximately 45 degrees above the horizontal tabletop, halfway between eye-level and top-down. Show both the top of the food and the visible front side or rim of its serving vessel. Create this elevated perspective in the generated image itself; do not merely rotate or tilt the original flat photo. Keep the same food and serving vessel from the supplied photo, preserving visible ingredients, quantities, colors, relative proportions and arrangement. Do not substitute a different vessel or add food, garnishes, utensils, decorations or text. Use a plain uniform light gray background suitable for real alpha removal. Never draw a checkerboard or transparency grid. Avoid a dramatic low-angle close-up or exaggerated food height. This is an AI-estimated reference requiring owner review, not a physical measurement.';
+const angleV3Prefix = 'three-quarter-45-v3-wide:';
+const legacyPerspective =
+  'Use a natural three-quarter perspective approximately 35 degrees above the horizontal tabletop.';
+const elevatedPerspective =
+  'Use a natural three-quarter perspective approximately 45 degrees above the horizontal tabletop, halfway between eye-level and top-down. Show both the top of the food and the visible front side or rim of its serving vessel. Create this elevated perspective in the generated image itself; do not merely rotate or tilt the original flat photo.';
+const promptFor = (elevated: boolean) =>
+  'Create a WIDE SHOT, landscape 4:3 image. The ENTIRE serving board, plate or bowl must be visible, with its complete outer outline surrounded by empty background on ALL FOUR sides. The whole serving arrangement must occupy no more than 75 percent of the image width and 75 percent of its height. Zoom the camera OUT; do not reproduce the close crop of the input photograph. Never let food, chips, bowls or the serving vessel touch the image edges. ' +
+  (elevated ? elevatedPerspective : legacyPerspective) +
+  ' Keep the same food and serving vessel from the supplied photo, preserving visible ingredients, quantities, colors, relative proportions and arrangement. Do not substitute a different vessel or add food, garnishes, utensils, decorations or text. Use a plain uniform light gray background suitable for real alpha removal. Never draw a checkerboard or transparency grid. Avoid a dramatic low-angle close-up or exaggerated food height. This is an AI-estimated reference requiring owner review, not a physical measurement.';
 const error = (code: string, status: number) =>
   Response.json({ error: code }, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function boundedBytes(
@@ -87,7 +94,10 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
     if (!bucket || !key || !Number.isInteger(limit) || limit < 1 || limit > 100)
       return error('not_configured', 503);
     const id = request.headers.get('idempotency-key') ?? '';
-    if (!/^[a-f0-9]{64}$/.test(id)) return error('invalid_request', 400);
+    // Raw keys remain bound to the legacy angle and its existing receipts.
+    const elevated = id.startsWith(angleV3Prefix);
+    if (!/^[a-f0-9]{64}$/.test(elevated ? id.slice(angleV3Prefix.length) : id))
+      return error('invalid_request', 400);
     let source: Buffer;
     try {
       source = await boundedBytes(request.body, maxBytes);
@@ -150,7 +160,7 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: this.env.PORTION_ANGLE_MODEL ?? 'google/gemini-3.1-flash-image',
-          prompt,
+          prompt: promptFor(elevated),
           n: 1,
           resolution: '512',
           aspect_ratio: '4:3',
