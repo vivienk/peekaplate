@@ -113,7 +113,11 @@ describe('private angle generation', () => {
     );
     expect(payload.n).toBe(1);
     expect(payload.resolution).toBe('512');
-    expect(payload.prompt).toContain('three-quarter');
+    expect(payload.prompt).toContain('35 degrees above');
+    expect(payload.prompt).toContain('at least 8% empty margin');
+    expect(payload.prompt).toContain('Never crop');
+    expect(payload.prompt).toContain('Never draw a checkerboard');
+    expect(payload.prompt).toContain('serving board');
   });
   it('replays cached bytes across restarts, rejects a changed source and reserves concurrent requests once', async () => {
     const s = setup();

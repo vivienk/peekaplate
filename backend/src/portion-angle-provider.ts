@@ -13,7 +13,7 @@ export type AngleEnv = {
 const maxBytes = 12_000_000;
 const retention = 7 * 24 * 60 * 60 * 1000;
 const prompt =
-  'Render this same dish, serving and plate at a three-quarter perspective, viewed approximately 40 degrees above the table. Preserve all visible ingredients, their quantities, colors, arrangement and plate shape. Do not add food, garnishes, utensils, text or decorations. Center the entire plate with space around its edges on a plain neutral background. This is an estimated reference for owner review, not a measurement.';
+  'Render the same dish from the supplied photo as a natural three-quarter view, approximately 35 degrees above the horizontal tabletop. Preserve the food identity, visible ingredient quantities, colors, arrangement and relative proportions. Preserve the original plate, bowl or serving board and its outline; do not replace it with a different vessel. Show the complete serving vessel and all food, centered, with at least 8% empty margin on every side. Never crop the plate, serving board, food or side bowls. Use a plain uniform neutral background suitable for background removal. Never draw a checkerboard, transparency grid, text, utensils or decorations. Do not add ingredients, garnishes, extra servings or exaggerated food height. Keep natural lighting and perspective; avoid a top-down view or a dramatic low-angle close-up. This is an AI-estimated reference for owner review, not a physical measurement.';
 const error = (code: string, status: number) =>
   Response.json({ error: code }, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function boundedBytes(

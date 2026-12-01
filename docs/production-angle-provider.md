@@ -114,3 +114,18 @@ eight existing approved-composition tests pass. Production acceptance is recorde
 - PASS: nine approved-composition tests and `pnpm verify lint context:check docs:check`.
 - NOT RUN: owner approval, menu publication and downstream diner acceptance for
   this QA asset. No approval or publication was performed.
+
+## PR292 visual standard
+
+New generation uses the selected approximately 35-degree view: the complete
+original serving vessel and food arrangement, with at least 8 percent empty
+margin requested on every side, natural perspective and no checkerboard.
+The processor creates real alpha and rejects solid subject pixels touching the
+frame boundary. This check catches clipping; it cannot establish ingredient
+fidelity or measure the camera angle. Owner review remains required.
+
+The versioned angle request identity `three-quarter-35-v1` keeps older cached
+references and spend receipts intact. All versions share the original global
+daily budget. Existing approved previews remain immutable; replacing the source
+photo and generating a new preview creates a fresh review before publication.
+No separate angle viewing mode or optional second-photo section is introduced.

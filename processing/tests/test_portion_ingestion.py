@@ -84,6 +84,19 @@ class PortionIngestionTests(unittest.TestCase):
         self.assertEqual(generated['portion']['layers'][1]['relief'], manual['portion']['layers'][1]['relief'])
         self.assertEqual(len(generated['portion']['layers'][1]['relief']['samples']), 1089)
 
+    def test_composition_rejects_clipped_subject_and_keeps_original(self):
+        reference = self.root / 'clipped.png'
+        with Image.new('RGBA', (80, 60), (0, 0, 0, 0)) as photo:
+            for x in range(0, 60):
+                for y in range(15, 45):
+                    photo.putpixel((x, y), (120, 80, 40, 255))
+            photo.save(reference)
+        directory, result = self.ingest(normalize_angle=True, reference_path=reference)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'composition_subject_clipped')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
     def test_missing_depth_retains_original_instead_of_reporting_cutout_success(self):
         with patch('peekaplate_processing.portion_depth.estimate_relief', side_effect=ExtractionError('unavailable')):
             _, result = self.ingest(normalize_angle=True, use_original_angle=True)

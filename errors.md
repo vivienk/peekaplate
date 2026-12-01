@@ -6382,3 +6382,24 @@ while preserving document errors and the confirmation assertions.
 The final portrait-fit review found the test used a farther clipping plane than production. A shared camera factory now derives both distance and far clipping from surface bounds; the regression projects through that exact production camera, including the maximum portrait ratio.
 
 Depth release CI exposed a missing optional dependency in the Python job: depth normalization tests require OpenCV from the cutout extra. CI now installs that existing pinned extra. The auth browser proxy also encountered ECONNRESET while forwarding a local Vite GET; it now permits two network-reset retries while retaining all UI assertions. Production dependencies already included cutout and the actual image passed inference.
+
+
+## 2026-11-30 — PR292 composition framing regression
+
+A transparent foreground touching the image edge was admitted as ready, despite
+the selected PR292 standard requiring the entire serving vessel. The new
+`test_composition_rejects_clipped_subject_and_keeps_original` reproduced this
+(18 ingestion tests, one expected failure before the fix). Composition ingestion
+now rejects substantial foreground pixels at the image boundary and retains the
+original. The provider requests the approximately 35-degree view with an 8 percent
+margin and explicit preservation of the serving vessel. Real generated output
+still requires visual review; this geometric check does not validate food fidelity.
+
+The first fixture refresh used system Python, which lacks pydantic. Rerun with
+`PEEKAPLATE_PROCESSING_PYTHON=processing/.venv/bin/python`; no product dependency
+was changed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T01:41:22.844Z","exitCode":1}
+```

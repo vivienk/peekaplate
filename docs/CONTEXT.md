@@ -305,7 +305,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "dd8291274120a0b45e54fac7001a1e3212ed18d99be281f46c61196e7d229d6c"
+      "sourceFingerprint": "ec9aa9788b1d6c0fc664c432f22e7a7165415a08b3b79c857009606ae3abb59c"
     },
     {
       "id": "console",
@@ -819,7 +819,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "08f43b7d86096d5cc3fe32f829b10753ba202693422ef6fbcfcf86bc48f31cf2"
+      "sourceFingerprint": "a723e864b30196c7ea84abf0ec14875e6f6ca7103de1161b127e2d97dd83552a"
     },
     {
       "id": "database",
@@ -1049,7 +1049,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds printed text, and leaves currency and food facts for review. Asset helpers verify hashes; Tripo restricts download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Manual and generated angle references share ingestion. New compositions require a pinned depth model in a bounded subprocess; missing normalization or depth retains the original. Approved composition import feeds Tripo; Meshy generation remains unimplemented. Offline checks do not establish real-menu accuracy, measured scale or hosted acceptance. Provider outputs use strict V4Batch; ingredient artwork remains private with frozen-byte provenance.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds printed text, and leaves currency and food facts for review. Asset helpers verify hashes; Tripo restricts download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Manual and generated angle references share ingestion. New compositions require a pinned depth model in a bounded subprocess; missing normalization or depth retains the original. Approved composition import feeds Tripo; Meshy generation remains unimplemented. Offline checks do not establish real-menu accuracy, measured scale or hosted acceptance. Provider outputs use strict V4Batch; ingredient artwork remains private with frozen-byte provenance. New compositions use the PR292 approximately 35-degree full-serving reference standard and reject foreground clipped at frame edges.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1199,7 +1199,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "c85f6f9bb4914a7c0803ba6f3eb41004b1c38dd2f8db1ae9235db7732b33d25f"
+      "sourceFingerprint": "a93c1d32993165a5ca99459c5f72ae6c5a9577e6b28f2e3ce7662ed518358f76"
     },
     {
       "id": "assets",
@@ -1234,21 +1234,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-25",
-      "modules": [
-        "processing"
-      ],
-      "summary": "Vision V4 resumes at the active page on one transient HTTP 429 per provider run. Prior drafts and private attempts survive. Daily quotas and budget denials retain their stop behavior. Explicitly priced additions are excluded from base ingredients while printed descriptions stay intact. Offline cases cover continuation, quota and budget stops, and the review export.",
-      "files": [
-        "processing/src/peekaplate_processing/vision_extraction.py",
-        "processing/src/peekaplate_processing/_vision_projection.py",
-        "processing/src/peekaplate_processing/run_pipeline.py",
-        "processing/tests/test_input_modes.py",
-        "processing/tests/test_vision_ingredients.py"
-      ],
-      "next": "Complete review of the processing patch. S6-VIS-04 live URL/PDF/staging checks and QA-02 holdout scoring remain separate."
-    },
     {
       "date": "2026-11-29",
       "modules": [
@@ -1401,6 +1386,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the production owner flow and keep approval/publication explicit."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend",
+        "processing"
+      ],
+      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 35 degrees, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "processing/src/peekaplate_processing/angle_normalization.py",
+        "processing/src/peekaplate_processing/portion_ingestion.py"
+      ],
+      "next": "Verify real-photo generation against the original and selected reference before owner approval and QA publication."
     }
   ]
 }

@@ -18,7 +18,7 @@ from peekaplate_processing.assets import read_source
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.spatial import open_layer_image
 
-RECIPE = 'photo-to-portion-v4-relief'
+RECIPE = 'photo-to-portion-v5-35-degree'
 MAX_BUDGET = 180_000
 
 
@@ -64,7 +64,8 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
             else:
                 if angle_provider is None:
                     raise ExtractionError('Angle normalization unavailable')
-                reference = angle_provider.normalize(data, digest(f'{dish_id}/{revision_id}/{source_hash}'.encode()))
+                from peekaplate_processing.angle_normalization import ANGLE_STANDARD
+                reference = angle_provider.normalize(data, digest(f'{ANGLE_STANDARD}/{dish_id}/{revision_id}/{source_hash}'.encode()))
                 normalization = 'generated'
                 if digest(reference) == source_hash:
                     raise ExtractionError('Angle provider returned the original unchanged')
@@ -132,7 +133,16 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
 
             alpha = rgba.getchannel('A')
             low, high = alpha.getextrema()
+            # A transparent image can still be a clipped close-up. Do not call it
+            # a complete three-quarter composition when its subject touches an edge.
+            # Ignore faint segmentation halos, but never invent missing edge pixels.
+            with alpha.point(lambda value: 255 if value >= 32 else 0) as solid:
+                bounds = solid.getbbox()
             alpha.close()
+            if reason is None and composition and bounds and (
+                    bounds[0] == 0 or bounds[1] == 0 or
+                    bounds[2] == rgba.width or bounds[3] == rgba.height):
+                reason = 'composition_subject_clipped'
             if reason is None and (low != 0 or high == 0):
                 reason = 'cutout_requires_visible_subject_and_transparent_background'
             relief = None
