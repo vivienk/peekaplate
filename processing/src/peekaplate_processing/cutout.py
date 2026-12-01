@@ -19,7 +19,7 @@ MODEL = 'u2netp'
 ENGINE = 'rembg-2.0.67'
 
 
-def automatic_mask(image):
+def automatic_mask(image, *, timeout=180):
     with tempfile.TemporaryDirectory(prefix='peekaplate-cutout-') as directory:
         root = Path(directory)
         # Bound inference and its intermediate files while retaining source aspect ratio.
@@ -31,7 +31,7 @@ def automatic_mask(image):
             # unused pymatting alpha-matting kernels in each disposable subprocess,
             # and keep ONNX intra-op threads at 1 to avoid oversubscribing 0.5 vCPU.
             result = subprocess.run([sys.executable, '-m', 'peekaplate_processing.cutout', str(root)],
-                timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 env={**os.environ, 'OMP_NUM_THREADS': '1', 'NUMBA_DISABLE_JIT': '1'}, check=False)
             if result.returncode or (root / 'mask.png').stat().st_size > 2_000_000:
                 raise ValueError('Segmentation failed')

@@ -6289,3 +6289,18 @@ while preserving document errors and the confirmation assertions.
 ```json
 {"kind":"automatic-check-observation","check":"lint","timestamp":"2026-11-30T21:53:18.488Z","exitCode":1}
 ```
+
+## 2026-11-30 — Opaque ingredient illustration from OpenRouter
+
+The production request logged an extraction-side 502. A separate synthetic
+request with the same model returned an RGB PNG with no alpha. Converting it
+to RGBA left all alpha values at 255, so private candidate registration rejected
+it. The opaque PNG regression reproduced this failure. The corrected service
+uses the existing local cutout model before the same validation. The real
+provider PNG produced a private candidate in the local container in 4.35 seconds.
+The production log alone does not identify the data returned on the earlier call.
+
+The cutout deadline parameter changed the pipeline fingerprint checked by the
+diner build. The existing fixture generator verified the original six image
+files and refreshed only `pipeline_sha256` in the fixture manifest. No image
+bytes, layer data, or provenance records changed.
