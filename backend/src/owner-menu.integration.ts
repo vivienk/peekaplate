@@ -1626,7 +1626,18 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     await expect(
       verifyOwnerDish(runtime, actor, venue, id, crypto.randomUUID(), true, 1),
     ).rejects.toMatchObject({ code: 'version_conflict' });
+    await admin.query('DELETE FROM app_private.ingredient_artwork_queue WHERE tenant_id=$1', [
+      venue,
+    ]);
     const verified = await verifyOwnerDish(runtime, actor, venue, id, crypto.randomUUID(), true, 2);
+    expect(
+      (
+        await admin.query(
+          'SELECT tenant_id FROM app_private.ingredient_artwork_queue WHERE tenant_id=$1',
+          [venue],
+        )
+      ).rows,
+    ).toHaveLength(1);
     expect(verified.draft.draft_version).toBe(2);
     expect(verified.draft.verification_status).toBe('verified');
     expect(

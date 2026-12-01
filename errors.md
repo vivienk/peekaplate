@@ -6524,3 +6524,46 @@ inside the checkout; moving artifacts outside the repository restored lint.
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T07:19:12.764Z","exitCode":1}
 ```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:51:33.813Z","exitCode":1}
+```
+
+## 2026-12-01 confirmed dish artwork regression
+
+`pnpm verify test:db` reproduced provider calls for unverified drafts in both
+upload and background paths, and missing queue work after verification.
+The claim now requires verification and the verification transaction queues the
+venue. Regression cases live in ingredient-artwork-generation.integration.ts
+and owner-menu.integration.ts. The first run also caught a fixture INSERT whose
+new verification column lacked a value; the synthetic fixture was corrected.
+
+Context refresh initially rejected a backend summary over its length limit; condensed the added description before refreshing.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T09:52:41.377Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T09:53:35.540Z","exitCode":1}
+```
+
+The follow-up unit/type checks exposed stale installed workspace dependencies
+after moving to develop (UI could not resolve its declared contracts/three
+dependencies). Restore the frozen lockfile installation before rerunning.
+The strict owner-approval test double also needed the verification queue INSERT
+and SAVEPOINT commands; real database coverage verifies their behavior.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T09:55:33.194Z","exitCode":1}
+```
+
+After the frozen install, lint/types and 2,963 unit tests passed. One existing
+app-site script test hit macOS /var versus /private/var temporary-path aliases
+when checking source/output overlap. Rerun with canonical TMPDIR=/private/tmp;
+no app-site implementation is changed in this icon-trigger patch.
+The real database lane passed all 246 integration tests and its local smoke check.

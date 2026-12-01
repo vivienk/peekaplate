@@ -528,7 +528,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Ingredient art uses confirmed drafts and current corrections; confirmation queues the venue. Approval requires verified published labels.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -826,7 +826,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "b938bc0e18db5a76fc7e2f591435da73ae6b2835461f224ab855aa4962bb1388"
+      "sourceFingerprint": "b26b7fa6b31d512a7139e26274177f4994a7a694c88b7175d8a0f45094e08fbc"
     },
     {
       "id": "database",
@@ -1206,7 +1206,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "9c21ffabc9484a28e2c0130888d65538cc820066028b2be40462c5ef337847ec"
+      "sourceFingerprint": "393678b72b2dc4fe3fbc65b1e864fde83a335a6eb48954a8714768996dffe788"
     },
     {
       "id": "assets",
@@ -1241,24 +1241,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-29",
-      "modules": [
-        "contracts",
-        "backend",
-        "console",
-        "diner",
-        "processing"
-      ],
-      "summary": "The owner flow shares one approved 2.5D composition path and a private diner renderer in S13. Upload review uses separate private ingredient artwork candidates.",
-      "files": [
-        "docs/unified-portion-composition.md",
-        "docs/adr/0022-approved-estimated-composition.md",
-        "docs/ingredient-icon-pipeline.md",
-        "docs/owner-diner-preview.md"
-      ],
-      "next": "Verify S09 composition and S13 private preview on the merged candidate. Ingredient art requires its own migration and OCR service readiness. Real-image and provider evidence remain separate."
-    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1392,6 +1374,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/menu-review.spec.ts"
       ],
       "next": "Verify remove and restore on a disposable production draft."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Icon generation claims require owner-confirmed dishes for both upload and scheduled requests. Verification requeues the venue; existing approved-label reuse and published-menu artwork mapping remain unchanged.",
+      "files": [
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/owner-menu.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts",
+        "backend/src/owner-menu.integration.ts"
+      ],
+      "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     }
   ]
 }
