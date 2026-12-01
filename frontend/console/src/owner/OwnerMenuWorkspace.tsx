@@ -108,9 +108,12 @@ function SavedDishThumbnail({
     [],
   );
   useEffect(() => {
-    if (!photoId || !thumbnail.current || objectUrl.current) return;
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    objectUrl.current = null;
+    setUrl(null);
+    if (!photoId || !thumbnail.current) return;
     let disposed = false;
-    // These are private originals. Read each one only when its menu row scrolls into view.
+    // Read private prepared cutouts only when their menu row scrolls into view.
     const observer = new IntersectionObserver(([entry]) => {
       if (disposed || !entry?.isIntersecting) return;
       observer.disconnect();
@@ -276,6 +279,12 @@ export function OwnerMenuWorkspace({
     dish: ReturnType<typeof draftToReviewDish>;
     index: number;
   } | null>(null);
+  const [dishRestored, setDishRestored] = useState(false);
+  useEffect(() => {
+    if (view === 'review') return;
+    if (removed) setRemoved(null);
+    if (dishRestored) setDishRestored(false);
+  }, [view, removed, dishRestored]);
   const [details, setDetails] = useState<Details | null>(null);
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [profile, setProfile] = useState<RestaurantProfile | null>(null);
@@ -299,6 +308,34 @@ export function OwnerMenuWorkspace({
     async (draftId: string, photoId: string) => {
       const active = runtime.current;
       if (!active) return null;
+      // Read the saved three-quarter composition; never generate or approve on a list read.
+      try {
+        const portion = await active.client.readDraftPortion(venueId, draftId, photoId);
+        if (!current(active)) return null;
+        if (portion?.status === 'needs_review' && portion.reviewToken) {
+          const image = await active.client.readDraftPortionImage(
+            venueId,
+            draftId,
+            photoId,
+            portion.reviewToken,
+          );
+          const url = URL.createObjectURL(image);
+          try {
+            const preview = new Image();
+            preview.src = url;
+            await preview.decode();
+            return current(active) ? image : null;
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        }
+      } catch (error) {
+        if (!current(active)) return null;
+        // Access denial must not start another private read. Missing/corrupt previews may
+        // still use the original captured photo, as the dish editor and diner do.
+        if (error instanceof OwnerMenuApiError && (error.status === 401 || error.status === 403))
+          throw error;
+      }
       const blob = await active.client.readDraftPhoto(venueId, draftId, photoId);
       return current(active) ? blob : null;
     },
@@ -1171,7 +1208,7 @@ export function OwnerMenuWorkspace({
           state={{
             ...initialReview(reviewDishes),
             removed: removed ? { dish: removed.dish, index: removed.index } : null,
-            notice: removed ? 'removed' : null,
+            notice: removed ? 'removed' : dishRestored ? 'restored' : null,
           }}
           onRemoveDish={(id) =>
             void run(async (active) => {
@@ -1188,6 +1225,7 @@ export function OwnerMenuWorkspace({
                 commandId: command('remove', [id, input]),
               });
               if (!current(active)) return;
+              setDishRestored(false);
               setRemoved({ draft: saved, dish, index: reviewDrafts.indexOf(draft) });
               setVerified(false);
               setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
@@ -1209,10 +1247,15 @@ export function OwnerMenuWorkspace({
               });
               if (!current(active)) return;
               setRemoved(null);
+              setDishRestored(true);
               setDrafts((rows) => rows.map((row) => (row.id === draft.id ? saved : row)));
               refreshLater(active);
             })
           }
+          onDismissNotice={() => {
+            setRemoved((active) => (active === removed ? null : active));
+            setDishRestored(false);
+          }}
           completing={busy}
           onAddDish={() => {
             setEditBack('review');

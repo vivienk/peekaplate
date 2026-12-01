@@ -305,7 +305,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "898553c0263ef093d78a6b7758db20cb542d8d4c7935083e8b22395d476045db"
+      "sourceFingerprint": "8b38adf860b96e82e3f0f1dad90fb39d5a2062fab2c46c54b66dd7183b2b4b0c"
     },
     {
       "id": "console",
@@ -510,7 +510,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/owner-diner-preview.md",
         "frontend/console/src/publish/draft-assets.ts",
         "frontend/console/src/publish/draft-assets.test.ts",
-        "frontend/console/src/owner-menu/PortionSurfacePreview.tsx"
+        "frontend/console/src/owner-menu/PortionSurfacePreview.tsx",
+        "frontend/console/src/owner-dashboard/report-summary.ts",
+        "frontend/console/src/owner-dashboard/report-summary.test.tsx"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -521,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "500bf82940f36bb73d161790c9d59246665cbf52f7147b692de77d97b03c238f"
+      "sourceFingerprint": "c9d235b7ad28d02136f14e055e9c4b6fb87bbbadac43bd801d64883b12005c05"
     },
     {
       "id": "backend",
@@ -824,7 +826,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c61ccd3d04457979dfab7d4f3c9a97990d8f7171fbce445ab9697d8bce63e1bc"
+      "sourceFingerprint": "b938bc0e18db5a76fc7e2f591435da73ae6b2835461f224ab855aa4962bb1388"
     },
     {
       "id": "database",
@@ -1204,7 +1206,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "2ec54fc0eb6bc9707de87b04b452144b1e4eed5489844cdff151387a223e0d00"
+      "sourceFingerprint": "9c21ffabc9484a28e2c0130888d65538cc820066028b2be40462c5ef337847ec"
     },
     {
       "id": "assets",
@@ -1239,47 +1241,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-29",
-      "modules": [
-        "console",
-        "backend"
-      ],
-      "summary": "Screen 6 URL intake keeps its icon spacing, single menu-page hop, shared fetch deadline, and guarded file and Schema.org intake. If no supported file or JSON-LD dishes are found, it can read a bounded static top-level MENU array without executing any scripts. The existing private review job records separate inline_menu_literal provenance and exact dish evidence. Descriptions are plain text; absent currency, ingredient and allergen facts remain unverified.",
-      "files": [
-        "frontend/console/src/onboarding/onboarding.css",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "backend/src/ingestion/intake.ts",
-        "backend/src/ingestion/html-menu.ts",
-        "backend/src/ingestion/static-menu.ts",
-        "backend/src/ingestion/review-bootstrap.ts",
-        "backend/src/ingestion/intake.source.test.ts",
-        "backend/src/retrieval/fetcher.ts",
-        "backend/src/retrieval/security.test.ts"
-      ],
-      "next": "Verify the supported inline source through signed-in production Screen 6 and Review Dishes. Keep imported facts private until the owner verifies them."
-    },
-    {
-      "date": "2026-11-27",
-      "modules": [
-        "console",
-        "backend",
-        "processing"
-      ],
-      "summary": "PR #274 keeps the 240s client timeout and local cutout subprocess settings. After a disconnect, an overlapping retry rechecks R2 across 30s of busy responses within the existing API deadline. Screen 9 reopens previews read-only and generates only when the owner confirms rights for the selected photo and requests generation. Saving for review retains its navigation. Focused local tests cover a late R2 write and unchecked fresh, saved and replacement photos; hosted cutout and publication acceptance remain pending.",
-      "files": [
-        "frontend/console/src/owner-menu/api.ts",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "backend/src/owner-menu-routes.ts",
-        "backend/src/owner-portion-preview.ts",
-        "processing/src/peekaplate_processing/cutout.py",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Deploy updated portion container, API Worker, and console in order, then rerun hosted S09 through Diner View Portion end-to-end QA."
-    },
     {
       "date": "2026-11-29",
       "modules": [
@@ -1365,7 +1326,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "processing"
       ],
-      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 35 degrees, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
+      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 45 degrees above the tabletop in the generated image itself, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "processing/src/peekaplate_processing/angle_normalization.py",
@@ -1404,6 +1365,33 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Review and test the separate branch before merge; production remains unchanged."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "PR326 refreshes the live insight table and action cards, shows saved 2.5D menu thumbnails with original-photo fallback, and keeps a compact Overview evidence period and freshness label. Report cells preserve suppression and unknown outcomes.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
+        "frontend/console/src/owner-dashboard/report-summary.ts",
+        "frontend/console/src/owner-dashboard/report-data.tsx"
+      ],
+      "next": "Verify hosted restaurant assets and live report after deployment; local synthetic checks do not establish production acceptance."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "console"
+      ],
+      "summary": "S10 fades remove and restore notices after inactivity. Pointer hover, keyboard focus, and in-flight commands preserve Undo. Expiry and leaving review clear only the local receipt; the existing versioned remove and restore commands persist results.",
+      "files": [
+        "frontend/console/src/owner/review/MenuReview.tsx",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "tests/e2e/menu-review.spec.ts"
+      ],
+      "next": "Verify remove and restore on a disposable production draft."
     }
   ]
 }

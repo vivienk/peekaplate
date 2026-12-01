@@ -6,8 +6,8 @@ import {
   visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Btn, Icon } from '../owner-dashboard/controls';
 import { createOwnerMenuClient, newCommandId, OwnerMenuApiError } from '../owner-menu/api';
-import { Button } from '../ui';
 import { createOwnerAction } from './owner-actions-api';
 
 type ReviewSuggestion = {
@@ -270,9 +270,15 @@ export function ReportReviewSuggestion({
 
   return (
     <section className="card rpt-act" aria-labelledby={title}>
-      <h3 id={title}>Suggested action</h3>
-      <p>{suggestion.evidence}</p>
-      <p>{suggestion.period}</p>
+      <div className="row" style={{ gap: 10 }}>
+        <h2 id={title}>
+          <Icon n="spark" s={17} /> Suggested action
+        </h2>
+        <span className={`lab ${state.phase === 'saved' ? 'good' : 'st'}`}>
+          <span className="dot" />
+          {state.phase === 'saved' ? 'Approved' : 'Awaiting review'}
+        </span>
+      </div>
       {state.editing ? (
         <div className="stack">
           <label htmlFor={note}>Private review wording</label>
@@ -284,8 +290,15 @@ export function ReportReviewSuggestion({
           />
         </div>
       ) : (
-        <p>{state.text}</p>
+        <p className="rpt-rec">{state.text}</p>
       )}
+      <p className="rpt-why">
+        <b>Why:</b> {suggestion.evidence}
+      </p>
+      <details className="rpt-note">
+        <summary>Evidence period</summary>
+        <p>{suggestion.period}</p>
+      </details>
       {state.phase === 'saved' ? (
         <p role="status">Private review plan saved in Actions.</p>
       ) : state.phase === 'changed' ? (
@@ -304,12 +317,15 @@ export function ReportReviewSuggestion({
           )}
           <div className="row">
             {!state.editing && state.phase === 'review' && (
-              <Button variant="outline" onClick={review.startEditing}>
+              <Btn kind="outlined" size="md" icon="edit" onClick={review.startEditing}>
                 Edit wording
-              </Button>
+              </Btn>
             )}
             {approvalAvailable && (
-              <Button
+              <Btn
+                kind="primary"
+                size="md"
+                icon="check"
                 disabled={state.phase === 'saving' || !validNote}
                 onClick={() => void approve()}
               >
@@ -318,11 +334,11 @@ export function ReportReviewSuggestion({
                   : state.phase === 'retry'
                     ? 'Retry approval'
                     : 'Approve'}
-              </Button>
+              </Btn>
             )}
-            <Button variant="text" disabled={state.phase === 'saving'} onClick={review.dismiss}>
+            <Btn kind="text" size="md" disabled={state.phase === 'saving'} onClick={review.dismiss}>
               Dismiss
-            </Button>
+            </Btn>
           </div>
         </>
       )}
