@@ -1663,43 +1663,46 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     ).toBe('verified');
   });
 
-  it('retention scopes restricted reads and distinguishes pending and orphaned portion files', async () => {
-    const draftId = crypto.randomUUID();
-    await save(draftId);
-    const photo = await storeDraftPhoto(
-      runtime,
-      actor,
-      venue,
-      draftId,
-      image(),
-      'image/png',
-      async () => {},
-    );
-    const pending = `${previewKey(venue, draftId, photo.id, photo.source_hash)}/record.json`;
-    const orphan = `${previewKey(venue, draftId, crypto.randomUUID(), photo.source_hash)}/record.json`;
-    const storage = {
-      list: async ({ prefix }: { prefix: string }) => ({
-        objects: [photo.storage_key, pending, orphan]
-          .filter((key) => key.startsWith(prefix))
-          .map((key) => ({ key, uploaded: new Date(0) })),
-      }),
-      get: async () => null,
-      put: async () => {},
-      delete: vi.fn(async () => {}),
-    };
-    const result = await cleanupStagedMenuPhotos({
-      storage,
-      client: runtime,
-      retentionConfig: { orphanGraceDays: 1 },
-    });
-    expect(result.protectedPending).toBe(2);
-    expect(result.orphansDeleted).toBe(1);
-    expect(storage.delete).toHaveBeenCalledExactlyOnceWith(orphan);
-    expect(
-      (await runtime.query("SELECT current_setting('app.tenant_id',true) AS tenant")).rows[0]
-        .tenant,
-    ).toBe('');
-  });
+  it.each([undefined, 1, 2, 3] as const)(
+    'retention scopes pending and orphaned portion files (version %s)',
+    async (version) => {
+      const draftId = crypto.randomUUID();
+      await save(draftId);
+      const photo = await storeDraftPhoto(
+        runtime,
+        actor,
+        venue,
+        draftId,
+        image(),
+        'image/png',
+        async () => {},
+      );
+      const pending = `${previewKey(venue, draftId, photo.id, photo.source_hash, version ? {} : undefined, version)}/record.json`;
+      const orphan = `${previewKey(venue, draftId, crypto.randomUUID(), photo.source_hash, version ? {} : undefined, version)}/record.json`;
+      const storage = {
+        list: async ({ prefix }: { prefix: string }) => ({
+          objects: [photo.storage_key, pending, orphan]
+            .filter((key) => key.startsWith(prefix))
+            .map((key) => ({ key, uploaded: new Date(0) })),
+        }),
+        get: async () => null,
+        put: async () => {},
+        delete: vi.fn(async () => {}),
+      };
+      const result = await cleanupStagedMenuPhotos({
+        storage,
+        client: runtime,
+        retentionConfig: { orphanGraceDays: 1 },
+      });
+      expect(result.protectedPending).toBe(2);
+      expect(result.orphansDeleted).toBe(1);
+      expect(storage.delete).toHaveBeenCalledExactlyOnceWith(orphan);
+      expect(
+        (await runtime.query("SELECT current_setting('app.tenant_id',true) AS tenant")).rows[0]
+          .tenant,
+      ).toBe('');
+    },
+  );
 
   it('HTTP verification requires authority and reviewed version before accepting the draft', async () => {
     const id = crypto.randomUUID();
