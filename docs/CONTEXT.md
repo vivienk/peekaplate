@@ -310,7 +310,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. One rights-confirmed photo starts composition. Optional references require confirmation. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D uploads run independently of text saves and ingredient review, preserving edits with upload progress. Continue saves all edits; reopen to approve the photo-bound preview.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -523,12 +523,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "43d3ea7005604e6c10b3634c90455d36e05a4529a2c519d4d1e282f18ee912b1"
+      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, and select automatic references explicitly. Approval/export require the active saved photo.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -812,7 +812,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/wrangler.ocr.production.jsonc",
         "backend/src/portion-angle-provider.ts",
         "backend/src/portion-angle-provider.test.ts",
-        "backend/src/portion-angle-provider.workerd-harness.ts"
+        "backend/src/portion-angle-provider.workerd-harness.ts",
+        "migrations/20261201010000_private_photo_preview_drafts.sql"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -826,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "31a306b9de92566254cf955a5e3a554e0afc15e308bfa911f92a4ec8694585d0"
+      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
     },
     {
       "id": "database",
@@ -1206,7 +1207,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "9c21ffabc9484a28e2c0130888d65538cc820066028b2be40462c5ef337847ec"
+      "sourceFingerprint": "8ab4b07b962f515220bb1c56654a985eebe58aa89ee472d02fd3369c51d05267"
     },
     {
       "id": "assets",
@@ -1241,42 +1242,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-29",
-      "modules": [
-        "contracts",
-        "backend",
-        "console",
-        "diner",
-        "processing"
-      ],
-      "summary": "The owner flow shares one approved 2.5D composition path and a private diner renderer in S13. Upload review uses separate private ingredient artwork candidates.",
-      "files": [
-        "docs/unified-portion-composition.md",
-        "docs/adr/0022-approved-estimated-composition.md",
-        "docs/ingredient-icon-pipeline.md",
-        "docs/owner-diner-preview.md"
-      ],
-      "next": "Verify S09 composition and S13 private preview on the merged candidate. Ingredient art requires its own migration and OCR service readiness. Real-image and provider evidence remain separate."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "contracts",
-        "backend",
-        "console"
-      ],
-      "summary": "Owner chat uses the PR172 conversation and suggestions and #311 metrics. Undated questions read full retained venue history by default. Explicit date questions use the signed UTC range; comparisons to the previous period use a separate Latest report. Lifetime references bind the authorized history start and settlement anchor. The lifetime aggregate recomputes distinct cohorts without a comparison baseline or daily series. Dashboard filters leave independent turns and pending requests in place. Venue or account changes clear the thread.",
-      "files": [
-        "frontend/console/src/owner/OwnerChat.tsx",
-        "frontend/console/src/owner/owner-chat.css",
-        "packages/contracts/src/owner-analysis.ts",
-        "backend/src/owner-ai/questions.ts",
-        "frontend/console/src/owner/OwnerWorkspace.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Deploy the question API before the console so the signed response negotiation and CORS allowlist are in place. Validate dated questions from Latest on a QA restaurant after release."
-    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1392,6 +1357,38 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/menu-review.spec.ts"
       ],
       "next": "Verify remove and restore on a disposable production draft."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "console"
+      ],
+      "summary": "Separated private 2.5D upload/generation from dish-text saves and ingredient review. Blank new draft identities do not persist unreviewed text. Upload progress, unsaved edits, active-photo approval/export and rejected-photo guards are covered by focused tests. Hosted acceptance remains pending.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "backend/src/owner-menu-routes.ts",
+        "backend/src/owner-menu.integration.ts",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Review the separate branch and validate hosted real-photo generation before merge/deployment."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "console",
+        "backend"
+      ],
+      "summary": "Coordinator fixes isolate private uploads from accepted dish state and menu readiness, hide unsaved preview identities, explicitly generate automatic reference previews, and clarify full-save approval flow. Save replays the same private upload after a lost response. Automatic v3 artifacts preserve published v2 originals; public delivery requires an exact approved snapshot. DB regressions cover state preservation, staging replay/readiness and legacy cache selection; browser coverage includes retry and explicit save/reopen/approve. Production unchanged.",
+      "files": [
+        "backend/src/owner-menu.ts",
+        "backend/src/owner-menu-routes.ts",
+        "backend/src/ingestion/repository.ts",
+        "migrations/20261201010000_private_photo_preview_drafts.sql",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Run final full CI and preview acceptance; merge #333 then #334 only after human approval of final commits."
     }
   ]
 }

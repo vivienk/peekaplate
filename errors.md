@@ -6535,3 +6535,132 @@ reason was absent. The fix preserves only shared allowlisted codes; unknown and
 legacy reasons become `processing_failed`. It does not infer a historical
 production cause or automatically retry generation. Regression coverage exercises
 persistence, authenticated read, client parsing, safe copy and unsaved edit retention.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T09:12:10.368Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:12:52.474Z","exitCode":1}
+```
+
+## 2026-12-01 · 2.5D generation coupled to full dish save
+
+A stale text revision prevented the save-and-generate action from reaching the
+processor. The focused browser reproducer timed out waiting for generation.
+Generation now uses draft-owned private photo uploads without saving text or
+requiring ingredient review. Progress includes uploading; approval/export still
+require the active saved photo. Browser assertions were updated for retained dirty
+edits and their leave confirmation. An initial typecheck caught nullable photo
+lookup narrowing and was corrected. The first DB run lacked Docker on the explicit
+PATH; the rerun includes its installed directory.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T09:15:39.680Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T09:17:20.537Z","exitCode":1}
+```
+
+Independent review found a second ingredient/allergen guard in DishEditor.
+The proposed-suggestions browser regression failed before removing that wrapper
+guard and passed afterward. Context summaries were shortened to the graph's
+1000-character limit; refreshed context and documentation checks pass.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:47:50.578Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T09:49:40.931Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:52:05.536Z","exitCode":1}
+```
+
+## 2026-12-01 · Private preview staging must not mutate reviewed menu state
+
+The coordinator review found that ordinary uploads reopen accepted drafts, while
+blank ordinary draft identities leak into menu readiness. Both database regressions
+failed before the fix (missing staging identity and accepted-to-pending mutation).
+Private preview uploads now retain accepted state and use hidden version-zero
+identities until first explicit save. Replay includes upload purpose in its hash.
+An initial staging INSERT needed an explicit UUID cast; cached-image regression
+fixtures needed their layers copied with the record. Five old browser expectations
+still assumed automatic text saves and were updated to assert explicit-save behavior.
+Legacy-reference generation now selects its own generated cache explicitly.
+
+The final review extended the hidden-stage filter to setup, preparation and
+publication readiness; list filtering alone was insufficient. Save now uses the
+same private upload purpose as generation, so a committed upload with a lost
+response replays instead of conflicting. Explicit automatic generation also rejects
+an original-angle cache; its unit regression failed before that guard. The browser
+lost-response and save/reopen/approve regressions pass. A generated-cache integration
+fixture initially reused the source hash, violating existing provenance validation;
+it now supplies a distinct synthetic reference hash without relaxing the schema.
+An approved original-angle cache also reproduced invalid_approval after replacement.
+Automatic regeneration now removes the old private approval before changing layers
+and checks generated provenance in the response. The regression passes with fresh
+approval required; all 26 processor tests pass.
+Final independent review found that deleting a historical approval could revoke
+already-published asset delivery. That attempted correction is superseded: explicit
+automatic generation now writes a separate v3 namespace, leaving old records, layers
+and approvals intact. Published delivery resolves an exact approved manifest across
+historical and new namespaces. Regressions cover approved original preservation,
+v2/v3 published delivery, and failed private generation beside a published original.
+Concurrent broad local runs exceeded deadlines; reruns are sequential. The script
+suite on macOS requires canonical TMPDIR=/private/tmp to avoid the pre-existing
+symlink-path assertion mismatch in prepare-app-site.test.mjs.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:55:22.170Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T09:57:19.505Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:e2e:workspace","timestamp":"2026-12-01T10:01:48.894Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T10:02:11.516Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T10:11:09.701Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T10:13:06.458Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T10:16:51.122Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T10:22:08.889Z","exitCode":2}
+```
+
+The final snapshot lookup now passes the existing default composition version (2)
+explicitly instead of an undefined optional property, satisfying exact optional types.
+The stale generation-button assertion now matches the accurate preview-only label.

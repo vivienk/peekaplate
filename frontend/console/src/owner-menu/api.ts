@@ -575,18 +575,23 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${useOriginalAngle ? '?angle=original' : ''}`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${useOriginalAngle ? '?angle=original' : '?reference=generated'}`,
         ),
         { method: 'POST', timeoutMs: PORTION_TIMEOUT_MS },
         (body) => portionReview(body, draftId, photoId),
       );
     },
-    async readDraftPortion(venueId: string, draftId: string, photoId: string) {
+    async readDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      automaticReference = false,
+    ) {
       try {
         return await request(
           venuePath(
             venueId,
-            `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion`,
+            `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${automaticReference ? '?reference=generated' : ''}`,
           ),
           { method: 'GET' },
           (body) => portionReview(body, draftId, photoId),
@@ -629,11 +634,12 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       draftId: string,
       photoId: string,
       reviewToken: string,
+      automaticReference = false,
     ): Promise<PortionSurface> {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}&surface=1`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}&surface=1`,
         ),
         { method: 'GET' },
         (body) => {
@@ -662,11 +668,12 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       draftId: string,
       photoId: string,
       reviewToken: string,
+      automaticReference = false,
     ): Promise<Blob> {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}`,
         ),
         { method: 'GET', blob: true },
         (body) => {
@@ -916,6 +923,7 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       draftId: string,
       photo: Blob,
       idempotencyKey: string,
+      previewOnly = false,
     ): Promise<DraftPhoto> {
       if (!['image/jpeg', 'image/png'].includes(photo.type))
         throw new OwnerMenuApiError(0, 'unsupported_media_type');
@@ -923,7 +931,10 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       if (photo.size === 0) throw new OwnerMenuApiError(0, 'invalid_request');
       if (!IDEMPOTENCY_KEY.test(idempotencyKey)) throw new OwnerMenuApiError(0, 'invalid_request');
       return request(
-        venuePath(venueId, `/drafts/${encodeURIComponent(draftId)}/photos`),
+        venuePath(
+          venueId,
+          `/drafts/${encodeURIComponent(draftId)}/photos${previewOnly ? '?purpose=preview' : ''}`,
+        ),
         {
           method: 'POST',
           upload: true,

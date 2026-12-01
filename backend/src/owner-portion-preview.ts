@@ -21,7 +21,7 @@ export function previewKey(
   photoId: string,
   sourceHash: string,
   composition?: { reference_photo_id?: string | undefined },
-  version: 1 | 2 = 2,
+  version: 1 | 2 | 3 = 2,
 ) {
   for (const value of [venueId, draftId, photoId]) {
     if (!id.test(value)) throw new Error('invalid_identity');
@@ -170,6 +170,7 @@ export async function processPrivateDishPhoto(input: {
     referenceKey?: string;
     referenceSize?: number;
     useOriginalAngle?: boolean;
+    requireGeneratedAngle?: boolean;
   };
   busyRetryDelaysMs?: readonly number[];
 }) {
@@ -186,10 +187,22 @@ export async function processPrivateDishPhoto(input: {
     // Recheck R2 through the full 30s the disconnected request can still finish.
     busyRetryDelaysMs = [2_000, 4_000, 6_000, 6_000, 6_000, 6_000],
   } = input;
-  const key = previewKey(venueId, draftId, photoId, sourceHash, composition);
+  const key = previewKey(
+    venueId,
+    draftId,
+    photoId,
+    sourceHash,
+    composition,
+    composition?.requireGeneratedAngle ? 3 : 2,
+  );
   const readReady = async () => {
     const record = await readPrivatePortion(bucket, key);
     if (record?.status !== 'needs_review') return null;
+    if (
+      composition?.requireGeneratedAngle &&
+      record.portion?.composition?.normalization !== 'generated'
+    )
+      return null;
     if (composition?.useOriginalAngle && record.portion?.composition?.normalization !== 'original')
       throw new Error('another_angle_already_processed');
     return record;
@@ -308,6 +321,7 @@ export async function processPrivateDishPhoto(input: {
     (!portion.composition ||
       portion.composition.source_sha256 !== sourceHash ||
       portion.composition.reference_photo_id !== composition.reference_photo_id ||
+      (composition.requireGeneratedAngle && portion.composition.normalization !== 'generated') ||
       (composition.useOriginalAngle && portion.composition.normalization !== 'original') ||
       (composition.referenceHash &&
         portion.composition.reference_sha256 !== composition.referenceHash))

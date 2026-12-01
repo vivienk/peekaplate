@@ -438,6 +438,28 @@ describe('timeouts', () => {
     }
   });
 
+  it('keeps explicit automatic-reference reads separate from legacy saved previews', async () => {
+    const record = {
+      status: 'needs_review',
+      reviewToken: 'b'.repeat(64),
+      dish_id: JOB,
+      draft_revision_id: JOB,
+      approved: false,
+    };
+    const { api, calls } = client(
+      Array.from({ length: 3 }, () => ({ status: 200, body: { portionReview: record } })),
+    );
+    await api.generateDraftPortion(VENUE, JOB, JOB);
+    await api.readDraftPortion(VENUE, JOB, JOB, true);
+    await api.readDraftPortion(VENUE, JOB, JOB);
+    expect(calls.map((call) => new URL(call.url).searchParams.get('reference'))).toEqual([
+      'generated',
+      'generated',
+      null,
+    ]);
+    expect(calls.map((call) => call.init.method)).toEqual(['POST', 'GET', 'GET']);
+  });
+
   it('gives portion generation longer than the 220s server bound without raising regular upload timeouts', async () => {
     vi.useFakeTimers();
     const hanging = ((_url: string, init: RequestInit) =>
