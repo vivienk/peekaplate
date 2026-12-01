@@ -1,0 +1,108 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Bindings } from './index';
+import { generateNextCandidate } from './ingredient-artwork-generation';
+
+const venue = '11111111-1111-4111-8111-111111111111';
+const reservationId = '33333333-3333-4333-8333-333333333333';
+
+// Mirrors the queries claimCandidate runs. Only the reservation insert returns a row.
+function database() {
+  const query = vi.fn(async (sql: string, _params?: unknown[]) => {
+    if (sql.includes('ingredient_artwork_attempts_today')) return { rows: [{ count: 0 }] };
+    if (sql.includes('per_job')) return { rows: [{ per_job: 0, per_day: 0 }] };
+    if (sql.includes('app_private.dish_drafts'))
+      return { rows: [{ ingredients: ['cheese', 'rice'] }] };
+    if (sql.includes('INSERT INTO app_private.ingredient_artwork_generation'))
+      return {
+        rows: [{ id: reservationId, label: 'cheese', status: 'generating', expected_version: 0 }],
+      };
+    return { rows: [] };
+  });
+  return { query };
+}
+
+function environment() {
+  const bucket = { get: vi.fn(), put: vi.fn() };
+  const env = {
+    EXTRACTION_SERVICE_URL: 'https://extraction.example.invalid',
+    EXTRACTION_SERVICE_SECRET: 'synthetic-secret',
+    INGREDIENT_ARTWORK_BUCKET: bucket,
+  } as unknown as Bindings;
+  return { env, bucket };
+}
+
+type Logged = { stage: string; reason: string; httpStatus?: number };
+
+describe('generateNextCandidate provider failure', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const failures: Array<[string, () => Promise<Response>, Logged]> = [
+    [
+      'an HTTP error from the extraction service',
+      async () => new Response('boom', { status: 500 }),
+      { stage: 'request', reason: 'generation_failed', httpStatus: 500 },
+    ],
+    [
+      'a network failure',
+      async () => {
+        throw new Error('connection reset');
+      },
+      { stage: 'request', reason: 'unexpected_error' },
+    ],
+    [
+      'a candidate for a different label',
+      async () =>
+        new Response(JSON.stringify({ label: 'onion', status: 'needs_review' }), { status: 200 }),
+      { stage: 'validate', reason: 'wrong_candidate', httpStatus: 200 },
+    ],
+  ];
+
+  it.each(failures)(
+    'marks the reservation failed, logs a safe reason and stores nothing after %s',
+    async (_name, respond, expected) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const db = database();
+      const { env, bucket } = environment();
+      const fetcher = vi.fn(respond);
+
+      // The attempt still counts as processed so the caller moves on to the next label.
+      await expect(
+        generateNextCandidate(db as never, null, venue, null, env, fetcher as never),
+      ).resolves.toBe(true);
+
+      // One paid request, never retried automatically.
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      const [endpoint, init] = fetcher.mock.calls[0] as unknown as [URL, RequestInit];
+      expect(endpoint.href).toBe('https://extraction.example.invalid/v1/ingredient-icons/generate');
+      expect(JSON.parse(String(init.body))).toEqual({ label: 'cheese' });
+
+      // No candidate object is written.
+      expect(bucket.put).not.toHaveBeenCalled();
+
+      // The cause is logged once as a fixed reason code, with no label, secret or provider text.
+      expect(log).toHaveBeenCalledTimes(1);
+      const logged = String(log.mock.calls[0]?.[0]);
+      expect(JSON.parse(logged)).toEqual({
+        event: 'ingredient_artwork_generation_failed',
+        reservationId,
+        ...expected,
+      });
+      for (const sensitive of ['synthetic-secret', 'cheese', 'boom', 'connection reset'])
+        expect(logged).not.toContain(sensitive);
+
+      // The reservation ends as failed, never needs_review.
+      const updates = db.query.mock.calls.filter(([sql]) =>
+        sql.includes('UPDATE app_private.ingredient_artwork_generation'),
+      );
+      expect(updates).toHaveLength(1);
+      expect(updates[0]?.[0]).toContain("status='failed'");
+      expect(updates[0]?.[1]).toEqual([venue, reservationId]);
+      expect(db.query.mock.calls.some(([sql]) => sql.includes("status='needs_review'"))).toBe(
+        false,
+      );
+
+      // The failure update is committed, so the attempt stays recorded against the budget.
+      expect(db.query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+    },
+  );
+});

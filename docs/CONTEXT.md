@@ -800,6 +800,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "migrations/20261130120000_ingredient_artwork_candidates.sql",
         "backend/src/ingredient-artwork-generation.ts",
         "backend/src/ingredient-artwork-generation.integration.ts",
+        "backend/src/ingredient-artwork-generation.test.ts",
         "migrations/20261130010000_ingredient_artwork_generation.sql",
         "backend/wrangler.ocr.production.jsonc",
         "backend/src/portion-angle-provider.ts",
@@ -818,7 +819,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "763cefe93098bb86f6842e17196c06c617d6e2cf1f47b6527b4d488e00b5898e"
+      "sourceFingerprint": "08f43b7d86096d5cc3fe32f829b10753ba202693422ef6fbcfcf86bc48f31cf2"
     },
     {
       "id": "database",
