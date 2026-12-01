@@ -799,7 +799,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/bundle-producer/approved-visuals.ts",
         "backend/src/bundle-producer/approved-visuals.test.ts",
         "backend/src/ingredient-artwork-autogen.ts",
-        "processing/src/peekaplate_processing/ingredient_openai.py",
+        "backend/src/ingredient-artwork-luna.ts",
+        "backend/src/ingredient-artwork-luna.test.ts",
         "migrations/20261130130000_ingredient_artwork_luna_fallback.sql",
         "migrations/20261130120000_ingredient_artwork_candidates.sql",
         "backend/src/ingredient-artwork-generation.ts",
@@ -823,7 +824,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "a74b0c4719a9c93c6ac41274bda04f4c8630f99c61e68fe41d801a678417457c"
+      "sourceFingerprint": "cad26c56236ff25df328e34ba754462f7a4b9b134b17ccdb4ab661aeca117a4f"
     },
     {
       "id": "database",
@@ -1203,7 +1204,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "f93c623aae2b59c18361eb67f5625ddf62ee96912d87879d490d0457db869e52"
+      "sourceFingerprint": "0141f1bb345fbccc42e42b085e611e8047040f7c56f842f1649324f7e2ca0a31"
     },
     {
       "id": "assets",
@@ -1382,13 +1383,13 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "summary": "The scheduler validates private artwork and approves exact labels in hash-verified published menus. The optional Luna image fallback claims one separately metered call per published label after an explicit extractor failure. Artwork does not change recipes, allergens, or menu publication.",
       "files": [
         "backend/src/ingredient-artwork-autogen.ts",
-        "processing/src/peekaplate_processing/ingredient_openai.py",
+        "backend/src/ingredient-artwork-luna.ts",
         "backend/src/ingredient-artwork.ts",
         "backend/src/owner-prepare.integration.ts",
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "tests/e2e/owner-workspace.spec.ts"
       ],
-      "next": "Apply the fallback reservation migration before deploying the extractor and API. Enable Luna with the scoped key after release approval, then verify a published QA label gains artwork without owner interaction."
+      "next": "Apply the fallback reservation migration before deploying the extractor and API. Verify the existing owner AI project's image-tool access, then enable the exact QA scope and check published artwork."
     },
     {
       "date": "2026-11-30",
