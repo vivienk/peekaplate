@@ -1038,7 +1038,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Providers receive strict V4Batch; vision never upgrades allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Private asset helpers verify hashes; Tripo allows two download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Offline checks establish neither real-menu accuracy, physical scale nor hosted acceptance. Google AI Studio and OpenRouter enforce V4Batch. Authenticated ingredient art preserves private review and provenance.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Providers receive strict V4Batch; vision never upgrades allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Private asset helpers verify hashes; Tripo allows two download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Offline checks establish neither real-menu accuracy, physical scale nor hosted acceptance. Google AI Studio and OpenRouter enforce V4Batch. Authenticated ingredient art cuts out opaque images before private review.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1186,7 +1186,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "8d014a274004d17d97876bca351933fa92192ad8b7ce63f101ef1beda3607e63"
+      "sourceFingerprint": "0d4247f58f3e4966dd05bd1888226f43d5fcd679d18484dcec10e356de5c061c"
     },
     {
       "id": "assets",
@@ -1388,14 +1388,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend"
+        "backend",
+        "processing"
       ],
-      "summary": "Live acceptance found that reviewed ingredient corrections were omitted from generation eligibility. Claims now use the active review for the matching tenant/job/candidate and can process older drafts without placeholder rows. Ingredient facts, artwork approvals and published menus remain unchanged.",
+      "summary": "Claims use OCR ingredients and active owner corrections for the matching tenant/job/candidate, including older drafts without placeholders. The processor uses the existing cutout model to normalize opaque provider images before PNG validation and private review. Ingredient facts, spend limits, artwork approvals and published menus remain unchanged.",
       "files": [
         "backend/src/ingredient-artwork-generation.ts",
-        "backend/src/ingredient-artwork-generation.integration.ts"
+        "backend/src/ingredient-artwork-generation.integration.ts",
+        "processing/src/peekaplate_processing/ingredient_icon_service.py",
+        "processing/src/peekaplate_processing/cutout.py",
+        "processing/tests/test_ingredient_icon_service.py"
       ],
-      "next": "Run database regressions, independent review and live provider acceptance before enabling background generation."
+      "next": "After an approved extraction image rollout, verify a fresh extracted label reaches owner review before any deliberate recovery of earlier failed reservations."
     }
   ]
 }

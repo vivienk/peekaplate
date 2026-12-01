@@ -537,6 +537,13 @@ A request asks for one 512-resolution square image, inline bytes only, with no
 automatic retries. Direct Gemini remains available when neither OpenRouter key is configured. Provider/model provenance stays exact; image validation and explicit
 owner approval remain required. There is no fallback paid call after a failure.
 
+The image model can return an opaque PNG even when asked for transparency. The
+processor separates the subject with its existing local cutout model before
+validating and saving the private PNG. Cutout has a 20-second subprocess deadline
+and adds no provider call. Transparent source images take the existing path.
+A failed cutout creates no candidate image. Existing failed reservations remain
+in the spend ledger and require reconciliation before any deliberate retry.
+
 The staging extraction workflow copies the staging-environment OPENROUTER_API_KEY secret
 into the Worker as INGREDIENT_OPENROUTER_API_KEY using a temporary mode-600 secrets file during the existing
 reviewed-main deployment. The dedicated secret belongs to the container environment
