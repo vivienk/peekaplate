@@ -4740,7 +4740,8 @@ for (const width of [1440, 390]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 1052 });
-    await fixture(context, true);
+    const state = await fixture(context, true);
+    state.published = () => true;
     const { preparedMenu } = await preparedPublication(context);
     const headers = {
       'Access-Control-Allow-Origin': origin,

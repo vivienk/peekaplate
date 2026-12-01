@@ -6317,3 +6317,27 @@ notice stays absent while the calendar chart still shows its day labels.
 ```json
 {"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T06:59:53.199Z","exitCode":1}
 ```
+
+The full check passed lint/types and 2,933 unit tests; one synthetic-activity test
+timed out under concurrent browser/build load and passed in isolation. Script
+tests, context/docs checks and builds passed separately. The initial browser
+run passed 104/110: one portion-read count assertion needed to include list reads;
+remaining failures involved timeouts or a Vite reload during local edits. The
+new visual fixture initially lacked the published-workspace flag required for
+action approval; its published menu alone was insufficient. The fixture now
+sets both, preserving the existing production approval guard.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T07:05:04.499Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T07:07:09.567Z","exitCode":1}
+```
+
+The stable follow-up browser run passed all ten selected cases, including all
+six initial failures plus thumbnail fallback and the new 1440px/390px report
+checks. An extra lint observation came from a temporary browser-output directory
+inside the checkout; moving artifacts outside the repository restored lint.
