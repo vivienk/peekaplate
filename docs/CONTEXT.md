@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Signed owner checks share a request and reuse the same confirmed token for up to five minutes. Workspace loads separately. Analytics shares dates per owner/restaurant. Chat keeps validated values and scroll across routes and retries with the original report dates. Demo suggestions stay in their thread. KPIs preserve gaps. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require approval, ingredient edits recheck allergens and dismissals persist. One photo starts composition after rights review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code and shares the diner renderer. Staging/local retain entry steps. Typed allergen aliases match stored codes. OCR and typed ingredients share private art review.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Signed owner checks reuse confirmed tokens for five minutes; workspace loads separately. Analytics shares owner/restaurant dates; chat preserves validated values and dates across routes/retries. KPIs preserve gaps; San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels. Suggestions require approval; edits recheck allergens. Rights-reviewed photos start composition; references need confirmation; reopening is read-only. S05 creates restaurants; production confirmation returns to sign-in. S13 verifies its diner URL/QR and shares the renderer. OCR/typed ingredients share private art review. Menu thumbnails read private 2.5D compositions with photo fallback, never generation. Live insight summaries/tables use visible report cells; action cards lead with recommendations and evidence. Overview omits period/freshness banners.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -503,7 +503,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/IngredientArtwork.tsx",
         "docs/owner-diner-preview.md",
         "frontend/console/src/publish/draft-assets.ts",
-        "frontend/console/src/publish/draft-assets.test.ts"
+        "frontend/console/src/publish/draft-assets.test.ts",
+        "frontend/console/src/owner-dashboard/report-summary.ts",
+        "frontend/console/src/owner-dashboard/report-summary.test.tsx"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -514,7 +516,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "ae28612568ac459007c650773426bbd0dbbe8f18f833932085d1536961a01a2a"
+      "sourceFingerprint": "3338b6325b7f10b4cd745521daab3ab2ccc52e5f1e587b1ab5d65434b37ffff8"
     },
     {
       "id": "backend",
@@ -1225,26 +1227,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-11-29",
-      "modules": [
-        "contracts",
-        "backend",
-        "console",
-        "diner"
-      ],
-      "summary": "S09 can independently confirm a captured three-quarter photo for the selected primary. Manual and extracted review retain it on the approved revision. S13 checks the current dish and both protected assets before publishing. The diner verifies the capture and can switch to interactive 2.5D or the original photo. Menu, Detail, Compare and Saved prefer the verified published angle, then a verified single foreground from the legacy manifest, then the original photo and placeholder. List work waits for viewport proximity, and leaving a surface aborts verification and releases its images. Detail wraps long text such as published photo-credit URLs at narrow widths.",
-      "files": [
-        "packages/contracts/src/portion-angle.ts",
-        "backend/src/owner-prepare.ts",
-        "backend/src/owner-prepare.integration.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/diner/src/menu/portionPreview.ts",
-        "frontend/diner/src/menu/dishImage.ts",
-        "tests/e2e/portion.spec.ts"
-      ],
-      "next": "Roll out the compatible diner before the API and console. Publish a same-plate real capture pair on the production QA menu and check both the capture and 2.5D."
-    },
-    {
       "date": "2026-11-25",
       "modules": [
         "contracts",
@@ -1403,6 +1385,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_ingredient_icon_service.py"
       ],
       "next": "After an approved extraction image rollout, verify a fresh extracted label reaches owner review before any deliberate recovery of earlier failed reservations."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "PR326 extends missing-value wording with saved 2.5D menu thumbnails, simplified Overview notices, and PR172-style live report summary/table/action cards. Report cells retain suppression and unknown outcomes; thumbnail reads never generate, approve, or publish.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
+        "frontend/console/src/owner-dashboard/report-summary.ts",
+        "frontend/console/src/owner-dashboard/report-data.tsx"
+      ],
+      "next": "Verify hosted restaurant assets and live report after deployment; local synthetic checks do not establish production acceptance."
     }
   ]
 }

@@ -1437,7 +1437,7 @@ test('saved dish photos replace the menu icon in the menu table, read as private
       manual_fields: { ...original.manual_fields!, name, photoId: index === 19 ? lastPhoto : null },
     });
   }
-  const photoReads = () => state.apiCalls.filter((call) => call.path.includes('/photos/'));
+  const photoReads = () => state.apiCalls.filter((call) => /\/photos\/[^/]+$/.test(call.path));
   await signIn(page, undefined, false);
   await expect(page.getByRole('heading', { name: 'Welcome to PeekaPlate' })).toBeVisible();
   expect(photoReads()).toHaveLength(0);
@@ -1463,6 +1463,68 @@ test('saved dish photos replace the menu icon in the menu table, read as private
   expect(photoReads()[0]?.actor).toBe(ownerId);
   await belowFold.scrollIntoViewIfNeeded();
   await expect(belowFold.locator('.thumb img')).toHaveAttribute('src', /^blob:/);
+});
+
+test('saved 2.5D composition supplies menu thumbnails without generation or approval', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  const draft = state.drafts[venue.venueId]![0]!;
+  const photoId = draft.manual_fields!.photoId!;
+  const requests: string[] = [];
+  let previewAvailable = true;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${draft.id}/photos/${photoId}/portion**`,
+    async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      requests.push(route.request().method());
+      if (new URL(route.request().url()).pathname.endsWith('/image')) {
+        if (!previewAvailable)
+          return route.fulfill({ status: 503, headers, json: { error: 'unavailable' } });
+        expect(new URL(route.request().url()).searchParams.get('review')).toBe('b'.repeat(64));
+        return route.fulfill({
+          headers,
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><ellipse cx="40" cy="30" rx="35" ry="20" fill="orange"/></svg>',
+        });
+      }
+      return route.fulfill({
+        headers,
+        json: {
+          portionReview: {
+            status: 'needs_review',
+            dish_id: draft.id,
+            draft_revision_id: photoId,
+            reviewToken: 'b'.repeat(64),
+            approved: true,
+          },
+        },
+      });
+    },
+  );
+  await signIn(page);
+  const thumbnail = page
+    .locator('.mrow')
+    .filter({ hasText: 'Fictional Lentil Soup' })
+    .locator('.thumb img');
+  await expect(thumbnail).toHaveAttribute('src', /^blob:/);
+  await expect
+    .poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBe(80);
+  expect(requests).toEqual(['GET', 'GET']);
+  expect(state.apiCalls.some(({ path }) => path.endsWith(`/photos/${photoId}`))).toBe(false);
+  previewAvailable = false;
+  await page.getByRole('button', { name: 'Reload saved work', exact: true }).click();
+  await expect
+    .poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBe(1);
+  expect(requests.every((method) => method === 'GET')).toBe(true);
 });
 
 test('menu typography and locked-page copy keep the authored live boundary', async ({
@@ -4117,6 +4179,7 @@ test('uses the confirmed original after failed 2.5D generation without a second 
     },
   );
   await signIn(page);
+  await expect.poll(() => reads).toBe(1);
   const edit = page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true });
   await edit.click();
   const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
@@ -4124,11 +4187,11 @@ test('uses the confirmed original after failed 2.5D generation without a second 
     name: 'Save photo and generate 2.5D',
     exact: true,
   });
-  await expect.poll(() => reads + generations).toBe(1);
+  await expect.poll(() => reads + generations).toBe(2);
   await expect(rights).not.toBeChecked();
   await expect(generateBtn).toBeDisabled();
   expect(generations).toBe(0);
-  expect(reads).toBe(1);
+  expect(reads).toBe(2);
   await rights.check();
   await expect(generateBtn).toBeEnabled();
   expect(generations).toBe(0);
@@ -4161,11 +4224,12 @@ test('uses the confirmed original after failed 2.5D generation without a second 
   await page.getByRole('button', { name: 'Approve 2.5D preview', exact: true }).click();
   await expect(portionCard.getByText('Approved for publication review')).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect.poll(() => reads).toBe(3);
   await edit.click();
   await expect(rights).not.toBeChecked();
   await expect(portionImage).toBeVisible();
   await expect(portionCard.getByText('Approved for publication review')).toBeVisible();
-  expect(reads).toBe(2);
+  expect(reads).toBe(4);
   expect(generations).toBe(2);
   await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Lentil Soup updated');
   await expect(
@@ -4669,6 +4733,72 @@ test('Overview uses validated KPI cards and clears their values across restauran
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(cards).toHaveCount(0);
 });
+
+for (const width of [1440, 390]) {
+  test(`live insight report matches authored cards with synced evidence at ${width}px`, async ({
+    context,
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 1052 });
+    await fixture(context, true);
+    const { preparedMenu } = await preparedPublication(context);
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Expose-Headers': 'X-Owner-Report-Ref',
+      'X-Owner-Report-Ref': 'signed-report-fixture',
+    };
+    await context.route(`${api}/venues/${venue.venueId}/prepared-menus`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            headers,
+            json: {
+              menus: [{ ...preparedMenu, publishedRevisionId: preparedMenu.menuRevisionId }],
+            },
+          })
+        : route.fallback(),
+    );
+    const missing = { value: null, status: 'MISSING' as const };
+    const current = {
+      start_time: '2026-10-19T07:00:00.000Z',
+      end_time: '2026-10-20T07:00:00.000Z',
+    };
+    const baseline = { start_time: '2026-10-18T07:00:00.000Z', end_time: current.start_time };
+    const metrics = {
+      menu_sessions: { value: 16, status: 'NORMAL' as const },
+      dish_opens: { value: 39, status: 'NORMAL' as const },
+      avg_interaction_time_seconds: { value: 19.32, status: 'NORMAL' as const },
+      portion_previews_shown: missing,
+      verified_orders: missing,
+    };
+    const report = OwnerDishReportSchema.parse({
+      ...UNEEZA_REPORT,
+      venue_id: venue.venueId,
+      summary: { periods: { current, baseline }, current: metrics, baseline: metrics },
+    });
+    await context.route(`${api}/api/v1/venues/*/analytics/dishes*`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ headers, json: report })
+        : route.fallback(),
+    );
+    await signIn(page);
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(page.getByText(/^Current period:/)).toHaveCount(0);
+    await expect(page.getByText(/Today’s visits and dish opens update/)).toHaveCount(0);
+    await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
+    const summary = page.getByRole('region', { name: 'Summary', exact: true });
+    await expect(summary).toContainText('16 restaurant visits');
+    await expect(summary).toContainText('39 times');
+    await expect(
+      page.getByRole('heading', { name: 'Dish report from the report API' }),
+    ).toHaveCount(0);
+    const action = page.getByRole('region', { name: 'Suggested action', exact: true });
+    await expect(action.locator('.rpt-rec')).toContainText('Review the menu description for Bowl');
+    await expect(action.locator('.rpt-why')).toContainText('Why:');
+    await expect(action.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
+    await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
+    await page.screenshot({ path: testInfo.outputPath('ai-insight-report.png'), fullPage: true });
+  });
+}
 
 test('Refresh report recovers an unavailable report and clears values when it becomes unavailable', async ({
   context,
@@ -5211,7 +5341,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect.poll(() => requests.at(-1)).toEqual({ start: date(26), end: date(28) });
     await expect(card.locator('.v')).toHaveText('63');
     await expect(card.locator('.d')).toHaveText('Previous period: 27');
-    await expect(page.getByText(/Previous period: 2026-10-24.*2026-10-26.*UTC/)).toBeVisible();
+    await expect(page.getByText(/Previous period: 2026-10-24.*2026-10-26.*UTC/)).toHaveCount(0);
     const suggestion = page.getByRole('region', { name: 'Suggested action', exact: true });
     const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
     await expect(suggestion).toContainText('63');
@@ -5279,6 +5409,12 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     );
     await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
     await expect(selectedRange).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Dish report from the report API' }),
+    ).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Summary', exact: true })).toContainText('63');
+    await expect(suggestion.locator('.rpt-rec')).not.toBeEmpty();
+    await expect(suggestion.locator('.rpt-why')).toContainText('Why:');
     await expect(suggestion).toContainText('63');
     await expect(
       page.getByRole('region', { name: 'Dish numbers' }).getByRole('cell', {

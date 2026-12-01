@@ -6304,3 +6304,16 @@ The cutout deadline parameter changed the pipeline fingerprint checked by the
 diner build. The existing fixture generator verified the original six image
 files and refreshed only `pipeline_sha256` in the fixture manifest. No image
 bytes, layer data, or provenance records changed.
+
+## 2026-11-30 — PR326 dashboard verification
+
+Initial dependency setup was blocked by the host Node 24.14.0 versus the required
+24.16.0. Checks use Node 24.16.0 through the package runner. The first focused
+unit run passed 415 tests and failed one assertion expecting an Overview notice
+that this change intentionally removes. Updated that assertion to verify the
+notice stays absent while the calendar chart still shows its day labels.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T06:59:53.199Z","exitCode":1}
+```

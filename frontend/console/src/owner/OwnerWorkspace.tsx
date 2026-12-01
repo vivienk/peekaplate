@@ -57,6 +57,7 @@ import {
   useOwnerReport,
 } from '../owner-dashboard/report-data';
 import { formatOwnerReportCell, formatOwnerReportValue } from '../owner-dashboard/report-format';
+import { reportSummary } from '../owner-dashboard/report-summary';
 import { LineChart } from '../owner-dashboard/ui';
 import { createOwnerMenuClient, newCommandId, OwnerMenuApiError } from '../owner-menu/api';
 import { Button, Input } from '../ui';
@@ -886,7 +887,7 @@ function LiveDashboardReport({
       refreshing={refreshing}
       refreshControl={page === 'performance' ? reportRefresh : undefined}
       dateFilter={page === 'performance' ? dateFilter : undefined}
-      presentation={page === 'performance' ? 'performance' : 'data'}
+      presentation={page === 'performance' ? 'performance' : 'insight'}
     />
   );
   const version = report?.report_metadata.calculation_version;
@@ -894,6 +895,26 @@ function LiveDashboardReport({
   const live = {
     restaurantName,
     reportContent,
+    reportSummary: report ? reportSummary(report) : undefined,
+    reportEvidence: report ? (
+      <span
+        className={
+          report.report_metadata.freshness.is_stale === false &&
+          report.report_metadata.report_status === 'NORMAL'
+            ? 'lab good'
+            : 'lab st'
+        }
+      >
+        <span className="dot" />
+        {report.report_metadata.report_status === 'STALE' ||
+        report.report_metadata.freshness.is_stale === true
+          ? 'Out of date'
+          : report.report_metadata.freshness.is_stale === false &&
+              report.report_metadata.report_status === 'NORMAL'
+            ? 'Evidence checked'
+            : 'Evidence limited'}
+      </span>
+    ) : undefined,
     reportRefresh,
     summary: report?.summary,
     summaryFreshness: report?.report_metadata.freshness.is_stale,

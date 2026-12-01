@@ -145,8 +145,8 @@ describe('authored dashboard pages with live inputs', () => {
       expect(cards[2]).toContain('Previous period: Not enough visits yet');
       expect(cards[3]).toContain('N/A');
       expect(cards[4]).toContain('N/A');
-      expect(html).toContain('Current period: 2026-11-16 00:00:00 UTC – 2026-11-17 00:00:00 UTC');
-      expect(html).toContain('Previous period: 2026-11-15 00:00:00 UTC – 2026-11-16 00:00:00 UTC');
+      expect(html).not.toContain('Current period:');
+      expect(html).not.toContain('Today’s visits and dish opens update');
       expect(html).not.toContain('last week');
       expect(html).not.toContain('did this week');
       noSamples(html);
