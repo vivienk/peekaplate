@@ -971,8 +971,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "playwright.portion-published.config.ts",
         "scripts/staging-secrets.mjs",
         "scripts/staging-secrets.test.mjs",
-        "docs/production-release.md",
-        ".github/workflows/tripo-model-review.yml"
+        "docs/production-release.md"
       ],
       "adrs": [
         "docs/adr/0007-delivery-and-recovery.md",
@@ -983,7 +982,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "356c8a7225fd25a0aeb3e9a773c9fbb9623706f9d1ec6a7d30699e680c5de0ef"
+      "sourceFingerprint": "3f45cafe3d528a97f792685ebfc919aa8c7e634b48bf5f595278201679646971"
     },
     {
       "id": "agents",
@@ -1203,7 +1202,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "80802d789acca1f65a19e36ff1991276e12ed68bd5863b41ce5610d38b3216e6"
+      "sourceFingerprint": "ffde5236b0df80f398a1e16e6c28c57b1b6f35ba56ac6ba068507ebcf22b7a83"
     },
     {
       "id": "assets",

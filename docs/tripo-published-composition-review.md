@@ -7,10 +7,18 @@ the serving and vessel without restyling. Output remains `needs_review` and
 
 ## Execution
 
-Merge the reviewed workflow to main, then dispatch **Tripo model review** with
-its exact main SHA and `source_manifest` JSON. Existing staging environment
-reviewers and main-only rules protect `TRIPO_API_KEY`. No deployment credentials
-are used. Installation and source preparation run without provider secrets.
+Dispatch the existing **Deploy staging extraction** workflow on branch
+`feat/tripo-approved-composition` with `operation=probe-tripo`, the exact branch
+SHA in `expected_sha`, and `source_manifest` JSON. This branch version adds only
+the probe operation; its deploy job runs exclusively for `operation=deploy`.
+The probe itself refuses every other branch. Do not merge this test setup to main.
+
+The existing staging environment still protects TRIPO_API_KEY and currently
+allows only main. An authorized administrator must explicitly configure branch
+access (or provision a separate test environment and key) before execution.
+This change does not relax environment protections or copy secrets. The test
+will not deploy services or publish a model. Installation and source preparation
+run without provider credentials.
 
 The manifest contains `publication_id`, `dish_id`, `dish_revision_id`, `width`,
 `height`, `layers`, and `original`. Each layer contains its public prepared-asset
