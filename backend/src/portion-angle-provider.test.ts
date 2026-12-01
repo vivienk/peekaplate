@@ -113,7 +113,8 @@ describe('private angle generation', () => {
     );
     expect(payload.n).toBe(1);
     expect(payload.resolution).toBe('512');
-    expect(payload.prompt).toContain('35 degrees above');
+    expect(payload.prompt).toContain('45 degrees above the horizontal tabletop');
+    expect(payload.prompt).toContain('do not merely rotate or tilt the original flat photo');
     expect(payload.aspect_ratio).toBe('4:3');
     expect(payload.prompt).toContain('75 percent of the image width');
     expect(payload.prompt).toContain('complete outer outline');
