@@ -3528,9 +3528,12 @@ test('the live owner AI panel anchors its composer, scrolls long responses, and 
   }));
   expect(metrics.scrollHeight - metrics.clientHeight).toBeGreaterThan(40);
 
+  const requestsBeforeScrollCheck = state.analyses.length;
   state.delayAnalysis = true;
   await askReportQuestion(panel, chartQuestion);
+  await expect.poll(() => state.analyses.length).toBe(requestsBeforeScrollCheck + 1);
   await expect(body).toHaveAttribute('data-ai-state', 'loading');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(40);
   await body.evaluate((el) => el.scrollTo(0, 0));
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
   state.releaseAnalysis();

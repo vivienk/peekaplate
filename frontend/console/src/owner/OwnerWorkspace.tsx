@@ -2092,7 +2092,7 @@ function LiveAiPanel({
   const inputId = useId();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
-  const followConversation = useRef(true);
+  const followedScrollTop = useRef<number | null>(0);
   const {
     question,
     turns,
@@ -2151,7 +2151,13 @@ function LiveAiPanel({
   }, [question]);
   useLayoutEffect(() => {
     const thread = conversation.current;
-    if (thread && latest && followConversation.current) thread.scrollTop = thread.scrollHeight;
+    const previous = followedScrollTop.current;
+    if (!thread || !latest || previous === null) return;
+    const bottom = Math.max(0, thread.scrollHeight - thread.clientHeight);
+    // The user can move before the browser delivers its asynchronous scroll event.
+    if (thread.scrollTop < Math.min(previous, bottom) - 1) return;
+    thread.scrollTop = bottom;
+    followedScrollTop.current = thread.scrollTop;
   }, [latest, referenceExpired]);
 
   return (
@@ -2194,7 +2200,8 @@ function LiveAiPanel({
       <div
         ref={conversation}
         onScroll={(event) => {
-          followConversation.current = isNearBottom(event.currentTarget);
+          const thread = event.currentTarget;
+          followedScrollTop.current = isNearBottom(thread) ? thread.scrollTop : null;
         }}
         className="owner-ai__body"
         role="log"
