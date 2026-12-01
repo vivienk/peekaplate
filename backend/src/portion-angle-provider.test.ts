@@ -76,12 +76,12 @@ function setup(limit = '20') {
     Response.json({ data: [{ b64_json: png.toString('base64'), media_type: 'image/png' }] }),
   );
   vi.stubGlobal('fetch', provider);
-  const request = (id = 'a', bytes = png, auth = token) =>
+  const request = (id = 'a', bytes = png, auth = token, prefix = '') =>
     new Request('https://host.invalid/v1/portion-angles', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${auth}`,
-        'Idempotency-Key': id.repeat(64),
+        'Idempotency-Key': prefix + id.repeat(64),
         'Content-Type': 'application/octet-stream',
       },
       body: bytes,
@@ -104,7 +104,9 @@ describe('private angle generation', () => {
     const s = setup();
     expect((await angleRoute(s.request('a', png, 'wrong'), s.env)).status).toBe(401);
     expect(s.provider).not.toHaveBeenCalled();
-    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(
+      (await angleRoute(s.request('a', png, token, 'three-quarter-45-v3-wide:'), s.env)).status,
+    ).toBe(200);
     const init = (s.provider.mock.calls[0] as unknown as [string, RequestInit])[1];
     const payload = JSON.parse(String(init.body));
     expect(init.redirect).toBe('manual');
@@ -113,12 +115,31 @@ describe('private angle generation', () => {
     );
     expect(payload.n).toBe(1);
     expect(payload.resolution).toBe('512');
-    expect(payload.prompt).toContain('35 degrees above');
+    expect(payload.prompt).toContain('45 degrees above the horizontal tabletop');
+    expect(payload.prompt).toContain('do not merely rotate or tilt the original flat photo');
     expect(payload.aspect_ratio).toBe('4:3');
     expect(payload.prompt).toContain('75 percent of the image width');
     expect(payload.prompt).toContain('complete outer outline');
     expect(payload.prompt).toContain('Never draw a checkerboard');
     expect(payload.prompt).toContain('serving board');
+  });
+  it('keeps 35-degree and 45-degree receipts distinct under one spend budget', async () => {
+    const s = setup('2');
+    const elevated = s.request('a', png, token, 'three-quarter-45-v3-wide:');
+    expect((await angleRoute(s.request('a', png, token, 'unknown:'), s.env)).status).toBe(400);
+    expect(s.provider).not.toHaveBeenCalled();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect((await angleRoute(elevated, s.env)).status).toBe(200);
+    const prompts = s.provider.mock.calls.map(
+      (call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)).prompt,
+    );
+    expect(prompts[0]).toContain('35 degrees above the horizontal tabletop');
+    expect(prompts[1]).toContain('45 degrees above the horizontal tabletop');
+    s.restart();
+    const replay = await angleRoute(s.request('a', png, token, 'three-quarter-45-v3-wide:'), s.env);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
+    expect(s.provider).toHaveBeenCalledTimes(2);
   });
   it('replays cached bytes across restarts, rejects a changed source and reserves concurrent requests once', async () => {
     const s = setup();
