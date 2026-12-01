@@ -342,6 +342,12 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
       : {};
     let key = previewKey(venue, draftId, photoId, photo.source_hash, composition);
     const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
+    const generatedKey = previewKey(venue, draftId, photoId, photo.source_hash, composition, 3);
+    if (
+      automaticReference ||
+      (!generating && !photo.reference && (await bucket.get(`${generatedKey}/record.json`)))
+    )
+      key = generatedKey;
     // Preserve historical review/export reads until a new composition exists.
     // A selected alternate never inherits the original photo's legacy approval.
     if (!generating && !automaticReference && !(await bucket.get(`${key}/record.json`))) {

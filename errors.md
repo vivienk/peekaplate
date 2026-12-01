@@ -6611,6 +6611,12 @@ An approved original-angle cache also reproduced invalid_approval after replacem
 Automatic regeneration now removes the old private approval before changing layers
 and checks generated provenance in the response. The regression passes with fresh
 approval required; all 26 processor tests pass.
+Final independent review found that deleting a historical approval could revoke
+already-published asset delivery. That attempted correction is superseded: explicit
+automatic generation now writes a separate v3 namespace, leaving old records, layers
+and approvals intact. Published delivery resolves an exact approved manifest across
+historical and new namespaces. Regressions cover approved original preservation,
+v2/v3 published delivery, and failed private generation beside a published original.
 Concurrent broad local runs exceeded deadlines; reruns are sequential. The script
 suite on macOS requires canonical TMPDIR=/private/tmp to avoid the pre-existing
 symlink-path assertion mismatch in prepare-app-site.test.mjs.
@@ -6643,4 +6649,9 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T10:13:06.458Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T10:16:51.122Z","exitCode":1}
 ```

@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "3c75ba2eebcf2f895db90b3f88d1a89d7318d221f7d766c783b97951f45b7539"
+      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
     },
     {
       "id": "backend",
@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "9ec78f43dbfce68b4b857b6b51475692647b4ed201e2754fc7cbc6eac7634a31"
+      "sourceFingerprint": "a34a7bbb3cb2980e46e650e26920eda675d40aece3e9604fc6fe7a6a5c55652e"
     },
     {
       "id": "database",
@@ -1207,7 +1207,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "69842223132adbb8f0dfdab87cdba701c5f86aba1dc8e5a0960292dcd9d5d958"
+      "sourceFingerprint": "8ab4b07b962f515220bb1c56654a985eebe58aa89ee472d02fd3369c51d05267"
     },
     {
       "id": "assets",
@@ -1379,7 +1379,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "summary": "Coordinator fixes isolate private uploads from accepted dish state and menu readiness, hide unsaved preview identities, explicitly generate automatic reference previews, and clarify full-save approval flow. Save replays the same private upload after a lost response. DB regressions cover state preservation, staging replay/readiness and legacy cache selection; browser coverage includes retry and explicit save/reopen/approve. Production unchanged.",
+      "summary": "Coordinator fixes isolate private uploads from accepted dish state and menu readiness, hide unsaved preview identities, explicitly generate automatic reference previews, and clarify full-save approval flow. Save replays the same private upload after a lost response. Automatic v3 artifacts preserve published v2 originals; public delivery requires an exact approved snapshot. DB regressions cover state preservation, staging replay/readiness and legacy cache selection; browser coverage includes retry and explicit save/reopen/approve. Production unchanged.",
       "files": [
         "backend/src/owner-menu.ts",
         "backend/src/owner-menu-routes.ts",

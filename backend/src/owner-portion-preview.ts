@@ -21,7 +21,7 @@ export function previewKey(
   photoId: string,
   sourceHash: string,
   composition?: { reference_photo_id?: string | undefined },
-  version: 1 | 2 = 2,
+  version: 1 | 2 | 3 = 2,
 ) {
   for (const value of [venueId, draftId, photoId]) {
     if (!id.test(value)) throw new Error('invalid_identity');
@@ -187,7 +187,14 @@ export async function processPrivateDishPhoto(input: {
     // Recheck R2 through the full 30s the disconnected request can still finish.
     busyRetryDelaysMs = [2_000, 4_000, 6_000, 6_000, 6_000, 6_000],
   } = input;
-  const key = previewKey(venueId, draftId, photoId, sourceHash, composition);
+  const key = previewKey(
+    venueId,
+    draftId,
+    photoId,
+    sourceHash,
+    composition,
+    composition?.requireGeneratedAngle ? 3 : 2,
+  );
   const readReady = async () => {
     const record = await readPrivatePortion(bucket, key);
     if (record?.status !== 'needs_review') return null;
@@ -363,12 +370,6 @@ export async function processPrivateDishPhoto(input: {
   };
   const completed = await readReady();
   if (completed) return completed;
-  // Replacing a historical original-angle record requires fresh owner approval.
-  // Remove its approval before changing any referenced layer or manifest.
-  if (composition?.requireGeneratedAngle && (await bucket.get?.(`${key}/approval.json`))) {
-    if (!bucket.delete) throw new Error('storage_unavailable');
-    await bucket.delete(`${key}/approval.json`);
-  }
   for (const layer of privateLayers) {
     await bucket.put(`${key}/${layer.filename}`, layer.bytes.buffer as ArrayBuffer, {
       httpMetadata: {

@@ -728,7 +728,11 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       "UPDATE app_private.dish_drafts SET manual_fields=jsonb_set(manual_fields,'{alternatePhoto}',$2::jsonb) WHERE id=$1",
       [draftId, JSON.stringify({ photoId: nextPhoto.id, sourcePhotoId: photo.id })],
     );
-    const generatedKey = previewKey(venue, draftId, photo.id, original.sourceHash, {});
+    const generatedKey = previewKey(venue, draftId, photo.id, original.sourceHash, {}, 3);
+    expect((await app.request(`${path}?reference=generated`, { headers }, env)).status).toBe(404);
+    expect((await app.request(`${path}/image?reference=generated`, { headers }, env)).status).toBe(
+      404,
+    );
     for (const [name, data] of [...objects]) {
       if (name.startsWith(`${key}/`))
         await storage.put(`${generatedKey}/${name.slice(key.length + 1)}`, data);

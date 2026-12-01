@@ -272,7 +272,15 @@ describe('private portion service transport', () => {
     });
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(generated.portion?.composition?.normalization).toBe('generated');
-    expect(await readPrivatePortionApproval(input.bucket, key, generated)).toBeNull();
+    expect(
+      await readPrivatePortionApproval(
+        input.bucket,
+        previewKey(id(1), id(2), id(3), sourceHash, {}, 3),
+        generated,
+      ),
+    ).toBeNull();
+    expect(await readPrivatePortion(input.bucket, key)).toEqual(originalRecord);
+    expect(await readPrivatePortionApproval(input.bucket, key, originalRecord)).not.toBeNull();
   });
 
   it('bounds the response before parsing or storing it', async () => {
