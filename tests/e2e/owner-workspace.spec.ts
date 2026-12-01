@@ -3488,6 +3488,59 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   ).toBeVisible();
 });
 
+test('the live owner AI panel anchors its composer, scrolls long responses, and preserves input on error', async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 360 });
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const body = panel.locator('.owner-ai__body');
+  const composer = panel.locator('.owner-ai__composer');
+  const input = panel.getByRole('textbox', { name: 'Ask a report question' });
+
+  // A failed request keeps its transcript and restores the composer for retry.
+  state.analysisStatus = 500;
+  await askReportQuestion(panel, soupQuestion);
+  await expect(panel.getByRole('alert')).toContainText('could not be answered');
+  await expect(panel.getByLabel('Your question').first()).toContainText(soupQuestion);
+  await expect(input).toHaveValue(soupQuestion);
+
+  // Successful chart response in a short viewport keeps composer anchored without overlap.
+  state.analysisStatus = 200;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
+
+  const bodyBox = await body.boundingBox();
+  const composerBox = await composer.boundingBox();
+  const inputBox = await input.boundingBox();
+  expect(bodyBox).not.toBeNull();
+  expect(composerBox).not.toBeNull();
+  expect(inputBox).not.toBeNull();
+  expect(bodyBox!.y + bodyBox!.height).toBeLessThanOrEqual(composerBox!.y + 1);
+  expect(inputBox!.y + inputBox!.height).toBeLessThanOrEqual(360);
+
+  const metrics = await body.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  expect(metrics.scrollHeight - metrics.clientHeight).toBeGreaterThan(40);
+
+  const requestsBeforeScrollCheck = state.analyses.length;
+  state.delayAnalysis = true;
+  await askReportQuestion(panel, chartQuestion);
+  await expect.poll(() => state.analyses.length).toBe(requestsBeforeScrollCheck + 1);
+  await expect(body).toHaveAttribute('data-ai-state', 'loading');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(40);
+  await body.evaluate((el) => el.scrollTo(0, 0));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  state.releaseAnalysis();
+  await expect(body).toHaveAttribute('data-ai-state', 'result');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
+});
+
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({
   context,
   page,
@@ -4847,6 +4900,8 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const analysisQuestion = 'Give me an analysis report';
   const trendQuestion = 'Give me a line graph of dish openings';
   const followUpTrendQuestion = 'Show dish openings by day';
+  let followUpFailuresRemaining = 2;
+  const followUpPosts: string[] = [];
   const datedOpens = 7;
   let trendOpens = datedOpens;
   let rejectUndatedQuestion = false;
@@ -5053,6 +5108,13 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
         'application/vnd.peekaplate.dated-analysis+json',
       );
       expect(route.request().headers()['x-owner-report-ref']).toBe(datedReference);
+      if (prompt === followUpTrendQuestion) {
+        followUpPosts.push(sentReference);
+        if (followUpFailuresRemaining > 0) {
+          followUpFailuresRemaining--;
+          return route.fulfill({ status: 500, headers, json: { error: 'internal_error' } });
+        }
+      }
       await route.fulfill({
         headers,
         json: {
@@ -5332,7 +5394,14 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(
       panel.getByRole('button', { name: followUpTrendQuestion + ' on 2026-10-20' }),
     ).toBeVisible();
-    await askReportQuestion(panel, 'Show that as a line graph');
+    const followUpText = 'Show that as a line graph';
+    const readsBeforeFollowUp = requests.length;
+    await askReportQuestion(panel, followUpText);
+    const followUpComposer = panel.getByRole('textbox', { name: 'Ask a report question' });
+    for (let retry = 0; retry < 2; retry++) {
+      await expect(followUpComposer).toHaveValue(followUpText);
+      await followUpComposer.press('Enter');
+    }
     await expect(
       latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by UTC day' }),
     ).toBeVisible();
@@ -5340,7 +5409,10 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(
       latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
     ).toBeVisible();
-    expect(requests.at(-1)).toEqual({ start: date(20), end: date(21) });
+    expect(requests.slice(readsBeforeFollowUp)).toEqual(
+      Array.from({ length: 3 }, () => ({ start: date(20), end: date(21) })),
+    );
+    expect(followUpPosts).toEqual([datedReference, datedReference, datedReference]);
     await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
     const line = latestChatTurn(panel).getByRole('img', {
       name: 'Daily dish openings. Unavailable days are shown as gaps.',
