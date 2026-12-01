@@ -6,9 +6,11 @@ import tempfile
 import unicodedata
 from PIL import Image
 from fastapi import Request
+from .errors import ExtractionError
 from .ingredient_icon_generation import GeminiImageProvider, generation_request, complete_generation
 from .ingredient_icons import IconStore
 from .ingredient_openrouter import OpenRouterImageProvider
+from .ingredient_openai import LunaImageProvider
 
 
 def generate_candidate(label, *, provider=None):
@@ -24,11 +26,19 @@ def generate_candidate(label, *, provider=None):
     data = provider.generate(request)
     # PNG is the approved delivery format. Normalize before storing/reviewing, never after review.
     with Image.open(io.BytesIO(data)) as picture:
-        if picture.width > 2048 or picture.height > 2048:
-            raise ValueError("Oversized image")
-        output = io.BytesIO()
-        picture.convert("RGBA").save(output, format="PNG")
-    data = output.getvalue()
+        if (picture.format not in {"PNG", "WEBP"} or picture.width != picture.height
+                or not 16 <= picture.width <= 2048 or getattr(picture, "n_frames", 1) != 1):
+            raise ValueError("Expected a bounded square PNG/WebP")
+        with picture.convert("RGBA") as candidate:
+            if candidate.getchannel("A").getextrema() == (255, 255):
+                from .cutout import automatic_mask
+                # The provider can take 120 s. Leave time within the API's 150 s deadline.
+                mask_bytes, _ = automatic_mask(candidate, timeout=20)
+                with Image.open(io.BytesIO(mask_bytes)) as mask:
+                    candidate.putalpha(mask)
+            with io.BytesIO() as output:
+                candidate.save(output, format="PNG")
+                data = output.getvalue()
     with tempfile.TemporaryDirectory(prefix="ingredient-candidate-") as root:
         store = IconStore(root)
         result = complete_generation(store, request, data, rights_confirmed=True)
@@ -51,10 +61,20 @@ def register_ingredient_routes(app, *, authorized, reply):
         try:
             import json
             payload = json.loads(body)
-            if not isinstance(payload, dict) or set(payload) != {"label"}:
+            if not isinstance(payload, dict) or set(payload) not in ({"label"}, {"label", "provider"}):
                 raise ValueError("Invalid request")
+            provider = None
+            if "provider" in payload:
+                if payload["provider"] != "openai":
+                    raise ValueError("Invalid provider")
+                key = os.environ.get("INGREDIENT_OPENAI_API_KEY")
+                if not key:
+                    return reply({"error": "ingredient_generation_unavailable"}, 503)
+                provider = LunaImageProvider(key)
             from starlette.concurrency import run_in_threadpool
-            result = await run_in_threadpool(generate_candidate, payload["label"])
+            result = await run_in_threadpool(generate_candidate, payload["label"], provider=provider)
             return reply(result)
-        except Exception:
+        except ExtractionError:
             return reply({"error": "ingredient_generation_unavailable"}, 502)
+        except Exception:
+            return reply({"error": "ingredient_candidate_invalid"}, 502)

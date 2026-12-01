@@ -3488,6 +3488,59 @@ test('the live owner AI panel stays usable on mobile with accessible controls', 
   ).toBeVisible();
 });
 
+test('the live owner AI panel anchors its composer, scrolls long responses, and preserves input on error', async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 360 });
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const body = panel.locator('.owner-ai__body');
+  const composer = panel.locator('.owner-ai__composer');
+  const input = panel.getByRole('textbox', { name: 'Ask a report question' });
+
+  // A failed request keeps its transcript and restores the composer for retry.
+  state.analysisStatus = 500;
+  await askReportQuestion(panel, soupQuestion);
+  await expect(panel.getByRole('alert')).toContainText('could not be answered');
+  await expect(panel.getByLabel('Your question').first()).toContainText(soupQuestion);
+  await expect(input).toHaveValue(soupQuestion);
+
+  // Successful chart response in a short viewport keeps composer anchored without overlap.
+  state.analysisStatus = 200;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(panel.getByRole('figure', { name: 'Open rate chart' })).toBeVisible();
+
+  const bodyBox = await body.boundingBox();
+  const composerBox = await composer.boundingBox();
+  const inputBox = await input.boundingBox();
+  expect(bodyBox).not.toBeNull();
+  expect(composerBox).not.toBeNull();
+  expect(inputBox).not.toBeNull();
+  expect(bodyBox!.y + bodyBox!.height).toBeLessThanOrEqual(composerBox!.y + 1);
+  expect(inputBox!.y + inputBox!.height).toBeLessThanOrEqual(360);
+
+  const metrics = await body.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  expect(metrics.scrollHeight - metrics.clientHeight).toBeGreaterThan(40);
+
+  const requestsBeforeScrollCheck = state.analyses.length;
+  state.delayAnalysis = true;
+  await askReportQuestion(panel, chartQuestion);
+  await expect.poll(() => state.analyses.length).toBe(requestsBeforeScrollCheck + 1);
+  await expect(body).toHaveAttribute('data-ai-state', 'loading');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(40);
+  await body.evaluate((el) => el.scrollTo(0, 0));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  state.releaseAnalysis();
+  await expect(body).toHaveAttribute('data-ai-state', 'result');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
+});
+
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({
   context,
   page,
@@ -4829,6 +4882,8 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
   const analysisQuestion = 'Give me an analysis report';
   const trendQuestion = 'Give me a line graph of dish openings';
   const followUpTrendQuestion = 'Show dish openings by day';
+  let followUpFailuresRemaining = 2;
+  const followUpPosts: string[] = [];
   const datedOpens = 7;
   let trendOpens = datedOpens;
   let rejectUndatedQuestion = false;
@@ -5035,6 +5090,13 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
         'application/vnd.peekaplate.dated-analysis+json',
       );
       expect(route.request().headers()['x-owner-report-ref']).toBe(datedReference);
+      if (prompt === followUpTrendQuestion) {
+        followUpPosts.push(sentReference);
+        if (followUpFailuresRemaining > 0) {
+          followUpFailuresRemaining--;
+          return route.fulfill({ status: 500, headers, json: { error: 'internal_error' } });
+        }
+      }
       await route.fulfill({
         headers,
         json: {
@@ -5314,7 +5376,14 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(
       panel.getByRole('button', { name: followUpTrendQuestion + ' on 2026-10-20' }),
     ).toBeVisible();
-    await askReportQuestion(panel, 'Show that as a line graph');
+    const followUpText = 'Show that as a line graph';
+    const readsBeforeFollowUp = requests.length;
+    await askReportQuestion(panel, followUpText);
+    const followUpComposer = panel.getByRole('textbox', { name: 'Ask a report question' });
+    for (let retry = 0; retry < 2; retry++) {
+      await expect(followUpComposer).toHaveValue(followUpText);
+      await followUpComposer.press('Enter');
+    }
     await expect(
       latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by UTC day' }),
     ).toBeVisible();
@@ -5322,7 +5391,10 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(
       latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
     ).toBeVisible();
-    expect(requests.at(-1)).toEqual({ start: date(20), end: date(21) });
+    expect(requests.slice(readsBeforeFollowUp)).toEqual(
+      Array.from({ length: 3 }, () => ({ start: date(20), end: date(21) })),
+    );
+    expect(followUpPosts).toEqual([datedReference, datedReference, datedReference]);
     await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
     const line = latestChatTurn(panel).getByRole('img', {
       name: 'Daily dish openings. Unavailable days are shown as gaps.',
@@ -5711,117 +5783,34 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
   expect(state.verificationCommands).toHaveLength(1);
 });
 
-for (const mode of ['new', 'running', 'manual']) {
-  const alreadyRunning = mode !== 'new';
-  const manual = mode === 'manual';
-  test(`uploaded menu generates private ingredient candidates and waits for owner approval (${mode})`, async ({
-    context,
-    page,
-  }) => {
-    const state = await fixture(context);
-    if (manual) await page.clock.install();
-    state.jobs[venue.venueId] = manual
-      ? []
-      : [
-          {
-            id: JOB,
-            source_type: 'pdf',
-            status: 'complete',
-            attempt_count: 1,
-            max_attempts: 3,
-            error_code: null,
-            draft_count: 1,
-            created_at: '2026-11-29T00:00:00Z',
-            started_at: '2026-11-29T00:00:01Z',
-            finished_at: '2026-11-29T00:00:02Z',
-          },
-        ];
-    const candidateId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-    let generated = alreadyRunning,
-      approved = false,
-      generationCalls = 0,
-      approvals = 0;
-    const png =
-      'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAJElEQVR4nO3MMQEAAAgDoEU0ju01hIcPBCABADiarrkeAEA+LbVgAsefyYE+AAAAAElFTkSuQmCC';
-    const approval = {
-      commandId: candidateId,
-      label: 'coconut',
-      expectedVersion: 0,
-      status: 'approved',
-      sha256: createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex'),
-      pngBase64: png,
-      sourceAssetId: 'a'.repeat(64),
-      styleVersion: 'figma-149-2169.v1',
-      rightsConfirmed: true,
-      recipe: 'synthetic',
-      reason: 'Reviewed illustration',
-    };
-    let candidateReads = 0;
-    let previewReads = 0;
-    await context.route(`${api}/venues/${venue.venueId}/ingredient-icons/**`, async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      expect(route.request().headers().authorization).toMatch(/^Bearer /);
-      const candidate = {
-        id: candidateId,
-        label: 'coconut',
-        status: approved ? 'approved' : 'needs_review',
-      };
-      if (path.endsWith('/generate')) {
-        expect(route.request().postDataJSON()).toEqual({ jobId: JOB });
-        generationCalls++;
-        const processed = !generated;
-        generated = true;
-        return route.fulfill({ json: { processed } });
-      }
-      if (path.endsWith('/candidates')) {
-        candidateReads++;
-        if (manual && candidateReads === 1) return route.fulfill({ json: { candidates: [] } });
-        if (manual && candidateReads === 2) return route.fulfill({ status: 503 });
-        if (alreadyRunning && candidateReads < 3) candidate.status = 'generating';
-        return route.fulfill({ json: { candidates: generated ? [candidate] : [] } });
-      }
-      if (path.endsWith(candidateId)) {
-        const preview =
-          manual && ++previewReads === 1 ? { ...approval, pngBase64: 'eA==' } : approval;
-        return route.fulfill({ json: { ...candidate, approval: preview } });
-      }
-      if (path.endsWith(`/candidates/${candidateId}/approve`)) {
-        expect(route.request().postDataJSON()).toEqual(approval);
-        approvals++;
-        approved = true;
-        return route.fulfill({
-          json: {
-            state: { label: 'coconut', status: 'approved', version: 1, sha256: approval.sha256 },
-          },
-        });
-      }
-      return route.abort();
-    });
-    await signIn(page);
-    if (manual) {
-      await expect.poll(() => candidateReads).toBe(2);
-      await page.clock.runFor(31_000);
-    }
-    await expect(page.getByRole('button', { name: 'Review coconut' })).toBeVisible();
-    expect(approvals).toBe(0);
-    await page.getByRole('button', { name: 'Review coconut' }).click();
-    if (manual) {
-      await expect(page.getByText(/This preview could not be displayed/)).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Approve illustration' })).toBeDisabled();
-      expect(approvals).toBe(0);
-      await page.getByRole('button', { name: 'Review coconut' }).click();
-    }
-    const icon = page.getByRole('img', { name: 'coconut illustration awaiting review' });
-    await expect(icon).toBeVisible();
-    await expect
-      .poll(() => icon.evaluate((element: HTMLImageElement) => element.naturalWidth))
-      .toBeGreaterThan(0);
-    await page.getByRole('button', { name: 'Approve illustration' }).click();
-    await expect(page.getByText('coconut — approved')).toBeVisible();
-    expect(approvals).toBe(1);
-    expect(generationCalls).toBe(manual ? 0 : alreadyRunning ? 1 : 2);
+test('ingredient artwork stays out of owner setup and review', async ({ context, page }) => {
+  const state = await fixture(context);
+  state.jobs[venue.venueId] = [
+    {
+      id: JOB,
+      source_type: 'pdf',
+      status: 'complete',
+      attempt_count: 1,
+      max_attempts: 3,
+      error_code: null,
+      draft_count: 1,
+      created_at: '2026-11-29T00:00:00Z',
+      started_at: '2026-11-29T00:00:01Z',
+      finished_at: '2026-11-29T00:00:02Z',
+    },
+  ];
+  const artworkRequests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.includes('/ingredient-icons/'))
+      artworkRequests.push(request.method());
   });
-}
+  await signIn(page);
+  await expect(page.getByRole('region', { name: 'Ingredient illustrations' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload artwork' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Approve illustration' })).toHaveCount(0);
+  expect(artworkRequests).toEqual([]);
+});
 
 for (const failure of [409, 503, 'surface'] as const) {
   test(`preview read ${failure} retry preserves unsaved edits without saving or generating`, async ({

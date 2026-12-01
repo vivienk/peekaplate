@@ -5,6 +5,7 @@ import type { Bindings } from './index';
 import { readArtwork, reviewArtwork } from './ingredient-artwork';
 import { generateArtworkCandidates } from './ingredient-artwork-autogen';
 import {
+  approveNextPublishedCandidate,
   claimCandidate,
   generateNextCandidate,
   listCandidates,
@@ -189,6 +190,40 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     expect(await generateNextCandidate(db, actor, venue, job, env, provider)).toBe(false);
     expect(provider).toHaveBeenCalledTimes(1);
   });
+  it('reserves one Luna attempt for a published label after a reported extractor 502', async () => {
+    const { venue, job } = await seed();
+    const labels = new Set(['coconut']);
+    const primary = vi.fn(
+      async () =>
+        new Response('', {
+          status: 502,
+          headers: { 'X-Peekaplate-Artwork-Failure': 'reported' },
+        }),
+    );
+    const fallback = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ label: 'coconut', provider: 'openai' });
+      return Response.json(asset);
+    });
+    const dailyCount = async () =>
+      (await admin.query('SELECT app_private.ingredient_artwork_attempts_today() AS count')).rows[0]
+        .count;
+    const initial = await dailyCount();
+    expect(await generateNextCandidate(db, actor, venue, job, env, primary)).toBe(true);
+    expect(
+      await generateNextCandidate(db, null, venue, null, env, fallback, new Set(['onion'])),
+    ).toBe(false);
+    expect(await generateNextCandidate(db, actor, venue, job, env, fallback, labels)).toBe(false);
+    const claims = await Promise.all([
+      generateNextCandidate(db, null, venue, null, env, fallback, labels),
+      generateNextCandidate(second, null, venue, null, env, fallback, labels),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(await dailyCount()).toBe(initial + 2);
+    expect(await readArtwork(db, venue, ['coconut'])).toEqual([]);
+    expect(await approveNextPublishedCandidate(db, venue, labels, env)).toBe(true);
+    expect((await readArtwork(db, venue, ['coconut']))[0]).toMatchObject({ sha256: asset.sha256 });
+  });
   it('bounds attempts to twenty per uploaded source', async () => {
     const { venue, job } = await seed(
       Array.from({ length: 21 }, (_, i) => `ingredient ${String.fromCharCode(97 + i)}`),
@@ -282,6 +317,9 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     expect(await generateNextCandidate(db, null, venue, null, env, provider)).toBe(true);
     expect(await generateNextCandidate(db, null, venue, null, env, provider)).toBe(false);
     expect(await generateNextCandidate(db, actor, venue, job, env, provider)).toBe(false);
+    expect(
+      await generateNextCandidate(db, null, venue, null, env, provider, new Set(['paprika'])),
+    ).toBe(false);
     expect(provider).toHaveBeenCalledTimes(1);
   });
   it('failed attempts exhaust the shared venue budget', async () => {
@@ -367,9 +405,7 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     const first = await seed(['saffron']);
     const other = await seed(['sumac']);
     const filler = await seed(['budget']);
-    const count = await admin.query(
-      "SELECT count(*)::int AS n FROM app_private.ingredient_artwork_generation WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
-    );
+    const count = await admin.query('SELECT app_private.ingredient_artwork_attempts_today() AS n');
     await admin.query(
       `INSERT INTO app_private.ingredient_artwork_generation (tenant_id,label,id,job_id,status,expected_version)
       SELECT $1, 'budget ' || i, gen_random_uuid(), $2, 'failed', 0 FROM generate_series(1,$3::int) i`,
