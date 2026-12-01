@@ -2,7 +2,7 @@
   "source_pr": 147,
   "source_commit": "d8e186b450845f5f6035eb32ab1858d9c7a7a3ce",
   "preview_only": true,
-  "pipeline_sha256": "de4c9ab3fd332b1210ad133a97d04f128d5b9e2de8d8b20baf616857f672a735",
+  "pipeline_sha256": "8a0019279c4aba7c1002a88cefab8c218d588bf530dfde2b5c71de0ae733fbc8",
   "background": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"640\"></svg>",
   "entries": [
     {
@@ -158,9 +158,9 @@
   ],
   "ingestions": [
     {
-      "asset_id": "portion_17f5f1474653b4c495ac8612509668ec",
+      "asset_id": "portion_03da2a4b3d9f6d6e603c95b888971c9d",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v4-relief",
         "dish_id": "a1000000-0000-4000-8000-000000000001",
         "revision_id": "a2000000-0000-4000-8000-000000000001",
         "source_sha256": "a8bd1c4efcbfc5a8a67e6a9fcf51ee8b2a79178a36fb5c8fca19fc974d598be0",
@@ -172,7 +172,9 @@
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -182,9 +184,9 @@
       }
     },
     {
-      "asset_id": "portion_567584328eac16518995fa2ac29111a5",
+      "asset_id": "portion_5f4f80acc41ba851cc0736fd3b67bee1",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v4-relief",
         "dish_id": "a1000000-0000-4000-8000-000000000002",
         "revision_id": "a2000000-0000-4000-8000-000000000002",
         "source_sha256": "4b4c7a19f71519f6f926962b12843c4c9c03c032673f341c264e69f07db9933c",
@@ -196,7 +198,9 @@
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -206,9 +210,9 @@
       }
     },
     {
-      "asset_id": "portion_1d2eb13b65f77d97a420b2c15c56b3ad",
+      "asset_id": "portion_c41d8911c94c5838250f03d8fd01fd20",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v4-relief",
         "dish_id": "a1000000-0000-4000-8000-000000000003",
         "revision_id": "a2000000-0000-4000-8000-000000000003",
         "source_sha256": "dce9b6acd8f5692528f2501117d922042a2df4a2e6443209d9a82811ba98f51f",
@@ -220,7 +224,9 @@
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -230,9 +236,9 @@
       }
     },
     {
-      "asset_id": "portion_b03254487b6aff49e35eb55f8f84fed4",
+      "asset_id": "portion_744abbb05b68208bed4458fa61c560c8",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v4-relief",
         "dish_id": "a1000000-0000-4000-8000-000000000004",
         "revision_id": "a2000000-0000-4000-8000-000000000004",
         "source_sha256": "91cdc1681dfe59e76576c8d5c83ff039ea3bba28449e7d4f51404d8f54b0f0dd",
@@ -244,7 +250,9 @@
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -254,9 +262,9 @@
       }
     },
     {
-      "asset_id": "portion_1594c72e308cf6ab719214de3adb8158",
+      "asset_id": "portion_451f0b83113e7d18a5be4e9b0999d5a2",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v4-relief",
         "dish_id": "a1000000-0000-4000-8000-000000000005",
         "revision_id": "a2000000-0000-4000-8000-000000000005",
         "source_sha256": "a4112fbb1c3df979472df424d34e9ac3f131c8754a123643ba109b46969d0c7e",
@@ -268,7 +276,9 @@
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -278,9 +288,9 @@
       }
     },
     {
-      "asset_id": "portion_d2f75908fac58e9b09aa9a8b1f00c79d",
+      "asset_id": "portion_9fde935eefc1e4a9602c9d7fdbd81dcd",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v4-relief",
         "dish_id": "a1000000-0000-4000-8000-000000000006",
         "revision_id": "a2000000-0000-4000-8000-000000000006",
         "source_sha256": "3e83d63a4588793b9844b8de927da537db51387f1b2031379164997187b9770a",
@@ -292,7 +302,9 @@
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"

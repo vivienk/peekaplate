@@ -13,7 +13,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "contracts",
       "status": "foundation",
-      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; model provenance can bind the approved composition and flattened reference.",
+      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
       "paths": [
         "packages/contracts/src/index.ts",
         "packages/contracts/src/index.test.ts",
@@ -75,6 +75,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/src/ingredient-artwork.ts",
         "packages/contracts/src/owner-analysis.ts",
         "packages/contracts/src/portion.ts",
+        "packages/contracts/src/portion-relief.test.ts",
         "packages/contracts/src/restaurant-profile.ts",
         "packages/contracts/src/restaurant-profile.test.ts",
         "packages/contracts/src/dish-assistance.ts",
@@ -245,6 +246,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "scripts/local-model-proxy.mjs",
         "scripts/local-model-proxy.test.mjs",
         "frontend/diner/src/menu/portionRenderer.ts",
+        "frontend/diner/src/menu/portionRelief.ts",
+        "frontend/diner/src/menu/portionRelief.test.ts",
         "frontend/diner/src/menu/portionAssets.ts",
         "frontend/diner/src/menu/portionDemo.ts",
         "frontend/diner/src/menu/fixture-assets/portion-demo/demo.json",
@@ -266,6 +269,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "scripts/generate-fixture-portions.test.mjs",
         "frontend/diner/src/menu/fixture-assets/portion-ingestion-input.json",
         "processing/src/peekaplate_processing/portion_ingestion.py",
+        "processing/src/peekaplate_processing/portion_depth.py",
+        "processing/tests/test_portion_depth.py",
         "processing/src/peekaplate_processing/plate_calibration.py",
         "processing/src/peekaplate_processing/prepare_assets.py",
         "processing/tests/test_portion_ingestion.py",
@@ -1040,7 +1045,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Providers receive strict V4Batch; vision never upgrades allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Private asset helpers verify hashes; Tripo allows two download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Offline checks establish neither real-menu accuracy, physical scale nor hosted acceptance. Google AI Studio and OpenRouter enforce V4Batch. Authenticated ingredient art preserves private review and provenance.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Providers receive strict V4Batch; vision never upgrades allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Private asset helpers verify hashes; Tripo allows two download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization or depth is explicit fallback. New compositions require a pinned, bounded depth estimate. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Offline checks establish neither real-menu accuracy, physical scale nor hosted acceptance. Google AI Studio and OpenRouter enforce V4Batch. Authenticated ingredient art preserves private review and provenance.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1159,6 +1164,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_generate_model.py",
         "docs/tripo-cutout-to-3d.md",
         "processing/src/peekaplate_processing/portion_ingestion.py",
+        "processing/src/peekaplate_processing/portion_depth.py",
+        "processing/tests/test_portion_depth.py",
         "processing/src/peekaplate_processing/plate_calibration.py",
         "processing/src/peekaplate_processing/cutout.py",
         "processing/tests/test_cutout.py",

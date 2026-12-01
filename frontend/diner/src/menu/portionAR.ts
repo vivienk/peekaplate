@@ -1,7 +1,8 @@
-import type { PublicPortion } from '@peekaplate/contracts';
+import type { PublicPortion, PublicPortionModelV1 } from '@peekaplate/contracts';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { cameraGrabOffset, cameraPlacement, rotatedCameraBounds } from './portionPlacement';
+import { reliefGeometry } from './portionRelief';
 import { sizeForServing } from './portionSize';
 
 export function portionWorldWidth(size?: PublicPortion['physical_size']) {
@@ -19,6 +20,16 @@ export function bindPortionAR(
   originalSource?: () => HTMLImageElement | null,
   publishedServing?: { count: number | undefined },
   entry?: HTMLButtonElement,
+  composition?: {
+    layers: () => readonly {
+      image: HTMLImageElement;
+      depth: number;
+      relief?: PublicPortion['layers'][number]['relief'];
+    }[];
+    onClose?: () => void;
+    onUnavailable?: () => void;
+    model?: PublicPortionModelV1;
+  },
 ) {
   // Legacy/unbound calibration may still support local review, never measured live placement.
   const measuredSize = publishedServing
@@ -79,6 +90,7 @@ export function bindPortionAR(
       });
     }
     dialog.append(original);
+    if (composition?.onClose) button('close').setAttribute('aria-label', 'Back to dish details');
     button('original').addEventListener('click', () => {
       original.hidden = !original.hidden;
       button('original').textContent = original.hidden ? 'Original photo' : 'Return to AR';
@@ -107,6 +119,7 @@ export function bindPortionAR(
     let xrSupported = false;
     let placed = false;
     let running = false;
+    let contextLost = false;
     let session: XRSession | undefined;
     let hits: XRHitTestSource | undefined;
     let space: XRReferenceSpace | undefined;
@@ -125,9 +138,6 @@ export function bindPortionAR(
     const light = new THREE.DirectionalLight(0xffffff, 3);
     light.position.set(1, 3, 2);
     scene.add(light);
-    const texture = new THREE.Texture(image);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.needsUpdate = true;
     const width = portionWorldWidth(measuredSize);
     const height = width * (image.naturalHeight / image.naturalWidth);
     let cameraScale = 0.3 / width;
@@ -162,16 +172,27 @@ export function bindPortionAR(
         -0.85,
       );
     };
-    const cutout = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, height),
-      new THREE.MeshBasicMaterial({
-        map: texture,
-        transparent: true,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    cutout.position.y = height / 2;
+    const cutout = new THREE.Group();
+    const approvedLayers = composition?.layers() ?? [];
+    const visualLayers = approvedLayers.length ? approvedLayers : [{ image, depth: 0 }];
+    for (const layer of visualLayers) {
+      const texture = new THREE.Texture(layer.image);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.needsUpdate = true;
+      const plane = new THREE.Mesh(
+        reliefGeometry(width, height, layer.relief),
+        new THREE.MeshBasicMaterial({
+          map: texture,
+          transparent: true,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      // Relative depth is estimated, never a measured physical dimension.
+      plane.position.set(0, 0, layer.depth * width * 0.01);
+      plane.renderOrder = layer.depth * 100;
+      cutout.add(plane);
+    }
     content.add(cutout);
     const plate = measuredSize?.plate;
     const footprint = plate
@@ -260,6 +281,10 @@ export function bindPortionAR(
       dialog.close();
       dialog.remove();
       closeCurrent = undefined;
+      if (!disposed) {
+        if (contextLost) composition?.onUnavailable?.();
+        else composition?.onClose?.();
+      }
       if (!disposed && open.isConnected) {
         const collapsed = open.closest('details:not([open])');
         const target = collapsed?.querySelector<HTMLElement>('summary') ?? open;
@@ -317,7 +342,7 @@ export function bindPortionAR(
       if (!running || (tracked && !reticle.visible)) return;
       if (tracked) anchor.position.setFromMatrixPosition(reticle.matrix);
       else layoutCameraDish();
-      // Keep the cutout upright at its contact point; it remains a flat image, not inferred geometry.
+      // Keep the limited-view surface upright at its contact point. Depth is estimated.
       anchor.quaternion.identity();
       placed = true;
       anchor.visible = true;
@@ -453,6 +478,7 @@ export function bindPortionAR(
           canvasHost.append(renderer.domElement);
           renderer.domElement.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
+            contextLost = true;
             close();
           });
         }
@@ -487,6 +513,8 @@ export function bindPortionAR(
         } else {
           activate();
           placeDish();
+          if (typeof navigator.mediaDevices?.getUserMedia !== 'function')
+            throw new Error('Camera unavailable');
           const next = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: { ideal: 'environment' } },
             audio: false,
@@ -511,6 +539,7 @@ export function bindPortionAR(
           void session.end().catch(close);
         } else {
           tracked = false;
+          if (!renderer && originalPhoto?.src && original.hidden) button('original').click();
           xrSupported = false;
           start.hidden = false;
           start.textContent = 'Try camera preview';
@@ -545,38 +574,48 @@ export function bindPortionAR(
     dialog.dataset.visual = '2.5d';
     updateScaleStatus();
     const url = modelUrl();
-    if (url) {
+    if (url || composition?.model) {
       mode.hidden = false;
       mode.disabled = true;
       mode.textContent = 'Loading 3D…';
       void (async () => {
         try {
-          const response = await fetch(url, {
-            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]),
-            credentials: 'same-origin',
-          });
-          if (!response.ok || !response.body) throw new Error('Model unavailable');
-          const reader = response.body.getReader();
-          const chunks: Uint8Array[] = [];
-          let length = 0;
-          try {
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              length += value.byteLength;
-              if (length > 50_000_000) throw new Error('Model exceeds budget');
-              chunks.push(value);
+          let buffer: ArrayBuffer;
+          if (composition?.model) {
+            const { readPublishedModel } = await import('./publishedModel3d');
+            buffer = await readPublishedModel(
+              composition.model,
+              AbortSignal.any([abort.signal, AbortSignal.timeout(8000)]),
+            );
+          } else {
+            const response = await fetch(url!, {
+              signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]),
+              credentials: 'same-origin',
+            });
+            if (!response.ok || !response.body) throw new Error('Model unavailable');
+            const reader = response.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let length = 0;
+            try {
+              while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                length += value.byteLength;
+                if (length > 50_000_000) throw new Error('Model exceeds budget');
+                chunks.push(value);
+              }
+            } finally {
+              await reader.cancel();
             }
-          } finally {
-            await reader.cancel();
+            const bytes = new Uint8Array(length);
+            let offset = 0;
+            for (const chunk of chunks) {
+              bytes.set(chunk, offset);
+              offset += chunk.length;
+            }
+            buffer = bytes.buffer;
           }
-          const bytes = new Uint8Array(length);
-          let offset = 0;
-          for (const chunk of chunks) {
-            bytes.set(chunk, offset);
-            offset += chunk.length;
-          }
-          const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
+          const gltf = await new GLTFLoader().parseAsync(buffer, '');
           if (!live) {
             disposeObject(gltf.scene);
             return;
@@ -599,6 +638,8 @@ export function bindPortionAR(
           content.add(model);
           mode.disabled = false;
           mode.textContent = 'Show 3D';
+          if (composition?.model && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+            mode.click();
         } catch {
           if (live) {
             mode.textContent = '3D unavailable · showing 2.5D';
@@ -610,11 +651,8 @@ export function bindPortionAR(
     // Camera preview needs no immersive-session gesture: show the dish immediately,
     // then let the browser handle permission. Surface tracking remains an optional upgrade.
     start.textContent = 'Try camera preview';
-    if (isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function')
-      void startCamera();
-    else
-      message.textContent =
-        'Camera access needs a secure connection and a supported browser. Back returns to the 2.5D preview.';
+    // Render the interactive fallback even when camera APIs are absent or denied.
+    void startCamera();
     void (navigator.xr?.isSessionSupported('immersive-ar') ?? Promise.resolve(false))
       .then((supported) => {
         if (!live || !supported) return;

@@ -332,9 +332,9 @@ test('a static card still loads its verified image without IntersectionObserver'
 test('a published model context loss returns to the verified cutout', async ({ page }) => {
   await openMenu(page, 'model-cutout');
   await openPortion(page);
-  const canvas = page.locator('.pp-portion__model3d canvas');
+  const canvas = page.locator('.pp-ar__canvas canvas');
   await expect(canvas).toBeVisible();
-  await expect(page.locator('.pp-portion__css')).toBeHidden();
+  await expect(page.locator('.pp-ar')).toHaveAttribute('data-visual', '3d');
   await canvas.dispatchEvent('webglcontextlost');
   await expect(canvas).toHaveCount(0);
   await expect(page.locator('.pp-portion__css')).toBeVisible();
@@ -482,14 +482,14 @@ test('menu → dish-specific 2.5D → detail → another dish, with focus and br
   expect(
     requested.filter((url) => url.includes(selected) && /\/[01]\.png$/.test(url)),
   ).toHaveLength(2);
-  const stage = page.getByRole('group', { name: 'Charred Leeks portion preview' });
-  await stage.evaluate(async (element) => {
-    await Promise.all(element.getAnimations().map((animation) => animation.finished));
-  });
-  const firstVisual = hash(await page.locator('.pp-portion__css').screenshot());
-  await stage.focus();
-  await page.keyboard.press('ArrowRight');
-  expect(hash(await page.locator('.pp-portion__css').screenshot())).not.toBe(firstVisual);
+  const portal = page.getByRole('dialog', { name: 'Dish on your table' });
+  await expect(portal).toBeVisible();
+  await portal.getByText('Adjust view', { exact: true }).click();
+  const firstVisual = hash(await portal.locator('canvas').screenshot());
+  await portal.getByRole('slider', { name: 'Tilt dish', exact: true }).fill('3');
+  await expect
+    .poll(async () => hash(await portal.locator('canvas').screenshot()))
+    .not.toBe(firstVisual);
   expect(
     (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()).violations,
   ).toEqual([]);
@@ -505,14 +505,14 @@ test('menu → dish-specific 2.5D → detail → another dish, with focus and br
   await expect(page.locator('.pp-card__open').first()).toBeFocused();
   await page.locator('.pp-category:not([hidden]) .pp-card__open').last().click();
   await page.getByRole('button', { name: 'View Portion', exact: true }).click();
-  await expect(page.getByRole('group', { name: 'Roast Chicken portion preview' })).toBeVisible();
+  await expect(portal).toBeVisible();
   await page.locator('.pp-detail__image-wrap').evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
   });
-  expect(hash(await page.locator('.pp-portion__css').screenshot())).not.toBe(firstVisual);
+  expect(hash(await portal.locator('canvas').screenshot())).not.toBe(firstVisual);
   await expect(page.locator('.pp-portion__css')).toHaveCount(1);
   expect(requested.some((url) => url.includes(content.categories[1].dishes[0].dish_id))).toBe(true);
-  await page.getByRole('button', { name: 'Back to dish details', exact: true }).click();
+  await portal.getByRole('button', { name: 'Back to dish details', exact: true }).click();
   await expect(page.locator('.pp-detail__name')).toHaveText('Roast Chicken');
 });
 

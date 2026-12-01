@@ -25,7 +25,7 @@ export function previewKey(
     throw new Error('invalid_reference');
   const base = `private-portions/${venueId}/${draftId}/${photoId}/${sourceHash}`;
   return composition
-    ? `${base}/composition-v1/${composition.reference_photo_id ?? 'generated'}`
+    ? `${base}/composition-v2/${composition.reference_photo_id ?? 'generated'}`
     : base;
 }
 

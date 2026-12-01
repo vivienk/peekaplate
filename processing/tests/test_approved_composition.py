@@ -17,6 +17,12 @@ REVISION = '22222222-2222-4222-8222-222222222222'
 
 class ApprovedCompositionTests(unittest.TestCase):
     def setUp(self):
+        depth = patch('peekaplate_processing.portion_depth.estimate_relief', return_value={
+            'model': 'depth-anything-v2-small',
+            'model_sha256': 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+            'grid_size': 33, 'samples': [i % 256 for i in range(1089)]})
+        depth.start()
+        self.addCleanup(depth.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

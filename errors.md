@@ -6309,3 +6309,33 @@ succeeded. Deployment 8a5b758d then completed one authenticated saved-photo
 generation through the provider and composition pipeline to Needs review with
 a loaded 512 by 512 preview. No receipt was deleted or paid attempt forcibly
 repeated; owner approval and publication remain unperformed.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T00:24:46.775Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T00:26:32.200Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T00:29:56.866Z","exitCode":1}
+```
+
+
+## 2026-11-30 — depth surface and direct portal regression checks
+
+The initial type check caught a duplicate type import and an optional model union containing false; both were corrected. Unit checks passed but the fixture integrity check correctly detected the changed processor fingerprint, requiring regeneration through the existing fixture pipeline. The first browser run exposed a stale portal-offered flag: after closing and reopening View Portion, the intermediate preview remained instead of reopening the portal. Reset the flag per new entry; the published desktop/mobile regression now covers reopen, original-photo access, camera denial and return to details. Verification status is recorded after rerun. A local Python download used an unconfigured system certificate store; the public QA asset was retrieved with normal certificate verification through curl instead. No TLS verification was disabled.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T00:31:09.835Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T00:33:27.012Z","exitCode":1}
+```

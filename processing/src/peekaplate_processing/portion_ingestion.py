@@ -18,7 +18,7 @@ from peekaplate_processing.assets import read_source
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.spatial import open_layer_image
 
-RECIPE = 'photo-to-portion-v3'
+RECIPE = 'photo-to-portion-v4-relief'
 MAX_BUDGET = 180_000
 
 
@@ -135,6 +135,17 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
             alpha.close()
             if reason is None and (low != 0 or high == 0):
                 reason = 'cutout_requires_visible_subject_and_transparent_background'
+            relief = None
+            if reason is None and composition:
+                from peekaplate_processing.portion_depth import estimate_relief
+                try:
+                    relief = estimate_relief(rgba)
+                except ExtractionError:
+                    reason = 'depth_estimation_unavailable'
+            identity['relief'] = relief
+            identity['depth_failed'] = reason == 'depth_estimation_unavailable'
+            asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
+            prefix = f'https://portion-ingestion.invalid/{asset_id}/'
             if reason is None:
                 # Reuse exact transparent WebP bytes if no orientation/resize/mask is needed.
                 def candidates():
@@ -167,6 +178,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                                           for name, depth in [('background.svg', 0), ('dish.webp', 1)]]}
                     if composition:
                         portion['composition'] = composition
+                        portion['layers'][1]['relief'] = relief
                     if plate is not None:
                         portion['physical_size'] = {'plate': plate, 'source': 'owner',
                             'validation_status': 'pending', 'foreground_sha256': digest(foreground)}

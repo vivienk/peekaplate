@@ -19,6 +19,12 @@ REVISION = UUID('22222222-2222-4222-8222-222222222222')
 
 class PortionIngestionTests(unittest.TestCase):
     def setUp(self):
+        self.depth = patch('peekaplate_processing.portion_depth.estimate_relief', return_value={
+            'model': 'depth-anything-v2-small',
+            'model_sha256': 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+            'grid_size': 33, 'samples': [i % 256 for i in range(1089)]})
+        self.depth.start()
+        self.addCleanup(self.depth.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.source = self.root / 'dish.webp'
@@ -75,6 +81,15 @@ class PortionIngestionTests(unittest.TestCase):
         self.assertEqual(generated['portion']['composition']['reference_sha256'], digest(reference.read_bytes()))
         self.assertNotEqual(generated['asset_id'], manual['asset_id'])
         self.assertNotIn('physical_size', generated['portion'])
+        self.assertEqual(generated['portion']['layers'][1]['relief'], manual['portion']['layers'][1]['relief'])
+        self.assertEqual(len(generated['portion']['layers'][1]['relief']['samples']), 1089)
+
+    def test_missing_depth_retains_original_instead_of_reporting_cutout_success(self):
+        with patch('peekaplate_processing.portion_depth.estimate_relief', side_effect=ExtractionError('unavailable')):
+            _, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'depth_estimation_unavailable')
+        self.assertIsNone(result['portion'])
 
     def test_unchanged_provider_reference_retains_original_fallback(self):
         provider = Mock()

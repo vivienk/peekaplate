@@ -8,7 +8,7 @@ Screen 9 starts processing one selected upload after photo-rights confirmation a
 
 The authenticated backend resolves the active original and optional verified reference inside the venue/draft scope. It sends those exact hash-verified bytes to the existing portion service. Both manual and generated references enter `ingest_dish_photo` before segmentation. Normalized output includes source/reference hashes and estimated-geometry provenance, plus a transparent foreground and a composited shadow background. Missing normalization cannot pass as successful cutout-only 2.5D.
 
-New private records use `composition-v1/generated` or `composition-v1/<reference-photo-id>` below the existing photo-hash prefix. Legacy records remain separate. A new reference does not inherit the old approval. Preview, approval and export verify every layer. Screen 9 displays a flattened SVG of the actual sorted layers. The image request and approval carry the exact manifest review token, so another tab cannot approve a newly selected unseen reference. Approval binds the complete manifest hash; publication still independently requires current approved dish/photo facts and the existing signed bundle boundary.
+New private records use `composition-v2/generated` or `composition-v2/<reference-photo-id>` below the existing photo-hash prefix. Legacy records remain separate. A new reference does not inherit the old approval. Preview, approval and export verify every layer. Screen 9 displays a flattened SVG of the actual sorted layers. The image request and approval carry the exact manifest review token, so another tab cannot approve a newly selected unseen reference. Approval binds the complete manifest hash; publication still independently requires current approved dish/photo facts and the existing signed bundle boundary.
 
 Original-photo calibration is not attached to normalized geometry. A serving count never scales estimated geometry. Historic legacy portions retain their original calibration rules.
 
@@ -62,3 +62,12 @@ PR147 fixture export was regenerated using the existing ingestion tool; all six 
 - Exercise S09 through verification, Screen 13 and a newly published menu on an authorized hosted environment; collect mobile before/after screenshots and deployed SHA.
 - Verify a real provider-produced GLB separately from the synthetic test GLBs. Meshy remains an explicit integration gap.
 - Obtain release authorization and dependency review before production deployment. No merge or deployment is part of this work.
+
+
+## Depth-surface correction (November 30)
+
+The original composition was a foreground plane and a shadow; successful delivery did not prove internal depth. New compositions include a 33-by-33 relative-depth grid from Depth Anything V2 Small, pinned to ONNX SHA-256 `afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c`. The grid is part of the approved/signed manifest, requires estimated composition provenance, and is never physical calibration. The model is Apache-2.0, from [the pinned conversion](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d). It runs in a disposable CPU subprocess with a 90-second limit and verifies provisioned weight bytes. Missing/invalid depth retains the original photo. Legacy approved portions remain readable, with no invented retrofit depth.
+
+View Portion opens the existing AR portal directly. Each approved foreground can become a textured relief surface instead of being flattened into one plane; static cards/Compare still use the complete flattened composition. The portal retains verified approved 3D preference, original-photo access, camera-denied rendering and return to dish details. Relief is a limited-view approximation, not a recovered full 3D model; unseen sides are not supplied.
+
+Local real-image inference and a separate visual comparison have run. Production deployment and regeneration/reapproval of the QA item remain pending; do not treat the existing flat published asset as acceptance of this correction.

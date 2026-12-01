@@ -106,7 +106,6 @@ export function bindPortionPreview(
   let model3dAbort: AbortController | undefined;
   let local3d: ReturnType<typeof import('./portion3d').bindLocal3d> | undefined;
   let ar: ReturnType<typeof import('./portionAR').bindPortionAR> | undefined;
-  let arEntry: HTMLButtonElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const motion = createPortionMotion();
   let drag: { id: number; x: number; y: number } | undefined;
@@ -114,8 +113,6 @@ export function bindPortionPreview(
     orientation.release();
     ar?.dispose();
     ar = undefined;
-    arEntry?.remove();
-    arEntry = undefined;
     local3d?.dispose();
     local3d = undefined;
     clearTimeout(timer);
@@ -389,7 +386,7 @@ export function bindPortionPreview(
         });
         // A signed, approved GLB is the preferred multi-angle view. Keep the
         // already mounted cutout visible while the model loads and on failure.
-        if (!showOriginal && !reduced.matches) button.click();
+        if (!renderManifest && !showOriginal && !reduced.matches) button.click();
       }
       if (!renderer && !model3dButton) {
         fallback();
@@ -433,40 +430,29 @@ export function bindPortionPreview(
             ? { count: dish.servingCount }
             : undefined,
           entry,
+          {
+            layers: () => renderer?.layers() ?? [],
+            onUnavailable: () => {
+              status.textContent =
+                '3D unavailable. The interactive 2.5D preview remains available.';
+            },
+            ...(demoPortal ? {} : { onClose: () => close() }),
+            ...(approvedModel ? { model: approvedModel } : {}),
+          },
         );
         if (entry || !portalOffered) {
           portalOffered = true;
           ar.show();
         }
       };
-      if (demoPortal) await openCamera();
-      else if (renderManifest) {
-        const entry = document.createElement('button');
-        arEntry = entry;
-        entry.type = 'button';
-        entry.textContent = 'View on your table';
-        entry.addEventListener('click', async () => {
-          if (ar || entry.disabled) return;
-          entry.disabled = true;
-          orientation.request();
-          try {
-            await openCamera(entry);
-          } catch {
-            orientation.release();
-            status.textContent =
-              'Camera preview unavailable. The interactive preview is still available.';
-          } finally {
-            entry.disabled = false;
-          }
-        });
-        controls.append(entry);
-      }
+      if (demoPortal || renderManifest) await openCamera();
     } catch {
       if (attempt === controller && !controller.signal.aborted) fallback();
     }
   };
   const hide = () => {
     if (!active) return;
+    if (!sampleNotice && !visualSelect && uploadedPortion === undefined) portalOffered = false;
     active = false;
     closing = false;
     stop();
@@ -492,6 +478,7 @@ export function bindPortionPreview(
   };
   const openPreview = () => {
     if (active) return;
+    if (!sampleNotice && !visualSelect && uploadedPortion === undefined) portalOffered = false;
     scroll = window.scrollY;
     history.pushState({ ...history.state, ppPortion: key }, '');
     void show();
