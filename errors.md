@@ -6403,3 +6403,7 @@ was changed.
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T01:41:22.844Z","exitCode":1}
 ```
+
+After regenerating the fixture export, the full check reached context validation
+with a stale diner fingerprint. Refreshing context resolved it; the separate
+context and documentation checks pass. Code tests passed (2934 unit, 123 script).
