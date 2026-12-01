@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "4de4a15e74ab5185e16083ab5af6c48e4ae2704ec456805bfc4f994715f2e5be"
+      "sourceFingerprint": "f3059351f66e9e1f00aa21be407f8f72bb5d7c14bc620d0326e7a2d96b7d87a5"
     },
     {
       "id": "tokens",
@@ -303,7 +303,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a6af1f8af9e702857bb2441e25db30189d2923a0c0930db5658b3a334b469681"
+      "sourceFingerprint": "79ec797ee57977df01f68b16e20502451250810cb3702058cb7e03104ef33298"
     },
     {
       "id": "console",
@@ -815,7 +815,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "2ba33247863377352029de2c42853f1587a57bc88ca78464d6125f9b2ccd077d"
+      "sourceFingerprint": "6046aaa6c8328500d7dc85e6f079231923881f849a9ef162e9fba939b3865f44"
     },
     {
       "id": "database",
@@ -1045,7 +1045,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Providers receive strict V4Batch; vision never upgrades allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Private asset helpers verify hashes; Tripo allows two download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization or depth is explicit fallback. New compositions require a pinned, bounded depth estimate. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Offline checks establish neither real-menu accuracy, physical scale nor hosted acceptance. Google AI Studio and OpenRouter enforce V4Batch. Authenticated ingredient art preserves private review and provenance.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds printed text, and leaves currency and food facts for review. Asset helpers verify hashes; Tripo restricts download hosts and never auto-resubmits ambiguous jobs. Generated assets remain publication-ineligible. Manual and generated angle references share ingestion. New compositions require a pinned depth model in a bounded subprocess; missing normalization or depth retains the original. Approved composition import feeds Tripo; Meshy generation remains unimplemented. Offline checks do not establish real-menu accuracy, measured scale or hosted acceptance. Provider outputs use strict V4Batch; ingredient artwork remains private with frozen-byte provenance.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1195,7 +1195,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "acc224681f1ef00437d2bf000290a5cf40462d1fd5e5200a10667d206d65e0ee"
+      "sourceFingerprint": "7da1e8e3a84bf13b9a1e306b932bf8731a7227f2ef22ddab7afd0d14584af388"
     },
     {
       "id": "assets",
