@@ -239,7 +239,7 @@ export function Overview({
   );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
     bucket.opens.value ??
-    (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'Unavailable');
+    (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
   const batches = live?.summaryBatch && daily ? [...daily.baseline, ...daily.current] : undefined;
   const dayTotals =
     live?.summaryDay && live.summary
@@ -435,7 +435,7 @@ export function Overview({
                   ? (daily?.current.map((bucket, i) => [
                       dailyLabels![i],
                       dailyValue(bucket),
-                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'Unavailable',
+                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'N/A',
                     ]) ?? [])
                   : DAYS.map((d, i) => [d, DAILY_NOW[i], DAILY_PREV[i]])
             }

@@ -89,7 +89,7 @@ describe('authored dashboard pages with live inputs', () => {
     expect(html).toContain('Menu sessions');
     expect(html).not.toContain('aria-haspopup="dialog"');
     expect(html.match(/class="kpi"/g)).toHaveLength(5);
-    expect(html).toContain('Unavailable');
+    expect(html).toContain('N/A');
     expect(html).not.toContain('0 planned');
     noSamples(html);
   });
@@ -143,8 +143,8 @@ describe('authored dashboard pages with live inputs', () => {
       expect(cards[1]).toContain('<div class="v num">42</div>');
       expect(cards[2]).toContain(`<div class="v num">${expectedAverage}<small>s</small></div>`);
       expect(cards[2]).toContain('Previous period: Not enough visits yet');
-      expect(cards[3]).toContain('Unavailable');
-      expect(cards[4]).toContain('Unavailable');
+      expect(cards[3]).toContain('N/A');
+      expect(cards[4]).toContain('N/A');
       expect(html).toContain('Current period: 2026-11-16 00:00:00 UTC – 2026-11-17 00:00:00 UTC');
       expect(html).toContain('Previous period: 2026-11-15 00:00:00 UTC – 2026-11-16 00:00:00 UTC');
       expect(html).not.toContain('last week');

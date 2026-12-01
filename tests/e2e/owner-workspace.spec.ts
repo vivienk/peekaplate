@@ -4634,8 +4634,8 @@ test('Overview uses validated KPI cards and clears their values across restauran
   await expect(cards.nth(1).locator('.v')).toHaveText('42');
   await expect(cards.nth(2).locator('.v')).toHaveText('0s');
   await expect(cards.nth(2).locator('.d')).toHaveText('Previous period: Not enough visits yet');
-  await expect(cards.nth(3).locator('.v')).toHaveText('Unavailable');
-  await expect(cards.nth(4).locator('.v')).toHaveText('Unavailable');
+  await expect(cards.nth(3).locator('.v')).toHaveText('N/A');
+  await expect(cards.nth(4).locator('.v')).toHaveText('N/A');
   await expect(page.getByRole('heading', { name: 'How your menu did this period' })).toBeVisible();
   const refresh = page.getByRole('button', { name: 'Refresh report', exact: true });
   await expect(refresh).toBeEnabled();
@@ -4655,12 +4655,12 @@ test('Overview uses validated KPI cards and clears their values across restauran
     await expect(cards).toHaveCount(0);
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await secondStarted.promise;
-    await expect(cards.nth(0).locator('.v')).toHaveText('Unavailable');
+    await expect(cards.nth(0).locator('.v')).toHaveText('N/A');
     releaseSecond.resolve();
     await expect(refresh).toBeEnabled();
     releaseLate.resolve();
     await finishedLate.promise;
-    await expect(cards.nth(0).locator('.v')).toHaveText('Unavailable');
+    await expect(cards.nth(0).locator('.v')).toHaveText('N/A');
   } finally {
     releaseLate.resolve();
     releaseSecond.resolve();
@@ -5202,7 +5202,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await choose(24);
     await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
     await expect.poll(() => requests.at(-1)).toEqual({ start: date(24), end: date(26) });
-    await expect(card.locator('.v')).toHaveText('Unavailable');
+    await expect(card.locator('.v')).toHaveText('N/A');
     const firstRange = page.getByRole('button', { name: /Custom.*Oct 24/ });
     await expect(firstRange).toBeFocused();
     await firstRange.click();
@@ -5337,7 +5337,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await expect(latest).toBeVisible();
-    await expect(card.locator('.v')).toHaveText('Unavailable');
+    await expect(card.locator('.v')).toHaveText('N/A');
     await expect(datedValue).toHaveCount(0);
     expect(requests.at(-1)).toEqual({ start: null, end: null });
 
@@ -5370,7 +5370,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await expect(latest).toBeVisible();
-    await expect(card.locator('.v')).toHaveText('Unavailable');
+    await expect(card.locator('.v')).toHaveText('N/A');
 
     await page.clock.setFixedTime(new Date('2026-10-21T12:00:00.000Z'));
     await askReportQuestion(panel, historyQuestion);
@@ -5385,7 +5385,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
     await expect(panel.getByRole('listitem').filter({ hasText: 'Dish opens' })).toContainText('7');
     await expect(panel.getByRole('listitem').filter({ hasText: 'Verified orders' })).toContainText(
-      'Unavailable',
+      'N/A',
     );
     await expect(requestedPeriod).toBeVisible();
     await expect(latest).toBeVisible();
@@ -5425,7 +5425,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
         .filter({ hasText: date + ' UTC' })
         .locator('strong');
     await expect(dailyValue('2026-10-18')).toHaveText('7');
-    await expect(dailyValue('2026-10-19')).toHaveText('Unavailable');
+    await expect(dailyValue('2026-10-19')).toHaveText('N/A');
     await expect(dailyValue('2026-10-20')).toHaveText('0');
     trendOpens += 1;
     await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
