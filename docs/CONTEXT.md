@@ -519,7 +519,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "aff41004735395a4fbc050a8a0f4403570979f6894477617b5641f8d99433403"
+      "sourceFingerprint": "86f3d542548c702b53d04e7af06807436d22761a00c84c2fb25b74268ff5860e"
     },
     {
       "id": "backend",
@@ -1386,7 +1386,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Read-only preview retry preserves unsaved editor fields; save-conflict copy no longer instructs destructive reload.",
+      "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Browser tests cover read-only retry after metadata failure or a stale surface token, preserving unsaved fields and rendering verified test layers. Save-conflict copy preserves the open editor.",
       "files": [
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "frontend/console/src/owner-menu/jobs.ts",

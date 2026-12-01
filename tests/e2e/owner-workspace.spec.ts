@@ -5823,19 +5823,19 @@ for (const mode of ['new', 'running', 'manual']) {
   });
 }
 
-for (const status of [409, 503]) {
-  test(`preview read ${status} retry preserves unsaved edits without saving or generating`, async ({
+for (const failure of [409, 503, 'surface'] as const) {
+  test(`preview read ${failure} retry preserves unsaved edits without saving or generating`, async ({
     context,
     page,
   }) => {
     const state = await fixture(context);
     const id = crypto.randomUUID();
     const photoId = crypto.randomUUID();
-    const image = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
-      'base64',
+    const image = readFileSync('frontend/diner/src/menu/fixture-assets/portion-demo/dish.webp');
+    const background = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="853"><rect width="640" height="853" fill="#eee"/></svg>',
     );
-    state.photos.set(photoId, image);
+    state.photos.set(photoId, readFileSync('tests/fixtures/portion/foreground.png'));
     state.drafts[venue.venueId] = [
       {
         id,
@@ -5869,8 +5869,43 @@ for (const status of [409, 503]) {
     ];
 
     let requests = 0;
+    let surfaceReads = 0;
     let writes = 0;
     let release: (() => void) | undefined;
+    const currentReviewToken = 'b'.repeat(64);
+    const staleReviewToken = 'c'.repeat(64);
+    const layer = (bytes: Buffer, depth: number) => ({
+      url: `https://assets.example.test/layer-${depth}`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      size_bytes: bytes.length,
+      depth,
+    });
+    const portion = {
+      schema_version: 1,
+      dish_id: id,
+      dish_revision_id: photoId,
+      width: 640,
+      height: 853,
+      composition: {
+        schema_version: 1,
+        source_sha256: 'a'.repeat(64),
+        reference_sha256: 'b'.repeat(64),
+        normalization: 'generated',
+        geometry_is_estimated: true,
+      },
+      layers: [
+        layer(background, 0),
+        {
+          ...layer(image, 1),
+          relief: {
+            model: 'depth-anything-v2-small',
+            model_sha256: 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+            grid_size: 33,
+            samples: Array.from({ length: 1089 }, (_, index) => index % 256),
+          },
+        },
+      ],
+    };
     const headers = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': '*',
@@ -5882,16 +5917,37 @@ for (const status of [409, 503]) {
         const method = route.request().method();
         if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
         if (method !== 'GET') writes++;
-        if (new URL(route.request().url()).pathname.endsWith('/image'))
+        const url = new URL(route.request().url());
+        if (url.searchParams.has('surface')) {
+          surfaceReads++;
+          if (url.searchParams.get('review') === staleReviewToken) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            return route.fulfill({ status: 409, headers, json: { error: 'stale_portion_review' } });
+          }
+          return route.fulfill({
+            headers,
+            json: {
+              reviewToken: currentReviewToken,
+              portion,
+              layers: [
+                `data:image/svg+xml;base64,${background.toString('base64')}`,
+                `data:image/webp;base64,${image.toString('base64')}`,
+              ],
+            },
+          });
+        }
+        if (url.pathname.endsWith('/image'))
           return route.fulfill({ body: image, contentType: 'image/webp', headers });
         requests++;
-        if (requests === 1) {
+        if (requests === 1 && failure !== 'surface') {
           await new Promise<void>((resolve) => {
             release = resolve;
           });
           return route.fulfill({
-            status,
-            json: { error: status === 409 ? 'version_conflict' : 'unavailable' },
+            status: failure,
+            json: { error: failure === 409 ? 'version_conflict' : 'unavailable' },
             headers,
           });
         }
@@ -5899,7 +5955,9 @@ for (const status of [409, 503]) {
           headers,
           json: {
             portionReview: {
-              reviewToken: 'b'.repeat(64),
+              reviewToken:
+                failure === 'surface' && requests === 1 ? staleReviewToken : currentReviewToken,
+              ...(failure === 'surface' ? { portion } : {}),
               status: 'needs_review',
               dish_id: id,
               draft_revision_id: photoId,
@@ -5919,11 +5977,16 @@ for (const status of [409, 503]) {
     release!();
     const card = page.getByRole('region', { name: '2.5D preview', exact: true });
     await expect(card.getByRole('alert')).toContainText(
-      status === 409 ? 'saved preview changed' : 'could not load',
+      failure === 503 ? 'could not load' : 'saved preview changed',
     );
     await expect(card.getByRole('progressbar')).toHaveCount(0);
     await card.getByRole('button', { name: 'Retry loading preview', exact: true }).click();
     await expect(card.getByText('Approved for publication review')).toBeVisible();
+    if (failure === 'surface') {
+      await expect(card.getByLabel('Interactive estimated 2.5D surface')).toBeVisible();
+      await expect(card.getByRole('slider', { name: 'Tilt 2.5D review' })).toBeVisible();
+      expect(surfaceReads).toBe(2);
+    }
     await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue('My unsaved soup');
     await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
       'My unsaved description',
