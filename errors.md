@@ -6476,3 +6476,9 @@ The first lint invocation included an unignored custom Playwright output directo
 ```
 
 The conflict resolution wrote CRLF into the workspace browser spec. Biome restored the configured LF format. The focused Chromium cases cover both the owner artwork removal and preview retry after reconciliation.
+
+## 2026-11-30 — Shared-key artwork context freshness
+
+CI rejected the processing fingerprint because the ingredient pipeline guide was
+edited after context refresh. Regenerated the fingerprint after the final guide
+edit and reran `pnpm context:check`. Runtime files are unchanged by this correction.
