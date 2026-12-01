@@ -305,7 +305,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "898553c0263ef093d78a6b7758db20cb542d8d4c7935083e8b22395d476045db"
+      "sourceFingerprint": "b1edafd7427e4b4759266f4ae40326ec9c97f85a7771e89e57205a7f0b63d495"
     },
     {
       "id": "console",
@@ -826,7 +826,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "cad26c56236ff25df328e34ba754462f7a4b9b134b17ccdb4ab661aeca117a4f"
+      "sourceFingerprint": "a3725fec03c533de30bc876e29e69542c00d5ed0f9d6d514f189df1cd0352d29"
     },
     {
       "id": "database",
@@ -1206,7 +1206,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "0141f1bb345fbccc42e42b085e611e8047040f7c56f842f1649324f7e2ca0a31"
+      "sourceFingerprint": "48a68e82ae7dafbc27dee905705413be9b1246df98398809e3d5596c25d26ca9"
     },
     {
       "id": "assets",
@@ -1347,7 +1347,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "processing"
       ],
-      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 35 degrees, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
+      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 45 degrees above the tabletop in the generated image itself, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "processing/src/peekaplate_processing/angle_normalization.py",
