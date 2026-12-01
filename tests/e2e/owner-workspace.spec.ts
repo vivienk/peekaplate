@@ -1812,11 +1812,12 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('textbox', { name: /^Price \(USD\)/ })).toBeVisible();
     await acknowledgeDish(page);
     await completeRequiredDish(page);
-    // Rights confirmation starts an automatic save that deliberately keeps S09 open.
-    // Wait for it before exercising the separate Continue-to-review transition.
+    // Private upload must finish, but dish text remains unsaved until Continue.
+    await expect.poll(() => state.photos.size).toBe(1);
     await expect(
-      page.getByText('Draft saved. This has not approved or published your menu.'),
-    ).toBeVisible();
+      page.getByRole('button', { name: 'Continue to review', exact: true }),
+    ).toBeEnabled();
+    expect(state.drafts[venue.venueId]?.length ?? 0).toBe(0);
     await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
     await expect(
@@ -3996,9 +3997,10 @@ for (const partial of [false, true]) {
     await expect(ingredients).not.toContainText('Lime zest');
     await page.getByRole('textbox', { name: /^Dish name/ }).fill('Owner corrected synthetic dish');
     await completeRequiredDish(page);
+    await expect.poll(() => state.photos.size).toBe(1);
     await expect(
-      page.getByText('Draft saved. This has not approved or published your menu.'),
-    ).toBeVisible();
+      page.getByRole('button', { name: 'Continue to review', exact: true }),
+    ).toBeEnabled();
     await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
     await expect.poll(() => state.correctionIds.length).toBe(1);
     expect(item.effective.name).toBe('Owner corrected synthetic dish');
@@ -4350,9 +4352,9 @@ for (const noWebGL of [false, true])
         if (parts.at(-1) === 'image') {
           return route.fulfill({ body: image, contentType: 'image/webp', headers });
         }
-        if (method === 'GET')
+        if (method === 'GET' && generations === 0)
           return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
-        generations++;
+        if (method === 'POST') generations++;
         return route.fulfill({
           json: {
             portionReview: {
@@ -4370,13 +4372,16 @@ for (const noWebGL of [false, true])
     );
 
     let finishUpload: (() => void) | undefined;
-    await context.route(`${api}/venues/${venue.venueId}/drafts/*/photos`, async (route) => {
-      if (route.request().method() === 'POST')
-        await new Promise<void>((resolve) => {
-          finishUpload = resolve;
-        });
-      await route.fallback();
-    });
+    await context.route(
+      `${api}/venues/${venue.venueId}/drafts/*/photos?purpose=preview`,
+      async (route) => {
+        if (route.request().method() === 'POST')
+          await new Promise<void>((resolve) => {
+            finishUpload = resolve;
+          });
+        await route.fallback();
+      },
+    );
     await signIn(page);
     await page.getByRole('button', { name: 'Add dish', exact: true }).click();
     await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
@@ -4409,8 +4414,7 @@ for (const noWebGL of [false, true])
     ).toBeVisible();
     expect(state.photos.size).toBe(1);
     expect(generations).toBe(1);
-    expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.photoId).toBeNull();
-    expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.name).toBeNull();
+    expect(state.drafts[venue.venueId]?.length ?? 0).toBe(0);
     await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue(
       'Fictional Herb Omelette',
     );
@@ -4437,7 +4441,19 @@ for (const noWebGL of [false, true])
       )
       .not.toBe(before);
     expect(approvedToken).toBeUndefined();
-    await expect(card.getByText(/Save this photo with Continue to review/)).toBeVisible();
+    await expect(
+      card.getByText(/Continue to review saves this photo and all your dish edits/),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
+    expect(state.drafts[venue.venueId]?.[0]?.name).toBe('Fictional Herb Omelette');
+    await page.reload();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit Fictional Herb Omelette', exact: true }).click();
+    await expect(approval).toBeEnabled();
+    await approval.click();
+    expect(approvedToken).toBe('b'.repeat(64));
+    expect(generations).toBe(1);
   });
 
 test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({
@@ -5859,7 +5875,7 @@ test('removes several dishes in a row without waiting for each refresh', async (
   state.releaseJobs();
 });
 
-test('requires review of suggested allergens before the 2.5D save and preserves the decision on reopen', async ({
+test('generates 2.5D with proposed allergens and saves reviewed facts only on Continue', async ({
   context,
   page,
 }) => {
@@ -5922,7 +5938,9 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
   const generate = page.getByRole('button', { name: 'Save photo and generate 2.5D', exact: true });
   const review = page.getByRole('checkbox', { name: /^I reviewed the text/ });
   const saved = () => state.drafts[venue.venueId]?.[0]?.manual_fields;
-  await expect(generate).toBeDisabled();
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Prawn Bowl' }),
+  ).toBeVisible();
   await expect(suggestedShellfish).toContainText('Suggested');
   await expect(review).not.toBeChecked();
   expect(saved()).toBeUndefined();
@@ -5932,6 +5950,9 @@ test('requires review of suggested allergens before the 2.5D save and preserves 
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Prawn Bowl' }),
   ).toBeVisible();
+  expect(saved()).toBeUndefined();
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
   expect(saved()?.allergens).toEqual({ status: 'confirmed', items: ['crustacean shellfish'] });
 
   // Reopening retains the confirmed list. S11 verification remains a separate action.

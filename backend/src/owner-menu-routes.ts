@@ -231,8 +231,15 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     if (!bucket) throw new AuthUnavailableError();
     const upload = await readMenuUpload(c.req.raw);
     const photo = await services.database(c.env, (client) =>
-      storeDraftPhoto(client, actor, venue, scope.data.draftId, upload, type!, (key, bytes) =>
-        bucket.put(key, bytes),
+      storeDraftPhoto(
+        client,
+        actor,
+        venue,
+        scope.data.draftId,
+        upload,
+        type!,
+        (key, bytes) => bucket.put(key, bytes),
+        c.req.query('purpose') === 'preview',
       ),
     );
     return c.json(
@@ -275,6 +282,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const privatePreview = ['portion', 'image'].includes(
       new URL(c.req.url).pathname.split('/').at(-1)!,
     );
+    const automaticReference = privatePreview && c.req.query('reference') === 'generated';
     const photo = await services.database(c.env, (client) =>
       withOwnerMenuTransaction(client, actor, venue, async () => {
         const row = await client.query<
@@ -300,7 +308,8 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
           [venue, draftId, photoId, privatePreview],
         );
         const primary = row.rows[0];
-        const selected = primary?.active_photo ? primary.reference_selection : undefined;
+        const selected =
+          primary?.active_photo && !automaticReference ? primary.reference_selection : undefined;
         if (primary && selected) {
           if (
             !selected.photoId ||
@@ -335,7 +344,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
     // Preserve historical review/export reads until a new composition exists.
     // A selected alternate never inherits the original photo's legacy approval.
-    if (!generating && !(await bucket.get(`${key}/record.json`))) {
+    if (!generating && !automaticReference && !(await bucket.get(`${key}/record.json`))) {
       key = previewKey(venue, draftId, photoId, photo.source_hash, composition, 1);
       if (!photo.reference && !(await bucket.get(`${key}/record.json`)))
         key = previewKey(venue, draftId, photoId, photo.source_hash);

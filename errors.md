@@ -6571,3 +6571,35 @@ Independent review found a second ingredient/allergen guard in DishEditor.
 The proposed-suggestions browser regression failed before removing that wrapper
 guard and passed afterward. Context summaries were shortened to the graph's
 1000-character limit; refreshed context and documentation checks pass.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:47:50.578Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T09:49:40.931Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:52:05.536Z","exitCode":1}
+```
+
+## 2026-12-01 · Private preview staging must not mutate reviewed menu state
+
+The coordinator review found that ordinary uploads reopen accepted drafts, while
+blank ordinary draft identities leak into menu readiness. Both database regressions
+failed before the fix (missing staging identity and accepted-to-pending mutation).
+Private preview uploads now retain accepted state and use hidden version-zero
+identities until first explicit save. Replay includes upload purpose in its hash.
+An initial staging INSERT needed an explicit UUID cast; cached-image regression
+fixtures needed their layers copied with the record. Five old browser expectations
+still assumed automatic text saves and were updated to assert explicit-save behavior.
+Legacy-reference generation now selects its own generated cache explicitly.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T09:55:22.170Z","exitCode":1}
+```

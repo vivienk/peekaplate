@@ -24,6 +24,7 @@ import {
   approveDishDraft,
   claimIngestionJob,
   getIngestionJob,
+  listDishDrafts,
   persistExtractedDrafts,
 } from './ingestion/repository';
 import { extractStaticMenu } from './ingestion/static-menu';
@@ -497,6 +498,43 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     );
     expect(kept.rows[0]?.approved_facts.photoId).toBe(photo.id);
   });
+  it('keeps private preview uploads out of menu review until an explicit first save', async () => {
+    const id = crypto.randomUUID();
+    const upload = image();
+    const put = vi.fn(async () => {});
+    const photo = await storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put, true);
+    expect(
+      await storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put, true),
+    ).toEqual(JSON.parse(JSON.stringify(photo)));
+    expect(put).toHaveBeenCalledTimes(1);
+    expect((await listDishDrafts(runtime, { tenantId: venue })).some((row) => row.id === id)).toBe(
+      false,
+    );
+    await expect(
+      storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put),
+    ).rejects.toMatchObject({ code: 'command_conflict' });
+    await save(id, { ...verifiableDish, photoId: photo.id }, 0);
+    expect(
+      (await listDishDrafts(runtime, { tenantId: venue })).find((row) => row.id === id)?.name,
+    ).toBe(verifiableDish.name);
+  });
+
+  it('preserves an accepted draft and its verification when a private replacement is discarded', async () => {
+    const id = crypto.randomUUID();
+    await save(id, verifiableDish);
+    await approveDishDraftAtomic(runtime, actor, venue, id, {
+      commandId: crypto.randomUUID(),
+      expectedDraftVersion: 1,
+      confirmed: true,
+    });
+    const before = (await admin.query('SELECT * FROM app_private.dish_drafts WHERE id=$1', [id]))
+      .rows[0];
+    await storeDraftPhoto(runtime, actor, venue, id, image(), 'image/png', async () => {}, true);
+    const after = (await admin.query('SELECT * FROM app_private.dish_drafts WHERE id=$1', [id]))
+      .rows[0];
+    expect(after).toEqual(before);
+  });
+
   it('exports a private portion only while its photo remains approved on the current dish revision', async () => {
     const draftId = crypto.randomUUID();
     const fields = {
@@ -630,6 +668,18 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       dishRevisionId: publishedRevision.revisionId,
     });
 
+    await storeDraftPhoto(
+      runtime,
+      actor,
+      venue,
+      draftId,
+      { ...replacement, idempotencyKey: crypto.randomUUID() },
+      'image/png',
+      storage.put,
+      true,
+    );
+    expect((await exportPortion()).status).toBe(200);
+
     const revision = {
       dishId,
       name: 'Renamed fictional soup',
@@ -665,6 +715,26 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect([afterReplacement.status, afterRemoval.status]).toEqual([409, 409]);
     expect(await afterReplacement.json()).toEqual({ error: 'approved_dish_revision_unavailable' });
     expect(await afterRemoval.json()).toEqual({ error: 'approved_dish_revision_unavailable' });
+
+    // An explicit automatic generation ignores a stored verified legacy reference.
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET manual_fields=jsonb_set(manual_fields,'{alternatePhoto}',$2::jsonb) WHERE id=$1",
+      [draftId, JSON.stringify({ photoId: nextPhoto.id, sourcePhotoId: photo.id })],
+    );
+    const generatedKey = previewKey(venue, draftId, photo.id, original.sourceHash, {});
+    for (const [name, data] of [...objects]) {
+      if (name.startsWith(`${key}/`))
+        await storage.put(`${generatedKey}/${name.slice(key.length + 1)}`, data);
+    }
+    expect(
+      (await app.request(`${path}?reference=generated`, { method: 'POST', headers }, env)).status,
+    ).toBe(200);
+    expect((await app.request(`${path}?reference=generated`, { headers }, env)).status).toBe(200);
+    expect((await app.request(path, { headers }, env)).status).toBe(404);
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET manual_fields=manual_fields-'alternatePhoto' WHERE id=$1",
+      [draftId],
+    );
 
     // Private preview reads survive an unsaved/replaced selection, but cannot be approved/exported.
     await save(draftId, { ...fields, photoId: nextPhoto.id }, 2);

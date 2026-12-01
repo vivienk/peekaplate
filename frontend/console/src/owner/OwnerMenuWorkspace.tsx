@@ -622,13 +622,17 @@ export function OwnerMenuWorkspace({
       portionRequest?.editorGeneration === viewGeneration.current &&
       portionRequest.draftId === draftId &&
       portionRequest.photoId === photoId;
+    const automaticReference =
+      generate ||
+      (editing.form.alternatePhoto === null &&
+        Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto));
     let disposed = false;
     let previewUrl: string | null = null;
     setPortionReview({ status: generate ? 'processing' : 'loading' });
     let operation: 'load' | 'generate' = generate ? 'generate' : 'load';
     const request = generate
       ? active.client.generateDraftPortion(venueId, draftId, photoId)
-      : active.client.readDraftPortion(venueId, draftId, photoId);
+      : active.client.readDraftPortion(venueId, draftId, photoId, automaticReference);
     void request
       .then(async (result) => {
         if (disposed || !current(active)) return;
@@ -650,6 +654,7 @@ export function OwnerMenuWorkspace({
           draftId,
           photoId,
           result.reviewToken,
+          automaticReference,
         );
         const surface = result.hasRelief
           ? await active.client.readDraftPortionSurface(
@@ -657,6 +662,7 @@ export function OwnerMenuWorkspace({
               draftId,
               photoId,
               result.reviewToken,
+              automaticReference,
             )
           : undefined;
         if (disposed || !current(active)) return;
@@ -1051,6 +1057,11 @@ export function OwnerMenuWorkspace({
     if (!selectedPhoto && !editing.form.photoId) return;
     setPortionReview({ status: selectedPhoto ? 'uploading' : 'processing' });
     if (!selectedPhoto && editing.form.photoId) {
+      setEditing((latest) =>
+        latest?.id === editing.id
+          ? { ...latest, form: { ...latest.form, alternatePhoto: null } }
+          : latest,
+      );
       setPortionRequest({
         draftId: editing.id,
         photoId: editing.form.photoId,
@@ -1060,21 +1071,6 @@ export function OwnerMenuWorkspace({
     }
     if (!selectedPhoto) return;
     const succeeded = await run(async () => {
-      let draft = editing.draft;
-      // A private upload needs a draft identity, but must not persist unreviewed text.
-      if (!draft && editing.form.origin === 'manual') {
-        const input = manualSaveCommand(emptyManualDish(), 0, newCommandId());
-        input.commandId = command('portion-draft', editing.id);
-        draft = await active.client.saveManualDraft(venueId, editing.id, input);
-      }
-      if (!current(active) || generation !== viewGeneration.current) return;
-      if (draft && !editing.draft) {
-        setEditing((latest) =>
-          latest?.id === editing.id
-            ? { ...latest, draft, saved: JSON.stringify(dishFromManualDraft(draft!)) }
-            : latest,
-        );
-      }
       if (photoAttempt.current?.file !== selectedPhoto)
         photoAttempt.current = { file: selectedPhoto, key: newIdempotencyKey() };
       const photo = await active.client.uploadDraftPhoto(
@@ -1082,6 +1078,7 @@ export function OwnerMenuWorkspace({
         editing.id,
         selectedPhoto,
         photoAttempt.current.key,
+        true,
       );
       if (!current(active) || generation !== viewGeneration.current) return;
       setEditing((latest) =>
@@ -1509,7 +1506,9 @@ export function OwnerMenuWorkspace({
                 portionReview: {
                   ...portionReview,
                   approvalBlocked:
-                    editing.form.photoId !== (JSON.parse(editing.saved) as DishForm).photoId,
+                    editing.form.photoId !== (JSON.parse(editing.saved) as DishForm).photoId ||
+                    (editing.form.alternatePhoto === null &&
+                      Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto)),
                 },
               }
             : {})}

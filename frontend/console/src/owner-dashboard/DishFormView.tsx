@@ -409,8 +409,8 @@ export function DishFormView({
                 )}
                 {portionReview?.approvalBlocked && portionReview.status === 'needs_review' && (
                   <p>
-                    Save this photo with Continue to review before approving its 2.5D preview. Your
-                    other edits remain unsaved.
+                    Continue to review saves this photo and all your dish edits. Then reopen the
+                    dish to approve its 2.5D preview.
                   </p>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
