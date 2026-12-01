@@ -19,6 +19,20 @@ const baselineStartExpression = '$2::timestamptz - ($3::timestamptz-$2::timestam
 const utcBaselineStartExpression =
   "(($2::timestamptz AT TIME ZONE 'UTC') - ($3::timestamptz-$2::timestamptz)) AT TIME ZONE 'UTC'";
 const baselineInterval = `UNION ALL SELECT 'baseline', ${baselineStartExpression}, $2::timestamptz`;
+const dailyBuckets = `, daily AS (
+  SELECT p.period,GREATEST(day AT TIME ZONE 'UTC',p.starts) AS starts,
+    LEAST((day+interval '1 day') AT TIME ZONE 'UTC',p.ends) AS ends,
+    COUNT(o.opening_id) AS opens,COUNT(DISTINCT o.session_id) AS sessions
+  FROM periods p CROSS JOIN LATERAL generate_series(
+    date_trunc('day',p.starts AT TIME ZONE 'UTC'),
+    date_trunc('day',(p.ends-interval '1 microsecond') AT TIME ZONE 'UTC'),interval '1 day') day
+  LEFT JOIN openings o ON o.period=p.period
+    AND o.opened_at>=GREATEST(day AT TIME ZONE 'UTC',p.starts)
+    AND o.opened_at<LEAST((day+interval '1 day') AT TIME ZONE 'UTC',p.ends)
+  GROUP BY p.period,p.starts,p.ends,day
+)`;
+const dailyColumn = `(SELECT jsonb_agg(jsonb_build_object('start_time',starts,'end_time',ends,'opens',opens,'sessions',sessions) ORDER BY starts)
+    FROM daily WHERE period=p.period) AS daily_buckets,`;
 // The same authorized read-only snapshot and canonical traffic class as the dish report.
 const query = `/* owner_summary.v1 */
 WITH periods AS (
@@ -48,21 +62,9 @@ WITH periods AS (
 ), opened_cohorts AS (
   SELECT period,dish_id,COUNT(DISTINCT session_id) AS opened
   FROM openings GROUP BY period,dish_id
-), daily AS (
-  SELECT p.period,GREATEST(day AT TIME ZONE 'UTC',p.starts) AS starts,
-    LEAST((day+interval '1 day') AT TIME ZONE 'UTC',p.ends) AS ends,
-    COUNT(o.opening_id) AS opens,COUNT(DISTINCT o.session_id) AS sessions
-  FROM periods p CROSS JOIN LATERAL generate_series(
-    date_trunc('day',p.starts AT TIME ZONE 'UTC'),
-    date_trunc('day',(p.ends-interval '1 microsecond') AT TIME ZONE 'UTC'),interval '1 day') day
-  LEFT JOIN openings o ON o.period=p.period
-    AND o.opened_at>=GREATEST(day AT TIME ZONE 'UTC',p.starts)
-    AND o.opened_at<LEAST((day+interval '1 day') AT TIME ZONE 'UTC',p.ends)
-  GROUP BY p.period,p.starts,p.ends,day
-)
+)${dailyBuckets}
 SELECT p.period,
-  (SELECT jsonb_agg(jsonb_build_object('start_time',starts,'end_time',ends,'opens',opens,'sessions',sessions) ORDER BY starts)
-    FROM daily WHERE period=p.period) AS daily_buckets,
+  ${dailyColumn}
   (SELECT COUNT(DISTINCT session_id) FROM scoped WHERE period=p.period AND event_type='menu_viewed') AS menu_sessions,
   (SELECT COUNT(*) FROM openings WHERE period=p.period) AS dish_opens,
   (SELECT COUNT(DISTINCT session_id) FROM openings WHERE period=p.period) AS open_sessions,
@@ -111,7 +113,8 @@ function dailyRows(row: Row | undefined): DailyRow[] | undefined {
 function metrics(
   row: Row | undefined,
   productionBatch: boolean,
-  includeUtcBuckets: boolean,
+  protectSmallCohorts: boolean,
+  includeTiming: boolean,
 ): OwnerReportSummary['current'] {
   const missing = { value: null, status: 'MISSING' } as const;
   if (!row)
@@ -133,15 +136,14 @@ function metrics(
   const timedSessions = count('timed_sessions');
   if (typeof row.has_small_dish !== 'boolean' || typeof row.has_small_timed_dish !== 'boolean')
     throw new Error('Invalid summary cohort evidence');
-  const protectedSubset =
-    includeUtcBuckets &&
-    (row.has_small_dish ||
-      row.has_small_timed_dish ||
-      dailyRows(row)?.some((bucket) => bucket.sessions > 0 && bucket.sessions < 10));
+  const protectedSubset = protectSmallCohorts && (row.has_small_dish || row.has_small_timed_dish);
+  const smallOpeningDay =
+    protectSmallCohorts &&
+    dailyRows(row)?.some((bucket) => bucket.sessions > 0 && bucket.sessions < 10);
   const value = (number: number | null, cohort: number) => {
-    if (protectedSubset) return { value: null, status: 'SUPPRESSED' } as const;
+    if (protectedSubset || smallOpeningDay) return { value: null, status: 'SUPPRESSED' } as const;
     if (cohort === 0) return { value: null, status: 'NOT_MEASURABLE' } as const;
-    if (includeUtcBuckets && cohort < 10) return { value: null, status: 'SUPPRESSED' } as const;
+    if (protectSmallCohorts && cohort < 10) return { value: null, status: 'SUPPRESSED' } as const;
     if (number === null || !Number.isFinite(number))
       throw new Error('Missing measured summary value');
     return { value: number, status: number === 0 ? 'VALID_ZERO' : 'NORMAL' } as const;
@@ -153,10 +155,12 @@ function metrics(
   return {
     menu_sessions: productionBatch ? capturedCount(menus) : value(menus, menus),
     dish_opens: productionBatch ? capturedCount(opens) : value(opens, openingSessions),
-    avg_interaction_time_seconds: value(
-      row.average_active_seconds === null ? null : Number(row.average_active_seconds),
-      timedSessions,
-    ),
+    avg_interaction_time_seconds: includeTiming
+      ? value(
+          row.average_active_seconds === null ? null : Number(row.average_active_seconds),
+          timedSessions,
+        )
+      : missing,
     portion_previews_shown: missing,
     verified_orders: missing,
   };
@@ -173,21 +177,29 @@ export async function readOwnerReportSummary(
   dayBaselineStart?: Date,
   settledBaseline?: OwnerReportSummary['baseline'],
   dateRange = false,
+  rangeDishCutover?: Date,
+  includeCurrentDayTiming = false,
+  lifetime = false,
 ): Promise<OwnerReportSummary> {
   const start = new Date(now.getTime() - durationMs);
+  const baselineStart = lifetime
+    ? start
+    : (dayBaselineStart ?? new Date(start.getTime() - durationMs));
   const scopedQuery = liveEvidence
     ? productionQuery
     : trafficClass === 'test'
       ? query.replace('app_private.owner_observation_v1', 'app_private.owner_test_observation_v1')
       : query;
   const result = await client.query(
-    dateRange
-      ? scopedQuery.replace(baselineStartExpression, utcBaselineStartExpression)
-      : settledBaseline
-        ? productionQuery.replace(baselineInterval, '')
-        : dayBaselineStart
-          ? productionQuery.replace(baselineStartExpression, '$7::timestamptz')
-          : scopedQuery,
+    lifetime
+      ? scopedQuery.replace(baselineInterval, '').replace(dailyBuckets, '').replace(dailyColumn, '')
+      : dateRange
+        ? scopedQuery.replace(baselineStartExpression, utcBaselineStartExpression)
+        : settledBaseline
+          ? productionQuery.replace(baselineInterval, '')
+          : dayBaselineStart
+            ? productionQuery.replace(baselineStartExpression, '$7::timestamptz')
+            : scopedQuery,
     [
       venueId,
       start,
@@ -199,12 +211,23 @@ export async function readOwnerReportSummary(
   const currentRow = result.rows.find((row) => row.period === 'current');
   const baselineRow = result.rows.find((row) => row.period === 'baseline');
   // The Pacific-day report displays whole-day cohorts without UTC buckets.
-  const includeUtcBuckets = !dayBaselineStart;
-  const current = metrics(currentRow, productionBatch, includeUtcBuckets);
-  if (dayBaselineStart) {
-    current.avg_interaction_time_seconds = { value: null, status: 'MISSING' };
-  }
-  const baseline = settledBaseline ?? metrics(baselineRow, productionBatch, includeUtcBuckets);
+  const includeUtcBuckets = !dayBaselineStart && !lifetime;
+  const protectSmallCohorts = includeUtcBuckets && !dateRange;
+  const current = metrics(
+    currentRow,
+    productionBatch,
+    protectSmallCohorts,
+    includeCurrentDayTiming ||
+      (!dayBaselineStart && (!rangeDishCutover || start >= rangeDishCutover)),
+  );
+  const baseline =
+    settledBaseline ??
+    metrics(
+      baselineRow,
+      productionBatch,
+      protectSmallCohorts,
+      !rangeDishCutover || baselineStart >= rangeDishCutover,
+    );
   const daily = (row: Row | undefined, totals: OwnerReportSummary['current']) =>
     dailyRows(row)?.map((bucket) => ({
       start_time: bucket.start_time,
@@ -229,7 +252,7 @@ export async function readOwnerReportSummary(
     periods: {
       current: { start_time: start.toISOString(), end_time: now.toISOString() },
       baseline: {
-        start_time: (dayBaselineStart ?? new Date(start.getTime() - durationMs)).toISOString(),
+        start_time: baselineStart.toISOString(),
         end_time: start.toISOString(),
       },
     },

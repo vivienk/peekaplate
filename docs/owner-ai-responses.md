@@ -41,7 +41,8 @@ It answers supported English questions about the visible Dish Performance window
 including a named dish, comparisons, rankings and requests for a bar chart. For
 example, ask “What was the save rate for Avocado Toast?” or “Chart open rate by
 dish.” “Show visits by dish” and “Top two dishes by visits” read dish active
-sessions. “How many restaurant visits were there this period?” reads the current
+sessions. “Which dish has more avg time?” ranks dishes by the same measured
+average shown on Dish Performance. “How many restaurant visits were there this period?” reads the current
 signed Overview menu-session count. “How many openings?” reads the separate dish-open
 count. Both counts can select the preceding report period or compare it with the
 current period. For example, ask “How did menu sessions compare with the preceding
@@ -50,14 +51,37 @@ which can start before the Dish Performance window. The same signed snapshot bin
 both. A measured zero is displayed as zero. Unknown freshness, missing or suppressed values, or
 incomplete whole-menu evidence produce an abstention. The route does not answer
 about other restaurants, dates outside the signed report, orders or unsupported
-metrics. If the date range capability is enabled, selecting a range on Overview
-first loads the requested UTC report. Its reference binds the requested dates and
-the effective settled window. Freshness remains unknown without an authoritative
-checkpoint for the exact range.
+metrics. When the range capability is enabled, Overview, Dish Performance and
+AI Insight Report share the selected UTC range for the signed-in owner and
+restaurant. The question panel keeps its draft, reply and pending request across
+navigation. A question about the displayed report uses that signed snapshot.
+An explicit date phrase such as “this week”, “last month”, “last 14 days”, or an
+ISO date or date range fetches its own signed report without moving the screen
+filter. The report API reads eligible Supabase history and reconciles current
+UTC activity with PostHog. A dated answer shows the period it used and clears
+on a change of owner or restaurant. Freshness remains unknown without an
+authoritative checkpoint for the exact range.
+Asking for the past week’s dish report can describe the restaurant
+totals and up to 20 measurable dish-visit rows from the signed **Last week** or
+**Last 7 days** UTC range. The reply prints the effective dates and indicates
+unknown freshness. Dish rows show their effective dates when the selected week
+crosses the cutover. A reply with only restaurant totals identifies which dish
+evidence is unavailable. The same opt-in permits descriptive metric, comparison
+and chart replies from visible cells when freshness is unknown. Stale, hidden,
+mismatched and unsupported evidence continues to produce an abstention.
+Existing clients keep their response types. The console opts in with
+`application/vnd.peekaplate.recorded-report+json`.
 The signed reference also preserves whether display-action counts were visible
 on the report. A question cannot enable counts hidden by the report settings.
 It does not send questions, dish names or report data to an external provider.
 Deploy the API route before publishing a console build that uses it.
+
+The Suggested action card and the answer to “What is the suggested action?”
+use the same visible report values. They propose an owner review of menu
+descriptions and state the period and freshness. Approval records a private
+planned action against the restaurant's published menu revision. Dismissing the
+suggestion closes it for the current report. This review flow makes no provider
+request and never applies a menu change.
 
 The legacy `POST /api/v1/venues/:venueId/ai/analysis` accepts a dish ID and one review goal
 (menu, engagement or CRM). The normal Worker verifies the signed owner session and

@@ -54,6 +54,19 @@ test('production tracks standalone menu views and portions, with phone preview, 
       depth,
     })),
   };
+  dish.portion.composition = {
+    schema_version: 1,
+    source_sha256: 'a'.repeat(64),
+    reference_sha256: 'b'.repeat(64),
+    normalization: 'generated',
+    geometry_is_estimated: true,
+  };
+  dish.portion.layers[1].relief = {
+    model: 'depth-anything-v2-small',
+    model_sha256: 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+    grid_size: 33,
+    samples: Array.from({ length: 1089 }, (_, i) => i % 256),
+  };
   const bytes = JSON.stringify(content);
   const publicationId = '44444444-4444-4444-8444-444444444444';
   await context.route('https://api.example.test/public/restaurants/portion-qa', (route) =>
@@ -240,14 +253,9 @@ test('production tracks standalone menu views and portions, with phone preview, 
   expect(JSON.stringify(captures[0])).not.toMatch(/test_private|portion-qa|synthetic-only/);
   for (const privateKey of ['$current_url', '$pathname', '$referrer', 'session_id', 'producer_id'])
     expect(captures[0]).not.toHaveProperty(privateKey);
-  await page.getByText('Preview controls', { exact: true }).click();
-  const entry = page.getByRole('button', { name: 'View on your table', exact: true });
-  await expect(entry).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(cameraChunks).toEqual([]);
-  expect(await page.evaluate(() => (window as any).cameraRequests)).toBe(0);
-  await snapshot('preview');
-  await entry.click();
+  await expect(page.getByRole('button', { name: 'View on your table', exact: true })).toHaveCount(
+    0,
+  );
   const portal = page.getByRole('dialog', { name: 'Dish on your table', exact: true });
   await expect(portal).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as any).cameraRequests)).toBe(1);
@@ -260,10 +268,7 @@ test('production tracks standalone menu views and portions, with phone preview, 
   await portal.getByText('Adjust view', { exact: true }).click();
   await expect(portal.locator('.pp-ar__message')).toContainText('Camera');
   await snapshot('camera-denied');
-  await page.getByRole('button', { name: 'Back to preview', exact: true }).click();
-  await expect(entry).toBeFocused();
-  await expect(page.locator('.pp-portion__css')).toHaveCount(1);
-  await page.keyboard.press('Escape');
+  await portal.getByRole('button', { name: 'Back to dish details', exact: true }).click();
   await expect(page.getByRole('button', { name: 'View Portion', exact: true })).toBeFocused();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   failLayers = true;
@@ -277,15 +282,11 @@ test('production tracks standalone menu views and portions, with phone preview, 
   expect(portionEvents()[0]?.event_id).not.toBe(portionEvents()[1]?.event_id);
   await expect.poll(() => captures.length).toBe(2);
   expect(captures[1]?.event_id).toBe(portionEvents()[1]?.event_id);
-  // View Portion still compares against the photo; the cutout returns on the detail screen.
-  await page.getByRole('button', { name: 'Show original photo', exact: true }).click();
-  await expect(page.locator('img.pp-detail__image')).toBeVisible();
-  await expect(page.locator('img.pp-detail__image')).toHaveAttribute('src', /t0_/);
-  const detailStatic = page.locator('img.pp-detail__static-image');
-  await expect(detailStatic).toHaveCount(1);
-  await expect(detailStatic).toBeHidden();
-  await page.getByRole('button', { name: 'Show review candidate', exact: true }).click();
-  await page.keyboard.press('Escape');
+  // The portal retains access to the original photo and returns directly to details.
+  await portal.getByRole('button', { name: 'Original photo', exact: true }).click();
+  await expect(portal.locator('.pp-ar__original')).toBeVisible();
+  await portal.getByRole('button', { name: 'Return to AR', exact: true }).click();
+  await portal.getByRole('button', { name: 'Back to dish details', exact: true }).click();
   await expect(page.locator('img.pp-detail__static-image')).toBeVisible();
   await expect(page.locator('img.pp-detail__image')).toBeHidden();
   await page.getByRole('button', { name: 'Back to menu', exact: true }).click();
@@ -307,19 +308,19 @@ test('production tracks standalone menu views and portions, with phone preview, 
   await expect(privacyPage.locator('#consent')).toHaveCount(0);
   expect(blockedRequests).toEqual([]);
 
-  // A cutout that cannot load falls back to the photo on the card and the detail.
+  // Any unavailable composition layer falls back to the photo on card and detail.
   failLayers = true;
-  const foreground = dish.portion.layers[1].url;
-  const failedForeground = () =>
-    page.waitForResponse((response) => response.url() === foreground && response.status() === 404);
-  const failedCard = failedForeground();
+  const layerUrls = new Set<string>(dish.portion.layers.map((layer: { url: string }) => layer.url));
+  const failedLayer = () =>
+    page.waitForResponse((response) => layerUrls.has(response.url()) && response.status() === 404);
+  const failedCard = failedLayer();
   await page.goto(`${dinerOrigin}/diner/portion-qa`);
   const photoCard = page.locator(`.pp-card[data-dish-id="${dish.dish_id}"]`).first();
   await failedCard;
   await expect(photoCard.locator('img.pp-card__image')).toHaveAttribute('src', /t0_.*card-480/);
   await expect(photoCard.locator('img.pp-card__image')).not.toHaveClass(/cutout/);
   await expect(photoCard.locator('.pp-card__media')).not.toHaveClass(/cutout/);
-  const failedDetail = failedForeground();
+  const failedDetail = failedLayer();
   await photoCard.locator('.pp-card__open').click();
   await failedDetail;
   await expect(page.locator('img.pp-detail__static-image')).toHaveCount(0);

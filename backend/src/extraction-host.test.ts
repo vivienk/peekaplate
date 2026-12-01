@@ -308,6 +308,28 @@ describe('direct Container startup', () => {
     });
   });
 
+  it('opts the portion-only container into only the configured angle service', async () => {
+    const { actor, container } = runtime(false, {
+      APP_ENV: 'production',
+      EXTRACTION_PRODUCTION_PORTION_ONLY: 'true',
+      EXTRACTION_SOURCE_ORIGIN: 'https://extraction.peekaplate.app',
+      PORTION_ANGLE_SERVICE_URL: 'https://angle.example.test/normalize',
+      PORTION_ANGLE_SERVICE_TOKEN: 'synthetic-angle-token',
+      MENU_AI_API_KEY: 'must-not-be-forwarded',
+    });
+    expect((await actor.fetch(new Request('https://host.invalid/health'))).status).toBe(200);
+    expect(container.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enableInternet: true,
+        env: expect.objectContaining({
+          PORTION_ANGLE_SERVICE_URL: 'https://angle.example.test/normalize',
+          PORTION_ANGLE_SERVICE_TOKEN: 'synthetic-angle-token',
+        }),
+      }),
+    );
+    expect(actor.envVars.MENU_AI_API_KEY).toBeUndefined();
+  });
+
   it('forwards only configured provider settings without logging credentials', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1280,5 +1302,72 @@ describe('provider call budget enforcement', () => {
       used_calls: 2,
       max_calls: 2,
     });
+  });
+});
+
+describe('private ingredient generation bridge', () => {
+  it('authenticates and forwards exactly once without changing the OCR budget', async () => {
+    const { env, forward } = setup();
+    forward.mockResolvedValue(Response.json({ status: 'needs_review' }));
+    const make = (authorization: string) =>
+      new Request('https://host.invalid/v1/ingredient-icons/generate', {
+        method: 'POST',
+        headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: 'coconut' }),
+      });
+    expect((await host.fetch(make('Bearer wrong'), env)).status).toBe(401);
+    expect(forward).not.toHaveBeenCalled();
+    expect((await host.fetch(make(`Bearer ${secret}`), env)).status).toBe(200);
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(await forward.mock.calls[0]![0].json()).toEqual({ label: 'coconut' });
+  });
+
+  it('forwards only the PNG and internal credential to the private validator', async () => {
+    const { env, forward } = setup();
+    const sha256 = 'a'.repeat(64);
+    const png = Uint8Array.of(137, 80, 78, 71);
+    forward.mockResolvedValue(Response.json({ sha256 }));
+    const request = (authorization: string) =>
+      new Request('https://host.invalid/v1/ingredient-icons/validate', {
+        method: 'POST',
+        headers: {
+          Authorization: authorization,
+          'Content-Type': 'image/png',
+          'OpenAI-Project': 'proj_do_not_forward',
+        },
+        body: png,
+      });
+
+    expect((await host.fetch(request('Bearer wrong'), env)).status).toBe(401);
+    expect(forward).not.toHaveBeenCalled();
+    const response = await host.fetch(request(`Bearer ${secret}`), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ sha256 });
+    expect(forward).toHaveBeenCalledTimes(1);
+    const [validated] = forward.mock.calls[0]!;
+    expect([...validated.headers]).toEqual([
+      ['authorization', `Bearer ${secret}`],
+      ['content-type', 'image/png'],
+    ]);
+    expect(new Uint8Array(await validated.arrayBuffer())).toEqual(png);
+  });
+
+  it('keeps the production portion-only host isolated from paid generation', async () => {
+    const { env, forward } = setup();
+    const response = await host.fetch(
+      new Request('https://host.invalid/v1/ingredient-icons/generate', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${secret}` },
+        body: '{}',
+      }),
+      {
+        ...env,
+        APP_ENV: 'production',
+        EXTRACTION_PRODUCTION_ENABLED: 'true',
+        EXTRACTION_PRODUCTION_PORTION_ONLY: 'true',
+      },
+    );
+    expect(response.status).toBe(404);
+    expect(forward).not.toHaveBeenCalled();
   });
 });

@@ -75,6 +75,33 @@ class IconDecision(StrictModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
+def validated_artwork_dimensions(data: bytes, *, png_only: bool = False) -> tuple[int, int]:
+    """Fully decode a bounded illustration and check its transparency."""
+    if not 0 < len(data) <= 1_000_000:
+        raise ValueError("Unsupported asset size")
+    # Pillow verifies other PNG chunks but stops before checking IEND.
+    if png_only and not data.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82"):
+        raise ValueError("Incomplete PNG")
+    formats = ("PNG",) if png_only else ("PNG", "WEBP")
+    with Image.open(io.BytesIO(data), formats=formats) as picture:
+        width, height = picture.size
+        if width != height or not 16 <= width <= 2048 or getattr(picture, "n_frames", 1) != 1:
+            raise ValueError("Expected a bounded square illustration")
+        if png_only:
+            # Verify PNG chunks as well as decoding all pixels.
+            with Image.open(io.BytesIO(data), formats=formats) as verifier:
+                verifier.verify()
+        picture.load()
+        with picture.convert("RGBA") as rgba:
+            alpha_min, alpha_max = rgba.getchannel("A").getextrema()
+            if alpha_min != 0 or alpha_max == 0:
+                raise ValueError("Artwork must have transparency and visible content")
+            corners = ((0, 0), (0, height - 1), (width - 1, 0), (width - 1, height - 1))
+            if any(rgba.getpixel(point)[3] != 0 for point in corners):
+                raise ValueError("Artwork corners must be transparent")
+        return width, height
+
+
 class IconStore:
     """Create-only content-addressed files in a trusted private local directory.
 
@@ -112,24 +139,13 @@ class IconStore:
                  provenance: str, recipe: str, rights_confirmed: bool) -> str:
         """Import curated exports or provider output; registration never approves."""
         import base64
-        if not valid_ingredient_id(ingredient_id) or not 0 < len(data) <= 1_000_000:
-            raise ValueError("Unsupported ingredient or asset size")
-        with Image.open(io.BytesIO(data)) as picture:
-            if (picture.format not in {"PNG", "WEBP"} or picture.width != picture.height
-                    or not 16 <= picture.width <= 2048 or getattr(picture, "n_frames", 1) != 1):
-                raise ValueError("Expected a bounded square PNG/WebP")
-            picture.load()
-            rgba = picture.convert("RGBA")
-            alpha = rgba.getchannel("A")
-            if alpha.getextrema()[0] != 0 or alpha.getextrema()[1] == 0:
-                raise ValueError("Artwork must have transparency and visible content")
-            if any(rgba.getpixel(point)[3] != 0 for point in
-                   ((0, 0), (0, picture.height-1), (picture.width-1, 0), (picture.width-1, picture.height-1))):
-                raise ValueError("Artwork corners must be transparent")
-            asset = IconAsset(ingredient_id=ingredient_id, asset_sha256=hashlib.sha256(data).hexdigest(),
-                              size_bytes=len(data), width=picture.width, height=picture.height,
-                              origin=origin, provenance=provenance, recipe=recipe,
-                              rights_confirmed=rights_confirmed)
+        if not valid_ingredient_id(ingredient_id):
+            raise ValueError("Unsupported ingredient")
+        width, height = validated_artwork_dimensions(data)
+        asset = IconAsset(ingredient_id=ingredient_id, asset_sha256=hashlib.sha256(data).hexdigest(),
+                          size_bytes=len(data), width=width, height=height,
+                          origin=origin, provenance=provenance, recipe=recipe,
+                          rights_confirmed=rights_confirmed)
         record = asset.model_dump(mode="json")
         key = digest(record)
         self._put("blobs", asset.asset_sha256, {"base64": base64.b64encode(data).decode("ascii")})

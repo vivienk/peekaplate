@@ -4,6 +4,7 @@
 // Imports only the owner-report contract, so the rest of the contracts package (including its
 // analytics export schemas) stays out of the dashboard bundle.
 import {
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_MAX_RANGE_DAYS,
   OWNER_REPORT_RANGE_VERSION,
   type OwnerDishReport,
@@ -32,6 +33,7 @@ export type ReportRequest = {
   // The signed-in owner's access token, or null when nobody is signed in.
   accessToken: string | null;
   range?: OwnerReportRangeRequest | undefined;
+  lifetime?: boolean;
   fetch?: typeof fetch;
   signal?: AbortSignal;
 };
@@ -42,21 +44,29 @@ export function reportUrl(
   apiBase: string,
   venueId: string,
   range?: OwnerReportRangeRequest,
+  lifetime = false,
 ): string {
   const base = apiBase.replace(/\/+$/, '');
   const query = new URLSearchParams(
     base === PRODUCTION_OWNER_API_ORIGIN
-      ? 'source=production&displayActions=true'
+      ? 'source=production&displayActions=true&summaryMetrics=true'
       : 'source=synthetic',
   );
   if (range) {
     query.set('start_time', range.start_time);
     query.set('end_time', range.end_time);
   }
+  if (lifetime) query.set('history', 'all');
   return `${base}/api/v1/venues/${encodeURIComponent(venueId)}/analytics/dishes?${query}`;
 }
 
-function matchesRange(report: OwnerDishReport, range: OwnerReportRangeRequest | undefined) {
+function matchesRange(
+  report: OwnerDishReport,
+  range: OwnerReportRangeRequest | undefined,
+  lifetime: boolean,
+) {
+  const isLifetime = report.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
+  if (lifetime || isLifetime) return lifetime === isLifetime && !range;
   const isRange = report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
   if (!range) return !isRange;
   const current = report.summary?.periods.current;
@@ -74,6 +84,7 @@ export async function fetchOwnerReport({
   venueId,
   accessToken,
   range,
+  lifetime = false,
   fetch: doFetch = fetch,
   signal,
 }: ReportRequest): Promise<ReportState> {
@@ -81,7 +92,7 @@ export async function fetchOwnerReport({
   if (!UUID.test(venueId)) return { kind: 'invalid' };
   let response: Response;
   try {
-    response = await doFetch(reportUrl(apiBase, venueId, range), {
+    response = await doFetch(reportUrl(apiBase, venueId, range, lifetime), {
       method: 'GET',
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
       // Reports are per owner and per restaurant: never reuse a cached copy.
@@ -109,7 +120,7 @@ export async function fetchOwnerReport({
     !parsed.success ||
     parsed.data.venue_id.toLowerCase() !== venueId.toLowerCase() ||
     parsed.data.source !== (production ? 'production' : 'synthetic') ||
-    !matchesRange(parsed.data, range)
+    !matchesRange(parsed.data, range, lifetime)
   ) {
     return { kind: 'invalid' };
   }

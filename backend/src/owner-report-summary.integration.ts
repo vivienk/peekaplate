@@ -92,9 +92,9 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
     dishes: { dish_id: string; dish_revision_id: string }[],
     time: number,
     seconds: number[],
+    session = crypto.randomUUID(),
   ) {
-    const session = crypto.randomUUID(),
-      producer = crypto.randomUUID();
+    const producer = crypto.randomUUID();
     let sequence = 0;
     await event(tenant, session, producer, ++sequence, time, 'menu_viewed', {
       entry_source: 'direct_link',
@@ -141,6 +141,29 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
         includeSummary: true,
       }),
     );
+
+  it('reads observations older than 180 days and counts a repeated session once across the retained history', async () => {
+    const fixture = await venue();
+    const foreign = await venue();
+    const old = Date.parse('2034-05-01T08:00:00Z');
+    const session = crypto.randomUUID();
+    await visit(foreign.id, foreign.dishes.slice(0, 1), old - 86_400_000, [40]);
+    await visit(fixture.id, fixture.dishes.slice(0, 1), old, [10], session);
+    await visit(fixture.id, fixture.dishes.slice(0, 1), current, [30], session);
+    await visit(fixture.id, fixture.dishes.slice(0, 1), current + 60_000, [20]);
+    const lifetime = OwnerDishReportSchema.parse(
+      await readOwnerReport(runtime, actor, fixture.id, now, 'synthetic', {
+        trafficClass: 'test',
+        lifetime: {},
+      }),
+    );
+    expect(lifetime.summary?.periods.current.start_time).toBe('2034-05-01T00:00:00.000Z');
+    expect(lifetime.summary?.current.menu_sessions).toEqual({ value: 2, status: 'NORMAL' });
+    expect(lifetime.summary?.current.dish_opens).toEqual({ value: 3, status: 'NORMAL' });
+    expect(lifetime.summary?.current.avg_interaction_time_seconds.value).toBe(20);
+    expect(lifetime.summary?.baseline.menu_sessions.status).toBe('MISSING');
+    expect(lifetime.summary?.daily_opens).toBeUndefined();
+  });
 
   it('counts venue sessions once, actual openings, and weighted final activity across two exact windows', async () => {
     const fixture = await venue();
@@ -233,15 +256,11 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
       }),
     ).rejects.toMatchObject({ code: 'forbidden' });
   });
-  it('clips UTC buckets at a noon window and suppresses both buckets and totals when one has nine sessions', async () => {
+  it('clips UTC buckets at noon and measures one eligible session only in the explicit range', async () => {
     const fixture = await venue();
-    for (let i = 0; i < 19; i++)
-      await visit(
-        fixture.id,
-        fixture.dishes.slice(0, 1),
-        current + (i < 10 ? 13 : 25) * 3600000 + i * 60000,
-        [10],
-      );
+    for (let i = 0; i < 10; i++)
+      await visit(fixture.id, fixture.dishes.slice(0, 1), current + 13 * 3600000 + i * 60000, [10]);
+    await visit(fixture.id, fixture.dishes.slice(1), current + 25 * 3600000, [30]);
     const result = OwnerDishReportSchema.parse(
       await readOwnerReport(
         runtime,
@@ -265,5 +284,23 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner KPI summary (canonical PostgreS
         opens: { value: null, status: 'SUPPRESSED' },
       },
     ]);
+    const end = new Date('2035-02-03T12:00:00Z');
+    const range = OwnerDishReportSchema.parse(
+      await readOwnerReport(runtime, actor, fixture.id, end, 'synthetic', {
+        trafficClass: 'test',
+        dateRange: { start: new Date(current), end, asOf: end },
+      }),
+    );
+    expect(range.summary?.current.menu_sessions).toEqual({ value: 11, status: 'NORMAL' });
+    expect(range.summary?.current.dish_opens).toEqual({ value: 11, status: 'NORMAL' });
+    expect(range.summary?.daily_opens?.current.map((day) => day.opens.value)).toEqual([10, 1]);
+    expect(range.summary?.current.avg_interaction_time_seconds.value).toBeCloseTo(130 / 11);
+    const smallDish = range.dishes.find((dish) => dish.dish_id === fixture.dishes[1]!.dish_id);
+    expect(smallDish?.metrics).toMatchObject({
+      active_sessions: { value: 1, status: 'NORMAL' },
+      avg_interaction_time_seconds: { value: 30, status: 'NORMAL' },
+      open_rate: { value: 1, status: 'NORMAL' },
+    });
+    expect(range.summary?.baseline.dish_opens).toEqual({ value: null, status: 'NOT_MEASURABLE' });
   });
 });

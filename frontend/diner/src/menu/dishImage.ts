@@ -9,16 +9,18 @@ export function dishPhoto(dish: CompleteDish, surface: Surface): MenuImage | und
 export function approvedDishImages(dish: CompleteDish) {
   const matchesRevision = (asset: { dish_id: string; dish_revision_id: string }) =>
     asset.dish_id === dish.dishId && asset.dish_revision_id === dish.dishRevisionId;
-  const angle = dish.angledPortion;
   const portion = dish.portion;
-  const foreground =
-    portion?.layers.length === 2 && portion.layers.some((layer) => layer.depth === 0)
-      ? portion.layers.find((layer) => layer.depth > 0)
-      : undefined;
 
   return {
-    angle: angle && matchesRevision(angle) ? angle : undefined,
-    legacy: portion && foreground && matchesRevision(portion) ? { portion, foreground } : undefined,
+    legacy:
+      portion &&
+      portion.layers.length >= 2 &&
+      portion.layers.length <= 6 &&
+      portion.layers.filter((layer) => layer.depth === 0).length === 1 &&
+      portion.layers.some((layer) => layer.depth > 0) &&
+      matchesRevision(portion)
+        ? { portion }
+        : undefined,
   };
 }
 
@@ -77,28 +79,17 @@ export function createDishImageScope() {
       else setBusy(!image.complete);
     }
 
-    const { angle, legacy } = approvedDishImages(dish);
-    if (!angle && !legacy) return;
+    const { legacy } = approvedDishImages(dish);
+    if (!legacy) return;
 
-    const show = async (
-      visual:
-        | { kind: 'angle'; asset: NonNullable<typeof angle> }
-        | { kind: 'cutout'; asset: NonNullable<typeof legacy> },
-    ): Promise<boolean> => {
+    const show = async (asset: NonNullable<typeof legacy>): Promise<boolean> => {
       const request = new AbortController();
       const cancel = () => request.abort();
       const timeout = setTimeout(cancel, 6000);
       signal.addEventListener('abort', cancel, { once: true });
       let retained = false;
       try {
-        const cutout = visual.kind === 'cutout';
-        const loaded =
-          visual.kind === 'cutout'
-            ? await loadLegacy(visual.asset, request.signal)
-            : await (await import('./approvedAngle')).loadApprovedAngle(
-                visual.asset,
-                request.signal,
-              );
+        const loaded = await loadLegacy(asset, request.signal);
         if (signal.aborted || !fallback.isConnected) {
           loaded.dispose();
           return false;
@@ -107,19 +98,12 @@ export function createDishImageScope() {
         image.className = detail
           ? 'pp-detail__static-image'
           : baseClass.replace(missingClass, '').trim();
-        image.dataset.dishImage = visual.kind;
-        image.alt = decorative
-          ? ''
-          : visual.kind === 'cutout'
-            ? (photo?.alt ?? dish.name)
-            : `${dish.name} — ${visual.asset.geometry_is_estimated ? 'reviewed AI-estimated three-quarter view' : 'three-quarter photograph'}`;
+        image.dataset.dishImage = 'cutout';
+        image.alt = decorative ? '' : (photo?.alt ?? dish.name);
         image.width = image.naturalWidth;
         image.height = image.naturalHeight;
-        if (cutout) {
-          image.classList.add('pp-dish-image--cutout');
-          if (host.classList.contains('pp-card__media'))
-            host.classList.add('pp-card__media--cutout');
-        }
+        image.classList.add('pp-dish-image--cutout');
+        if (host.classList.contains('pp-card__media')) host.classList.add('pp-card__media--cutout');
         if (detail) {
           host.classList.add('pp-detail__image-wrap--static');
           host.append(image);
@@ -136,8 +120,7 @@ export function createDishImageScope() {
     };
     const start = async () => {
       if (signal.aborted) return;
-      if (angle && (await show({ kind: 'angle', asset: angle }))) return;
-      if (!signal.aborted && legacy) await show({ kind: 'cutout', asset: legacy });
+      if (legacy) await show(legacy);
     };
     // Keep the original photo visible until verification completes. Hidden duplicate cards
     // and offscreen list entries do not start network requests.
@@ -170,14 +153,32 @@ export function createDishImageScope() {
 }
 
 async function loadLegacy(
-  { foreground, portion }: NonNullable<ReturnType<typeof approvedDishImages>['legacy']>,
+  { portion }: NonNullable<ReturnType<typeof approvedDishImages>['legacy']>,
   signal: AbortSignal,
 ) {
   const [{ readLayer }, { decodeVerifiedImage }] = await Promise.all([
     import('./portionAssets'),
     import('./verifiedImage'),
   ]);
-  const blob = await readLayer(foreground, signal);
-  if (!['image/png', 'image/webp'].includes(blob.type)) throw new Error('Unsupported cutout type');
+  const canvas = document.createElement('canvas');
+  canvas.width = portion.width;
+  canvas.height = portion.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Composition unavailable');
+  for (const layer of [...portion.layers].sort((a, b) => a.depth - b.depth)) {
+    const loaded = await decodeVerifiedImage(await readLayer(layer, signal), portion, signal);
+    try {
+      signal.throwIfAborted();
+      context.drawImage(loaded.image, 0, 0);
+    } finally {
+      loaded.dispose();
+    }
+  }
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (value) => (value ? resolve(value) : reject(new Error('Composition unavailable'))),
+      'image/png',
+    );
+  });
   return decodeVerifiedImage(blob, portion, signal);
 }

@@ -1,3 +1,4 @@
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 // Live values and evidence on #172's authored Screen 9; demo providers stay in menu.tsx.
 
 import {
@@ -12,11 +13,15 @@ import type { MenuItem } from '../owner-dashboard/data';
 import {
   allergenFromLabel,
   allergenOutcome,
+  allergensFromIngredients,
   type DishForm,
+  ingredientsFromDescription,
   invalidateChangedCalibration,
   pilotPriceCurrency,
+  pruneStaleAllergens,
   STAFF_ALLERGY_LINE,
-  SUPPORTED_ALLERGENS_HINT,
+  unsupportedAllergenMessage,
+  unsupportedAllergenNotes,
 } from './dishForm';
 import type { EvidenceExcerpt } from './evidence';
 import { PortionCalibrationEditor } from './PortionCalibrationEditor';
@@ -27,20 +32,21 @@ import './dishEditor.css';
 export type DishEditorProps = {
   value: DishForm;
   photo?: ReactNode;
-  alternatePhoto?: ReactNode;
   photoUrl?: string | null;
   calibrationPhoto?: CalibrationPhoto;
   photoPending?: boolean;
   calibrationPhotoUnavailable?: boolean;
   /** Private generated portion preview; never grants publication authority. */
   portionReview?: {
-    status: 'processing' | 'needs_review' | 'failed';
+    status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
+    surface?: PortionSurface;
     message?: string;
     approved?: boolean;
   };
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
+  onReloadPortion?: () => void;
   existing?: boolean;
   categories?: string[];
   onAddCategory?: (category: string) => void;
@@ -66,7 +72,6 @@ export type DishEditorProps = {
 export function DishEditor({
   value,
   photo,
-  alternatePhoto,
   photoUrl,
   calibrationPhoto,
   photoPending = false,
@@ -74,6 +79,7 @@ export function DishEditor({
   portionReview,
   onApprovePortion,
   onGeneratePortion,
+  onReloadPortion,
   existing = false,
   categories = [],
   onAddCategory,
@@ -108,6 +114,8 @@ export function DishEditor({
     alg: value.allergens.items,
     aiIng: value.aiIng ?? [],
     aiAlg: value.aiAlg ?? [],
+    descIng: value.descriptionIngredients ?? [],
+    algFrom: value.allergenSources ?? {},
     diet: (value.dietary ?? []).map((code) => DIETARY_LABELS[code]),
     upload: photoUrl ?? (value.photoId ? 'private-photo' : null),
     rights: licenseConfirmed,
@@ -124,9 +132,7 @@ export function DishEditor({
         descriptionActionLabel="Shorten description with AI"
         allergenLabel={(text) => {
           const code = allergenFromLabel(text);
-          return code
-            ? { value: code }
-            : { error: `“${text.trim()}” isn’t a supported allergen. ${SUPPORTED_ALLERGENS_HINT}` };
+          return code ? { value: code } : { error: unsupportedAllergenMessage(text) };
         }}
         ed={{ step: 'form', draft: menu, origId: menu.id }}
         orig={menu.id ? menu : null}
@@ -151,7 +157,7 @@ export function DishEditor({
           if (dish.aiReviewed !== reviewConfirmed && dish.aiReviewed) {
             // Ticking the review box confirms what the owner reviewed: AI ingredients and,
             // when AI suggested any, the allergens list shown above it.
-            const confirmAllergens = (value.aiAlg ?? []).length > 0;
+            const confirmAllergens = value.allergens.status === 'proposed';
             if (value.ingredients.items.length || confirmAllergens)
               change({
                 ...value,
@@ -161,6 +167,7 @@ export function DishEditor({
                 }),
                 ...(confirmAllergens && {
                   aiAlg: [],
+                  allergenSources: {},
                   allergens: { ...value.allergens, status: 'confirmed' as const },
                 }),
               });
@@ -172,12 +179,37 @@ export function DishEditor({
             return;
           }
           const descriptionChanged = dish.desc !== value.description;
+          const fromDescription = dish.descIng ?? value.descriptionIngredients ?? [];
           const discarded = descriptionChanged
-            ? (value.descriptionIngredients ?? []).filter((item) => dish.aiIng.includes(item))
+            ? fromDescription.filter((item) => dish.aiIng.includes(item))
             : [];
           const ingredients = dish.ing.filter((item) => !discarded.includes(item));
           const aiIng = dish.aiIng.filter((item) => ingredients.includes(item));
-          const aiAlg = dish.aiAlg.filter((item) => dish.alg.includes(item));
+          const allergenSources = dish.algFrom ?? value.allergenSources ?? {};
+          const evidenceChanged =
+            descriptionChanged ||
+            dish.name !== value.name ||
+            JSON.stringify(ingredients) !== JSON.stringify(value.ingredients.items);
+          // If the inputs change, discard unreviewed proposals without traceable ingredient
+          // support. This includes legacy pending drafts and earlier model results.
+          const stale = new Set(
+            evidenceChanged
+              ? dish.aiAlg.filter((code) => value.aiAlg?.includes(code) && !allergenSources[code])
+              : [],
+          );
+          const kept = pruneStaleAllergens(
+            {
+              alg: dish.alg.filter((code) => !stale.has(code)),
+              aiAlg: dish.aiAlg.filter((code) => dish.alg.includes(code) && !stale.has(code)),
+              sources: allergenSources,
+            },
+            ingredients,
+          );
+          const aiAlg = kept.aiAlg;
+          const keptAllergens = parsed.data.filter((code) => kept.alg.includes(code));
+          const descriptionIngredients = descriptionChanged
+            ? []
+            : fromDescription.filter((item) => aiIng.includes(item));
           change({
             ...value,
             name: dish.name,
@@ -188,8 +220,9 @@ export function DishEditor({
             // Unrelated edits keep any old descriptive serving text unchanged.
             ...(dish.size !== countText ? { servingSize: dish.size, servingCount: dish.size } : {}),
             aiIng,
-            ...(descriptionChanged && { descriptionIngredients: [] }),
+            descriptionIngredients,
             aiAlg,
+            allergenSources: kept.sources,
             aiUsed: dish.aiUsed,
             ...((dietary.data.length > 0 || value.dietary !== undefined) && {
               dietary: dietary.data,
@@ -200,24 +233,37 @@ export function DishEditor({
                 ? value.ingredients
                 : { status: ingredients.length ? 'confirmed' : 'unknown', items: ingredients },
             allergens: aiAlg.length
-              ? { status: 'proposed', items: parsed.data }
-              : JSON.stringify(dish.alg) === JSON.stringify(value.allergens.items)
+              ? { status: 'proposed', items: keptAllergens }
+              : JSON.stringify(keptAllergens) === JSON.stringify(value.allergens.items)
                 ? value.allergens
-                : { status: dish.alg.length ? 'confirmed' : 'unknown', items: parsed.data },
+                : {
+                    status: keptAllergens.length ? 'confirmed' : 'unknown',
+                    items: keptAllergens,
+                  },
           });
           if (dish.aiReviewed !== reviewConfirmed) onReviewConfirmedChange?.(dish.aiReviewed);
         }}
         {...(suggestIngredients && { suggestIngredients })}
         {...(suggestAllergens && { suggestAllergens })}
+        detectAllergens={allergensFromIngredients}
+        ingredientsInDescription={ingredientsFromDescription}
+        allergenNotes={unsupportedAllergenNotes}
         {...(draftDescription && { draftDescription })}
         categories={categories}
         {...(onAddCategory && { onAddCategory })}
         {...(portionReview ? { portionReview } : {})}
         {...(onApprovePortion ? { onApprovePortion } : {})}
+        {...(onReloadPortion ? { onReloadPortion } : {})}
         {...(onGeneratePortion
           ? {
               onGeneratePortion: () => {
-                if (busy || (onLicenseConfirmedChange && !licenseConfirmed)) return;
+                if (
+                  busy ||
+                  (onLicenseConfirmedChange && !licenseConfirmed) ||
+                  value.aiIng?.length ||
+                  value.allergens.status === 'proposed'
+                )
+                  return;
                 onGeneratePortion();
               },
             }
@@ -238,7 +284,6 @@ export function DishEditor({
         imageFor={() => photoUrl ?? (value.photoId ? 'private-photo' : null)}
         onSelectPhoto={() => {}}
         photo={photo}
-        alternatePhoto={alternatePhoto}
         currency={pilotPriceCurrency(value.priceCurrency)}
         allowZeroPrice
         requireReviewBox={Boolean(onReviewConfirmedChange)}

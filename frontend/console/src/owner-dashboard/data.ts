@@ -717,6 +717,10 @@ export type MenuItem = {
   /** Allergens the owner listed on Screen 9; hidden from diners until approved. */
   alg: string[];
   aiAlg: string[];
+  /** Ingredients a local Suggest took from the description; cleared when the description changes. */
+  descIng?: string[];
+  /** Word-match allergen suggestions and the ingredients that suggested each one. */
+  algFrom?: Record<string, string[]>;
   /** Dietary labels the owner listed on Screen 9 (up to two of Vegan, Vegetarian, Gluten-free). */
   diet: string[];
   upload: string | null;

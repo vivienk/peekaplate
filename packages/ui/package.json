@@ -5,12 +5,18 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./components.css": "./src/components.css"
+    "./components.css": "./src/components.css",
+    "./portion-surface": "./src/portion-surface.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@peekaplate/tokens": "workspace:*"
+    "@peekaplate/tokens": "workspace:*",
+    "@peekaplate/contracts": "workspace:*",
+    "three": "0.182.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.182.0"
   }
 }

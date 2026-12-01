@@ -1,4 +1,5 @@
 import type { PublicPortion } from '@peekaplate/contracts';
+import { menuAssetUrl } from './privateAssetTransport';
 
 export async function readLayer(layer: PublicPortion['layers'][number], signal: AbortSignal) {
   const uploaded =
@@ -25,7 +26,7 @@ export async function readLayer(layer: PublicPortion['layers'][number], signal: 
           headers: { 'Content-Type': url.slice(5, url.indexOf(';')) },
         },
       )
-    : await fetch(url, {
+    : await fetch(menuAssetUrl(url), {
         signal,
         cache: 'no-cache',
         credentials: 'omit',

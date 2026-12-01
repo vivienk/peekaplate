@@ -84,6 +84,16 @@ export const PublicPortionSchema = z
     dish_revision_id: z.uuid(),
     width: z.number().int().positive().max(2048),
     height: z.number().int().positive().max(2048),
+    composition: z
+      .strictObject({
+        schema_version: z.literal(1),
+        source_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        reference_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        reference_photo_id: z.uuid().optional(),
+        normalization: z.enum(['manual', 'generated', 'original']),
+        geometry_is_estimated: z.literal(true),
+      })
+      .optional(),
     motion: z
       .strictObject({
         max_yaw_degrees: z.number().min(0).max(3),
@@ -116,6 +126,18 @@ export const PublicPortionSchema = z
           sha256: z.string().regex(/^[a-f0-9]{64}$/),
           size_bytes: z.number().int().positive().max(180_000),
           depth: z.number().min(0).max(1),
+          // A bounded, reviewed relative-depth surface, row-major from top left.
+          // It is signed with the manifest and never represents measured geometry.
+          relief: z
+            .strictObject({
+              model: z.literal('depth-anything-v2-small'),
+              model_sha256: z.literal(
+                'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+              ),
+              grid_size: z.literal(33),
+              samples: z.array(z.number().int().min(0).max(255)).length(1089),
+            })
+            .optional(),
         }),
       )
       .min(2)
@@ -123,6 +145,25 @@ export const PublicPortionSchema = z
   })
   .superRefine((value, ctx) => {
     const measured = value.physical_size;
+    if (value.layers.some((layer) => layer.relief && (!value.composition || layer.depth === 0))) {
+      ctx.addIssue({ code: 'custom', message: 'Estimated relief requires a composed foreground' });
+    }
+    if (
+      value.composition &&
+      (measured ||
+        (value.composition.normalization === 'manual') !==
+          Boolean(value.composition.reference_photo_id) ||
+        (value.composition.normalization === 'original' &&
+          value.composition.source_sha256 !== value.composition.reference_sha256) ||
+        (value.composition.normalization === 'generated' &&
+          value.composition.source_sha256 === value.composition.reference_sha256))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Estimated composition requires matching reference provenance and cannot carry original-photo calibration',
+      });
+    }
     if (
       measured &&
       (value.layers.filter((layer) => layer.depth > 0).length !== 1 ||
@@ -152,3 +193,11 @@ export const PublicPortionSchema = z
   });
 
 export type PublicPortion = z.infer<typeof PublicPortionSchema>;
+
+/** Stable private storage names; preserve historical two-layer exports. */
+export function portionLayerName(portion: PublicPortion, index: number): string {
+  const layer = portion.layers[index];
+  if (!layer) throw new Error('Invalid portion layer index');
+  if (layer.depth === 0) return 'background.svg';
+  return portion.layers.length === 2 ? 'dish.webp' : `layer-${index}.webp`;
+}

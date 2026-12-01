@@ -30,7 +30,13 @@ export type StagingRetentionResult = {
   retained: number;
 };
 
-const portionFiles = ['approval.json', 'record.json', 'background.svg', 'dish.webp'];
+const portionFiles = [
+  'approval.json',
+  'record.json',
+  'background.svg',
+  'dish.webp',
+  ...Array.from({ length: 6 }, (_, index) => `layer-${index}.webp`),
+];
 
 async function* listRetentionObjects(storage: StagingRetentionOptions['storage'], prefix: string) {
   let cursor: string | undefined;
@@ -101,7 +107,7 @@ export async function cleanupStagedMenuPhotos({
     scans.push({
       prefix: 'private-portions/',
       pattern: new RegExp(
-        `^private-portions/${draftScope}/(?<photoId>${uuid})/${sourceHashPattern}/(?:approval\\.json|background\\.svg|dish\\.webp|record\\.json)$`,
+        `^private-portions/${draftScope}/(?<photoId>${uuid})/${sourceHashPattern}/(?:composition-v[12]/(?:generated|${uuid})/)?(?:approval\\.json|background\\.svg|dish\\.webp|layer-[0-5]\\.webp|record\\.json)$`,
       ),
     });
   }

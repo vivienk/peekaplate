@@ -154,33 +154,37 @@ export function ReviewDishes({
   const lastRemoved = useRef<string | null>(null);
   const removedId = state.removed?.dish.id ?? null;
   // The notice fades out after a short time instead of staying until the owner leaves the screen.
-  // Hovering it pauses the timer; focus on Undo moves to the heading before it disappears.
+  // Hover or keyboard focus keeps Undo available; an expiring control gives focus back.
   const noticeKey = state.notice ? `${state.notice}:${removedId ?? ''}` : null;
   const [fade, setFade] = useState<{ key: string; phase: 'leaving' | 'gone' } | null>(null);
   const [hovered, setHovered] = useState(false);
+  const [keyboardFocused, setKeyboardFocused] = useState(false);
   const phase = fade && fade.key === noticeKey ? fade.phase : 'shown';
   const dismissRef = useRef(onDismissNotice);
   dismissRef.current = onDismissNotice;
   useEffect(() => {
-    if (!noticeKey) setFade(null);
+    setFade(null);
   }, [noticeKey]);
   useEffect(() => {
-    if (!noticeKey || hovered || phase !== 'shown' || completing) return;
+    if (!noticeKey || hovered || keyboardFocused || phase !== 'shown' || completing) return;
     const timer = setTimeout(
       () => setFade({ key: noticeKey, phase: 'leaving' }),
       NOTICE_VISIBLE_MS,
     );
     return () => clearTimeout(timer);
-  }, [noticeKey, hovered, phase, completing]);
+  }, [noticeKey, hovered, keyboardFocused, phase, completing]);
   useEffect(() => {
     if (!noticeKey || phase !== 'leaving') return;
-    const timer = setTimeout(() => {
-      if (rootRef.current?.querySelector('.review-notice-area')?.contains(document.activeElement))
-        headingRef.current?.focus();
-      setFade({ key: noticeKey, phase: 'gone' });
-      setHovered(false);
-      dismissRef.current?.();
-    }, NOTICE_FADE_MS);
+    const timer = setTimeout(
+      () => {
+        if (rootRef.current?.querySelector('.review-notice-area')?.contains(document.activeElement))
+          headingRef.current?.focus();
+        setFade({ key: noticeKey, phase: 'gone' });
+        setHovered(false);
+        dismissRef.current?.();
+      },
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : NOTICE_FADE_MS,
+    );
     return () => clearTimeout(timer);
   }, [noticeKey, phase]);
   const noticeClass = phase === 'leaving' ? ' review-notice--leaving' : '';
@@ -245,8 +249,12 @@ export function ReviewDishes({
               <button
                 type="button"
                 className="review-undo"
-                disabled={completing}
+                disabled={completing || phase === 'leaving'}
                 ref={undoRef}
+                onFocus={(event) =>
+                  setKeyboardFocused(event.currentTarget.matches(':focus-visible'))
+                }
+                onBlur={() => setKeyboardFocused(false)}
                 onClick={() => onUndoRemove?.()}
               >
                 Undo

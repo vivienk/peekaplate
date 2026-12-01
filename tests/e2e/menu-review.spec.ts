@@ -55,7 +55,7 @@ test('Remove moves focus to Undo and Undo returns focus to that dish Review butt
   await expect(page.getByRole('button', { name: 'Review Berry Pancake Stack' })).toBeFocused();
 });
 
-test('the Dish removed notice fades on its own, pauses on hover and hands focus to the heading', async ({
+test('the Dish removed notice pauses for keyboard focus and hover before expiring', async ({
   page,
 }) => {
   await page.clock.install();
@@ -65,6 +65,9 @@ test('the Dish removed notice fades on its own, pauses on hover and hands focus 
   const notice = page.getByText('Dish removed.');
   await expect(notice).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeFocused();
+  await page.clock.runFor(10_000);
+  await expect(notice).toBeVisible();
+  await page.keyboard.press('Tab');
 
   // Hovering keeps it, so the owner can still reach Undo.
   await notice.hover();
@@ -72,9 +75,10 @@ test('the Dish removed notice fades on its own, pauses on hover and hands focus 
   await expect(notice).toBeVisible();
 
   await page.mouse.move(0, 0);
-  await page.clock.runFor(6_000 + 240 + 50);
+  await page.clock.runFor(6_000 + 30);
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  await page.clock.runFor(240);
   await expect(notice).toHaveCount(0);
-  await expect(page.getByRole('heading', { level: 1, name: 'Your dishes' })).toBeFocused();
   await expect(page.getByText('Berry Pancake Stack')).toHaveCount(0);
 });
 

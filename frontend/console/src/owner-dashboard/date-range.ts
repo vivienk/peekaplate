@@ -2,6 +2,8 @@
 // is a list of calendar days, and `toUtcWindow` turns it into a half-open window (start included,
 // end excluded) for the report request. "Last N days" ends yesterday, as complete days only.
 
+import { ownerCompletedUtcWeek } from '@peekaplate/contracts/owner-report';
+
 export const DATE_PRESETS = [
   { id: 'today', label: 'Today' },
   { id: 'yesterday', label: 'Yesterday' },
@@ -48,9 +50,10 @@ export function presetRange(preset: DatePreset, now: Date): DateRange {
     case 'this-week':
       return span(sunday, today);
     case 'last-7':
-      return lastDays(7);
-    case 'last-week':
-      return span(addDays(sunday, -7), addDays(sunday, -1));
+    case 'last-week': {
+      const week = ownerCompletedUtcWeek(preset, now);
+      return span(new Date(week.start_time), addDays(new Date(week.end_time), -1));
+    }
     case 'last-28':
       return lastDays(28);
     case 'last-30':

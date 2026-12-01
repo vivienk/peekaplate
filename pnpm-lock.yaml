@@ -157,9 +157,19 @@ importers:
 
   packages/ui:
     dependencies:
+      '@peekaplate/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@peekaplate/tokens':
         specifier: workspace:*
         version: link:../tokens
+      three:
+        specifier: 0.182.0
+        version: 0.182.0
+    devDependencies:
+      '@types/three':
+        specifier: 0.182.0
+        version: 0.182.0
 
 packages:
 
