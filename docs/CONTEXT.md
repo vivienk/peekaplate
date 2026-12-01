@@ -519,7 +519,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "e57327f120c2b23bc8acdfdf324844d8fd6ece0a8d73a7a085deeb0a32ef723c"
+      "sourceFingerprint": "aff41004735395a4fbc050a8a0f4403570979f6894477617b5641f8d99433403"
     },
     {
       "id": "backend",
@@ -1235,26 +1235,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-11-29",
-      "modules": [
-        "console",
-        "backend"
-      ],
-      "summary": "Screen 6 URL intake keeps its icon spacing, single menu-page hop, shared fetch deadline, and guarded file and Schema.org intake. If no supported file or JSON-LD dishes are found, it can read a bounded static top-level MENU array without executing any scripts. The existing private review job records separate inline_menu_literal provenance and exact dish evidence. Descriptions are plain text; absent currency, ingredient and allergen facts remain unverified.",
-      "files": [
-        "frontend/console/src/onboarding/onboarding.css",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "backend/src/ingestion/intake.ts",
-        "backend/src/ingestion/html-menu.ts",
-        "backend/src/ingestion/static-menu.ts",
-        "backend/src/ingestion/review-bootstrap.ts",
-        "backend/src/ingestion/intake.source.test.ts",
-        "backend/src/retrieval/fetcher.ts",
-        "backend/src/retrieval/security.test.ts"
-      ],
-      "next": "Verify the supported inline source through signed-in production Screen 6 and Review Dishes. Keep imported facts private until the owner verifies them."
-    },
-    {
       "date": "2026-11-25",
       "modules": [
         "contracts",
@@ -1400,6 +1380,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/src/peekaplate_processing/portion_ingestion.py"
       ],
       "next": "Verify real-photo generation against the original and selected reference before owner approval and QA publication."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "console"
+      ],
+      "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Read-only preview retry preserves unsaved editor fields; save-conflict copy no longer instructs destructive reload.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-menu/jobs.ts",
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Review and test the separate branch before merge; production remains unchanged."
     }
   ]
 }

@@ -5822,3 +5822,115 @@ for (const mode of ['new', 'running', 'manual']) {
     expect(generationCalls).toBe(manual ? 0 : alreadyRunning ? 1 : 2);
   });
 }
+
+for (const status of [409, 503]) {
+  test(`preview read ${status} retry preserves unsaved edits without saving or generating`, async ({
+    context,
+    page,
+  }) => {
+    const state = await fixture(context);
+    const id = crypto.randomUUID();
+    const photoId = crypto.randomUUID();
+    const image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    state.photos.set(photoId, image);
+    state.drafts[venue.venueId] = [
+      {
+        id,
+        draft_id: id,
+        job_id: null,
+        origin: 'manual',
+        draft_version: 2,
+        name: 'Fictional Lentil Soup',
+        category: 'Soup',
+        description: 'Slow cooked lentil soup with herbs.',
+        price_amount: '9.50',
+        price_currency: 'CAD',
+        ingredients: ['lentils'],
+        source_text: null,
+        review_warnings: [],
+        review_status: 'pending',
+        verification_status: 'not_verified',
+        manual_fields: {
+          name: 'Fictional Lentil Soup',
+          category: 'Soup',
+          description: 'Slow cooked lentil soup with herbs.',
+          priceAmount: '9.50',
+          priceCurrency: 'CAD',
+          servingSize: '1 bowl',
+          servingCount: 1,
+          ingredients: { status: 'confirmed', items: ['lentils'] },
+          allergens: { status: 'confirmed', items: [] },
+          photoId,
+        },
+      },
+    ];
+
+    let requests = 0;
+    let writes = 0;
+    let release: (() => void) | undefined;
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    };
+    await context.route(
+      `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+      async (route) => {
+        const method = route.request().method();
+        if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (method !== 'GET') writes++;
+        if (new URL(route.request().url()).pathname.endsWith('/image'))
+          return route.fulfill({ body: image, contentType: 'image/webp', headers });
+        requests++;
+        if (requests === 1) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return route.fulfill({
+            status,
+            json: { error: status === 409 ? 'version_conflict' : 'unavailable' },
+            headers,
+          });
+        }
+        return route.fulfill({
+          headers,
+          json: {
+            portionReview: {
+              reviewToken: 'b'.repeat(64),
+              status: 'needs_review',
+              dish_id: id,
+              draft_revision_id: photoId,
+              approved: true,
+            },
+          },
+        });
+      },
+    );
+    await signIn(page);
+    await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await page.getByRole('textbox', { name: /^Dish name/ }).fill('My unsaved soup');
+    await page
+      .getByRole('textbox', { name: 'Description', exact: true })
+      .fill('My unsaved description');
+    release!();
+    const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+    await expect(card.getByRole('alert')).toContainText(
+      status === 409 ? 'saved preview changed' : 'could not load',
+    );
+    await expect(card.getByRole('progressbar')).toHaveCount(0);
+    await card.getByRole('button', { name: 'Retry loading preview', exact: true }).click();
+    await expect(card.getByText('Approved for publication review')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: /^Dish name/ })).toHaveValue('My unsaved soup');
+    await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
+      'My unsaved description',
+    );
+    expect(state.drafts[venue.venueId]![0]!.name).toBe('Fictional Lentil Soup');
+    expect(state.drafts[venue.venueId]![0]!.draft_version).toBe(2);
+    expect(writes).toBe(0);
+    expect(requests).toBe(2);
+  });
+}

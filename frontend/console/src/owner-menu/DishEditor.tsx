@@ -38,7 +38,7 @@ export type DishEditorProps = {
   calibrationPhotoUnavailable?: boolean;
   /** Private generated portion preview; never grants publication authority. */
   portionReview?: {
-    status: 'processing' | 'needs_review' | 'failed';
+    status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
     surface?: PortionSurface;
     message?: string;
@@ -46,6 +46,7 @@ export type DishEditorProps = {
   };
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
+  onReloadPortion?: () => void;
   existing?: boolean;
   categories?: string[];
   onAddCategory?: (category: string) => void;
@@ -78,6 +79,7 @@ export function DishEditor({
   portionReview,
   onApprovePortion,
   onGeneratePortion,
+  onReloadPortion,
   existing = false,
   categories = [],
   onAddCategory,
@@ -251,6 +253,7 @@ export function DishEditor({
         {...(onAddCategory && { onAddCategory })}
         {...(portionReview ? { portionReview } : {})}
         {...(onApprovePortion ? { onApprovePortion } : {})}
+        {...(onReloadPortion ? { onReloadPortion } : {})}
         {...(onGeneratePortion
           ? {
               onGeneratePortion: () => {

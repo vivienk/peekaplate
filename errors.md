@@ -6414,3 +6414,21 @@ request now uses the reference's 4:3 landscape framing and foregrounds the wide
 shot requirement, limiting the serving arrangement to 75 percent of each
 dimension. A new explicit prompt version preserves old attempts and the global
 daily budget. Real-image acceptance remains required.
+
+## 2026-11-30 — Owner preview request errors
+
+Three new jobs.test.ts regressions failed before the fix: failed saved-preview
+reads and stale references were called processing failures, and read timeouts
+claimed generation was running. Error copy now distinguishes request phase
+and conflicts. A read-only retry retains editor fields and does not save or
+start generation. Save-conflict copy no longer tells owners to reload away
+unsaved fields. Hosted runtime and full browser evidence are recorded separately.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-01T03:54:41.112Z","exitCode":1}
+```
+
+The new browser retry fixture initially served image/png on the WebP preview endpoint; the client correctly rejected it. Corrected the fixture MIME type to the existing preview API contract.
+
+The first lint invocation included an unignored custom Playwright output directory. Moved those generated artifacts outside the repository; subsequent focused runs use the standard ignored test-results directory.
