@@ -165,7 +165,9 @@ calls. The background scheduler attempts at most four labels (one per venue) per
 
 GPT-6 Luna is an opt-in fallback for a published label after the processor reports a provider
 or background-removal failure before candidate bytes are stored. It uses the Responses image tool
-with GPT Image 2.5 Flare and requests a transparent PNG. Each label gets at most one fallback
+with GPT Image 2.5 Flare and requests a transparent PNG. Both the OpenAI request
+and processor validation use manual redirect handling supported by workerd; non-success
+responses are rejected without following Location or forwarding credentials. Each label gets at most one fallback
 reservation. It counts against the same venue, global, and source budgets. Validation or
 storage failures and lost replies do not qualify. The usual PNG validation and published-label
 checks still control automatic approval, and existing artwork decisions block fallback generation.

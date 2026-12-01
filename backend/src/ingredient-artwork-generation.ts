@@ -222,7 +222,7 @@ export async function generateNextCandidate(
       stage = 'validate';
       const verified = await fetcher(new URL('/v1/ingredient-icons/validate', endpoint), {
         method: 'POST',
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(30_000),
         headers: {
           Authorization: `Bearer ${env.EXTRACTION_SERVICE_SECRET}`,

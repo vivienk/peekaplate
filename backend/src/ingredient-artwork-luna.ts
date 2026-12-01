@@ -95,7 +95,7 @@ export async function generateLunaArtwork({
   try {
     response = await fetchImpl('https://api.openai.com/v1/responses', {
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       signal,
       headers: {
         Authorization: `Bearer ${apiKey}`,

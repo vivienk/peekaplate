@@ -6664,3 +6664,20 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+## 2026-12-01 ingredient artwork Worker transport
+
+The native workerd regression in ingredient-artwork-transport.test.ts reproduced
+Luna failure before any provider hop: redirect:error is unsupported by the Worker
+Request implementation. Node-only fetch mocks had accepted it. Both OpenAI and
+processor-validation calls now use manual redirects and reject non-success responses.
+The regression checks successful private storage and separate provider/validator
+redirect failures with no stored candidate. Focused transport/provider tests: 15 PASS.
+This does not explain every historical extractor 502 or authorize retrying
+previously claimed provider requests.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T10:26:47.247Z","exitCode":2}
+```
+
+The new harness test initially mixed Worker and Node URL types; importing Node URL alongside fileURLToPath fixes the test-only typecheck error.

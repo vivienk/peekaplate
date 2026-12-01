@@ -813,7 +813,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/portion-angle-provider.ts",
         "backend/src/portion-angle-provider.test.ts",
         "backend/src/portion-angle-provider.workerd-harness.ts",
-        "migrations/20261201010000_private_photo_preview_drafts.sql"
+        "migrations/20261201010000_private_photo_preview_drafts.sql",
+        "backend/src/ingredient-artwork-transport.test.ts",
+        "backend/src/ingredient-artwork.workerd-harness.ts"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -1248,22 +1250,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "processing"
       ],
-      "summary": "Claims use OCR ingredients and active owner corrections for the matching tenant/job/candidate, including older drafts without placeholders. The processor uses the existing cutout model to normalize opaque provider images before PNG validation and private review. Ingredient facts, spend limits, artwork approvals and published menus remain unchanged.",
-      "files": [
-        "backend/src/ingredient-artwork-generation.ts",
-        "backend/src/ingredient-artwork-generation.integration.ts",
-        "processing/src/peekaplate_processing/ingredient_icon_service.py",
-        "processing/src/peekaplate_processing/cutout.py",
-        "processing/tests/test_ingredient_icon_service.py"
-      ],
-      "next": "After an approved extraction image rollout, verify a fresh extracted label reaches owner review before any deliberate recovery of earlier failed reservations."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
       "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
       "files": [
         "backend/src/portion-angle-provider.ts",
@@ -1389,6 +1375,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Run final full CI and preview acceptance; merge #333 then #334 only after human approval of final commits."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Luna artwork and validation hops use Worker-supported manual redirect handling. Native workerd regression reproduces pre-network failure with redirect:error and verifies exact-byte storage plus rejection of provider and validator redirects.",
+      "files": [
+        "backend/src/ingredient-artwork-luna.ts",
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/ingredient-artwork-transport.test.ts",
+        "backend/src/ingredient-artwork.workerd-harness.ts"
+      ],
+      "next": "Deploy reviewed transport fix and reconcile failed reservations before a controlled live attempt. No retries, budgets, recipe facts or publication rules changed."
     }
   ]
 }

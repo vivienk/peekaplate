@@ -17,7 +17,7 @@ describe('Luna ingredient artwork adapter', () => {
     expect(endpoint).toBe('https://api.openai.com/v1/responses');
     expect(request).toMatchObject({
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       headers: { Authorization: 'Bearer test-key', 'OpenAI-Project': 'proj_test' },
       signal: expect.any(AbortSignal),
     });
