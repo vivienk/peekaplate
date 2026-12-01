@@ -6664,3 +6664,31 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+## 2026-12-01 — same-photo angle retry locked
+
+A live same-photo retry returned HTTP 409 from the angle gateway. Non-ready receipts
+were intentionally protected against repeat spend, but there was no bounded operator
+recovery path and provider causes were discarded. The original provider failure is
+unknown; a failed receipt alone does not prove a rejected photo or exhausted credit.
+Three new regressions failed before the change: exact-scope recovery, recovery daily
+budget enforcement and retained safe provider diagnostics. The fix preserves original
+receipts and atomically reserves at most one explicitly authorized child attempt.
+Tests cover concurrent calls, restart, scope removal, original expiry, conflicts,
+in-flight/ready sources, failed recovery lockout, and real workerd SQL/R2 replay.
+
+Validation setup: the initial context summary exceeded the 1000-character limit; shortened without changing scope. The first OCR dry run attempted an unrelated container rebuild and lacked Docker on PATH; use a Worker-only bundle and preserve the live pinned container image for this gateway-only release.
+
+Production deployment observation: the first gateway-only API upload preserved
+settings bindings but omitted `resources.script_runtime.containers`, which is not
+returned by the settings endpoint. OCR container startup reported `Extraction image
+is unavailable`. Restored the prior version immediately, then redeployed the same
+reviewed module with the exact runtime container name/class/digest from the prior
+version. Verified binding equality and container-image equality after deployment.
+Recovery remained disabled throughout this correction; no receipt was reset.
+
+The authorized live recovery then returned HTTP 429 before a provider call because
+the 20-attempt daily cap was exhausted. The temporary scope was removed. The user
+had explicitly approved one additional recovery up to $0.10; a separate exact-key
+over-cap scope now permits only that one child while ordinary requests stay capped
+and usage still increments. The over-cap regression failed before this correction.

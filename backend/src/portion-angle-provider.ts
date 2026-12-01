@@ -7,6 +7,10 @@ export type AngleEnv = {
   OPENROUTER_API_KEY?: string;
   PORTION_ANGLE_MODEL?: string;
   PORTION_ANGLE_DAILY_LIMIT?: string;
+  // Operator-only approval for one replacement attempt; never supplied by a browser.
+  PORTION_ANGLE_RECOVERY_REQUEST_ID?: string;
+  // A separately approved extra attempt; must match the exact recovery scope.
+  PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID?: string;
   ANGLE_CACHE_BUCKET?: R2Bucket;
   ANGLE_GENERATOR?: { getByName(name: string): { fetch(request: Request): Promise<Response> } };
 };
@@ -76,7 +80,8 @@ export async function angleRoute(request: Request, env: AngleEnv): Promise<Respo
 }
 
 // One global coordinator atomically reserves spend before any network call. Receipts
-// survive container restarts; an ambiguous provider result is never paid for again.
+// survive restarts. Replays never spend; an operator can authorize one separately
+// recorded replacement for an exact failed request without deleting its receipt.
 export class PortionAngleGenerator extends DurableObject<AngleEnv> {
   constructor(ctx: DurableObjectState, env: AngleEnv) {
     super(ctx, env);
@@ -85,6 +90,12 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
     );
     ctx.storage.sql.exec(
       'CREATE TABLE IF NOT EXISTS daily_budget (day TEXT PRIMARY KEY, used INTEGER NOT NULL)',
+    );
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS attempt_recoveries (original_id TEXT PRIMARY KEY, recovery_id TEXT NOT NULL UNIQUE)',
+    );
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS attempt_failures (id TEXT PRIMARY KEY, code TEXT NOT NULL, http_status INTEGER)',
     );
   }
   async fetch(request: Request): Promise<Response> {
@@ -110,6 +121,7 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
     const now = Date.now();
     const day = new Date(now).toISOString().slice(0, 10);
     const sql = this.ctx.storage.sql;
+    let attemptId = id;
     const outcome = this.ctx.storage.transactionSync(() => {
       const prior = sql
         .exec<{ source_hash: string; status: string; media_type: string | null }>(
@@ -117,24 +129,55 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
           id,
         )
         .toArray()[0];
-      if (prior) return prior.source_hash !== hash ? 'conflict' : prior.status;
+      if (prior) {
+        if (prior.source_hash !== hash) return 'conflict';
+        const recovery = sql
+          .exec<{ recovery_id: string }>(
+            'SELECT recovery_id FROM attempt_recoveries WHERE original_id = ?',
+            id,
+          )
+          .toArray()[0];
+        if (recovery) {
+          attemptId = recovery.recovery_id;
+          return (
+            sql
+              .exec<{ status: string }>('SELECT status FROM attempts WHERE id = ?', attemptId)
+              .toArray()[0]?.status ?? 'unavailable'
+          );
+        }
+        if (prior.status !== 'failed' || this.env.PORTION_ANGLE_RECOVERY_REQUEST_ID !== id)
+          return prior.status;
+        attemptId = `${id}:recovery:1`;
+      }
       const used =
         sql.exec<{ used: number }>('SELECT used FROM daily_budget WHERE day = ?', day).toArray()[0]
           ?.used ?? 0;
-      if (used >= limit) return 'budget';
+      if (
+        used >= limit &&
+        (attemptId === id || this.env.PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID !== id)
+      )
+        return 'budget';
+      if (attemptId !== id) {
+        sql.exec(
+          'INSERT INTO attempt_recoveries (original_id, recovery_id) VALUES (?, ?)',
+          id,
+          attemptId,
+        );
+      }
       sql.exec(
         'INSERT INTO daily_budget (day, used) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET used = used + 1',
         day,
       );
       sql.exec(
         "INSERT INTO attempts (id, source_hash, status, created_at) VALUES (?, ?, 'submitting', ?)",
-        id,
+        attemptId,
         hash,
         now,
       );
       return 'reserved';
     });
-    const cacheKey = `portion-angle-references/${id}`;
+    console.info(JSON.stringify({ event: 'portion_angle_attempt', attemptId, outcome }));
+    const cacheKey = `portion-angle-references/${attemptId}`;
     if (outcome === 'ready') {
       const cached = await bucket.get(cacheKey);
       if (!cached) return error('angle_unavailable', 502);
@@ -150,9 +193,12 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
         outcome === 'budget' ? 'angle_budget_exhausted' : 'angle_attempt_unavailable',
         outcome === 'budget' ? 429 : 409,
       );
+    let failureCode = 'setup_failed';
+    let providerStatus: number | null = null;
     try {
       if ((await this.ctx.storage.getAlarm()) === null)
         await this.ctx.storage.setAlarm(now + retention);
+      failureCode = 'provider_outcome_unknown';
       const response = await fetch('https://openrouter.ai/api/v1/images', {
         method: 'POST',
         redirect: 'manual',
@@ -173,10 +219,20 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
           ],
         }),
       });
+      providerStatus = response.status;
       if (!response.ok) {
+        failureCode =
+          response.status === 402
+            ? 'provider_credits'
+            : response.status === 401 || response.status === 403
+              ? 'provider_auth'
+              : response.status === 429
+                ? 'provider_rate_limit'
+                : 'provider_rejected';
         await response.body?.cancel();
         throw new Error('Provider unavailable');
       }
+      failureCode = 'provider_invalid_image';
       const payload = JSON.parse(
         (await boundedBytes(response.body, 16_100_000)).toString('utf8'),
       ) as { data?: Array<{ b64_json?: string; media_type?: string }> };
@@ -192,13 +248,32 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
         (item.media_type && item.media_type !== outputMime)
       )
         throw new Error('Invalid image');
+      failureCode = 'cache_write_failed';
       await bucket.put(cacheKey, bytes, { httpMetadata: { contentType: outputMime } });
-      sql.exec("UPDATE attempts SET status = 'ready', media_type = ? WHERE id = ?", outputMime, id);
+      sql.exec(
+        "UPDATE attempts SET status = 'ready', media_type = ? WHERE id = ?",
+        outputMime,
+        attemptId,
+      );
       return new Response(bytes, {
         headers: { 'Content-Type': outputMime, 'Cache-Control': 'no-store' },
       });
     } catch {
-      sql.exec("UPDATE attempts SET status = 'failed' WHERE id = ?", id);
+      sql.exec("UPDATE attempts SET status = 'failed' WHERE id = ?", attemptId);
+      sql.exec(
+        'INSERT OR REPLACE INTO attempt_failures (id, code, http_status) VALUES (?, ?, ?)',
+        attemptId,
+        failureCode,
+        providerStatus,
+      );
+      console.info(
+        JSON.stringify({
+          event: 'portion_angle_failure',
+          attemptId,
+          code: failureCode,
+          providerStatus,
+        }),
+      );
       return error('angle_unavailable', 502);
     }
   }

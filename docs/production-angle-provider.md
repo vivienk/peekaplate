@@ -13,8 +13,9 @@ a fixed preservation prompt, one source image, one output and 512px resolution.
 `PORTION_ANGLE_MODEL` defaults to `google/gemini-3.1-flash-image`.
 
 `PortionAngleGenerator` reserves each attempt in durable SQLite before calling
-the provider. The same ID cannot spend twice, including failed or ambiguous calls
-and process restarts. Different bytes with the same ID fail closed. A global
+the provider. An ordinary replay cannot spend twice, including failed or ambiguous calls
+and process restarts. An operator can explicitly authorize one separately recorded
+recovery attempt for a failed source as described below. Different bytes with the same ID fail closed. A global
 `PORTION_ANGLE_DAILY_LIMIT` defaults to 20 attempts per UTC day (valid range 1–100).
 Successful images remain in private R2 under `portion-angle-references/` for seven
 days, with daily cleanup and durable tombstones. Provider responses and redirects
@@ -168,3 +169,42 @@ separate from unavailable reads. The angle adapter still groups provider failure
 under angle normalization unavailable; exact provider HTTP errors are not exposed.
 Production diagnosis of the previously failed dish remains pending deployment and
 a controlled retry; synthetic tests do not establish the production root cause.
+
+## One-attempt recovery
+
+A failed receipt previously made every same-photo retry return HTTP 409 forever.
+New requests now retain an allowlisted failure category and optional provider HTTP
+status in private durable SQL; neither source bytes, credentials nor provider bodies
+are logged. Legacy reasons remain unknown. Live diagnostic events include only the
+opaque attempt identity, outcome, safe failure code and provider status.
+
+After inspecting the failure and obtaining approval for one additional paid attempt,
+an operator may set `PORTION_ANGLE_RECOVERY_REQUEST_ID` on the angle Worker to the
+**exact** original idempotency key. Never use a wildcard or reset a receipt. The next
+authenticated request with matching original bytes may reserve one child attempt.
+By default it shares the original daily cap, preserves the original receipt, and atomically
+records a permanent original-to-recovery mapping. Concurrent requests, restarts,
+removing/reapplying the setting and failed recovery replays cannot reserve another
+replacement. In-flight, successful, expired and source-conflicting original attempts
+are not eligible for a new recovery. Existing recovery mappings survive expiry of
+the original receipt and the removal of the temporary setting.
+
+Remove the setting after the one attempt. Successful results replay from private R2
+through the same composition pipeline. No draft edits, approvals or published assets
+are changed by authorizing recovery. The processor can also retain a local ambiguous
+submission marker; if it blocks before reaching the gateway, reconcile that marker
+without deleting the durable gateway receipt. Do not mint a new photo/revision just
+to bypass the duplicate-charge guard.
+
+This is an operator recovery facility, not automatic retries or an owner-facing
+unlimited retry button. If the original error was discarded, approval must acknowledge
+that an earlier charge cannot be ruled out. A second failed recovery stays locked.
+
+If the daily cap is already exhausted, explicit approval for an additional, bounded
+paid recovery may be represented by a second setting,
+`PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID`, equal to the **same exact original key**.
+This never admits ordinary requests over the cap. It admits only that request's one
+child, still counts it in daily usage, and cannot bypass its existing child receipt.
+Verify current model/resolution pricing against the approved amount before setting
+it. Remove both temporary settings after the attempt. Do not raise the normal daily
+limit or configure this exception as a default.
