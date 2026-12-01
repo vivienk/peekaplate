@@ -6414,3 +6414,14 @@ request now uses the reference's 4:3 landscape framing and foregrounds the wide
 shot requirement, limiting the serving arrangement to 75 percent of each
 dimension. A new explicit prompt version preserves old attempts and the global
 daily budget. Real-image acceptance remains required.
+
+## 2026-11-30 — Tripo composition probe preparation
+
+System Python lacks pydantic; focused checks use the existing Python 3.12
+processing environment. Initial public asset reads received HTTP 403 with the
+default urllib user-agent; an explicit PeekaPlate service identifier resolved
+the read. The real shadow is SVG, not a raster image; the probe now shares the
+existing restricted SVG rasterizer and preserves all layers in depth order.
+Provider submission was not attempted during these failures.
+
+Context refresh rejected a processing summary over its length limit; shortened the new probe description without changing its acceptance boundary.

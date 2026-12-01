@@ -18,6 +18,25 @@ from .errors import ExtractionError
 from .sources import MAX_SOURCE_BYTES
 
 
+def rasterize_background(data, width, height):
+    # Renderer resources must be self-contained; reject links, scripts, CSS,
+    # images and entities before invoking the SVG rasterizer.
+    text = data.decode('utf-8')
+    if '<!' in text:
+        raise ExtractionError('Unsafe SVG')
+    svg = ElementTree.fromstring(text)
+    allowed = {'svg', 'g', 'defs', 'radialGradient', 'linearGradient', 'stop', 'ellipse', 'circle', 'rect', 'path'}
+    for node in svg.iter():
+        if node.tag.rsplit('}', 1)[-1] not in allowed:
+            raise ExtractionError('Unsupported SVG background')
+        for key, item in node.attrib.items():
+            if key.rsplit('}', 1)[-1] in {'href', 'style'} or key.startswith('on') or (('url(' in item) and not re.fullmatch(r'url\(#[A-Za-z][A-Za-z0-9_-]*\)', item)):
+                raise ExtractionError('External SVG resource')
+    from resvg_py import svg_to_bytes
+    data = svg_to_bytes(svg_string=text, width=width, height=height, skip_system_fonts=True)
+    return data
+
+
 def import_composition(export_path, original_path, root):
     raw = read(export_path, MAX_JSON_BYTES)
     value = json.loads(raw)
@@ -54,21 +73,7 @@ def import_composition(export_path, original_path, root):
             if len(data) != layer['size_bytes'] or digest(data) != layer['sha256'] or entry['sha256'] != layer['sha256']:
                 raise ExtractionError('Layer integrity mismatch')
             if layer['depth'] == 0:
-                # Renderer resources must be self-contained; reject links, scripts, CSS,
-                # images and entities before invoking the SVG rasterizer.
-                text = data.decode('utf-8')
-                if '<!' in text:
-                    raise ExtractionError('Unsafe SVG')
-                svg = ElementTree.fromstring(text)
-                allowed = {'svg', 'g', 'defs', 'radialGradient', 'linearGradient', 'stop', 'ellipse', 'circle', 'rect', 'path'}
-                for node in svg.iter():
-                    if node.tag.rsplit('}', 1)[-1] not in allowed:
-                        raise ExtractionError('Unsupported SVG background')
-                    for key, item in node.attrib.items():
-                        if key.rsplit('}', 1)[-1] in {'href', 'style'} or key.startswith('on') or (('url(' in item) and not re.fullmatch(r'url\(#[A-Za-z][A-Za-z0-9_-]*\)', item)):
-                            raise ExtractionError('External SVG resource')
-                from resvg_py import svg_to_bytes
-                data = svg_to_bytes(svg_string=text, width=width, height=height, skip_system_fonts=True)
+                data = rasterize_background(data, width, height)
             with Image.open(io.BytesIO(data)) as image:
                 if image.size != (width, height):
                     raise ExtractionError('Layer dimension mismatch')
