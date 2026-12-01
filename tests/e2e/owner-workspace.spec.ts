@@ -3501,11 +3501,12 @@ test('the live owner AI panel anchors its composer, scrolls long responses, and 
   const composer = panel.locator('.owner-ai__composer');
   const input = panel.getByRole('textbox', { name: 'Ask a report question' });
 
-  // Failed request keeps the question visible in the conversation log alongside the error alert.
+  // A failed request keeps its transcript and restores the composer for retry.
   state.analysisStatus = 500;
   await askReportQuestion(panel, soupQuestion);
   await expect(panel.getByRole('alert')).toContainText('could not be answered');
   await expect(panel.getByLabel('Your question').first()).toContainText(soupQuestion);
+  await expect(input).toHaveValue(soupQuestion);
 
   // Successful chart response in a short viewport keeps composer anchored without overlap.
   state.analysisStatus = 200;
@@ -3525,7 +3526,16 @@ test('the live owner AI panel anchors its composer, scrolls long responses, and 
     scrollHeight: el.scrollHeight,
     clientHeight: el.clientHeight,
   }));
-  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+  expect(metrics.scrollHeight - metrics.clientHeight).toBeGreaterThan(40);
+
+  state.delayAnalysis = true;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(body).toHaveAttribute('data-ai-state', 'loading');
+  await body.evaluate((el) => el.scrollTo(0, 0));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  state.releaseAnalysis();
+  await expect(body).toHaveAttribute('data-ai-state', 'result');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
 });
 
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({

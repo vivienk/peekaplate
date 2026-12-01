@@ -40,7 +40,11 @@ import {
   OwnerAnalysisReferenceError,
 } from '../owner-dashboard/ai-preview/analysis-client';
 import { mergeCategories } from '../owner-dashboard/category-field';
-import { handleComposerKeyDown, syncTextareaHeight } from '../owner-dashboard/chat-state';
+import {
+  handleComposerKeyDown,
+  isNearBottom,
+  syncTextareaHeight,
+} from '../owner-dashboard/chat-state';
 import { Btn } from '../owner-dashboard/controls';
 import { type DateRange, toUtcWindow, type UtcWindow } from '../owner-dashboard/date-range';
 import { DateRangeFilter } from '../owner-dashboard/date-range-filter';
@@ -1710,6 +1714,10 @@ function useOwnerReportQuestion({
       ...(typed && { typedQuestion: text }),
     };
     const turn = beginTurn(text, { kind: 'loading' }, independent, typed);
+    const failTurn = (reply: Extract<Reply, { kind: 'error' | 'period-error' }>) => {
+      settleTurn(turn, reply);
+      if (typed) restoreDraft(text);
+    };
     try {
       let prompt = text;
       let selectedReport = report;
@@ -1739,11 +1747,11 @@ function useOwnerReportQuestion({
           return;
         }
         if (read.kind !== 'ready' || !read.reference) {
-          settleTurn(turn, period ? { kind: 'period-error' } : { kind: 'error' });
+          failTurn(period ? { kind: 'period-error' } : { kind: 'error' });
           return;
         }
         if (period && !matchesQuestionRange(read.report, period.range, now)) {
-          settleTurn(turn, { kind: 'period-error' });
+          failTurn({ kind: 'period-error' });
           return;
         }
         prompt = period?.question ?? text;
@@ -1762,12 +1770,9 @@ function useOwnerReportQuestion({
       }
       const answer = await askReport(prompt, selectedReference, controller.signal);
       if (!controller.signal.aborted) {
-        settleTurn(
-          turn,
-          answer.source === selectedReport.source
-            ? { kind: 'result', result: answer, answerReport: selectedReport }
-            : { kind: 'error' },
-        );
+        if (answer.source === selectedReport.source)
+          settleTurn(turn, { kind: 'result', result: answer, answerReport: selectedReport });
+        else failTurn({ kind: 'error' });
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -1775,13 +1780,13 @@ function useOwnerReportQuestion({
           settleTurn(turn, null);
           onAccessFailure(error.status === 401 ? 'signed_out' : 'denied');
         } else if (independent) {
-          settleTurn(turn, period ? { kind: 'period-error' } : { kind: 'error' });
+          failTurn(period ? { kind: 'period-error' } : { kind: 'error' });
         } else if (error instanceof OwnerAnalysisReferenceError) {
           setComposer((current) => ({ ...current, rejectedReference: reportReference }));
           settleTurn(turn, null);
           if (typed) restoreDraft(text);
         } else {
-          settleTurn(turn, { kind: 'error' });
+          failTurn({ kind: 'error' });
         }
       }
     } finally {
@@ -2087,6 +2092,7 @@ function LiveAiPanel({
   const inputId = useId();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
+  const followConversation = useRef(true);
   const {
     question,
     turns,
@@ -2145,13 +2151,7 @@ function LiveAiPanel({
   }, [question]);
   useLayoutEffect(() => {
     const thread = conversation.current;
-    if (!thread || !latest) return;
-    const lastTurn = thread.lastElementChild;
-    const start = referenceExpired
-      ? thread.lastElementChild
-      : (lastTurn?.querySelector('.owner-chat__answer') ?? lastTurn);
-    if (start)
-      thread.scrollTop += start.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+    if (thread && latest && followConversation.current) thread.scrollTop = thread.scrollHeight;
   }, [latest, referenceExpired]);
 
   return (
@@ -2193,6 +2193,9 @@ function LiveAiPanel({
       </div>
       <div
         ref={conversation}
+        onScroll={(event) => {
+          followConversation.current = isNearBottom(event.currentTarget);
+        }}
         className="owner-ai__body"
         role="log"
         aria-label="Conversation with PeekaPlate AI"
