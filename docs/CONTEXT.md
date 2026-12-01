@@ -528,7 +528,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, and select automatic references explicitly. Approval/export require the active saved photo.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Day aggregates use the first eligible event; batch freshness remains unknown. Owner AI requires checked fresh report references. Workflow/extraction are opt-in with distinct origins, storage, Queue and audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, and select automatic references explicitly. Approval/export require the active saved photo. Angle receipts allow one operator-scoped recovery with bounded spend, durable replay and safe diagnostics.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "f1de2c9e992f9a141a857526fee7503e64198d74ef7e32619d62d5da00fd5b9c"
     },
     {
       "id": "database",
@@ -1248,22 +1248,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "processing"
       ],
-      "summary": "Claims use OCR ingredients and active owner corrections for the matching tenant/job/candidate, including older drafts without placeholders. The processor uses the existing cutout model to normalize opaque provider images before PNG validation and private review. Ingredient facts, spend limits, artwork approvals and published menus remain unchanged.",
-      "files": [
-        "backend/src/ingredient-artwork-generation.ts",
-        "backend/src/ingredient-artwork-generation.integration.ts",
-        "processing/src/peekaplate_processing/ingredient_icon_service.py",
-        "processing/src/peekaplate_processing/cutout.py",
-        "processing/tests/test_ingredient_icon_service.py"
-      ],
-      "next": "After an approved extraction image rollout, verify a fresh extracted label reaches owner review before any deliberate recovery of earlier failed reservations."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
       "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
       "files": [
         "backend/src/portion-angle-provider.ts",
@@ -1389,6 +1373,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Run final full CI and preview acceptance; merge #333 then #334 only after human approval of final commits."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Add one bounded operator recovery for an exact failed angle request. Preserve original receipts, original-source binding, daily limits, concurrent replay and sanitized failure diagnostics. Failed recovery remains locked.",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts",
+        "docs/production-angle-provider.md"
+      ],
+      "next": "Verify a specifically authorized real-photo recovery and composed preview; no automatic publication."
     }
   ]
 }

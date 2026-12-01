@@ -179,6 +179,73 @@ describe('private angle generation', () => {
     expect(s.provider).toHaveBeenCalledTimes(1);
     expect(s.bucket.put).not.toHaveBeenCalled();
   });
+  it('requires an exact operator recovery scope and preserves both receipts across restarts', async () => {
+    const s = setup();
+    s.provider.mockRejectedValueOnce(new Error('ambiguous'));
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    Object.assign(s.env, { PORTION_ANGLE_RECOVERY_REQUEST_ID: 'b'.repeat(64) });
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    Object.assign(s.env, { PORTION_ANGLE_RECOVERY_REQUEST_ID: 'a'.repeat(64) });
+    const results = await Promise.all([
+      angleRoute(s.request(), s.env),
+      angleRoute(s.request(), s.env),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+    expect(s.db.prepare('SELECT status FROM attempts WHERE id = ?').get('a'.repeat(64))).toEqual({
+      status: 'failed',
+    });
+    // Original receipt expiry must not hide the newer recovery image.
+    s.db.prepare('UPDATE attempts SET created_at = 0 WHERE id = ?').run('a'.repeat(64));
+    await s.actor.alarm();
+    Object.assign(s.env, { PORTION_ANGLE_RECOVERY_REQUEST_ID: undefined });
+    s.restart();
+    expect(Buffer.from(await (await angleRoute(s.request(), s.env)).arrayBuffer())).toEqual(png);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
+  it('never recovers a source conflict, in-flight request, or successful request', async () => {
+    const s = setup();
+    Object.assign(s.env, { PORTION_ANGLE_RECOVERY_REQUEST_ID: 'a'.repeat(64) });
+    s.db
+      .prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, NULL)')
+      .run('a'.repeat(64), 'other', 'failed', Date.now());
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect(s.provider).not.toHaveBeenCalled();
+    s.db.prepare('DELETE FROM attempts').run();
+    const results = await Promise.all([
+      angleRoute(s.request(), s.env),
+      angleRoute(s.request(), s.env),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+  });
+  it('counts recovery against the unchanged daily limit and never chains a second recovery', async () => {
+    const s = setup('1');
+    s.provider.mockRejectedValueOnce(new Error('ambiguous'));
+    await angleRoute(s.request(), s.env);
+    Object.assign(s.env, { PORTION_ANGLE_RECOVERY_REQUEST_ID: 'a'.repeat(64) });
+    expect((await angleRoute(s.request(), s.env)).status).toBe(429);
+    Object.assign(s.env, { PORTION_ANGLE_DAILY_LIMIT: '2' });
+    s.provider.mockRejectedValueOnce(new Error('still unavailable'));
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    s.restart();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
+  it('retains safe provider failure diagnostics without retaining error bodies', async () => {
+    const s = setup();
+    s.provider.mockResolvedValueOnce(new Response('PRIVATE_PROVIDER_BODY', { status: 402 }));
+    const response = await angleRoute(s.request(), s.env);
+    expect(response.status).toBe(502);
+    expect(await response.text()).not.toContain('PRIVATE');
+    const receipt = s.db
+      .prepare('SELECT code, http_status FROM attempt_failures WHERE id = ?')
+      .get('a'.repeat(64));
+    expect(receipt).toEqual({ code: 'provider_credits', http_status: 402 });
+  });
   it('expires private cached images while retaining spend tombstones', async () => {
     const s = setup();
     expect((await angleRoute(s.request(), s.env)).status).toBe(200);
@@ -191,7 +258,7 @@ describe('private angle generation', () => {
 });
 
 describe('angle provider workerd integration', () => {
-  it('persists a real SQL receipt and R2 result through authenticated requests', async () => {
+  it('persists original and recovery receipts with R2 replay through authenticated requests', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'angle-workerd-'));
     const config = join(directory, 'wrangler.json');
     await writeFile(
@@ -203,7 +270,8 @@ describe('angle provider workerd integration', () => {
         vars: {
           PORTION_ANGLE_SERVICE_TOKEN: token,
           OPENROUTER_API_KEY: 'synthetic',
-          PORTION_ANGLE_DAILY_LIMIT: '1',
+          PORTION_ANGLE_DAILY_LIMIT: '2',
+          PORTION_ANGLE_RECOVERY_REQUEST_ID: 'a'.repeat(64),
         },
         durable_objects: {
           bindings: [{ name: 'ANGLE_GENERATOR', class_name: 'PortionAngleGenerator' }],
@@ -236,6 +304,16 @@ describe('angle provider workerd integration', () => {
           headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': id.repeat(64) },
           body: png,
         });
+      const failed = await worker.fetch('http://fixture.test/v1/portion-angles', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': 'a'.repeat(64),
+          'x-test-provider-failure': '1',
+        },
+        body: png,
+      });
+      expect(failed.status).toBe(502);
       const first = await call('a');
       expect(first.status).toBe(200);
       expect(Buffer.from(await first.arrayBuffer())).toEqual(png);
