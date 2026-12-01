@@ -9,6 +9,7 @@ from fastapi import Request
 from .ingredient_icon_generation import GeminiImageProvider, generation_request, complete_generation
 from .ingredient_icons import IconStore
 from .ingredient_openrouter import OpenRouterImageProvider
+from .ingredient_openai import LunaImageProvider
 
 
 def generate_candidate(label, *, provider=None):
@@ -59,10 +60,18 @@ def register_ingredient_routes(app, *, authorized, reply):
         try:
             import json
             payload = json.loads(body)
-            if not isinstance(payload, dict) or set(payload) != {"label"}:
+            if not isinstance(payload, dict) or set(payload) not in ({"label"}, {"label", "provider"}):
                 raise ValueError("Invalid request")
+            provider = None
+            if "provider" in payload:
+                if payload["provider"] != "openai":
+                    raise ValueError("Invalid provider")
+                key = os.environ.get("INGREDIENT_OPENAI_API_KEY")
+                if not key:
+                    return reply({"error": "ingredient_generation_unavailable"}, 503)
+                provider = LunaImageProvider(key)
             from starlette.concurrency import run_in_threadpool
-            result = await run_in_threadpool(generate_candidate, payload["label"])
+            result = await run_in_threadpool(generate_candidate, payload["label"], provider=provider)
             return reply(result)
         except Exception:
             return reply({"error": "ingredient_generation_unavailable"}, 502)

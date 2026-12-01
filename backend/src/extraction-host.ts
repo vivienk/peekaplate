@@ -36,6 +36,7 @@ const pipelineVariables = [
   'GEMINI_MODEL',
   'OPENROUTER_API_KEY',
   'INGREDIENT_OPENROUTER_API_KEY',
+  'INGREDIENT_OPENAI_API_KEY',
   'NARA_ROUTER_KEY',
   'NARA_ROUTER_URL',
   'NARA_ROUTER_MODEL',
@@ -557,6 +558,20 @@ export default {
           }),
         );
         const bytes = await readPortionBytes(response.body, 1_400_000, signal);
+        if (response.status === 502 && bytes && bytes.byteLength <= 1024) {
+          const error = await new Response(bytes).json<{ error?: string }>().catch(() => null);
+          if (error?.error === 'ingredient_generation_unavailable')
+            return Response.json(
+              { error: error.error },
+              {
+                status: 502,
+                headers: {
+                  'X-Peekaplate-Artwork-Failure': 'reported',
+                  'Cache-Control': 'no-store',
+                },
+              },
+            );
+        }
         if (!response.ok || !bytes) return json('ingredient_generation_unavailable', 502);
         return new Response(bytes, {
           headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },

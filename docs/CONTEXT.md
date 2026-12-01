@@ -791,6 +791,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/bundle-producer/approved-visuals.ts",
         "backend/src/bundle-producer/approved-visuals.test.ts",
         "backend/src/ingredient-artwork-autogen.ts",
+        "processing/src/peekaplate_processing/ingredient_openai.py",
+        "migrations/20261130130000_ingredient_artwork_luna_fallback.sql",
         "migrations/20261130120000_ingredient_artwork_candidates.sql",
         "backend/src/ingredient-artwork-generation.ts",
         "backend/src/ingredient-artwork-generation.integration.ts",
@@ -810,7 +812,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "4a8e18ee4c76b0ddeb8e3d836015554cdd07f2b457eb34a55e40d8548d346a30"
+      "sourceFingerprint": "d99153e0b79a0f4b659a0e7a6086236db8abea30c75476ddb5c6da9708f1b7bc"
     },
     {
       "id": "database",
@@ -1188,7 +1190,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "29ac9cc96bbaf7b4e7e016432e9ad6003d9f61a3c973ccb404c60125eae65c3f"
+      "sourceFingerprint": "7ef433e3c48bb8afa4a4e6ef6c2c127d1a22cb4297007d0500c434a8561970f4"
     },
     {
       "id": "assets",
@@ -1390,15 +1392,16 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "diner"
       ],
-      "summary": "Remove the owner illustration panel. The existing scheduler validates private candidates and approves exact labels in current hash-verified published menus. Owners still verify food facts and publish menus explicitly. Automated review records its source and never replaces a revoked illustration.",
+      "summary": "The scheduler validates private artwork and approves exact labels in hash-verified published menus. The optional Luna image fallback claims one separately metered call per published label after an explicit extractor failure. Artwork does not change recipes, allergens, or menu publication.",
       "files": [
         "backend/src/ingredient-artwork-autogen.ts",
+        "processing/src/peekaplate_processing/ingredient_openai.py",
         "backend/src/ingredient-artwork.ts",
         "backend/src/owner-prepare.integration.ts",
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "tests/e2e/owner-workspace.spec.ts"
       ],
-      "next": "Enable the existing artwork scheduler on the approved production API before deploying the console, then verify a published QA label gains artwork without owner interaction."
+      "next": "Apply the fallback reservation migration before deploying the extractor and API. Enable Luna with the scoped key after release approval, then verify a published QA label gains artwork without owner interaction."
     }
   ]
 }

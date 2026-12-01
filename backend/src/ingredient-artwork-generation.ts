@@ -60,6 +60,30 @@ export async function approveNextPublishedCandidate(
 
 // These durable limits are independent of OCR's provider budget. Every attempted image counts,
 // including crashes/timeouts. Never reissue an uncertain provider request automatically.
+async function hasArtworkBudget(client: Client, venue: string, job: string | null) {
+  // Keep the same order for normal and fallback claims.
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('icon-generation:global', 0))");
+  const total = await client.query<{ count: number }>(
+    'SELECT app_private.ingredient_artwork_attempts_today() AS count',
+  );
+  if ((total.rows[0]?.count ?? 200) >= 200) return false;
+  const budget = await client.query<{ per_job: number; per_day: number }>(
+    `SELECT (count(*) FILTER (WHERE job_id=$2) +
+              count(fallback_claimed_at) FILTER (WHERE job_id=$2))::int AS per_job,
+       (count(*) FILTER (WHERE created_at >= now() - interval '24 hours') +
+        count(*) FILTER (WHERE fallback_claimed_at >= now() - interval '24 hours'))::int AS per_day
+     FROM app_private.ingredient_artwork_generation WHERE tenant_id=$1`,
+    [venue, job],
+  );
+  return (budget.rows[0]?.per_job ?? 0) < 20 && (budget.rows[0]?.per_day ?? 0) < 40;
+}
+
+async function lockArtworkVenue(client: Client, venue: string) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    `icon-generation:${venue}`,
+  ]);
+}
+
 export async function claimCandidate(
   client: Client,
   actor: string | null,
@@ -67,9 +91,7 @@ export async function claimCandidate(
   job: string | null,
 ) {
   return generationTransaction(client, actor, venue, async () => {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      `icon-generation:${venue}`,
-    ]);
+    await lockArtworkVenue(client, venue);
     if (job !== null) {
       const owned = await client.query(
         `SELECT id FROM app_private.menu_ingestion_jobs WHERE tenant_id=$1 AND id=$2
@@ -78,21 +100,7 @@ export async function claimCandidate(
       );
       if (!owned.rows.length) throw new IngestionError('job_not_ready', 409);
     }
-    // Serialize the shared global budget across upload and scheduler claims.
-    await client.query(
-      "SELECT pg_advisory_xact_lock(hashtextextended('icon-generation:global', 0))",
-    );
-    const total = await client.query<{ count: number }>(
-      'SELECT app_private.ingredient_artwork_attempts_today() AS count',
-    );
-    if ((total.rows[0]?.count ?? 200) >= 200) return null;
-    const budget = await client.query<{ per_job: number; per_day: number }>(
-      `SELECT count(*) FILTER (WHERE job_id=$2)::int AS per_job,
-       count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::int AS per_day
-       FROM app_private.ingredient_artwork_generation WHERE tenant_id=$1`,
-      [venue, job],
-    );
-    if ((budget.rows[0]?.per_job ?? 0) >= 20 || (budget.rows[0]?.per_day ?? 0) >= 40) return null;
+    if (!(await hasArtworkBudget(client, venue, job))) return null;
     const drafts = await client.query<{ ingredients: unknown[] | null }>(
       `SELECT CASE WHEN r.corrected_fields ? 'ingredients'
                    THEN r.corrected_fields->'ingredients' ELSE d.ingredients END AS ingredients
@@ -126,6 +134,35 @@ export async function claimCandidate(
   });
 }
 
+async function claimFallback(client: Client, venue: string, labels: ReadonlySet<string>) {
+  return withArtworkAutomationTransaction(client, venue, async () => {
+    await lockArtworkVenue(client, venue);
+    const selected = await client.query<Row & { job_id: string | null }>(
+      `SELECT g.id,g.label,g.status,g.expected_version,g.job_id
+       FROM app_private.ingredient_artwork_generation g
+       WHERE g.tenant_id=$1 AND g.status='failed' AND g.fallback_eligible
+         AND g.fallback_claimed_at IS NULL AND g.label=ANY($2::text[])
+         AND NOT EXISTS (SELECT 1 FROM app_private.ingredient_artwork_current c
+                         WHERE c.tenant_id=g.tenant_id AND c.label=g.label)
+         AND (g.job_id IS NULL OR (
+           SELECT count(*) + count(j.fallback_claimed_at)
+           FROM app_private.ingredient_artwork_generation j
+           WHERE j.tenant_id=g.tenant_id AND j.job_id=g.job_id
+         ) < 20)
+       ORDER BY g.created_at,g.id LIMIT 1 FOR UPDATE OF g`,
+      [venue, [...labels]],
+    );
+    const row = selected.rows[0];
+    if (!row || !(await hasArtworkBudget(client, venue, row.job_id))) return null;
+    await client.query(
+      `UPDATE app_private.ingredient_artwork_generation
+       SET status='generating', fallback_claimed_at=now() WHERE tenant_id=$1 AND id=$2`,
+      [venue, row.id],
+    );
+    return row;
+  });
+}
+
 // Failure reasons are fixed codes. Never log the provider body, label, URL or any secret.
 const KNOWN_FAILURES = new Set([
   'generation_failed',
@@ -151,6 +188,7 @@ export async function generateNextCandidate(
   job: string | null,
   env: Bindings,
   fetcher: typeof fetch = fetch,
+  fallbackLabels?: ReadonlySet<string>,
 ): Promise<boolean> {
   const bucket = bucketFor(env);
   if (!env.EXTRACTION_SERVICE_URL || !env.EXTRACTION_SERVICE_SECRET || !bucket?.get)
@@ -158,11 +196,16 @@ export async function generateNextCandidate(
   const endpoint = new URL('/v1/ingredient-icons/generate', env.EXTRACTION_SERVICE_URL);
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password)
     throw new IngestionError('artwork_generation_unavailable', 503);
-  const row = await claimCandidate(client, actor, venue, job);
+  // Only the tenant-scoped scheduler can request an alternate provider.
+  if (fallbackLabels && (actor !== null || job !== null || !fallbackLabels.size)) return false;
+  const row = fallbackLabels
+    ? await claimFallback(client, venue, fallbackLabels)
+    : await claimCandidate(client, actor, venue, job);
   if (!row) return false;
   // Where the attempt stopped, and the provider's HTTP status, for the failure log only.
   let stage = 'request';
   let httpStatus: number | undefined;
+  let fallbackEligible = false;
   try {
     const response = await fetcher(endpoint, {
       method: 'POST',
@@ -172,9 +215,13 @@ export async function generateNextCandidate(
         Authorization: `Bearer ${env.EXTRACTION_SERVICE_SECRET}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ label: row.label }),
+      body: JSON.stringify({ label: row.label, ...(fallbackLabels ? { provider: 'openai' } : {}) }),
     });
     httpStatus = response.status;
+    fallbackEligible =
+      !fallbackLabels &&
+      httpStatus === 502 &&
+      response.headers.get('X-Peekaplate-Artwork-Failure') === 'reported';
     if (!response.ok || !response.body) throw new Error('generation_failed');
     stage = 'read';
     const reader = response.body.getReader();
@@ -231,9 +278,10 @@ export async function generateNextCandidate(
     );
     await generationTransaction(client, actor, venue, async () => {
       await client.query(
-        `UPDATE app_private.ingredient_artwork_generation SET status='failed'
+        `UPDATE app_private.ingredient_artwork_generation
+        SET status='failed', fallback_eligible=$3
         WHERE tenant_id=$1 AND id=$2 AND status='generating'`,
-        [venue, row.id],
+        [venue, row.id, fallbackEligible],
       );
     });
   }
@@ -252,7 +300,8 @@ export async function listCandidates(
       `SELECT g.id, g.label, g.expected_version,
        CASE WHEN e.id IS NOT NULL THEN 'approved'
             WHEN c.version > g.expected_version THEN 'rejected'
-            WHEN g.status='generating' AND g.created_at < now()-interval '5 minutes' THEN 'failed'
+            WHEN g.status='generating' AND COALESCE(g.fallback_claimed_at,g.created_at)
+                 < now()-interval '5 minutes' THEN 'failed'
             ELSE g.status END AS status
        FROM app_private.ingredient_artwork_generation g
        LEFT JOIN app_private.ingredient_artwork_current c ON c.tenant_id=g.tenant_id AND c.label=g.label

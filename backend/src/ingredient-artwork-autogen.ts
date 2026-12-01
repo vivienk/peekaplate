@@ -12,6 +12,7 @@ type AutogenEnv = Pick<
   Bindings,
   | 'INGREDIENT_ARTWORK_ENABLED'
   | 'INGREDIENT_ARTWORK_AUTOGEN'
+  | 'INGREDIENT_ARTWORK_LUNA_FALLBACK'
   | 'EXTRACTION_SERVICE_URL'
   | 'EXTRACTION_SERVICE_SECRET'
   | 'INGREDIENT_ARTWORK_BUCKET'
@@ -39,17 +40,36 @@ export async function generateArtworkCandidates({
     if (result.attempted >= 4) break;
     try {
       const storage = env.INGESTION_REPORTS_BUCKET;
-      const labels = storage?.get
-        ? await publishedIngredientLabels(client, { get: (key) => storage.get!(key) }, venue)
-        : new Set<string>();
+      const loadLabels = () =>
+        storage?.get
+          ? publishedIngredientLabels(client, { get: (key) => storage.get!(key) }, venue)
+          : Promise.resolve(new Set<string>());
+      const labels = await loadLabels();
       if (await approveNextPublishedCandidate(client, venue, labels, env as Bindings)) {
         result.approved++;
-      } else if (
-        await generateNextCandidate(client, null, venue, null, env as Bindings, fetchImpl)
-      ) {
-        result.attempted++;
-        if (await approveNextPublishedCandidate(client, venue, labels, env as Bindings))
-          result.approved++;
+      } else {
+        const fallback =
+          env.INGREDIENT_ARTWORK_LUNA_FALLBACK === 'true' &&
+          labels.size > 0 &&
+          (await generateNextCandidate(
+            client,
+            null,
+            venue,
+            null,
+            env as Bindings,
+            fetchImpl,
+            labels,
+          ));
+        if (
+          fallback ||
+          (await generateNextCandidate(client, null, venue, null, env as Bindings, fetchImpl))
+        ) {
+          result.attempted++;
+          if (
+            await approveNextPublishedCandidate(client, venue, await loadLabels(), env as Bindings)
+          )
+            result.approved++;
+        }
       }
     } catch {
       console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_venue_error' }));
