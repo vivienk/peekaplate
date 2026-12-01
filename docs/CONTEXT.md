@@ -740,7 +740,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "delivery",
       "status": "foundation",
-      "summary": "Reviewed exact main commits supply staging under ADR 0012. Focused owner-flow release promotes only required existing dependencies and fixes, preserving main-only error and performance/camera fixes. Optional protected workflow provisioning passes validated owner-AI secrets through a temporary private file; credentials never enter frontend builds. Staging rate limiting is not a total spending cap. API, console, routing diner and paired extraction/container require version recording and hosted checks. Production and the .io homepage remain outside this change. Main offers a protected manual Tripo review pinned to an immutable implementation commit; no deployment or publication.",
+      "summary": "Reviewed exact main commits supply staging under ADR 0012. Focused owner-flow release promotes only required existing dependencies and fixes, preserving main-only error and performance/camera fixes. Optional protected workflow provisioning passes validated owner-AI secrets through a temporary private file; credentials never enter frontend builds. Staging rate limiting is not a total spending cap. API, console, routing diner and paired extraction/container require version recording and hosted checks. Production and the .io homepage remain outside this change.",
       "paths": [
         "README.md",
         "SECURITY.md",
@@ -796,9 +796,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "vitest.config.ts",
         "playwright.workspace.config.ts",
         "scripts/staging-secrets.mjs",
-        "scripts/staging-secrets.test.mjs",
-        ".github/workflows/tripo-model-review.yml",
-        "docs/tripo-published-composition-review.md"
+        "scripts/staging-secrets.test.mjs"
       ],
       "adrs": [
         "docs/adr/0007-delivery-and-recovery.md",
@@ -809,7 +807,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "97b0507bcdba321609f4d7a1b94851a2b869acfe2a46a0a2c02005ee2aacbe7c"
+      "sourceFingerprint": "1bd57a42128274435da3884463f484362e8e45276ced8f342f3d2e23733f5b36"
     },
     {
       "id": "agents",
