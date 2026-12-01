@@ -3,11 +3,55 @@ import io
 import json
 import unittest
 from unittest.mock import patch
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
 from PIL import Image
 from peekaplate_processing.errors import ExtractionError
-from peekaplate_processing.ingredient_icon_service import generate_candidate
+from peekaplate_processing.ingredient_icon_service import generate_candidate, register_ingredient_routes
+from peekaplate_processing.ingredient_openai import LunaImageProvider
 
 class IngredientIconServiceTest(unittest.TestCase):
+    def test_processor_marks_provider_and_mask_failures_separately_from_invalid_assets(self):
+        app = FastAPI()
+        register_ingredient_routes(app, authorized=lambda _: True,
+                                   reply=lambda data, status=200: JSONResponse(data, status))
+        with TestClient(app) as client:
+            for error, code in ((ExtractionError("provider or mask"), "ingredient_generation_unavailable"),
+                                (ValueError("invalid image"), "ingredient_candidate_invalid")):
+                with patch("peekaplate_processing.ingredient_icon_service.generate_candidate",
+                           side_effect=error):
+                    result = client.post("/v1/ingredient-icons/generate", json={"label": "pancakes"})
+                self.assertEqual(result.status_code, 502)
+                self.assertEqual(result.json(), {"error": code})
+
+    def test_luna_uses_one_image_tool_and_returns_the_existing_candidate_shape(self):
+        buffer = io.BytesIO()
+        with Image.new("RGBA", (64, 64)) as picture:
+            picture.putpixel((32, 32), (100, 80, 60, 255))
+            picture.save(buffer, format="PNG")
+        output = {"type": "image_generation_call", "status": "completed",
+                  "result": base64.b64encode(buffer.getvalue()).decode()}
+        with patch("peekaplate_processing.ingredient_openai.build_opener") as opener, \
+                patch("peekaplate_processing.cutout.automatic_mask") as mask:
+            opener.return_value.open.return_value = io.BytesIO(json.dumps({
+                "status": "completed", "output": [output],
+            }).encode())
+            candidate = generate_candidate("maple syrup", provider=LunaImageProvider("synthetic"))
+        opener.return_value.open.assert_called_once()
+        mask.assert_not_called()
+        request = opener.return_value.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.openai.com/v1/responses")
+        payload = json.loads(request.data)
+        self.assertEqual(payload["model"], "gpt-6-luna")
+        self.assertEqual(payload["tool_choice"], {"type": "image_generation"})
+        self.assertEqual(payload["max_tool_calls"], 1)
+        self.assertFalse(payload["store"])
+        self.assertEqual(payload["tools"][0]["background"], "transparent")
+        self.assertEqual(candidate["label"], "maple syrup")
+        self.assertEqual(candidate["status"], "needs_review")
+        self.assertNotIn("synthetic", candidate["recipe"])
+
     def test_generated_candidate_needs_explicit_review(self):
         image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         image.putpixel((32, 32), (100, 80, 60, 255))

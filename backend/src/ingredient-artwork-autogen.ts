@@ -1,5 +1,7 @@
 // Scheduled generation and approval reuse the private candidate, budget and artwork stream.
+import { ArtworkLabelSchema } from '@peekaplate/contracts';
 import type { Client } from 'pg';
+import { z } from 'zod';
 import type { Bindings } from './index';
 import {
   approveNextPublishedCandidate,
@@ -12,6 +14,7 @@ type AutogenEnv = Pick<
   Bindings,
   | 'INGREDIENT_ARTWORK_ENABLED'
   | 'INGREDIENT_ARTWORK_AUTOGEN'
+  | 'INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE'
   | 'EXTRACTION_SERVICE_URL'
   | 'EXTRACTION_SERVICE_SECRET'
   | 'INGREDIENT_ARTWORK_BUCKET'
@@ -20,6 +23,28 @@ export const autogenEnabled = (env: AutogenEnv) =>
   env.INGREDIENT_ARTWORK_ENABLED === 'true' &&
   env.INGREDIENT_ARTWORK_AUTOGEN === 'true' &&
   Boolean(env.EXTRACTION_SERVICE_URL && env.EXTRACTION_SERVICE_SECRET);
+
+const lunaScope = z.strictObject({
+  venueId: z.uuid(),
+  labels: z.array(ArtworkLabelSchema).min(1).max(2),
+});
+
+export function lunaFallbackLabels(
+  value: string | undefined,
+  venue: string,
+  published: ReadonlySet<string>,
+) {
+  if (!value || value.length > 1024) return new Set<string>();
+  try {
+    const result = lunaScope.safeParse(JSON.parse(value));
+    if (result.success && result.data.venueId === venue)
+      return new Set(result.data.labels.filter((label) => published.has(label)));
+  } catch {
+    // An invalid operator setting disables the fallback.
+  }
+  return new Set<string>();
+}
+
 export async function generateArtworkCandidates({
   client,
   env,
@@ -39,17 +64,40 @@ export async function generateArtworkCandidates({
     if (result.attempted >= 4) break;
     try {
       const storage = env.INGESTION_REPORTS_BUCKET;
-      const labels = storage?.get
-        ? await publishedIngredientLabels(client, { get: (key) => storage.get!(key) }, venue)
-        : new Set<string>();
+      const loadLabels = () =>
+        storage?.get
+          ? publishedIngredientLabels(client, { get: (key) => storage.get!(key) }, venue)
+          : Promise.resolve(new Set<string>());
+      const labels = await loadLabels();
       if (await approveNextPublishedCandidate(client, venue, labels, env as Bindings)) {
         result.approved++;
-      } else if (
-        await generateNextCandidate(client, null, venue, null, env as Bindings, fetchImpl)
-      ) {
-        result.attempted++;
-        if (await approveNextPublishedCandidate(client, venue, labels, env as Bindings))
-          result.approved++;
+      } else {
+        const fallbackLabels = lunaFallbackLabels(
+          env.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE,
+          venue,
+          labels,
+        );
+        const fallback =
+          fallbackLabels.size > 0 &&
+          (await generateNextCandidate(
+            client,
+            null,
+            venue,
+            null,
+            env as Bindings,
+            fetchImpl,
+            fallbackLabels,
+          ));
+        if (
+          fallback ||
+          (await generateNextCandidate(client, null, venue, null, env as Bindings, fetchImpl))
+        ) {
+          result.attempted++;
+          if (
+            await approveNextPublishedCandidate(client, venue, await loadLabels(), env as Bindings)
+          )
+            result.approved++;
+        }
       }
     } catch {
       console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_venue_error' }));
