@@ -51,6 +51,7 @@ import {
   portionHash,
   previewKey,
   privatePreviewImage,
+  privatePreviewSurface,
   processPrivateDishPhoto,
   readPrivatePortion,
   readPrivatePortionApproval,
@@ -329,8 +330,10 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
     // Preserve historical review/export reads until a new composition exists.
     // A selected alternate never inherits the original photo's legacy approval.
-    if (!generating && !photo.reference && !(await bucket.get(`${key}/record.json`))) {
-      key = previewKey(venue, draftId, photoId, photo.source_hash);
+    if (!generating && !(await bucket.get(`${key}/record.json`))) {
+      key = previewKey(venue, draftId, photoId, photo.source_hash, composition, 1);
+      if (!photo.reference && !(await bucket.get(`${key}/record.json`)))
+        key = previewKey(venue, draftId, photoId, photo.source_hash);
     }
     return {
       composition,
@@ -478,6 +481,11 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     if (!record) return c.json({ error: 'not_found' }, 404);
     if (!record.portion || c.req.query('review') !== portionHash(record.portion))
       return c.json({ error: 'stale_portion_review' }, 409);
+    if (c.req.query('surface') === '1') {
+      c.header('Cache-Control', 'private, no-store');
+      const surface = await privatePreviewSurface(scope.bucket, scope.key, record);
+      return surface ? c.json(surface) : c.json({ error: 'not_found' }, 404);
+    }
     const image = await privatePreviewImage(scope.bucket, scope.key, record);
     if (!image) return c.json({ error: 'not_found' }, 404);
     c.header('Content-Type', 'image/svg+xml');

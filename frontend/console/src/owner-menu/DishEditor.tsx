@@ -1,3 +1,4 @@
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 // Live values and evidence on #172's authored Screen 9; demo providers stay in menu.tsx.
 
 import {
@@ -39,6 +40,7 @@ export type DishEditorProps = {
   portionReview?: {
     status: 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
+    surface?: PortionSurface;
     message?: string;
     approved?: boolean;
   };

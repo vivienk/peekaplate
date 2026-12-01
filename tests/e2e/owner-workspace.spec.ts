@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import type { OwnerDishFields, OwnerInsightAction, RestaurantProfile } from '@peekaplate/contracts';
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
@@ -4062,81 +4062,170 @@ test('retries automatic three-quarter generation after failure without manual an
   expect(generations).toBe(2);
 });
 
-test('automatically generates the three-quarter 2.5D reference from one rights-confirmed photo', async ({
-  context,
-  page,
-}) => {
-  const state = await fixture(context);
-  const image = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
-    'base64',
-  );
-  let generations = 0;
-  const headers = {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Headers': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  };
-  await context.route(
-    `${api}/venues/${venue.venueId}/drafts/*/photos/*/portion**`,
-    async (route) => {
-      const method = route.request().method();
-      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
-      const parts = new URL(route.request().url()).pathname.split('/');
-      if (parts.at(-1) === 'image') {
-        return route.fulfill({ body: image, contentType: 'image/webp', headers });
-      }
-      if (method === 'GET')
-        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
-      const draftIdx = parts.indexOf('drafts');
-      const draftId = draftIdx >= 0 ? parts[draftIdx + 1] : '';
-      const photoId = draftIdx >= 0 ? parts[draftIdx + 3] : '';
-      generations++;
-      return route.fulfill({
-        json: {
-          portionReview: {
-            reviewToken: 'b'.repeat(64),
-            status: 'needs_review',
-            dish_id: draftId,
-            draft_revision_id: photoId,
-            approved: false,
-          },
-        },
-        headers,
+for (const noWebGL of [false, true])
+  test(`automatically generates the three-quarter 2.5D reference from one rights-confirmed photo (WebGL unavailable=${noWebGL})`, async ({
+    context,
+    page,
+  }) => {
+    if (noWebGL)
+      await page.addInitScript(() => {
+        const original = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type: string, ...args: unknown[]) {
+          if (type.startsWith('webgl')) return null;
+          return original.apply(this, [type, ...args] as any);
+        } as typeof original;
       });
-    },
-  );
+    const state = await fixture(context);
+    const image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const foreground = readFileSync('tests/fixtures/portion/foreground.png');
+    const background = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>',
+    );
+    const layers = [background, foreground];
+    let approvedToken: unknown;
+    let generations = 0;
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    };
+    await context.route(
+      `${api}/venues/${venue.venueId}/drafts/*/photos/*/portion**`,
+      async (route) => {
+        const method = route.request().method();
+        if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        const requestUrl = new URL(route.request().url());
+        const parts = requestUrl.pathname.split('/');
+        const draftIdx = parts.indexOf('drafts');
+        const draftId = draftIdx >= 0 ? parts[draftIdx + 1] : '';
+        const photoId = draftIdx >= 0 ? parts[draftIdx + 3] : '';
+        const portion = {
+          schema_version: 1,
+          dish_id: draftId,
+          dish_revision_id: photoId,
+          width: 64,
+          height: 64,
+          composition: {
+            schema_version: 1,
+            source_sha256: 'a'.repeat(64),
+            reference_sha256: 'b'.repeat(64),
+            normalization: 'generated',
+            geometry_is_estimated: true,
+          },
+          layers: layers.map((bytes, depth) => ({
+            url: `https://example.test/layer-${depth}`,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            size_bytes: bytes.length,
+            depth,
+            ...(depth
+              ? {
+                  relief: {
+                    model: 'depth-anything-v2-small',
+                    model_sha256:
+                      'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+                    grid_size: 33,
+                    samples: Array.from({ length: 1089 }, (_, i) => i % 256),
+                  },
+                }
+              : {}),
+          })),
+        };
+        if (parts.at(-1) === 'approve') {
+          approvedToken = route.request().postDataJSON().expectedPortionSha256;
+          return route.fulfill({ json: { approved: true }, headers });
+        }
+        if (requestUrl.searchParams.get('surface') === '1') {
+          expect(requestUrl.searchParams.get('review')).toBe('b'.repeat(64));
+          return route.fulfill({
+            json: {
+              portion,
+              reviewToken: 'b'.repeat(64),
+              layers: layers.map(
+                (bytes, index) =>
+                  `data:${index ? 'image/webp' : 'image/svg+xml'};base64,${bytes.toString('base64')}`,
+              ),
+            },
+            headers,
+          });
+        }
+        if (parts.at(-1) === 'image') {
+          return route.fulfill({ body: image, contentType: 'image/webp', headers });
+        }
+        if (method === 'GET')
+          return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+        generations++;
+        return route.fulfill({
+          json: {
+            portionReview: {
+              reviewToken: 'b'.repeat(64),
+              status: 'needs_review',
+              portion,
+              dish_id: draftId,
+              draft_revision_id: photoId,
+              approved: false,
+            },
+          },
+          headers,
+        });
+      },
+    );
 
-  await signIn(page);
-  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
-  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
-  await addCategory(page, 'Breakfast');
-  await page.getByRole('textbox', { name: /^Price/ }).fill('11.50');
-  await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('1');
-  await page.getByRole('textbox', { name: /^Ingredients/ }).fill('Eggs');
-  await page.getByRole('button', { name: 'Add ingredient', exact: true }).click();
-  await page
-    .getByLabel('Dish photo', { exact: true })
-    .setInputFiles({ name: 'omelette.png', mimeType: 'image/png', buffer: image });
-  await expect(page.getByText('Three-quarter photo (optional)', { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel('Three-quarter photo', { exact: true })).toHaveCount(0);
-  await expect(
-    page.getByText('My original photo already shows a three-quarter angle.'),
-  ).toHaveCount(0);
-  const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
-  await expect(rights).not.toBeChecked();
-  expect(state.photos.size).toBe(0);
-  expect(generations).toBe(0);
-  await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
-  await rights.check();
-  await expect(
-    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
-  ).toBeVisible();
-  expect(state.photos.size).toBe(1);
-  expect(generations).toBe(1);
-  expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
-  expect(state.verificationCommands).toHaveLength(0);
-});
+    await signIn(page);
+    await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+    await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Herb Omelette');
+    await addCategory(page, 'Breakfast');
+    await page.getByRole('textbox', { name: /^Price/ }).fill('11.50');
+    await page.getByRole('spinbutton', { name: 'Serving size (people)', exact: true }).fill('1');
+    await page.getByRole('textbox', { name: /^Ingredients/ }).fill('Eggs');
+    await page.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+    await page
+      .getByLabel('Dish photo', { exact: true })
+      .setInputFiles({ name: 'omelette.png', mimeType: 'image/png', buffer: image });
+    await expect(page.getByText('Three-quarter photo (optional)', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Three-quarter photo', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByText('My original photo already shows a three-quarter angle.'),
+    ).toHaveCount(0);
+    const rights = page.getByRole('checkbox', { name: 'I have the right to use this photo.' });
+    await expect(rights).not.toBeChecked();
+    expect(state.photos.size).toBe(0);
+    expect(generations).toBe(0);
+    await page.getByRole('checkbox', { name: /I reviewed the text/ }).check();
+    await rights.check();
+    await expect(
+      page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Omelette' }),
+    ).toBeVisible();
+    expect(state.photos.size).toBe(1);
+    expect(generations).toBe(1);
+    expect(state.drafts[venue.venueId]?.[0]?.manual_fields?.alternatePhoto).toBeNull();
+    expect(state.verificationCommands).toHaveLength(0);
+    const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+    const approval = page.getByRole('button', { name: 'Approve 2.5D preview', exact: true });
+    if (noWebGL) {
+      await expect(card.getByRole('status')).toContainText('Depth preview unavailable');
+      await expect(approval).toBeDisabled();
+      expect(approvedToken).toBeUndefined();
+      return;
+    }
+    await expect(card.locator('canvas')).toBeVisible();
+    await expect(approval).toBeEnabled();
+    const before = createHash('sha256')
+      .update(await card.locator('canvas').screenshot())
+      .digest('hex');
+    await card.getByRole('slider', { name: 'Tilt 2.5D review', exact: true }).fill('3');
+    await expect
+      .poll(async () =>
+        createHash('sha256')
+          .update(await card.locator('canvas').screenshot())
+          .digest('hex'),
+      )
+      .not.toBe(before);
+    await approval.click();
+    expect(approvedToken).toBe('b'.repeat(64));
+  });
 
 test('Screen 9 people count stays separate from a saved 28 cm plate and clears confirmation on edits', async ({
   context,

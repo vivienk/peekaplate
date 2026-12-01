@@ -45,6 +45,8 @@ import {
   type VerifyDishDraft,
   VerifyDishDraftSchema,
 } from '@peekaplate/contracts';
+import { PublicPortionSchema } from '@peekaplate/contracts/portion';
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 import { PRODUCTION_OWNER_API_ORIGIN, readWorkspaceApiBase } from '../owner/api-origin';
 
 export type SourceType = 'pdf' | 'photo';
@@ -260,6 +262,9 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
   return {
     status: record.status,
     approved: record.approved === true,
+    hasRelief:
+      PublicPortionSchema.safeParse(record.portion).data?.layers.some((layer) => !!layer.relief) ===
+      true,
     reviewToken: typeof record.reviewToken === 'string' ? record.reviewToken : undefined,
   };
 }
@@ -658,6 +663,39 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         (body) => {
           if (field(body, 'approved') !== true) throw new Error('portion approval');
           return true;
+        },
+      );
+    },
+    async readDraftPortionSurface(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+    ): Promise<PortionSurface> {
+      return request(
+        venuePath(
+          venueId,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}&surface=1`,
+        ),
+        { method: 'GET' },
+        (body) => {
+          const value = body as PortionSurface;
+          const portion = PublicPortionSchema.parse(value?.portion);
+          if (
+            value.reviewToken !== reviewToken ||
+            portion.dish_id !== draftId ||
+            portion.dish_revision_id !== photoId ||
+            !Array.isArray(value.layers) ||
+            value.layers.length !== portion.layers.length ||
+            value.layers.some(
+              (uri) =>
+                typeof uri !== 'string' ||
+                uri.length > 250000 ||
+                !/^data:image\/(?:svg\+xml|webp);base64,/.test(uri),
+            )
+          )
+            throw new Error('Invalid review surface');
+          return { portion, layers: value.layers, reviewToken };
         },
       );
     },

@@ -115,19 +115,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "ui",
       "status": "foundation",
-      "summary": "Shared framework-agnostic component CSS (Button, Card, Input, Typography, Nav) on @peekaplate/tokens. Text button uses --pp-role-on-surface for theme-safe contrast. Console wraps classes in React. Consumed via @peekaplate/ui/components.css.",
+      "summary": "Shared component CSS on tokens, plus a separately imported portion-surface renderer. Owner depth review and diner AR share the same bounded relative-depth geometry and materials; static image fallback remains available. Three.js loads only with the explicit surface subpath.",
       "paths": [
         "packages/ui/package.json",
         "packages/ui/src/index.ts",
-        "packages/ui/src/components.css"
+        "packages/ui/src/components.css",
+        "packages/ui/src/portion-surface.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md"
       ],
       "dependsOn": [
-        "tokens"
+        "tokens",
+        "contracts"
       ],
-      "sourceFingerprint": "1479570f1b3584333e12b22847767167494f78c9d12d7a5aa58ff3863310c895"
+      "sourceFingerprint": "2737b563fa0297592057e7e967f148140ca39d9a3bf94ace8c9f89995306068a"
     },
     {
       "id": "diner",
@@ -303,12 +305,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "79ec797ee57977df01f68b16e20502451250810cb3702058cb7e03104ef33298"
+      "sourceFingerprint": "403848ee2fa1d4a2b345e3140426f99880dc10102f70fd7081a9a7582b1ab53a"
     },
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. One rights-confirmed photo automatically generates a three-quarter 2.5D reference; no manual-angle controls remain.",
+      "summary": "Console reuses auth, owner shell, S05-S13 and dashboards. Analytics shares date selection and signed reports per owner/restaurant; questions persist across navigation. KPIs preserve gaps. Suggested descriptions require explicit approval. San Francisco reports retry transient errors. S09 separates serving count, photo-bound measurements and dietary labels; suggestions require review, ingredient edits recheck allergens and dismissals persist. A single photo starts composition after rights/suggestion review; optional references require confirmation. Saved editor reopening is read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies its diner URL and QR code. Staging/local retain entry steps. Typed allergen aliases match stored codes. One rights-conf Owner depth review uses the shared surface renderer and blocks approval until the token-bound surface renders.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -505,7 +507,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/IngredientArtwork.tsx",
         "docs/owner-diner-preview.md",
         "frontend/console/src/publish/draft-assets.ts",
-        "frontend/console/src/publish/draft-assets.test.ts"
+        "frontend/console/src/publish/draft-assets.test.ts",
+        "frontend/console/src/owner-menu/PortionSurfacePreview.tsx"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -516,7 +519,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a854c9ea97d21f0bdb60769572520a8e274dca3b1cf2fc6774ce80e7dec041fe"
+      "sourceFingerprint": "abebdde4c45d17fc167f9012e5ff3d2baf84d415097d10b1fc31ef7ff2da0b38"
     },
     {
       "id": "backend",
@@ -815,7 +818,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "6046aaa6c8328500d7dc85e6f079231923881f849a9ef162e9fba939b3865f44"
+      "sourceFingerprint": "5713a03f3512c9ee0133b2e9f6c96ef08ec1c2ba09533495478ad5293728f440"
     },
     {
       "id": "database",
@@ -978,7 +981,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "ba2cfa5effd7f7021698ff1bcb235e064596e4e88d36da6a94dbf1e8f06674c9"
+      "sourceFingerprint": "e0904c81b2aa3f76e35c4d12fb6fdf92782fa41a11323af2c0050153f6c4b05a"
     },
     {
       "id": "agents",
@@ -1195,7 +1198,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "7da1e8e3a84bf13b9a1e306b932bf8731a7227f2ef22ddab7afd0d14584af388"
+      "sourceFingerprint": "3ae1f2583b16ec2064027f04d1154d016ff86698f41b4eb104de5cb4fc27fdf9"
     },
     {
       "id": "assets",

@@ -1,6 +1,7 @@
 // S09 presentation extracted from #172, with the same authored markup and tokens.
 // Demo fixtures/providers are supplied by menu.tsx; the signed-in adapter supplies persisted data.
 import { parseServingCountInput } from '@peekaplate/contracts/portion';
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -10,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { TextField } from '../foundations/TextField';
+import { PortionSurfacePreview } from '../owner-menu/PortionSurfacePreview';
 import { CategoryField, DietaryField, mergeCategories } from './category-field';
 import { Btn, Icon } from './controls';
 import type { MenuItem } from './data';
@@ -88,12 +90,14 @@ export function DishFormView({
   portionReview?: {
     status: 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
+    surface?: PortionSurface;
     message?: string;
     approved?: boolean;
   };
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
 }) {
+  const [readySurface, setReadySurface] = useState<PortionSurface | null>(null);
   const dr = ed.draft;
   const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
   const latest = useRef(ed);
@@ -372,7 +376,7 @@ export function DishFormView({
                 {onGeneratePortion && (
                   <p>We generate a three-quarter view from your photo for you to review.</p>
                 )}
-                {onGeneratePortion && !portionReview?.approved && (
+                {onGeneratePortion && (!portionReview?.approved || !portionReview.surface) && (
                   <Btn
                     kind="outlined"
                     size="md"
@@ -396,7 +400,9 @@ export function DishFormView({
                       onGeneratePortion();
                     }}
                   >
-                    Save photo and generate 2.5D
+                    {portionReview?.approved && !portionReview.surface
+                      ? 'Generate depth preview'
+                      : 'Save photo and generate 2.5D'}
                   </Btn>
                 )}
                 {onGeneratePortion && !portionReview?.approved && pendingSuggestions && (
@@ -410,6 +416,12 @@ export function DishFormView({
                         alt={`Review-only 2.5D preview of ${dr.name || 'this dish'}`}
                       />
                     </div>
+                    {portionReview.surface && (
+                      <PortionSurfacePreview
+                        surface={portionReview.surface}
+                        onReady={(ready) => setReadySurface(ready ? portionReview.surface! : null)}
+                      />
+                    )}
                     <span className={`s09-chip${portionReview.approved ? ' good' : ''}`}>
                       {portionReview.approved ? 'Approved for publication review' : 'Needs review'}
                     </span>
@@ -423,7 +435,10 @@ export function DishFormView({
                         size="md"
                         type="button"
                         onClick={onApprovePortion}
-                        disabled={busy}
+                        disabled={
+                          busy ||
+                          (!!portionReview.surface && readySurface !== portionReview.surface)
+                        }
                       >
                         Approve 2.5D preview
                       </Btn>

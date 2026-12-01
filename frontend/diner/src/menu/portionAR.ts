@@ -1,8 +1,8 @@
 import type { PublicPortion, PublicPortionModelV1 } from '@peekaplate/contracts';
+import { createPortionSurface } from '@peekaplate/ui/portion-surface';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { cameraGrabOffset, cameraPlacement, rotatedCameraBounds } from './portionPlacement';
-import { reliefGeometry } from './portionRelief';
 import { sizeForServing } from './portionSize';
 
 export function portionWorldWidth(size?: PublicPortion['physical_size']) {
@@ -172,27 +172,14 @@ export function bindPortionAR(
         -0.85,
       );
     };
-    const cutout = new THREE.Group();
     const approvedLayers = composition?.layers() ?? [];
+    const fallbackKind = composition && !approvedLayers.length ? 'photo' : '2.5d';
     const visualLayers = approvedLayers.length ? approvedLayers : [{ image, depth: 0 }];
-    for (const layer of visualLayers) {
-      const texture = new THREE.Texture(layer.image);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.needsUpdate = true;
-      const plane = new THREE.Mesh(
-        reliefGeometry(width, height, layer.relief),
-        new THREE.MeshBasicMaterial({
-          map: texture,
-          transparent: true,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      // Relative depth is estimated, never a measured physical dimension.
-      plane.position.set(0, 0, layer.depth * width * 0.01);
-      plane.renderOrder = layer.depth * 100;
-      cutout.add(plane);
-    }
+    const cutout = createPortionSurface(
+      width,
+      height,
+      fallbackKind === 'photo' ? [] : visualLayers,
+    );
     content.add(cutout);
     const plate = measuredSize?.plate;
     const footprint = plate
@@ -568,10 +555,25 @@ export function bindPortionAR(
       changed();
       model.visible = use3d;
       cutout.visible = !use3d;
-      mode.textContent = use3d ? 'Show 2.5D' : 'Show 3D';
-      dialog.dataset.visual = use3d ? '3d' : '2.5d';
+      mode.textContent = use3d
+        ? fallbackKind === 'photo'
+          ? 'Show photo'
+          : 'Show 2.5D'
+        : 'Show 3D';
+      dialog.dataset.visual = use3d ? '3d' : fallbackKind;
+      if (fallbackKind === 'photo') {
+        original.hidden = use3d;
+        button('original').textContent = use3d ? 'Original photo' : 'Return to AR';
+        button('original').setAttribute('aria-pressed', String(!use3d));
+        dialog.classList.toggle('pp-ar--original', !use3d);
+      }
     });
-    dialog.dataset.visual = '2.5d';
+    dialog.dataset.visual = fallbackKind;
+    if (fallbackKind === 'photo' && originalPhoto?.src) {
+      original.hidden = false;
+      button('original').hidden = true;
+      dialog.classList.add('pp-ar--original');
+    }
     updateScaleStatus();
     const url = modelUrl();
     if (url || composition?.model) {
@@ -642,7 +644,10 @@ export function bindPortionAR(
             mode.click();
         } catch {
           if (live) {
-            mode.textContent = '3D unavailable · showing 2.5D';
+            mode.textContent =
+              fallbackKind === 'photo'
+                ? '3D unavailable · showing photo'
+                : '3D unavailable · showing 2.5D';
             mode.disabled = true;
           }
         }

@@ -11,6 +11,7 @@ import {
   exportApprovedPrivatePortion,
   previewKey,
   privatePreviewImage,
+  privatePreviewSurface,
   processPrivateDishPhoto,
   readPrivatePortion,
 } from './owner-portion-preview';
@@ -48,7 +49,19 @@ function readyPayload() {
       height: 600,
       layers: [
         { url: bgUrl, sha256: bgHash, size_bytes: bgBytes.byteLength, depth: 0 },
-        { url: fgUrl, sha256: fgHash, size_bytes: fgBytes.byteLength, depth: 1 },
+        {
+          url: fgUrl,
+          sha256: fgHash,
+          size_bytes: fgBytes.byteLength,
+          depth: 1,
+          relief: {
+            model: 'depth-anything-v2-small' as const,
+            model_sha256:
+              'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c' as const,
+            grid_size: 33 as const,
+            samples: Array(1089).fill(200) as number[],
+          },
+        },
       ],
     },
     layers: {
@@ -447,6 +460,11 @@ describe('composed portion review', () => {
     );
     const record = await processPrivateDishPhoto({ ...input, composition: {} });
     const key = previewKey(id(1), id(2), id(3), sourceHash, {});
+    expect(JSON.stringify(record).length).toBeGreaterThan(4096);
+    await expect(readPrivatePortion(input.bucket, key)).resolves.toEqual(record);
+    const surface = await privatePreviewSurface(input.bucket, key, record);
+    expect(surface?.portion.layers[1]?.relief?.samples).toHaveLength(1089);
+    expect(surface?.layers).toHaveLength(3);
     const preview = new TextDecoder().decode(
       (await privatePreviewImage(input.bucket, key, record))!,
     );

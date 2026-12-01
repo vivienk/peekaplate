@@ -6339,3 +6339,6 @@ The initial type check caught a duplicate type import and an optional model unio
 ```json
 {"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-01T00:33:27.012Z","exitCode":1}
 ```
+
+
+Depth correction review found three integration gaps before deployment: the private record reader still capped manifests at 4096 bytes; historical signed compositions resolved through the new write key; and owner review displayed only the flat image. The record read/write limit now accommodates the contract's bounded manifest; immutable reads select their snapshot version while owner reads preserve v1 until superseded; and a private token-bound viewer shares the diner's geometry, blocking approval on renderer failure. The new model stage is capped at 30 seconds to fit the existing 320-second outer deadline. Tests cover real-sized records, coexisting v1/v2 approval paths, interactive owner review and WebGL-denied approval. Initial browser failures also exposed fixtures still clicking the removed second entry; they now exercise direct portal entry. Concurrent Playwright configs collided in the default trace directory; subsequent runs use separate output directories. Full regression and production acceptance are still recorded separately.

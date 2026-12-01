@@ -386,7 +386,7 @@ export function bindPortionPreview(
         });
         // A signed, approved GLB is the preferred multi-angle view. Keep the
         // already mounted cutout visible while the model loads and on failure.
-        if (!renderManifest && !showOriginal && !reduced.matches) button.click();
+        // The portal selects the approved model after verifying its bytes.
       }
       if (!renderer && !model3dButton) {
         fallback();
@@ -420,7 +420,7 @@ export function bindPortionPreview(
         }
         ar = arModule.bindPortionAR(
           controls,
-          () => renderer?.image() ?? null,
+          () => renderer?.image() ?? stage.querySelector<HTMLImageElement>('img.pp-detail__image'),
           () => local3d?.getModelUrl(),
           sampleNotice,
           orientation,
@@ -433,8 +433,10 @@ export function bindPortionPreview(
           {
             layers: () => renderer?.layers() ?? [],
             onUnavailable: () => {
-              status.textContent =
-                '3D unavailable. The interactive 2.5D preview remains available.';
+              if (!renderer) fallback();
+              else
+                status.textContent =
+                  '3D unavailable. The interactive 2.5D preview remains available.';
             },
             ...(demoPortal ? {} : { onClose: () => close() }),
             ...(approvedModel ? { model: approvedModel } : {}),
@@ -445,7 +447,7 @@ export function bindPortionPreview(
           ar.show();
         }
       };
-      if (demoPortal || renderManifest) await openCamera();
+      if (demoPortal || renderManifest || approvedModel) await openCamera();
     } catch {
       if (attempt === controller && !controller.signal.aborted) fallback();
     }

@@ -37,9 +37,10 @@ type Mode =
   | 'captured-dimensions'
   | 'captured-failed'
   | 'mixed-static'
-  | 'model-cutout';
+  | 'model-cutout'
+  | 'model-only';
 async function openMenu(page: Page, mode: Mode = 'valid') {
-  const model = mode === 'model-cutout' ? portalTestGLB(true) : undefined;
+  const model = mode.startsWith('model-') ? portalTestGLB(true) : undefined;
   const content = JSON.parse(
     readFileSync('packages/contracts/fixtures/public-menu-bundle.v1/bundle.json', 'utf8'),
   );
@@ -62,6 +63,7 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
           geometry_is_estimated: true,
         };
       }
+      if (mode === 'model-only') continue;
       if (
         dish.images &&
         (mode.startsWith('captured-') || (mode === 'mixed-static' && dish.name === 'Charred Leeks'))
@@ -340,6 +342,25 @@ test('a published model context loss returns to the verified cutout', async ({ p
   await expect(page.locator('.pp-portion__css')).toBeVisible();
   await expect(page.locator('.pp-portion__status')).toContainText('3D unavailable');
 });
+
+for (const fail of [false, true])
+  test(`approved model without usable 2.5D opens portal, model failure=${fail}`, async ({
+    page,
+  }) => {
+    await openMenu(page, 'model-only');
+    if (fail)
+      await page.route('**/review-model.glb', (route) =>
+        route.fulfill({ status: 404, body: 'missing' }),
+      );
+    await openPortion(page);
+    const portal = page.getByRole('dialog', { name: 'Dish on your table' });
+    await expect(portal).toBeVisible();
+    await expect(portal.locator('canvas')).toBeVisible();
+    await expect(portal).toHaveAttribute('data-visual', fail ? 'photo' : '3d');
+    if (fail) await expect(portal.locator('.pp-ar__original')).toBeVisible();
+    await portal.getByRole('button', { name: 'Back to dish details', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'View Portion', exact: true })).toBeFocused();
+  });
 
 test('a captured angle does not create a separate viewing mode', async ({ page }) => {
   await openMenu(page, 'captured-angle');
@@ -1480,13 +1501,6 @@ for (const matched of [true, false]) {
       await expect(page.locator('.pp-portion__status')).toContainText(
         'Approximate 2.5D preview — not actual size.',
       );
-      await page.getByText('Preview controls', { exact: true }).click();
-      await page.getByRole('button', { name: 'Show original photo', exact: true }).click();
-      await page.getByRole('button', { name: 'Show portion preview', exact: true }).click();
-      await expect(page.locator('.pp-portion__status')).toContainText(
-        'Approximate 2.5D preview — not actual size.',
-      );
-      await page.getByRole('button', { name: 'View on your table', exact: true }).click();
       const portal = page.getByRole('dialog', { name: 'Dish on your table' });
       await portal.getByText('Adjust view', { exact: true }).click();
       if (matched) {
@@ -1509,8 +1523,7 @@ for (const matched of [true, false]) {
           'matching serving/plate measurements not supplied',
         );
       }
-      await portal.getByRole('button', { name: 'Back to preview', exact: true }).click();
-      await page.getByRole('button', { name: 'Back to dish details', exact: true }).click();
+      await portal.getByRole('button', { name: 'Back to dish details', exact: true }).click();
       await page.getByRole('button', { name: 'Back to menu', exact: true }).click();
     }
   });
@@ -1537,8 +1550,7 @@ test('published physical serving size enables table AR when people served is unk
   await expect(page.locator('.pp-detail__servings')).toHaveCount(0);
   await page.getByRole('button', { name: 'View Portion', exact: true }).click();
   await expect(page.locator('.pp-portion__status')).toContainText('Plate size: 32 × 32 cm');
-  await page.getByText('Preview controls', { exact: true }).click();
-  await page.getByRole('button', { name: 'View on your table', exact: true }).click();
+
   const portal = page.getByRole('dialog', { name: 'Dish on your table' });
   await expect(portal.locator('.pp-ar__scale-status')).toHaveText(
     'Plate size: 32 × 32 cm · camera scale is approximate',

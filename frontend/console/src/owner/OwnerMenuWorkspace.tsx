@@ -3,6 +3,7 @@ import type {
   RestaurantProfile,
   RestaurantSetup,
 } from '@peekaplate/contracts';
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { AddMenuLink } from '../onboarding/AddMenuLink';
 import { ChooseMenuSource, type MenuSource } from '../onboarding/ChooseMenuSource';
@@ -250,6 +251,7 @@ export function OwnerMenuWorkspace({
     | {
         status: 'processing' | 'needs_review' | 'failed';
         previewUrl?: string;
+        surface?: PortionSurface;
         message?: string;
         approved?: boolean;
         reviewToken?: string;
@@ -601,11 +603,20 @@ export function OwnerMenuWorkspace({
           photoId,
           result.reviewToken,
         );
+        const surface = result.hasRelief
+          ? await active.client.readDraftPortionSurface(
+              venueId,
+              draftId,
+              photoId,
+              result.reviewToken,
+            )
+          : undefined;
         if (disposed || !current(active)) return;
         previewUrl = URL.createObjectURL(blob);
         setPortionReview({
           status: 'needs_review',
           previewUrl,
+          ...(surface ? { surface } : {}),
           approved: result.approved,
           reviewToken: result.reviewToken,
         });

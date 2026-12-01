@@ -30,7 +30,7 @@ def estimate_relief(image):
             bounded.save(root / 'input.png')
         try:
             result = subprocess.run([sys.executable, '-m', 'peekaplate_processing.portion_depth', str(root)],
-                timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 env={**os.environ, 'OMP_NUM_THREADS': '1'}, check=False)
             output = root / 'relief.json'
             if result.returncode or output.stat().st_size > 6000:
