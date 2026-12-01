@@ -6695,3 +6695,16 @@ The new harness test initially mixed Worker and Node URL types; importing Node U
 The full run hit a 5-second timeout in the existing owner-prepare import test
 under concurrent load (2,963 passing tests). Its isolated 9-test suite passed;
 context/docs checks and builds passed separately. A full test rerun follows.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T11:24:03.199Z","exitCode":1}
+```
+
+## 2026-12-01 explicit artwork recovery accounting
+
+The new real-DB regression failed before migration because recovery_attempted_at
+was absent. The forward migration preserves recovery timestamps with an
+append-only trigger; all 252 integration tests then passed. The initial formatter
+command named unavailable prettier; this repository uses Biome, so verification
+was rerun with the repository tool. No production data changed during those checks.

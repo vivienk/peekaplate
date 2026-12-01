@@ -92,6 +92,31 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     );
     return { venue, job };
   }
+  it('counts recovery attempts without allowing their history to be erased', async () => {
+    const { venue, job } = await seed(['coconut']);
+    await admin.query(
+      `INSERT INTO app_private.ingredient_artwork_generation
+      (tenant_id,label,id,job_id,status,expected_version,recovery_attempted_at)
+      VALUES($1,'historical',gen_random_uuid(),$2,'failed',0,array_fill(now(),ARRAY[19]))`,
+      [venue, job],
+    );
+    expect(await claimCandidate(db, actor, venue, job)).toBeNull();
+    await expect(
+      admin.query(
+        `UPDATE app_private.ingredient_artwork_generation
+      SET recovery_attempted_at='{}' WHERE tenant_id=$1`,
+        [venue],
+      ),
+    ).rejects.toThrow();
+    const before = await admin.query('SELECT app_private.ingredient_artwork_attempts_today() AS n');
+    await admin.query(
+      `UPDATE app_private.ingredient_artwork_generation
+      SET recovery_attempted_at=array_append(recovery_attempted_at,now()) WHERE tenant_id=$1`,
+      [venue],
+    );
+    const after = await admin.query('SELECT app_private.ingredient_artwork_attempts_today() AS n');
+    expect(after.rows[0].n).toBe(before.rows[0].n + 1);
+  });
   it('generates once, retains private bytes, and publishes only after explicit approval', async () => {
     const { venue, job } = await seed();
     const provider = vi.fn(async () => Response.json(asset));
