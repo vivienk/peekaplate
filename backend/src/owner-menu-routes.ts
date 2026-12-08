@@ -48,11 +48,13 @@ import {
 import {
   approvePrivatePortion,
   exportApprovedPrivatePortion,
+  PortionProcessingError,
   portionHash,
   previewKey,
   privatePreviewImage,
   privatePreviewSurface,
   processPrivateDishPhoto,
+  readPortionState,
   readPrivatePortion,
   readPrivatePortionApproval,
 } from './owner-portion-preview';
@@ -343,14 +345,17 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     let key = previewKey(venue, draftId, photoId, photo.source_hash, composition);
     const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
     const generatedKey = previewKey(venue, draftId, photoId, photo.source_hash, composition, 3);
-    if (
-      automaticReference ||
-      (!generating && !photo.reference && (await bucket.get(`${generatedKey}/record.json`)))
-    )
+    // A generation in flight has only pending.json until its record is written.
+    const stored = async (candidate: string) =>
+      Boolean(
+        (await bucket.get!(`${candidate}/record.json`)) ??
+          (await bucket.get!(`${candidate}/pending.json`)),
+      );
+    if (automaticReference || (!generating && !photo.reference && (await stored(generatedKey))))
       key = generatedKey;
     // Preserve historical review/export reads until a new composition exists.
     // A selected alternate never inherits the original photo's legacy approval.
-    if (!generating && !automaticReference && !(await bucket.get(`${key}/record.json`))) {
+    if (!generating && !automaticReference && !(await stored(key))) {
       key = previewKey(venue, draftId, photoId, photo.source_hash, composition, 1);
       if (!photo.reference && !(await bucket.get(`${key}/record.json`)))
         key = previewKey(venue, draftId, photoId, photo.source_hash);
@@ -372,6 +377,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     const useOriginalAngle = c.req.query('angle') === 'original';
     if (useOriginalAngle && scope.composition.reference_photo_id)
       return c.json({ error: 'alternate_photo_mismatch' }, 409);
+    c.header('Cache-Control', 'no-store');
     try {
       const pending = processPrivateDishPhoto({
         env: c.env,
@@ -389,14 +395,16 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         },
       });
       // Cloudflare waitUntil allows up to 30s for processing and R2 writes after disconnect.
+      // The console polls GET for the pending marker and the saved record or failure.
       try {
         c.executionCtx.waitUntil(pending.catch(() => {}));
       } catch {
         // Tests invoking Hono without an ExecutionContext do not expose waitUntil.
       }
       const record = await pending;
+      if (record.status === 'processing')
+        return c.json({ portionReview: { ...record, reviewToken: null, approved: false } }, 202);
       const approval = await readPrivatePortionApproval(scope.bucket, scope.key, record);
-      c.header('Cache-Control', 'no-store');
       return c.json({
         portionReview: {
           ...record,
@@ -404,21 +412,39 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
           approved: Boolean(approval),
         },
       });
-    } catch {
-      return c.json({ error: 'portion_processing_unavailable' }, 503);
+    } catch (error) {
+      const failure =
+        error instanceof PortionProcessingError
+          ? error
+          : new PortionProcessingError('unexpected', 'processing_failed', 'storage');
+      // Allowlisted labels only: no identities, URLs, provider text or credentials.
+      console.error(
+        JSON.stringify({
+          event: 'portion_failed',
+          stage: failure.stage,
+          reason: failure.reason,
+          upstreamStatus: failure.upstreamStatus ?? null,
+        }),
+      );
+      return c.json(
+        { error: 'portion_processing_unavailable', failureReason: failure.reason },
+        failure.reason === 'processing_timeout' ? 504 : 503,
+      );
     }
   });
 
   app.get('/venues/:venueId/drafts/:draftId/photos/:photoId/portion', async (c) => {
     const scope = await portionScope(c);
-    const record = await readPrivatePortion(scope.bucket, scope.key);
+    const state = await readPortionState(scope.bucket, scope.key);
     c.header('Cache-Control', 'no-store');
-    if (!record) return c.json({ error: 'not_found' }, 404);
-    const approval = await readPrivatePortionApproval(scope.bucket, scope.key, record);
+    if (!state) return c.json({ error: 'not_found' }, 404);
+    if (state.status === 'processing')
+      return c.json({ portionReview: { ...state, reviewToken: null, approved: false } });
+    const approval = await readPrivatePortionApproval(scope.bucket, scope.key, state);
     return c.json({
       portionReview: {
-        ...record,
-        reviewToken: record.portion ? portionHash(record.portion) : null,
+        ...state,
+        reviewToken: state.portion ? portionHash(state.portion) : null,
         approved: Boolean(approval),
       },
     });
