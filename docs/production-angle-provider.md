@@ -13,8 +13,9 @@ a fixed preservation prompt, one source image, one output and 512px resolution.
 `PORTION_ANGLE_MODEL` defaults to `google/gemini-3.1-flash-image`.
 
 `PortionAngleGenerator` reserves each attempt in durable SQLite before calling
-the provider. The same ID cannot spend twice, including failed or ambiguous calls
-and process restarts. Different bytes with the same ID fail closed. A global
+the provider. Replays, concurrent duplicates, in-flight and ambiguous calls never
+spend twice, including across process restarts; see [Owner retries](#owner-retries)
+for failures with a known outcome. Different bytes with the same ID fail closed. A global
 `PORTION_ANGLE_DAILY_LIMIT` defaults to 20 attempts per UTC day (valid range 1–100).
 Successful images remain in private R2 under `portion-angle-references/` for seven
 days, with daily cleanup and durable tombstones. Provider responses and redirects
@@ -168,3 +169,36 @@ separate from unavailable reads. The angle adapter still groups provider failure
 under angle normalization unavailable; exact provider HTTP errors are not exposed.
 Production diagnosis of the previously failed dish remains pending deployment and
 a controlled retry; synthetic tests do not establish the production root cause.
+
+## Owner retries
+
+Before this change any failed receipt made every retry of that draft/photo/source
+return HTTP 409 for good, so photos that failed during the 2026-12-01 provider
+outage could only be fixed by uploading a new photo. PR #337 proposed an
+operator-only recovery set by environment variable; this owner-facing path
+supersedes it and keeps its failure categories and logs.
+
+- Each failure records an allowlisted category and optional provider HTTP status in
+  private durable SQL (`attempt_failures`); source bytes, credentials and provider
+  bodies are never stored or logged. Logs contain only the opaque idempotency key,
+  outcome, category and provider status.
+- A failed receipt whose outcome is known may be re-reserved by the owner's next
+  Generate: the request never left the Worker (`setup_failed`), the provider answered
+  non-2xx (`provider_credits`, `provider_auth`, `provider_rate_limit`,
+  `provider_rejected`), returned an unusable image (`provider_invalid_image`) or the
+  private cache write failed (`cache_write_failed`). An `expired` receipt (older than
+  seven days) may also be re-reserved.
+- A thrown fetch (timeout or reset after sending, `provider_outcome_unknown`), a
+  legacy failed receipt without a category and an in-flight (`submitting`) receipt
+  stay locked with HTTP 409 `angle_attempt_unavailable` until they expire, so an
+  uncertain call is never paid for twice.
+- Retries are bounded to two per photo per UTC day (`attempt_retries`) and still
+  count against `PORTION_ANGLE_DAILY_LIMIT`. A capped retry returns HTTP 429
+  `angle_retry_limit` ("Retry limit reached for this photo today"). A refused retry
+  spends nothing.
+- Recovery mappings written by the PR #337 gateway (`attempt_recoveries`) are still
+  honoured, so a recovered image replays.
+- The processor clears its local `attempt.json` marker after any definite gateway
+  answer, so the retry reaches the gateway; timeouts keep the marker. The gateway's
+  429 `angle_budget_exhausted` and 409 `angle_attempt_unavailable` reach the owner as
+  their own failure reasons ("Daily 2.5D limit reached" and "could not be confirmed").
