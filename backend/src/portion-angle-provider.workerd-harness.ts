@@ -11,6 +11,8 @@ export default {
       const outgoing = new Request(input, init);
       if (outgoing.url !== 'https://openrouter.ai/api/v1/images' || outgoing.redirect !== 'manual')
         throw new Error('Unexpected outbound request');
+      if (request.headers.get('x-test-provider-failure') === '1')
+        return new Response('synthetic unavailable', { status: 503 });
       return Response.json({ data: [{ b64_json: image, media_type: 'image/png' }] });
     };
     return angleRoute(request, env);
