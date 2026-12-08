@@ -181,24 +181,19 @@ describe('private angle generation', () => {
     expect(s.provider).toHaveBeenCalledTimes(1);
     expect(s.bucket.put).not.toHaveBeenCalled();
   });
-  it('lets an owner retry a definite provider failure and records only safe diagnostics', async () => {
+  it('lets an owner retry a refused provider call and keeps the failure body private', async () => {
     const s = setup();
     s.provider.mockResolvedValueOnce(new Response('PRIVATE_PROVIDER_BODY', { status: 402 }));
     const failed = await angleRoute(s.request(), s.env);
     expect(failed.status).toBe(502);
     expect(await failed.text()).not.toContain('PRIVATE');
-    expect(
-      s.db
-        .prepare('SELECT code, http_status FROM attempt_failures WHERE id = ?')
-        .get('a'.repeat(64)),
-    ).toEqual({ code: 'provider_credits', http_status: 402 });
+    expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'refused' }]);
     s.restart();
     const retried = await angleRoute(s.request(), s.env);
     expect(retried.status).toBe(200);
     expect(Buffer.from(await retried.arrayBuffer())).toEqual(png);
     expect(s.provider).toHaveBeenCalledTimes(2);
     expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'ready' }]);
-    expect(s.db.prepare('SELECT COUNT(*) AS n FROM attempt_failures').get()).toEqual({ n: 0 });
     expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 2 });
     // A ready receipt replays for free.
     expect((await angleRoute(s.request(), s.env)).status).toBe(200);
@@ -229,11 +224,10 @@ describe('private angle generation', () => {
     const s = setup();
     s.provider.mockRejectedValueOnce(new Error('timeout after send'));
     expect((await angleRoute(s.request(), s.env)).status).toBe(502);
-    expect(
-      s.db.prepare('SELECT code FROM attempt_failures WHERE id = ?').get('a'.repeat(64)),
-    ).toEqual({ code: 'provider_outcome_unknown' });
+    // A thrown fetch may have been paid for: it stays 'failed', never 'refused'.
+    expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'failed' }]);
     expect((await angleRoute(s.request(), s.env)).status).toBe(409);
-    // A failure written before categories existed has no recorded outcome.
+    // A failure written before the 'refused' status existed has no recorded outcome.
     s.db
       .prepare("INSERT INTO attempts VALUES (?, ?, 'failed', ?, NULL)")
       .run('b'.repeat(64), pngHash, Date.now());
@@ -259,10 +253,10 @@ describe('private angle generation', () => {
     expect(capped.status).toBe(429);
     expect(await capped.json()).toEqual({ error: 'angle_budget_exhausted' });
     expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
-    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'failed' });
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'refused' });
     expect(s.provider).toHaveBeenCalledTimes(1);
   });
-  it('still replays a recovery image recorded by the PR #337 operator path', async () => {
+  it('still replays a recovery image already recorded by the production gateway (PR #337 mapping)', async () => {
     const s = setup();
     const original = 'a'.repeat(64);
     const recovery = `${original}:recovery:1`;
@@ -336,16 +330,16 @@ describe('angle provider workerd integration', () => {
           headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': id.repeat(64) },
           body: png,
         });
-      const failed = await worker.fetch('http://fixture.test/v1/portion-angles', {
+      const refused = await worker.fetch('http://fixture.test/v1/portion-angles', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Idempotency-Key': 'a'.repeat(64),
-          'x-test-provider-failure': '1',
+          'x-test-provider-refusal': '503',
         },
         body: png,
       });
-      expect(failed.status).toBe(502);
+      expect(refused.status).toBe(502);
       // The owner's retry of a definite provider failure re-reserves the same receipt.
       const first = await call('a');
       expect(first.status).toBe(200);
