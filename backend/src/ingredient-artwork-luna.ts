@@ -95,7 +95,7 @@ export async function generateLunaArtwork({
   try {
     response = await fetchImpl('https://api.openai.com/v1/responses', {
       method: 'POST',
-      redirect: 'manual',
+      redirect: 'error',
       signal,
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -125,17 +125,8 @@ export async function generateLunaArtwork({
       );
     }
     const result = await readBoundedResponse(response);
-    const calls = result.output.filter(({ type }) => type === 'image_generation_call');
-    const images = calls.filter(({ status }) => status === 'completed');
-    // A completed response can include an empty generating placeholder. It is
-    // not another delivered image; never accept extra results or unknown states.
-    if (
-      images.length !== 1 ||
-      calls.some(
-        (call) => call.status !== 'completed' && (call.status !== 'generating' || 'result' in call),
-      )
-    )
-      throw new Error('Expected one Luna image');
+    const images = result.output.filter(({ type }) => type === 'image_generation_call');
+    if (images.length !== 1) throw new Error('Expected one Luna image');
     const { result: pngBase64 } = imageSchema.parse(images[0]);
     const png = Buffer.from(pngBase64, 'base64');
     const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
