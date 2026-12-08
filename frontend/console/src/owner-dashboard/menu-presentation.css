@@ -153,19 +153,6 @@
   background: color-mix(in srgb, var(--pp-color-gray-900) 7%, transparent);
   color: var(--ink2);
 }
-/* Status and 2.5D Preview pills coloured by meaning (pillTone.ts); unknown stays neutral. */
-.owner-menu-design .lab.st[data-tone="review"] {
-  background: var(--pp-color-warning-100);
-  color: var(--pp-color-warning-800);
-}
-.owner-menu-design .lab.st[data-tone="approved"] {
-  background: var(--pp-color-success-100);
-  color: var(--pp-color-success-900);
-}
-.owner-menu-design .lab.st[data-tone="error"] {
-  background: var(--pp-color-error-100);
-  color: var(--pp-color-error-900);
-}
 .owner-menu-design .lab.good {
   background: var(--good-soft);
   color: var(--good);
