@@ -8,7 +8,10 @@ import type { Bindings } from './index';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
   approvePrivatePortion,
+  busyRetrySchedule,
   exportApprovedPrivatePortion,
+  PENDING_PORTION_TTL_MS,
+  PortionProcessingError,
   previewKey,
   privatePreviewImage,
   privatePreviewSurface,
@@ -151,6 +154,32 @@ function portionApp() {
   return app;
 }
 
+// Only the in-flight marker and a typed failure record are written; no layers.
+function expectOnlyFailureStored(
+  input: ReturnType<typeof fixture>,
+  reason: string,
+  composition?: { reference_photo_id?: string },
+) {
+  const key = previewKey(id(1), id(2), id(3), sourceHash, composition);
+  const put = input.bucket.put as unknown as ReturnType<typeof vi.fn>;
+  expect(put.mock.calls.map((call) => call[0])).toEqual([
+    `${key}/pending.json`,
+    `${key}/record.json`,
+  ]);
+  expect(JSON.parse(String(put.mock.calls[1]?.[1]))).toMatchObject({
+    status: 'failed',
+    failureReason: reason,
+  });
+  expect(input.bucket.delete).toHaveBeenCalledWith(`${key}/pending.json`);
+}
+
+// Narrow to a finished run; a fresh pending marker from another request is never expected here.
+async function processOnce(input: Parameters<typeof processPrivateDishPhoto>[0]) {
+  const record = await processPrivateDishPhoto(input);
+  if (record.status === 'processing') throw new Error('unexpected_processing');
+  return record;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -220,7 +249,7 @@ describe('private portion service transport', () => {
   it('uses an explicit complete service pair without mixing credentials', async () => {
     const fetcher = vi.fn(async () => Response.json(noCutout));
     vi.stubGlobal('fetch', fetcher);
-    await processPrivateDishPhoto(
+    await processOnce(
       fixture({
         PORTION_SERVICE_URL: 'https://portion.example.test/',
         PORTION_SERVICE_SECRET: 'dedicated-test',
@@ -233,7 +262,7 @@ describe('private portion service transport', () => {
   it('allows a deliberate retry after a cached processing failure', async () => {
     const fetcher = vi.fn(async () => Response.json(noCutout));
     vi.stubGlobal('fetch', fetcher);
-    await processPrivateDishPhoto(fixture({}, true));
+    await processOnce(fixture({}, true));
     expect(fetcher).toHaveBeenCalledOnce();
   });
   it('does not reuse an original-angle cache for explicit automatic generation', async () => {
@@ -252,7 +281,7 @@ describe('private portion service transport', () => {
     };
     const fetcher = vi.fn(async () => Response.json(payload));
     vi.stubGlobal('fetch', fetcher);
-    const originalRecord = await processPrivateDishPhoto({
+    const originalRecord = await processOnce({
       ...input,
       composition: { useOriginalAngle: true },
     });
@@ -266,7 +295,7 @@ describe('private portion service transport', () => {
       surface!.reviewToken,
     );
     payload = readyPayload();
-    const generated = await processPrivateDishPhoto({
+    const generated = await processOnce({
       ...input,
       composition: { requireGeneratedAngle: true },
     });
@@ -290,7 +319,7 @@ describe('private portion service transport', () => {
       vi.fn(async () => new Response(' '.repeat(300_001))),
     );
     await expect(processPrivateDishPhoto(input)).rejects.toThrow('processor_response_too_large');
-    expect(input.bucket.put).not.toHaveBeenCalled();
+    expectOnlyFailureStored(input, 'processing_failed');
   });
   it('keeps the deadline active while waiting for the response body', async () => {
     vi.useFakeTimers();
@@ -342,7 +371,7 @@ describe('private portion service transport', () => {
       expect.any(String),
     );
   });
-  it('recovers an uncached portion on an immediate retry while the disconnected request is still processing', async () => {
+  it('answers a retry during an in-flight generation with processing instead of a second run', async () => {
     vi.useFakeTimers();
     const app = portionApp();
     const base = fixture({
@@ -350,64 +379,166 @@ describe('private portion service transport', () => {
       OWNER_WORKFLOW_ENABLED: 'true',
     });
     base.env.INGESTION_REPORTS_BUCKET = base.bucket;
-    const fetcher = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<Response>((resolve) => {
-            setTimeout(() => resolve(Response.json(readyPayload())), 29_000);
-          }),
-      )
-      .mockImplementation(async () => Response.json({ error: 'busy' }, { status: 429 }));
+    const fetcher = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(Response.json(readyPayload())), 29_000);
+        }),
+    );
     vi.stubGlobal('fetch', fetcher);
     const waitUntil = vi.fn();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion?reference=generated`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const context = {
+      waitUntil,
+      passThroughOnException: () => {},
+      props: {},
+    } as unknown as ExecutionContext;
     const disconnect = new AbortController();
-    const firstCaller = Promise.race([
-      app.request(
-        `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
-        {
-          method: 'POST',
-          headers: { Authorization: 'Bearer staff-token' },
-          signal: disconnect.signal,
-        },
-        base.env as Bindings,
-        { waitUntil, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext,
-      ),
-      new Promise<string>((resolve) => {
-        disconnect.signal.addEventListener('abort', () => resolve('client_disconnected'), {
-          once: true,
-        });
-      }),
-    ]);
+    void Promise.resolve(
+      app.request(url, { method: 'POST', headers, signal: disconnect.signal }, base.env, context),
+    ).catch(() => {});
     await vi.advanceTimersByTimeAsync(0);
     expect(fetcher).toHaveBeenCalledOnce();
-    expect(waitUntil).toHaveBeenCalledOnce();
     disconnect.abort();
-    await expect(firstCaller).resolves.toBe('client_disconnected');
-
-    const retry = app.request(
-      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
-      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
-      base.env as Bindings,
-      { waitUntil, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext,
-    );
-    await vi.advanceTimersByTimeAsync(12_000);
-    expect(fetcher).toHaveBeenCalledTimes(5);
-    expect(base.bucket.put).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(17_000);
-    await waitUntil.mock.calls[0]?.[0];
-    const callsBeforeCacheHit = fetcher.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(1_000);
-    const retryRes = await retry;
-    expect(retryRes.status).toBe(200);
-    await expect(retryRes.json()).resolves.toMatchObject({
-      portionReview: {
-        status: 'needs_review',
-        foreground_sha256: fgHash,
-        approved: false,
-      },
+    // After a reload the console reads the photo without ?reference and still finds the run.
+    const read = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    await expect((await app.request(read, { headers }, base.env)).json()).resolves.toMatchObject({
+      portionReview: { status: 'processing', dish_id: id(2), reviewToken: null },
     });
-    expect(fetcher).toHaveBeenCalledTimes(callsBeforeCacheHit);
+    const retry = await app.request(url, { method: 'POST', headers }, base.env, context);
+    expect(retry.status).toBe(202);
+    await expect(retry.json()).resolves.toMatchObject({ portionReview: { status: 'processing' } });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(29_000);
+    await waitUntil.mock.calls[0]?.[0];
+    await expect((await app.request(read, { headers }, base.env)).json()).resolves.toMatchObject({
+      portionReview: { status: 'needs_review', foreground_sha256: fgHash, approved: false },
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it('reports a run cut off before its record was written as interrupted', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    const key = previewKey(id(1), id(2), id(3), sourceHash, {}, 3);
+    await base.bucket.put(
+      `${key}/pending.json`,
+      JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: new Date().toISOString(),
+      }),
+    );
+    const read = () =>
+      app.request(
+        `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+        { headers: { Authorization: 'Bearer staff-token' } },
+        base.env,
+      );
+    await expect((await read()).json()).resolves.toMatchObject({
+      portionReview: { status: 'processing' },
+    });
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS);
+    await expect((await read()).json()).resolves.toMatchObject({
+      portionReview: { status: 'failed', failureReason: 'processing_interrupted' },
+    });
+  });
+  it('persists, logs and returns the reason for a hard processor failure', async () => {
+    const app = portionApp();
+    const base = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'photo_processing_failed' }, { status: 422 })),
+    );
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion?reference=generated`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const failed = await app.request(url, { method: 'POST', headers }, base.env);
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({
+      error: 'portion_processing_unavailable',
+      failureReason: 'processing_failed',
+    });
+    expect(log).toHaveBeenCalledWith(
+      JSON.stringify({
+        event: 'portion_failed',
+        stage: 'processor',
+        reason: 'processing_failed',
+        upstreamStatus: 422,
+      }),
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toContain(id(1));
+    log.mockRestore();
+    const reopened = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { headers },
+      base.env,
+    );
+    await expect(reopened.json()).resolves.toMatchObject({
+      portionReview: { status: 'failed', failureReason: 'processing_failed', reviewToken: null },
+    });
+  });
+  it('waits at least 90s with jitter for a busy processor, then records processor_busy', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const input = fixture();
+    const fetcher = vi.fn(async () => Response.json({ error: 'busy' }, { status: 429 }));
+    vi.stubGlobal('fetch', fetcher);
+    const started = Date.now();
+    const outcome = processPrivateDishPhoto(input).then(
+      () => null,
+      (error: PortionProcessingError) => error,
+    );
+    await vi.advanceTimersByTimeAsync(130_000);
+    const error = await outcome;
+    expect(error).toBeInstanceOf(PortionProcessingError);
+    expect(error).toMatchObject({
+      reason: 'processor_busy',
+      stage: 'processor',
+      upstreamStatus: 429,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(11);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(90_000);
+    expectOnlyFailureStored(input, 'processor_busy');
+    vi.mocked(Math.random).mockRestore();
+  });
+  it('spreads busy retries between about 93s and 127s, inside the 320s deadline', () => {
+    const total = (random: number) =>
+      busyRetrySchedule(() => random).reduce((sum, delay) => sum + delay, 0);
+    expect(total(0)).toBeGreaterThanOrEqual(90_000);
+    expect(total(1)).toBeLessThanOrEqual(130_000);
+    expect(new Set(busyRetrySchedule(() => 0)).size).toBe(10);
+  });
+  it('records an unavailable service and a timeout with their own reasons', async () => {
+    const unconfigured = fixture({ EXTRACTION_SERVICE_URL: '' });
+    await expect(processPrivateDishPhoto(unconfigured)).rejects.toMatchObject({
+      reason: 'service_unavailable',
+      stage: 'config',
+    });
+    expectOnlyFailureStored(unconfigured, 'service_unavailable');
+    vi.useFakeTimers();
+    const slow = fixture();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: URL, options: RequestInit) =>
+          new Promise<Response>((_resolve, reject) =>
+            options.signal!.addEventListener('abort', () => reject(new Error('aborted'))),
+          ),
+      ),
+    );
+    const outcome = processPrivateDishPhoto(slow).then(
+      () => null,
+      (error: PortionProcessingError) => error,
+    );
+    await vi.advanceTimersByTimeAsync(320_000);
+    expect(await outcome).toMatchObject({ reason: 'processing_timeout', stage: 'processor' });
+    expectOnlyFailureStored(slow, 'processing_timeout');
   });
   it('reads cached preview approval without re-invoking processing', async () => {
     const app = portionApp();
@@ -421,7 +552,7 @@ describe('private portion service transport', () => {
     expect(absent.status).toBe(404);
     expect(absent.headers.get('Cache-Control')).toBe('no-store');
 
-    await processPrivateDishPhoto({ ...input, composition: {} });
+    await processOnce({ ...input, composition: {} });
     const before = await app.request(url, { headers }, input.env);
     expect(before.status).toBe(200);
     const beforeBody = (await before.json()) as { portionReview: { reviewToken: string } };
@@ -481,7 +612,7 @@ describe('private portion service transport', () => {
       return new Response(JSON.stringify({ error: 'busy' }), { status: 429 });
     });
     vi.stubGlobal('fetch', fetcher);
-    const record = await processPrivateDishPhoto({ ...input, busyRetryDelaysMs: [15, 15] });
+    const record = await processOnce({ ...input, busyRetryDelaysMs: [15, 15] });
     expect(record).toMatchObject({
       status: 'needs_review',
       foreground_sha256: fgHash,
@@ -495,7 +626,7 @@ describe('private portion service transport', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'busy' }), { status: 429 }))
       .mockResolvedValueOnce(Response.json(readyPayload()));
     vi.stubGlobal('fetch', fetcher);
-    const record = await processPrivateDishPhoto({ ...input, busyRetryDelaysMs: [5, 5] });
+    const record = await processOnce({ ...input, busyRetryDelaysMs: [5, 5] });
     expect(record).toMatchObject({
       status: 'needs_review',
       foreground_sha256: fgHash,
@@ -522,7 +653,7 @@ describe('composed portion review', () => {
       'fetch',
       vi.fn(async () => Response.json(payload)),
     );
-    const record = await processPrivateDishPhoto({ ...input, composition: {} });
+    const record = await processOnce({ ...input, composition: {} });
     const key = previewKey(id(1), id(2), id(3), sourceHash, {});
     expect(JSON.stringify(record).length).toBeGreaterThan(4096);
     await expect(readPrivatePortion(input.bucket, key)).resolves.toEqual(record);
@@ -567,7 +698,7 @@ describe('composed portion review', () => {
     await expect(processPrivateDishPhoto({ ...input, composition: {} })).rejects.toThrow(
       'composition_provenance_mismatch',
     );
-    expect(input.bucket.put).not.toHaveBeenCalled();
+    expectOnlyFailureStored(input, 'processing_failed', {});
   });
 });
 
@@ -575,7 +706,7 @@ it('keeps an existing generated review separate from an explicit original-angle 
   const input = fixture();
   const processor = vi.fn(async () => Response.json(readyPayload()));
   vi.stubGlobal('fetch', processor);
-  await processPrivateDishPhoto({ ...input, composition: {} });
+  await processOnce({ ...input, composition: {} });
   await expect(
     processPrivateDishPhoto({ ...input, composition: { useOriginalAngle: true } }),
   ).rejects.toThrow('another_angle_already_processed');
@@ -590,7 +721,7 @@ it('rejects approval of a composition the owner did not preview', async () => {
     'fetch',
     vi.fn(async () => Response.json(payload)),
   );
-  await processPrivateDishPhoto({ ...input, composition: {} });
+  await processOnce({ ...input, composition: {} });
   const app = portionApp();
   const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
   const headers = { Authorization: 'Bearer staff-token', 'Content-Type': 'application/json' };
@@ -623,7 +754,7 @@ it.each([
   input.env.INGESTION_REPORTS_BUCKET = input.bucket;
   const processor = vi.fn(async () => Response.json({ ...noCutout, reason }));
   vi.stubGlobal('fetch', processor);
-  const record = await processPrivateDishPhoto({ ...input, composition: {} });
+  const record = await processOnce({ ...input, composition: {} });
   expect(record).toMatchObject({ status: 'failed', failureReason: reason });
   const app = portionApp();
   const response = await app.request(
@@ -648,7 +779,7 @@ it('does not persist unrecognized processor diagnostics', async () => {
     'fetch',
     vi.fn(async () => Response.json({ ...noCutout, reason: 'PRIVATE_PROVIDER_DETAIL' })),
   );
-  const record = await processPrivateDishPhoto(input);
+  const record = await processOnce(input);
   expect(record).toMatchObject({ status: 'failed', failureReason: 'processing_failed' });
   expect(JSON.stringify(record)).not.toContain('PRIVATE_PROVIDER_DETAIL');
 });
