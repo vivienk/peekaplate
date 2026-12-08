@@ -36,6 +36,7 @@ const dish = (overrides: Partial<CompleteDish> = {}): CompleteDish => ({
   price: { amount: '12.00', currency: 'USD' },
   ingredients: [{ ingredientId: 'i', name: 'Rice', description: null }],
   allergens: [],
+  allergensConfirmed: true,
   dietary: [],
   images: {
     card: {
