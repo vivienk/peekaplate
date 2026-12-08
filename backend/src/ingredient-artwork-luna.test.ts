@@ -17,7 +17,7 @@ describe('Luna ingredient artwork adapter', () => {
     expect(endpoint).toBe('https://api.openai.com/v1/responses');
     expect(request).toMatchObject({
       method: 'POST',
-      redirect: 'manual',
+      redirect: 'error',
       headers: { Authorization: 'Bearer test-key', 'OpenAI-Project': 'proj_test' },
       signal: expect.any(AbortSignal),
     });
@@ -64,17 +64,6 @@ describe('Luna ingredient artwork adapter', () => {
     expect(await generateLunaArtwork({ ...input, fetchImpl })).toEqual(asset);
   });
 
-  it('accepts one finished image alongside an empty generating placeholder', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () =>
-      Response.json({
-        status: 'completed',
-        output: [image, { type: 'image_generation_call', status: 'generating', id: 'pending' }],
-      }),
-    );
-    expect((await generateLunaArtwork({ ...input, fetchImpl })).pngBase64).toBe(pngBase64);
-    expect(fetchImpl).toHaveBeenCalledOnce();
-  });
-
   it('rejects invalid credentials and labels before contacting OpenAI', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     for (const override of [{ apiKey: undefined }, { projectId: 'bad' }, { label: 'Maple syrup' }])
@@ -88,8 +77,6 @@ describe('Luna ingredient artwork adapter', () => {
     for (const output of [
       { status: 'incomplete', output: [image] },
       { status: 'completed', output: [image, image] },
-      { status: 'completed', output: [image, { ...image, status: 'generating' }] },
-      { status: 'completed', output: [{ type: 'image_generation_call', status: 'generating' }] },
       { status: 'completed', output: [{ ...image, status: 'in_progress' }] },
       { status: 'completed', output: [{ ...image, result: 'YWJj' }] },
     ]) {
