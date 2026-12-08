@@ -24,6 +24,8 @@ import {
   newIdempotencyKey,
   OwnerMenuApiError,
   type OwnerMenuClient,
+  PORTION_MAX_POLLS,
+  PORTION_POLL_MS,
   sha256Hex,
 } from '../owner-menu/api';
 import { DishEditor } from '../owner-menu/DishEditor';
@@ -43,6 +45,7 @@ import {
   portionFailureMessage,
   portionProcessingFailureMessage,
 } from '../owner-menu/jobs';
+import { dishStatusTone, portionTone } from '../owner-menu/pillTone';
 import {
   type CalibrationPhoto,
   calibrationMatchesPhoto,
@@ -56,6 +59,7 @@ import { draftToReviewDish } from './review/fromDishDraft';
 import { ReviewDishes } from './review/MenuReview';
 import { initialReview, isMenuReady } from './review/reviewDishes';
 import { restaurantDetailsSavedMessage, restaurantDetailsSaver } from './workspace-api';
+import { openReviewSessions, readWorkspaceBase, reviewJobIds } from './workspace-load';
 import '../onboarding/onboarding.css';
 import './review/review.css';
 import { useHeadingFocus } from '../onboarding/useHeadingFocus';
@@ -219,6 +223,9 @@ export function OwnerMenuWorkspace({
   const [reviews, setReviews] = useState<Record<string, ExtractionReviewSessionResponse>>({});
   const [reviewUnavailable, setReviewUnavailable] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // True from the first paint until the first review sessions arrive (OL-1).
+  const [reviewsPending, setReviewsPending] = useState(false);
+  const baseLoaded = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState(
@@ -366,6 +373,8 @@ export function OwnerMenuWorkspace({
         setJobs([]);
         setEditing(null);
         setLoaded(false);
+        setReviewsPending(false);
+        baseLoaded.current = false;
         setProfile(null);
         setDetails(null);
         setSetup(null);
@@ -385,105 +394,74 @@ export function OwnerMenuWorkspace({
   const load = useCallback(
     async (active: Active) => {
       const generation = ++readGeneration.current;
-      let metadata: [RestaurantProfile | null, RestaurantSetup] | null = null;
-      const [profileRead, setupRead] = await Promise.allSettled([
-        active.client.readProfile(venueId),
-        active.client.readSetup(venueId),
-      ]);
-      for (const result of [profileRead, setupRead]) {
-        if (
-          result.status === 'rejected' &&
-          result.reason instanceof OwnerMenuApiError &&
-          [401, 403].includes(result.reason.status)
-        )
-          throw result.reason;
-      }
-      // A profile outage must not hide menu work, but neither request may swallow an auth denial.
-      if (profileRead.status === 'fulfilled' && setupRead.status === 'fulfilled')
-        metadata = [profileRead.value, setupRead.value];
-      if (!current(active) || generation !== readGeneration.current) return;
-      // #207: terminal status must not be paired with an earlier draft snapshot.
-      const nextJobs = await active.client.listJobs(venueId);
-      if (!current(active) || generation !== readGeneration.current) return;
-      const nextDrafts = await active.client.listDrafts(venueId);
-      const nextReviews: Record<string, ExtractionReviewSessionResponse> = {};
-      let unavailable = false;
-      for (const jobId of new Set(
-        nextDrafts
-          .filter(
-            (draft) =>
-              draft.origin !== 'manual' &&
-              draft.review_status !== 'superseded' &&
-              draft.review_status !== 'rejected',
-          )
-          .map((draft) => draft.job_id),
-      )) {
-        if (!jobId) continue;
-        const job = nextJobs.find((item) => item.id === jobId);
-        if (job && !['complete', 'incomplete'].includes(job.status)) {
-          unavailable = true;
-          continue;
-        }
-        try {
-          nextReviews[jobId] = await active.client.openReviewSession(
-            venueId,
-            jobId,
-            command('review-session', jobId),
+      const fresh = () => current(active) && generation === readGeneration.current;
+      // OL-1: profile/setup load alongside jobs -> drafts (#207 order kept), and review sessions
+      // open concurrently afterwards instead of one POST at a time.
+      const base = await readWorkspaceBase(active.client, venueId);
+      if (!fresh()) return;
+      const { metadata, jobs: nextJobs, drafts: nextDrafts } = base;
+      const sessions = reviewJobIds(nextDrafts, nextJobs);
+      const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
+      const commitBase = () => {
+        if (metadata) {
+          setProfile(metadata[0]);
+          const fields = metadata[0]?.fields;
+          setDetails(
+            fields
+              ? {
+                  name: fields.name,
+                  city: fields.city,
+                  street: fields.street,
+                  line2: fields.line2,
+                  phone: fields.phone,
+                  email: fields.email,
+                }
+              : null,
           );
-        } catch (reason) {
-          if (
-            reason instanceof OwnerMenuApiError &&
-            (reason.status === 401 || reason.status === 403)
-          )
-            throw reason;
-          unavailable = true;
         }
-        if (!current(active) || generation !== readGeneration.current) return;
+        setProfileUnavailable(!metadata);
+        setSetup(metadata?.[1] ?? null);
+        onSetupChange?.(metadata?.[1] ?? null);
+        setJobs(nextJobs);
+        setDrafts(nextDrafts);
+        if (initialDetails.current) {
+          initialDetails.current = false;
+          const saved = metadata?.[1];
+          if (
+            !metadata?.[0] &&
+            saved?.detailsStatus === 'missing' &&
+            !saved.menuAdded &&
+            !saved.published &&
+            !nextJobs.length
+          )
+            setView('details');
+        }
+      };
+      let committed = false;
+      if (!baseLoaded.current) {
+        // First paint: Overview and Setup need no review session, so they render now; the menu
+        // views wait for reviewsPending. Later reloads commit everything together, as before.
+        commitBase();
+        committed = true;
+        baseLoaded.current = true;
+        setReviewsPending(sessions.ids.length > 0);
+        onMenuChange?.(menuSnapshot(venueId, nextDrafts, {}, sessions.unavailable || jobsActive));
+        setLoaded(true);
       }
-      if (!current(active) || generation !== readGeneration.current) return;
-      setReviews(nextReviews);
-      if (metadata) {
-        setProfile(metadata[0]);
-        const fields = metadata[0]?.fields;
-        setDetails(
-          fields
-            ? {
-                name: fields.name,
-                city: fields.city,
-                street: fields.street,
-                line2: fields.line2,
-                phone: fields.phone,
-                email: fields.email,
-              }
-            : null,
-        );
-      }
-      setProfileUnavailable(!metadata);
-      setSetup(metadata?.[1] ?? null);
-      onSetupChange?.(metadata?.[1] ?? null);
-      setReviewUnavailable(unavailable);
-      setJobs(nextJobs);
-      setDrafts(nextDrafts);
-      if (initialDetails.current) {
-        initialDetails.current = false;
-        const saved = metadata?.[1];
-        if (
-          !metadata?.[0] &&
-          saved?.detailsStatus === 'missing' &&
-          !saved.menuAdded &&
-          !saved.published &&
-          !nextJobs.length
-        )
-          setView('details');
-      }
-      onMenuChange?.(
-        menuSnapshot(
-          venueId,
-          nextDrafts,
-          nextReviews,
-          unavailable || nextJobs.some((job) => ['queued', 'running'].includes(job.status)),
-        ),
+      const opened = await openReviewSessions(
+        active.client,
+        venueId,
+        sessions.ids,
+        (jobId) => command('review-session', jobId),
+        fresh,
       );
+      if (!fresh()) return;
+      const unavailable = sessions.unavailable || opened.unavailable;
+      setReviews(opened.reviews);
+      if (!committed) commitBase();
+      setReviewUnavailable(unavailable);
+      setReviewsPending(false);
+      onMenuChange?.(menuSnapshot(venueId, nextDrafts, opened.reviews, unavailable || jobsActive));
       setLoaded(true);
       return nextDrafts;
     },
@@ -628,11 +606,42 @@ export function OwnerMenuWorkspace({
         Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto));
     let disposed = false;
     let previewUrl: string | null = null;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
     setPortionReview({ status: generate ? 'processing' : 'loading' });
     let operation: 'load' | 'generate' = generate ? 'generate' : 'load';
+    const read = () =>
+      active.client.readDraftPortion(venueId, draftId, photoId, automaticReference);
+    type Result = Awaited<ReturnType<typeof read>>;
+    // A run may outlive this request or page (reload, another tab): follow the saved state.
+    const follow = async (first?: Result): Promise<Result> => {
+      let result = first === undefined ? await read() : first;
+      for (let polls = 0; result?.status === 'processing'; polls += 1) {
+        if (disposed || polls >= PORTION_MAX_POLLS) return result;
+        setPortionReview({ status: 'processing' });
+        await new Promise((resolve) => {
+          pollTimer = setTimeout(resolve, PORTION_POLL_MS);
+        });
+        if (disposed) return result;
+        result = await read();
+      }
+      return result;
+    };
     const request = generate
-      ? active.client.generateDraftPortion(venueId, draftId, photoId)
-      : active.client.readDraftPortion(venueId, draftId, photoId, automaticReference);
+      ? active.client.generateDraftPortion(venueId, draftId, photoId).then(
+          (result) => follow(result),
+          (reason: unknown) => {
+            // The server persisted a reason; anything else may still be running or saved.
+            if (
+              reason instanceof OwnerMenuApiError &&
+              !reason.failureReason &&
+              reason.isRetryable &&
+              !disposed
+            )
+              return follow();
+            throw reason;
+          },
+        )
+      : follow();
     void request
       .then(async (result) => {
         if (disposed || !current(active)) return;
@@ -641,6 +650,14 @@ export function OwnerMenuWorkspace({
           return;
         }
         operation = 'load';
+        if (result.status === 'processing') {
+          setPortionReview({
+            status: 'unavailable',
+            message:
+              '2.5D generation is still running. Reopen this dish in a few minutes to see the preview.',
+          });
+          return;
+        }
         if (result.status === 'failed') {
           setPortionReview({
             status: 'failed',
@@ -677,14 +694,16 @@ export function OwnerMenuWorkspace({
       })
       .catch((reason: unknown) => {
         if (!disposed && current(active)) {
-          setPortionReview({
-            status: 'unavailable',
-            message: portionFailureMessage(reason, operation),
-          });
+          setPortionReview(
+            reason instanceof OwnerMenuApiError && reason.failureReason
+              ? { status: 'failed', message: portionProcessingFailureMessage(reason.failureReason) }
+              : { status: 'unavailable', message: portionFailureMessage(reason, operation) },
+          );
         }
       });
     return () => {
       disposed = true;
+      clearTimeout(pollTimer);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [
@@ -1051,8 +1070,10 @@ export function OwnerMenuWorkspace({
     if (!selectedPhoto && !editing.form.photoId) return;
     setPortionReview({ status: selectedPhoto ? 'uploading' : 'processing' });
     if (!selectedPhoto && editing.form.photoId) {
+      // Clearing an absent alternate would mark the dish dirty and trigger "Leave these
+      // unsaved changes?" although nothing changed (C5).
       setEditing((latest) =>
-        latest?.id === editing.id
+        latest?.id === editing.id && latest.form.alternatePhoto
           ? { ...latest, form: { ...latest.form, alternatePhoto: null } }
           : latest,
       );
@@ -1180,7 +1201,8 @@ export function OwnerMenuWorkspace({
     });
 
   if (!active) return null;
-  if (!loaded) {
+  // Menu views build forms and commands from review sessions, so they keep waiting for them.
+  if (!loaded || (reviewsPending && ['list', 'review', 'edit', 'publish'].includes(view))) {
     const loading = (
       <section>
         <h1>Opening your menu workspace</h1>
@@ -1794,9 +1816,13 @@ export function OwnerMenuWorkspace({
                         {effective?.priceAmount ?? draft.price_amount ?? '—'}{' '}
                         {effective?.priceCurrency ?? draft.price_currency ?? ''}
                       </span>
-                      <span className="lab st">{draft.review_status}</span>
+                      <span className="lab st" data-tone={dishStatusTone(draft.review_status)}>
+                        {draft.review_status}
+                      </span>
                       <span className="hidem">
-                        <span className="lab st">Review in dish</span>
+                        <span className="lab st" data-tone={portionTone('review_in_dish')}>
+                          Review in dish
+                        </span>
                       </span>
                       <Btn
                         kind="outlined"
