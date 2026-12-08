@@ -6664,59 +6664,6 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
-## 2026-12-01 ingredient artwork Worker transport
-
-The native workerd regression in ingredient-artwork-transport.test.ts reproduced
-Luna failure before any provider hop: redirect:error is unsupported by the Worker
-Request implementation. Node-only fetch mocks had accepted it. Both OpenAI and
-processor-validation calls now use manual redirects and reject non-success responses.
-The regression checks successful private storage and separate provider/validator
-redirect failures with no stored candidate. Focused transport/provider tests: 15 PASS.
-This does not explain every historical extractor 502 or authorize retrying
-previously claimed provider requests.
-
-<!-- automatic observation; not root cause -->
-```json
-{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-01T10:26:47.247Z","exitCode":2}
-```
-
-The new harness test initially mixed Worker and Node URL types; importing Node URL alongside fileURLToPath fixes the test-only typecheck error.
-
-<!-- automatic observation; not root cause -->
-```json
-{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T10:28:35.565Z","exitCode":1}
-```
-
-<!-- automatic observation; not root cause -->
-```json
-{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-01T10:30:02.469Z","exitCode":1}
-```
-
-The full run hit a 5-second timeout in the existing owner-prepare import test
-under concurrent load (2,963 passing tests). Its isolated 9-test suite passed;
-context/docs checks and builds passed separately. A full test rerun follows.
-
-<!-- automatic observation; not root cause -->
-```json
-{"kind":"automatic-check-observation","check":"test:db","timestamp":"2026-12-01T11:24:03.199Z","exitCode":1}
-```
-
-## 2026-12-01 explicit artwork recovery accounting
-
-The new real-DB regression failed before migration because recovery_attempted_at
-was absent. The forward migration preserves recovery timestamps with an
-append-only trigger; all 252 integration tests then passed. The initial formatter
-command named unavailable prettier; this repository uses Biome, so verification
-was rerun with the repository tool. No production data changed during those checks.
-
-## 2026-12-01 completed image plus empty placeholder
-
-A live recovery response contained one completed image and one empty generating
-entry. The adapter rejected it as multiple images. A synthetic regression failed
-before the fix (1 failing, 7 passing), then focused provider/generation/workerd
-tests passed. The parser still rejects multiple results and unfinished-only output.
-A separate recovery validation failure succeeded when replaying the same saved
-image; no additional provider call was made and the transient cause is unproven.
 
 <!-- automatic observation; not root cause -->
 ```json
