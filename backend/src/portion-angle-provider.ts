@@ -75,27 +75,15 @@ export async function angleRoute(request: Request, env: AngleEnv): Promise<Respo
   }
 }
 
-// Failure categories with a known outcome: the request never left the Worker, the
-// provider answered with a non-2xx status, or it returned an unusable image. An owner
-// may retry these. A thrown fetch (timeout, reset) or a receipt without a recorded
-// category (written before categories existed) is uncertain and stays locked until
-// the receipt expires, so an in-flight or ambiguous call is never paid for twice.
-const knownFailures = new Set([
-  'setup_failed',
-  'provider_credits',
-  'provider_auth',
-  'provider_rate_limit',
-  'provider_rejected',
-  'provider_invalid_image',
-  'cache_write_failed',
-]);
 // Owner retries per idempotency key and UTC day, after the first paid attempt.
 export const maxRetriesPerKeyPerDay = 2;
 
 // One global coordinator atomically reserves spend before any network call. Receipts
-// survive restarts and replays never spend. A failed receipt with a known outcome, or an
-// expired one, may be re-reserved by an ordinary owner retry within the daily caps.
-// (Supersedes the operator-only recovery of PR #337; its mappings are still honoured.)
+// survive restarts and replays never spend. An owner retry may re-reserve a receipt only
+// when its outcome is known: status 'refused' (the request never left, the provider
+// answered non-2xx or sent an unusable image, or the cache write failed) or 'expired'.
+// A thrown fetch (timeout, reset), an in-flight attempt and a receipt written before this
+// status existed stay 'failed'/'submitting': an ambiguous call is never paid for twice.
 export class PortionAngleGenerator extends DurableObject<AngleEnv> {
   constructor(ctx: DurableObjectState, env: AngleEnv) {
     super(ctx, env);
@@ -105,15 +93,14 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
     ctx.storage.sql.exec(
       'CREATE TABLE IF NOT EXISTS daily_budget (day TEXT PRIMARY KEY, used INTEGER NOT NULL)',
     );
-    // Written by the PR #337 gateway that production ran before this change.
-    ctx.storage.sql.exec(
-      'CREATE TABLE IF NOT EXISTS attempt_recoveries (original_id TEXT PRIMARY KEY, recovery_id TEXT NOT NULL UNIQUE)',
-    );
-    ctx.storage.sql.exec(
-      'CREATE TABLE IF NOT EXISTS attempt_failures (id TEXT PRIMARY KEY, code TEXT NOT NULL, http_status INTEGER)',
-    );
     ctx.storage.sql.exec(
       'CREATE TABLE IF NOT EXISTS attempt_retries (id TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (id, day))',
+    );
+    // Compatibility only: the production gateway already holds operator recovery mappings
+    // from PR #337 (original key -> recovery attempt). They are read, never written here,
+    // so a photo recovered that way keeps replaying its image instead of locking.
+    ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS attempt_recoveries (original_id TEXT PRIMARY KEY, recovery_id TEXT NOT NULL UNIQUE)',
     );
   }
   async fetch(request: Request): Promise<Response> {
@@ -156,13 +143,7 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
         .toArray()[0];
       if (prior) {
         if (prior.source_hash !== hash) return 'conflict';
-        if (prior.status === 'ready' || prior.status === 'submitting') return prior.status;
-        if (prior.status === 'failed') {
-          const failure = sql
-            .exec<{ code: string }>('SELECT code FROM attempt_failures WHERE id = ?', attemptId)
-            .toArray()[0];
-          if (!failure || !knownFailures.has(failure.code)) return 'uncertain';
-        } else if (prior.status !== 'expired') return 'uncertain';
+        if (prior.status !== 'refused' && prior.status !== 'expired') return prior.status;
         const retried =
           sql
             .exec<{ used: number }>(
@@ -187,7 +168,6 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
           now,
           attemptId,
         );
-        sql.exec('DELETE FROM attempt_failures WHERE id = ?', attemptId);
         sql.exec(
           'INSERT INTO attempt_retries (id, day, used) VALUES (?, ?, 1) ON CONFLICT(id, day) DO UPDATE SET used = used + 1',
           id,
@@ -203,8 +183,6 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
       );
       return 'reserved';
     });
-    // Opaque idempotency key and outcome only; never source bytes, credentials or bodies.
-    console.info(JSON.stringify({ event: 'portion_angle_attempt', attemptId, outcome }));
     const cacheKey = `portion-angle-references/${attemptId}`;
     if (outcome === 'ready') {
       const cached = await bucket.get(cacheKey);
@@ -221,12 +199,12 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
     // In flight, uncertain or conflicting: never spend again now.
     if (outcome !== 'reserved' && outcome !== 'retried')
       return error('angle_attempt_unavailable', 409);
-    let failureCode = 'setup_failed';
-    let providerStatus: number | null = null;
+    // False only while the provider call may have been made and its result is unknown.
+    let outcomeKnown = true;
     try {
       if ((await this.ctx.storage.getAlarm()) === null)
         await this.ctx.storage.setAlarm(now + retention);
-      failureCode = 'provider_outcome_unknown';
+      outcomeKnown = false;
       const response = await fetch('https://openrouter.ai/api/v1/images', {
         method: 'POST',
         redirect: 'manual',
@@ -247,20 +225,11 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
           ],
         }),
       });
-      providerStatus = response.status;
+      outcomeKnown = true;
       if (!response.ok) {
-        failureCode =
-          response.status === 402
-            ? 'provider_credits'
-            : response.status === 401 || response.status === 403
-              ? 'provider_auth'
-              : response.status === 429
-                ? 'provider_rate_limit'
-                : 'provider_rejected';
         await response.body?.cancel();
         throw new Error('Provider unavailable');
       }
-      failureCode = 'provider_invalid_image';
       const payload = JSON.parse(
         (await boundedBytes(response.body, 16_100_000)).toString('utf8'),
       ) as { data?: Array<{ b64_json?: string; media_type?: string }> };
@@ -276,7 +245,6 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
         (item.media_type && item.media_type !== outputMime)
       )
         throw new Error('Invalid image');
-      failureCode = 'cache_write_failed';
       await bucket.put(cacheKey, bytes, { httpMetadata: { contentType: outputMime } });
       sql.exec(
         "UPDATE attempts SET status = 'ready', media_type = ? WHERE id = ?",
@@ -287,20 +255,10 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
         headers: { 'Content-Type': outputMime, 'Cache-Control': 'no-store' },
       });
     } catch {
-      sql.exec("UPDATE attempts SET status = 'failed' WHERE id = ?", attemptId);
       sql.exec(
-        'INSERT OR REPLACE INTO attempt_failures (id, code, http_status) VALUES (?, ?, ?)',
+        'UPDATE attempts SET status = ? WHERE id = ?',
+        outcomeKnown ? 'refused' : 'failed',
         attemptId,
-        failureCode,
-        providerStatus,
-      );
-      console.info(
-        JSON.stringify({
-          event: 'portion_angle_failure',
-          attemptId,
-          code: failureCode,
-          providerStatus,
-        }),
       );
       return error('angle_unavailable', 502);
     }
