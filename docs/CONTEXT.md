@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "7cff8f0a79a8a129bf9508f187854092d124557838b56e7c37ecdbf2e6b82d0b"
+      "sourceFingerprint": "3f099467087357797f7a1941d9462a7bad08fcd3efa33dc08e47402ce5d77fb4"
     },
     {
       "id": "console",
@@ -514,8 +514,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-menu/PortionSurfacePreview.tsx",
         "frontend/console/src/owner-dashboard/report-summary.ts",
         "frontend/console/src/owner-dashboard/report-summary.test.tsx",
-        "frontend/console/src/owner-menu/pillTone.ts",
-        "frontend/console/src/owner-menu/pillTone.test.ts",
         "frontend/console/src/owner/workspace-load.ts",
         "frontend/console/src/owner/workspace-load.test.ts"
       ],
@@ -528,7 +526,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "303149cfcb71a5087dc9d6bd8f0666bccdd7d33c929470bd473a13bc87c7cb3b"
+      "sourceFingerprint": "980ba122388bda075b7c240ca3479872a6695080436f5df0b932bbc7bbb8c34f"
     },
     {
       "id": "backend",
@@ -820,9 +818,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/portion-angle-provider.workerd-harness.ts",
         "migrations/20261201010000_private_photo_preview_drafts.sql",
         "backend/src/ingredient-artwork-autogen.test.ts",
-        "backend/src/ingredient-artwork-transport.test.ts",
-        "backend/src/ingredient-artwork.workerd-harness.ts",
-        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql",
         "docs/production-angle-provider.md"
       ],
       "adrs": [
@@ -837,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "26dd56357a966c5915170113c79b26bf09af0559ce9ab36a7f65b3afa37b8032"
+      "sourceFingerprint": "6d910f960c4a45c1cab59eb78e222b88ae3bae78de9d96c602bc502460ac4bb8"
     },
     {
       "id": "database",
@@ -890,8 +885,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-report-summary.integration.ts",
         "migrations/20261121100000_first_owner_venue.sql",
         "migrations/20261121110000_observation_portion_opening.sql",
-        "migrations/20261121120000_observation_production_source.sql",
-        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql"
+        "migrations/20261121120000_observation_production_source.sql"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -902,7 +896,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "bb2ce0f909022ed843068e982a1ce98a7d4f1f4bce9ec57483d211586c32d8d0"
+      "sourceFingerprint": "60943c742ba0690cb07f2af2e24fddf21c1746664188020c5f163a7d29189b2d"
     },
     {
       "id": "measurement",
@@ -1223,7 +1217,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "5231adb9dd3b7d16caae68df38364d7a49508bba7472d9b1869cff346b9dc6f6"
+      "sourceFingerprint": "e2f9f09cbf7a040a800c191a37267d2096e4e68e11694af35c59a88cdfd9c0f3"
     },
     {
       "id": "assets",
@@ -1371,7 +1365,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "2.5D bug bundle (items 5-7). The angle gateway re-reserves a failed receipt with a known outcome (request unsent, provider non-2xx, unusable image, cache write) or an expired one, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy and in-flight receipts stay locked, and PR #337 recovery mappings still replay. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, writes a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
+      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-2xx, unusable image, cache write) as refused and re-reserves it, or an expired receipt, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and operator recovery mappings already in the production gateway (attempt_recoveries) are read-only for replay. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, writes a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "processing/src/peekaplate_processing/angle_normalization.py",
@@ -1390,7 +1384,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "delivery"
       ],
-      "summary": "Production Wrangler configs mirror the live Workers: owner workflow, portion host and extraction enabled, PORTION_SERVICE_URL, live non-secret vars, secret names and Workers Logs. scripts/check-production-config.mjs (node test and CI quality step) fails on disabled flags or logs, dropped bindings or secret names, or secret names in vars. PR #336 (Luna transport) is folded in; PR #337 is superseded by owner retries.",
+      "summary": "Production Wrangler configs mirror the live Workers: owner workflow, portion host and extraction enabled, PORTION_SERVICE_URL, live non-secret vars, secret names and Workers Logs. scripts/check-production-config.mjs (node test and CI quality step) fails on disabled flags or logs, dropped bindings or secret names, or secret names in vars.",
       "files": [
         "backend/wrangler.production.jsonc",
         "backend/wrangler.extraction.production.jsonc",
@@ -1408,14 +1402,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "diner"
       ],
-      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; status pills are coloured by review state (#293); '-free' excludes only the adjacent term; the diner title is neutral and unreviewed allergens read 'Allergens not confirmed' (#286).",
+      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; '-free' excludes only the adjacent term; the diner title is neutral.",
       "files": [
         "backend/src/ingredient-artwork-autogen.ts",
         "frontend/console/src/owner/workspace-load.ts",
-        "frontend/console/src/owner-menu/pillTone.ts",
         "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/diner/index.html",
-        "frontend/diner/src/menu/dishDetail.ts"
+        "frontend/diner/index.html"
       ],
       "next": "Measure a cold production owner load after deploy; re-arm labels marked failed once ING-8 has a sweeper."
     }
