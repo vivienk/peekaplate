@@ -174,30 +174,27 @@ a controlled retry; synthetic tests do not establish the production root cause.
 
 Before this change any failed receipt made every retry of that draft/photo/source
 return HTTP 409 for good, so photos that failed during the 2026-12-01 provider
-outage could only be fixed by uploading a new photo. PR #337 proposed an
-operator-only recovery set by environment variable; this owner-facing path
-supersedes it and keeps its failure categories and logs.
+outage could only be fixed by uploading a new photo. This owner-facing retry is the
+path for that; it needs no operator environment variable.
 
-- Each failure records an allowlisted category and optional provider HTTP status in
-  private durable SQL (`attempt_failures`); source bytes, credentials and provider
-  bodies are never stored or logged. Logs contain only the opaque idempotency key,
-  outcome, category and provider status.
-- A failed receipt whose outcome is known may be re-reserved by the owner's next
-  Generate: the request never left the Worker (`setup_failed`), the provider answered
-  non-2xx (`provider_credits`, `provider_auth`, `provider_rate_limit`,
-  `provider_rejected`), returned an unusable image (`provider_invalid_image`) or the
-  private cache write failed (`cache_write_failed`). An `expired` receipt (older than
-  seven days) may also be re-reserved.
-- A thrown fetch (timeout or reset after sending, `provider_outcome_unknown`), a
-  legacy failed receipt without a category and an in-flight (`submitting`) receipt
-  stay locked with HTTP 409 `angle_attempt_unavailable` until they expire, so an
-  uncertain call is never paid for twice.
+- A receipt whose outcome is known is marked `refused` instead of `failed`: the
+  request never left the Worker, the provider answered non-2xx, it returned an
+  unusable image, or the private cache write failed. The owner's next Generate may
+  re-reserve a `refused` receipt, or an `expired` one (older than seven days).
+- A thrown fetch (timeout or reset after sending), a legacy `failed` receipt written
+  before `refused` existed and an in-flight (`submitting`) receipt stay locked with
+  HTTP 409 `angle_attempt_unavailable` until they expire, so an uncertain call is
+  never paid for twice. Nothing is stored beyond the status: no source bytes,
+  credentials or provider bodies.
 - Retries are bounded to two per photo per UTC day (`attempt_retries`) and still
   count against `PORTION_ANGLE_DAILY_LIMIT`. A capped retry returns HTTP 429
   `angle_retry_limit` ("Retry limit reached for this photo today"). A refused retry
   spends nothing.
-- Recovery mappings written by the PR #337 gateway (`attempt_recoveries`) are still
-  honoured, so a recovered image replays.
+- Compatibility with the production gateway: it already holds operator recovery
+  mappings (`attempt_recoveries`, original key to recovery attempt) written by the
+  separate operator-recovery change in PR #337. This code only creates that table if
+  absent and reads it, so a recovered image keeps replaying. It adds no operator
+  environment variables and writes no mapping.
 - The processor clears its local `attempt.json` marker after any definite gateway
   answer, so the retry reaches the gateway; timeouts keep the marker. The gateway's
   429 `angle_budget_exhausted` and 409 `angle_attempt_unavailable` reach the owner as
