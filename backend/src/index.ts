@@ -58,9 +58,11 @@ import {
 } from '@peekaplate/contracts';
 import {
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_MAX_RANGE_DAYS,
   OWNER_REPORT_RANGE_VERSION,
   OwnerDishReportSchema,
+  type OwnerReportLifetimeRequest,
   type OwnerReportRangeRequest,
 } from '@peekaplate/contracts/owner-report';
 import { Hono } from 'hono';
@@ -92,6 +94,11 @@ import {
 } from './ingestion/repository';
 import { createHttpPythonExtractor } from './ingestion/transport';
 import { readMenuUpload, storeAndDispatchUpload } from './ingestion/upload';
+import {
+  ARTWORK_GENERATION_CRON,
+  autogenEnabled,
+  generateArtworkCandidates,
+} from './ingredient-artwork-autogen';
 import { registerArtworkRoutes } from './ingredient-artwork-routes';
 import {
   createMenuTokenVerifier,
@@ -205,6 +212,9 @@ export type Bindings = {
   OWNER_AI_REPORT_REFERENCE_SECRET?: string;
   OWNER_AI_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   INGREDIENT_ARTWORK_ENABLED?: string;
+  /** 'true' lets the scheduled job generate icon candidates (owner approval still required). */
+  INGREDIENT_ARTWORK_AUTOGEN?: string;
+  INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE?: string;
   APP_ENV?: string;
   OWNER_WORKFLOW_ENABLED?: string;
   OWNER_PRODUCTION_REPORTS_ENABLED?: string;
@@ -354,6 +364,7 @@ type Dependencies = {
     env: Bindings,
     source: OwnerReportSource,
     range?: OwnerReportRangeRequest,
+    lifetime?: OwnerReportLifetimeRequest,
   ) => ReturnType<typeof queryOwnerReport>;
   verifyTeam?: (authorization: string, env: Bindings) => Promise<void>;
   verifyMenu?: (authorization: string, env: Bindings) => Promise<MenuAuthority>;
@@ -811,9 +822,13 @@ const dependencies: Dependencies = {
       await client.end();
     }
   },
-  async readOwnerReport(actorId, venueId, now, env, source, range) {
+  async readOwnerReport(actorId, venueId, now, env, source, range, lifetime) {
     const dateRange = range && resolveOwnerReportRange(range, now);
-    if (range && (!dateRange || env.OWNER_REPORT_DATE_RANGES_ENABLED !== 'true')) {
+    if (
+      (range && !dateRange) ||
+      ((range || lifetime) && env.OWNER_REPORT_DATE_RANGES_ENABLED !== 'true') ||
+      (range && lifetime)
+    ) {
       throw new AuthUnavailableError();
     }
     const connectionString =
@@ -830,6 +845,7 @@ const dependencies: Dependencies = {
         return await queryOwnerReport(client, actorId, venueId, now, source, {
           includeSummary: true,
           ...(dateRange ? { dateRange } : {}),
+          ...(lifetime ? { lifetime } : {}),
           productionDay: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-day',
           productionToday: env.OWNER_PRODUCTION_REPORT_WINDOW === 'sf-today',
           productionDishLiveStart: ownerReportDishLiveStart(
@@ -867,6 +883,7 @@ const dependencies: Dependencies = {
         trafficClass: syntheticReportTrafficClass(venueId),
         includeSummary: true,
         ...(dateRange ? { dateRange } : {}),
+        ...(lifetime ? { lifetime } : {}),
         ...(env.APP_ENV === 'staging' && env.OWNER_AI_SYNTHETIC_COMPLETENESS_SEAL
           ? {
               syntheticSeal: env.OWNER_AI_SYNTHETIC_COMPLETENESS_SEAL,
@@ -1388,7 +1405,10 @@ export function createApp(services: Dependencies = dependencies) {
     onError: (c) => c.json({ error: 'body_too_large' }, 413),
   });
   app.use('/venues/*', async (c, next) => {
-    if (c.req.method === 'POST' && /^\/venues\/[^/]+\/ingredient-icons\/review$/.test(c.req.path))
+    if (
+      c.req.method === 'POST' &&
+      /^\/venues\/[^/]+\/ingredient-icons\/(?:review|candidates\/[^/]+\/approve)$/.test(c.req.path)
+    )
       return artworkLimit(c, next);
     if (
       c.req.method === 'PUT' &&
@@ -1613,8 +1633,48 @@ export function createApp(services: Dependencies = dependencies) {
     if (!services.readOwnerReport) throw new AuthUnavailableError();
     const now = services.now?.() ?? new Date();
     const venueId = scope.data.venueId.toLowerCase();
-    const requested = requestedOwnerReportRange(new URL(c.req.url).searchParams);
+    const params = new URL(c.req.url).searchParams;
+    const requested = requestedOwnerReportRange(params);
     const rangeEnabled = env.OWNER_REPORT_DATE_RANGES_ENABLED === 'true';
+    const history = params.getAll('history');
+    if (history.length) {
+      if (history.length !== 1 || history[0] !== 'all' || requested.kind !== 'default')
+        return c.json({ error: 'invalid_request' }, 400);
+      const secret = env.OWNER_AI_REPORT_REFERENCE_SECRET;
+      if (
+        !rangeEnabled ||
+        env.OWNER_AI_RESPONSES_ENABLED !== 'true' ||
+        !secret ||
+        (env.APP_ENV !== 'local' && !env.OWNER_AI_RATE_LIMITER)
+      )
+        return c.json({ error: 'service_unavailable' }, 503);
+      if (
+        env.APP_ENV !== 'local' &&
+        !(await env.OWNER_AI_RATE_LIMITER!.limit({ key: `${venueId}:${actorId}:history` })).success
+      )
+        return c.json({ error: 'rate_limited' }, 429);
+      const historyReport = OwnerDishReportSchema.parse(
+        await services.readOwnerReport(actorId, venueId, now, env, source, undefined, {}),
+      );
+      if (
+        historyReport.source !== source ||
+        historyReport.venue_id !== venueId ||
+        historyReport.report_metadata.calculation_version !== OWNER_REPORT_LIFETIME_VERSION
+      )
+        throw new AuthUnavailableError();
+      const reference = await mintOwnerReportReference(
+        historyReport,
+        { actorId, venueId },
+        secret,
+        now,
+        false,
+        undefined,
+        true,
+      );
+      c.header('Cache-Control', 'no-store');
+      c.header(OWNER_REPORT_REFERENCE_HEADER, reference);
+      return c.json(historyReport);
+    }
     if (requested.kind === 'invalid') return c.json({ error: 'invalid_request' }, 400);
     const range = requested.kind === 'range' ? requested.range : undefined;
     if (range && !rangeEnabled) return c.json({ error: 'service_unavailable' }, 503);
@@ -2822,12 +2882,44 @@ function hasStagingMethods<T extends { list?: unknown; delete?: unknown; get?: u
   return hasListAndDelete(storage) && typeof storage.get === 'function';
 }
 
+export const handleArtworkGeneration = async (
+  event: unknown,
+  env: ScheduledEnv,
+  createClient: (connectionString: string) => Client = (connectionString) =>
+    new Client({ connectionString, connectionTimeoutMillis: 5000 }),
+  fetchImpl?: typeof fetch,
+) => {
+  const cron = (event as { cron?: unknown } | null)?.cron;
+  if (cron !== undefined && cron !== ARTWORK_GENERATION_CRON) return;
+  if (!autogenEnabled(env)) return;
+  const storage = env.INGREDIENT_ARTWORK_BUCKET ?? env.INGESTION_REPORTS_BUCKET;
+  const connectionString =
+    env.APP_ENV === 'local' ? env.LOCAL_DATABASE_URL : env.HYPERDRIVE?.connectionString;
+  if (!storage?.put || !connectionString) return;
+  const client = createClient(connectionString);
+  try {
+    await client.connect();
+    const result = await generateArtworkCandidates({
+      client,
+      env,
+      ...(fetchImpl ? { fetchImpl } : {}),
+    });
+    if (result.attempted || result.approved)
+      console.log(JSON.stringify({ event: 'ingredient_artwork_autogen', ...result }));
+  } catch {
+    console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_error' }));
+  } finally {
+    await client.end().catch(() => {});
+  }
+};
+
 export const handleScheduled = async (
   _event: unknown,
   env: ScheduledEnv,
   createClient: (connectionString: string) => Client = (connectionString) =>
     new Client({ connectionString, connectionTimeoutMillis: 5000 }),
 ) => {
+  if ((_event as { cron?: unknown } | null)?.cron === ARTWORK_GENERATION_CRON) return;
   const orderStorage =
     env.ORDER_OUTCOME_ARCHIVE_BUCKET ?? env.ORDER_IMPORT_BUCKET ?? env.INGESTION_REPORTS_BUCKET;
   const stagingStorage = env.INGESTION_REPORTS_BUCKET;
@@ -2999,7 +3091,10 @@ export const handleScheduled = async (
   }
 };
 
-export const scheduled = (event: unknown, env: Bindings) => handleScheduled(event, env);
+export const scheduled = async (event: unknown, env: Bindings) => {
+  await handleScheduled(event, env);
+  await handleArtworkGeneration(event, env);
+};
 
 const defaultApp = createApp();
 const defaultObservationQueue = createObservationQueueHandler();

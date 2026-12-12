@@ -15,7 +15,8 @@
     "APP_ENV": "production",
     "EXTRACTION_PRODUCTION_ENABLED": "false",
     "EXTRACTION_PRODUCTION_PORTION_ONLY": "true",
-    "EXTRACTION_SOURCE_ORIGIN": "https://extraction.peekaplate.app"
+    "EXTRACTION_SOURCE_ORIGIN": "https://extraction.peekaplate.app",
+    "PORTION_ANGLE_SERVICE_URL": "https://extraction.peekaplate.app/v1/portion-angles"
   },
   "r2_buckets": [
     {
@@ -49,6 +50,6 @@
     }
   ],
   "secrets": {
-    "required": ["EXTRACTION_SERVICE_SECRET"]
+    "required": ["EXTRACTION_SERVICE_SECRET", "PORTION_ANGLE_SERVICE_TOKEN"]
   }
 }

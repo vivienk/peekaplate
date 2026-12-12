@@ -36,14 +36,13 @@ or UI is claimed to match pixel-for-pixel. The diner integration reuses the
 repository's existing Figma SVG exports; no generated substitute is approved or
 shipped by default.
 
-## Automatic approved artwork delivery
+## Approved artwork delivery
 
 The implemented hosted path replaces the manual export/rebuild requirement for live
 menus. After one initial migration/API/diner deployment and review-environment
 configuration, `IconStore.review(..., status="approved")` automatically uploads
 that exact generated PNG and records its approval through the staff API. No
-per-icon source edit, export or diner rebuild is needed. The operator still makes
-the explicit visual review decision; generation alone does not publish artwork.
+per-icon source edit, export or diner rebuild is needed. This remains available for deliberate operator artwork reviews. The scheduled flow below can approve validated artwork for a label only after its menu is published.
 
 The dish-details controller asks for the approved artwork matching the existing
 published ingredient labels on entry and every 30 seconds while open. Hosted
@@ -53,6 +52,13 @@ or visible ingredient text. An image loading failure does the same. Navigation
 aborts requests and stops refreshing. Fixture screens never mount this network
 controller. Food facts, allergen notes, publication hashes and tracking identities
 are not changed by decorative artwork updates.
+
+Private Screen 13 previews keep bundled icons and ingredient text. Only a published
+menu makes public artwork requests. This keeps draft labels out of public request URLs.
+
+Generated candidate approvals use the existing review command with the exact private
+preview. Approval and rejection serialize on the candidate row. A stale decision
+returns a conflict, and a successful approval retains its original command receipt.
 
 ### One-time setup
 
@@ -136,6 +142,70 @@ plural/seed aliases. Other explicit ingredient phrases now receive deterministic
 artwork identities without adding food-classification rules. Chicken is not mapped to grilled chicken,
 rice is not mapped to sushi rice, and egg is not mapped to poached egg.
 
+## Background generation and automatic approval
+
+The owner console has no illustration controls. The existing scheduler uses the
+OpenRouter-capable service, `ingredient_artwork_generation` reservations and private
+candidate storage. It validates generated artwork and approves it automatically
+once its label is in a current, hash-verified published menu bundle. Unpublished
+labels and failed or rejected candidates stay private. Screen 13 preview is unchanged.
+
+Owner-typed ingredient saves record placeholders with `first_draft_id`; OCR saves record job
+placeholders. Both queue the venue. The 15-minute scheduler reads queued venue ids through a
+restricted security-definer function, then uses tenant-scoped transactions. It considers only
+current, non-rejected drafts from completed uploads or manually entered dishes. Exhausted venues
+rotate to the end of the queue so they cannot starve other venues.
+
+Each provider call commits a reservation before sending a single label to
+`POST /v1/ingredient-icons/generate`. Upload and background generation use the same venue and
+global budget locks. All reservations count, including failures, crashes, invalid responses and
+lost replies. An uncertain call is never automatically retried. Limits are 40 attempts per venue
+per rolling 24 hours, 200 globally per UTC day, and 20 per uploaded source for owner-triggered
+calls. The background scheduler attempts at most four labels (one per venue) per run.
+
+GPT-6 Luna is an opt-in fallback for a published label after the processor reports a provider
+or background-removal failure before candidate bytes are stored. It uses the Responses image tool
+with GPT Image 2.5 Flare and requests a transparent PNG. Each label gets at most one fallback
+reservation. It counts against the same venue, global, and source budgets. Validation or
+storage failures and lost replies do not qualify. The usual PNG validation and published-label
+checks still control automatic approval, and existing artwork decisions block fallback generation.
+
+Apply `20261130130000_ingredient_artwork_luna_fallback.sql` before the compatible API rollout.
+Deploy the extractor and processor for explicit failure classification. Luna calls the Responses
+image tool from the API Worker using its existing `OWNER_AI_OPENAI_API_KEY` and
+`OWNER_AI_OPENAI_PROJECT_ID` bindings. It sends the candidate PNG, with the existing service
+credential, to the processor for full image decoding and transparency validation. Configure
+`INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` on the API after verifying that the project permits the
+image tool. Its JSON specifies one `venueId` and up to two exact normalized ingredient `labels`.
+Missing or invalid scope disables Luna. Historical failures stay ineligible by default. An operator
+can mark a specific failed row eligible after checking the exact reservation's request-stage 502
+log and confirming that it has no private candidate bytes or current artwork decision.
+
+On an OpenAI fallback failure, the API Worker logs a fixed failure category,
+HTTP status when available, an allowlisted OpenAI code, and a strictly formatted
+request ID. It discards the provider message, response body, API key, and project
+identifier. A failed claim still counts as the label's single fallback attempt.
+
+Candidates retain their original command ID and expected artwork version. The existing review
+command returns the original receipt on replay; it does not mint a fresh approval against the
+latest version. A replay after revocation or replacement therefore cannot restore stale artwork.
+Typed and extracted ingredients use the same queue and approval rules. Automatic
+approval records a scheduler identity, reuses the exact stored content and
+preserves the existing version check, event and outbox. Previously generated
+pending artwork is eligible without a second provider call. The manual
+operator API remains available for deliberate artwork decisions.
+
+Apply `20261130120000_ingredient_artwork_candidates.sql` after #305's reservation migration.
+It extends that table and adds the queue, rather than creating a second candidate ledger.
+Rollback is forward-only to preserve evidence of paid calls.
+
+Production activation requires the migration, `INGREDIENT_ARTWORK_ENABLED=true`,
+`INGREDIENT_ARTWORK_AUTOGEN=true`, and the `*/15 * * * *` cron on the API worker. Both development
+and production use the same implementation. Preserve the live API's other bindings and triggers;
+the production template is not a complete copy of live configuration. Generation uses the existing
+OCR host's `OPENROUTER_API_KEY` (or dedicated `INGREDIENT_OPENROUTER_API_KEY`) through #305's adapter.
+The portion-only extraction worker cannot serve this route. No new Gemini key is required.
+
 ## Ingredient placeholders from the OCR pipeline
 
 When the OCR pipeline saves a menu's drafts (`persistExtractedDrafts`), every
@@ -150,7 +220,7 @@ label keeps the first job that saw it.
 A placeholder carries no image and approves nothing: it is a separate table, so
 the event-sourced `ingredient_artwork_current` review flow, its versions and the
 diner are unchanged. The diner keeps its fallback (bundled Figma icon or the
-ingredient name) until a person approves artwork. Runtime may only read and
+ingredient name) until validated artwork is approved. Runtime may only read and
 insert placeholders (no update or delete), under forced tenant RLS.
 
 `GET /venues/:venueId/ingredient-icons/pending` (signed-in staff of that venue,
@@ -454,7 +524,7 @@ After reconciling develop: PASS `pnpm verify lint typecheck test context:check d
 The owner workspace now starts decorative generation when an uploaded source has
 finished extraction and the owner reaches dish review. It resumes unclaimed work
 on subsequent workspace visits. Each POST processes one missing label from the
-requested source's saved draft ingredients and venue placeholders; the browser cannot submit an arbitrary
+requested source's effective saved ingredients, including corrections on its active owner review; explicit empty or null corrections clear the original list. Older drafts do not require ingestion-time placeholder rows; the browser cannot submit an arbitrary
 prompt or another venue's source. The authenticated extraction gateway forwards
 the request to the existing Gemini image adapter. It does not rerun OCR or alter
 OCR's two-attempt budget.
@@ -494,6 +564,13 @@ use OpenRouter's fixed google/gemini-3.1-flash-image model through the image API
 A request asks for one 512-resolution square image, inline bytes only, with no
 automatic retries. Direct Gemini remains available when neither OpenRouter key is configured. Provider/model provenance stays exact; image validation and explicit
 owner approval remain required. There is no fallback paid call after a failure.
+
+The image model can return an opaque PNG even when asked for transparency. The
+processor separates the subject with its existing local cutout model before
+validating and saving the private PNG. Cutout has a 20-second subprocess deadline
+and adds no provider call. Transparent source images take the existing path.
+A failed cutout creates no candidate image. Existing failed reservations remain
+in the spend ledger and require reconciliation before any deliberate retry.
 
 The staging extraction workflow copies the staging-environment OPENROUTER_API_KEY secret
 into the Worker as INGREDIENT_OPENROUTER_API_KEY using a temporary mode-600 secrets file during the existing

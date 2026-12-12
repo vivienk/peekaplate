@@ -9,7 +9,13 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AuthenticationError } from './auth';
 import type { Bindings } from './index';
-import { readArtwork, replayArtwork, reviewArtwork } from './ingredient-artwork';
+import {
+  artworkCandidateKey,
+  readArtwork,
+  rejectArtworkCandidate,
+  replayArtwork,
+  reviewArtwork,
+} from './ingredient-artwork';
 import { cleanupOrphanedIngredientArtwork } from './ingredient-artwork-retention';
 import { registerArtworkRoutes } from './ingredient-artwork-routes';
 import { authorizeStaffVenue } from './staff-venue';
@@ -82,6 +88,126 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Hosted ingredient artwork database', 
     await db.end();
     await admin.end();
   });
+
+  async function candidate(label: string) {
+    const approval = input(label);
+    await admin.query(
+      `INSERT INTO app_private.ingredient_artwork_generation(tenant_id,label,id,status,expected_version)
+      VALUES($1,$2,$3,'needs_review',0)`,
+      [venue, label, approval.commandId],
+    );
+    objects.set(
+      artworkCandidateKey(venue, approval.commandId),
+      Uint8Array.from(Buffer.from(JSON.stringify(approval))).buffer,
+    );
+    return approval;
+  }
+
+  it('rejects competing generated approvals, including legacy review, after a rejection wins during upload', async () => {
+    const approval = await candidate('watermelon');
+    let reachedUpload!: () => void;
+    const uploadStarted = new Promise<void>((resolve) => {
+      reachedUpload = resolve;
+    });
+    let releaseUpload!: () => void;
+    const uploadGate = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    const second = new Client({ connectionString: runtimeUrl });
+    await second.connect();
+    try {
+      const reviewing = expect(
+        reviewArtwork(
+          db,
+          actor,
+          venue,
+          approval,
+          {
+            ...storage,
+            put: async (key, bytes) => {
+              reachedUpload();
+              await uploadGate;
+              return storage.put(key, bytes);
+            },
+          },
+          true,
+        ),
+      ).rejects.toMatchObject({ code: 'candidate_conflict' });
+      await Promise.race([
+        uploadStarted,
+        reviewing.then(() => Promise.reject(new Error('Upload was not reached'))),
+      ]);
+      await rejectArtworkCandidate(second, actor, venue, approval.commandId);
+      releaseUpload();
+      await reviewing;
+      await expect(reviewArtwork(db, actor, venue, approval, storage)).rejects.toMatchObject({
+        code: 'candidate_conflict',
+      });
+      expect(await readArtwork(db, venue, [approval.label])).toEqual([]);
+      const response = await app.request(
+        `/venues/${venue}/ingredient-icons/candidates/${approval.commandId}`,
+        { headers: { Authorization: 'Bearer test' } },
+        env,
+      );
+      expect(await response.json()).toEqual({
+        id: approval.commandId,
+        label: approval.label,
+        status: 'rejected',
+      });
+    } finally {
+      releaseUpload();
+      await second.end();
+    }
+  });
+
+  it('binds generated approval to the preview and returns the same receipt after approval wins', async () => {
+    const approval = await candidate('cranberry');
+    const headers = { Authorization: 'Bearer test', 'Content-Type': 'application/json' };
+    const candidateUrl = `/venues/${venue}/ingredient-icons/candidates/${approval.commandId}`;
+    const approve = (command: ArtworkCommand) =>
+      app.request(
+        `${candidateUrl}/approve`,
+        { method: 'POST', headers, body: JSON.stringify(command) },
+        env,
+      );
+    if (approval.status !== 'approved') throw new Error('Expected an approval fixture');
+    const differentPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgAQMAAABJtOi3AAAABlBMVEUAAAD/eFCXci8oAAAAAXRSTlMAQObYZgAAAA9JREFUeJxjYKA6aKCmYQAnIACBGPqPSwAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const otherHash = createHash('sha256').update(differentPng).digest('hex');
+    const putCount = storage.put.mock.calls.length;
+    expect((await approve({ ...approval, label: 'blueberry' })).status).toBe(409);
+    expect((await approve({ ...approval, expectedVersion: 1 })).status).toBe(409);
+    expect(
+      (
+        await approve({
+          ...approval,
+          sha256: otherHash,
+          pngBase64: differentPng.toString('base64'),
+        })
+      ).status,
+    ).toBe(409);
+    expect(storage.put.mock.calls).toHaveLength(putCount);
+
+    const accepted = await approve(approval);
+    expect(accepted.status).toBe(200);
+    const result = (await accepted.json()) as { state: unknown };
+    expect(result).toEqual({
+      state: { label: approval.label, status: 'approved', version: 1, sha256: approval.sha256 },
+    });
+    expect(
+      (await app.request(`${candidateUrl}/reject`, { method: 'POST', headers }, env)).status,
+    ).toBe(409);
+    expect(await (await approve(approval)).json()).toEqual(result);
+    expect(await reviewArtwork(db, actor, venue, approval, storage)).toEqual(result.state);
+    expect(await (await app.request(candidateUrl, { headers }, env)).json()).toEqual({
+      id: approval.commandId,
+      label: approval.label,
+      status: 'approved',
+    });
+  });
+
   it('approval API makes exact bytes available immediately; revocation withdraws both catalogue and old URL', async () => {
     const command = input();
     const publicUrl = `/public/venues/${venue}/ingredient-icons?label=grilled+chicken`;
@@ -133,8 +259,11 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Hosted ingredient artwork database', 
     expect(await reviewArtwork(db, actor, venue, command, storage)).toEqual(state);
     expect((await app.request(imageUrl, {}, env)).status).toBe(404);
     const events = await admin.query(
-      "SELECT tenant_id,stream_id,version,schema_version,event_type,payload FROM app_private.es_event WHERE tenant_id=$1 AND stream_type='ingredient_artwork' ORDER BY version",
-      [venue],
+      `SELECT tenant_id,stream_id,version,schema_version,event_type,payload
+       FROM app_private.es_event
+       WHERE tenant_id=$1 AND stream_type='ingredient_artwork' AND payload->>'label'=$2
+       ORDER BY version`,
+      [venue, command.label],
     );
     expect(replayArtwork(events.rows)).toEqual(
       (await readArtwork(db, venue, ['grilled chicken']))[0],

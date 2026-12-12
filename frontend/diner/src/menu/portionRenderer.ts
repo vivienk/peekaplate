@@ -2,6 +2,11 @@ import type { PublicPortion } from '@peekaplate/contracts';
 import { readLayer, retryDelay } from './portionAssets';
 export type PortionRenderer = {
   image(): HTMLImageElement | undefined;
+  layers(): readonly {
+    image: HTMLImageElement;
+    depth: number;
+    relief?: PublicPortion['layers'][number]['relief'];
+  }[];
   update(x: number, y: number, durationMs?: number): void;
   dispose(): void;
 };
@@ -17,7 +22,11 @@ export async function mount(
   const card = document.createElement('div');
   card.className = 'pp-portion__css';
   card.setAttribute('aria-hidden', 'true');
-  const images: { image: HTMLImageElement; depth: number }[] = [];
+  const images: {
+    image: HTMLImageElement;
+    depth: number;
+    relief?: PublicPortion['layers'][number]['relief'];
+  }[] = [];
   const urls = new Set<string>();
   let flattened: HTMLImageElement | undefined;
   let disposed = false;
@@ -91,7 +100,7 @@ export async function mount(
       image.style.zIndex = String(rank + 1);
       // The owner and static surfaces review this same complete composition.
       card.append(image);
-      images.push({ image, depth: layer.depth });
+      images.push({ image, depth: layer.depth, relief: layer.relief });
     }
     signal.throwIfAborted();
     const canvas = document.createElement('canvas');
@@ -129,7 +138,7 @@ export async function mount(
       }
     };
     update(0, 0);
-    return { update, dispose, image: () => flattened };
+    return { update, dispose, image: () => flattened, layers: () => images };
   } catch (error) {
     dispose();
     throw error;

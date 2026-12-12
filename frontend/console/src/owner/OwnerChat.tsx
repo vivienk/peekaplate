@@ -53,15 +53,19 @@ export function OwnerChatAnswer({
 
 export function OwnerChatSuggestions({
   overview,
+  followUps,
+  submittedQuestions,
   disabled,
   onAsk,
 }: {
   overview: boolean;
+  followUps?: string[] | undefined;
+  submittedQuestions?: ReadonlySet<string> | undefined;
   disabled: boolean;
   onAsk: (question: string) => void;
 }) {
   const [more, setMore] = useState(false);
-  const questions = overview
+  const defaults = overview
     ? [
         'How many openings?',
         'Which dish had the most visits?',
@@ -74,17 +78,38 @@ export function OwnerChatSuggestions({
         'How many openings?',
         'What is the suggested action?',
       ];
+  const candidates = followUps?.length ? followUps : defaults;
+  const seen = new Set<string>();
+  const questions = candidates.filter((question) => {
+    const trimmed = question.trim();
+    if (!trimmed || submittedQuestions?.has(trimmed) || seen.has(trimmed)) return false;
+    seen.add(trimmed);
+    return true;
+  });
+  if (questions.length === 0) return null;
+  const hasMore = questions.length > 2;
+  const visible = questions.slice(0, hasMore && more ? questions.length : 2);
   return (
     <div className="owner-chat__suggestions">
       <div className="owner-chat__suggestions-head">
         <span>Suggested questions</span>
-        <button type="button" onClick={() => setMore(!more)} aria-expanded={more}>
-          {more ? 'Show fewer questions' : 'Show more questions'}
-        </button>
+        {hasMore && (
+          <button type="button" onClick={() => setMore(!more)} aria-expanded={more}>
+            {more ? 'Show fewer questions' : 'Show more questions'}
+          </button>
+        )}
       </div>
-      <div className="owner-chat__question-list">
-        {questions.slice(0, more ? questions.length : 2).map((question) => (
-          <button key={question} type="button" disabled={disabled} onClick={() => onAsk(question)}>
+      <div className="owner-chat__question-list" aria-label="Suggested questions">
+        {visible.map((question) => (
+          <button
+            key={question}
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setMore(false);
+              onAsk(question);
+            }}
+          >
             {question}
           </button>
         ))}

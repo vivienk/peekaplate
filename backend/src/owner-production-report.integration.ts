@@ -13,6 +13,7 @@ import { FakeR2ArchiveStorage } from './consumer/r2-storage';
 import { createDishRevision } from './dish-command';
 import { createApp } from './index';
 import { bundleKey, PREPARED_BUNDLE_PATH } from './owner-prepare';
+import { readOwnerReport } from './owner-report';
 import { readOwnerReportDisplayActions } from './owner-report-display-actions';
 import type { LivePostHogOwnerEvent } from './owner-report-posthog';
 import { approveMenuRevision, publishMenu } from './publication-command';
@@ -67,15 +68,21 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       await admin.end();
     });
 
-    async function createVenue(name: string, hasPortion = false) {
-      const venueId = crypto.randomUUID();
-      const actorId = crypto.randomUUID();
+    async function createVenue(
+      name: string,
+      hasPortion = false,
+      existing?: { venueId: string; actorId: string },
+    ) {
+      const venueId = existing?.venueId ?? crypto.randomUUID();
+      const actorId = existing?.actorId ?? crypto.randomUUID();
       const dishId = crypto.randomUUID();
-      await admin.query('INSERT INTO app_private.venues(id,name) VALUES($1,$2)', [venueId, name]);
-      await admin.query(
-        "INSERT INTO app_private.staff_membership(tenant_id,actor_id,permission) VALUES($1,$2,'owner')",
-        [venueId, actorId],
-      );
+      if (!existing) {
+        await admin.query('INSERT INTO app_private.venues(id,name) VALUES($1,$2)', [venueId, name]);
+        await admin.query(
+          "INSERT INTO app_private.staff_membership(tenant_id,actor_id,permission) VALUES($1,$2,'owner')",
+          [venueId, actorId],
+        );
+      }
       const revision = await createDishRevision(runtime, actorId, venueId, {
         dishId,
         commandId: crypto.randomUUID(),
@@ -281,6 +288,63 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       }
       return evidence;
     }
+
+    it('verifies every production publication in retained history beyond 180 days', async () => {
+      const venue = await createVenue('Production lifetime fixture');
+      await visit(venue, '2034-01-01T08:00:00.000Z', false);
+      const excludedAt = '2034-03-01T08:00:00.000Z';
+      expect(
+        await consumer.processMessage(
+          ObservationQueueMessageSchema.parse({
+            kind: 'observation.v2',
+            tenantId: venue.venueId,
+            eventId: crypto.randomUUID(),
+            sessionId: crypto.randomUUID(),
+            producerId: crypto.randomUUID(),
+            localSequence: 1,
+            schemaVersion: 'observation.v2',
+            authorizedPublicationId: venue.publicationId,
+            occurredAt: excludedAt,
+            firstReceivedAt: excludedAt,
+            type: 'dish_viewed',
+            sourceEnvironment: 'production',
+            traffic_class: 'live',
+            payload: {
+              dish_id: venue.dishId,
+              dish_revision_id: crypto.randomUUID(),
+              exposure_id: crypto.randomUUID(),
+              surface: 'menu_list',
+              position: 1,
+              exposure_basis: 'viewport_50pct_1s',
+            },
+          }),
+        ),
+      ).toEqual({ status: 'acknowledged', reason: 'persisted' });
+      await visit(venue, '2034-05-01T08:00:00.000Z');
+      for (let index = 1; index <= 16; index++) {
+        const publication = await createVenue(`Lifetime publication ${index}`, false, venue);
+        await visit(publication, '2034-05-02T12:00:00.000Z');
+      }
+      await visit(venue, today);
+      const corroborated = await visit(venue, today);
+      const result = OwnerDishReportSchema.parse(
+        await readOwnerReport(runtime, venue.actorId, venue.venueId, now, 'production', {
+          lifetime: {},
+          productionDishLiveStart: new Date('2034-01-01T00:00:00.000Z'),
+          productionPublications: {
+            origin: 'https://api.peekaplate.app',
+            storage: env.INGESTION_REPORTS_BUCKET,
+          },
+          readTodayEvents: async () => corroborated,
+        }),
+      );
+      expect(result.summary?.periods.current).toEqual({
+        start_time: '2034-05-01T00:00:00.000Z',
+        end_time: latestEnd,
+      });
+      expect(result.summary?.current.menu_sessions.value).toBe(18);
+      expect(result.summary?.current.dish_opens.value).toBe(18);
+    });
 
     it('counts only approved 2.5D renders and deduplicates comparison pairs within a start', async () => {
       const venue = await createVenue('Display action fixture');

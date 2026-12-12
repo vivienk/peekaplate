@@ -20,11 +20,17 @@
     "APP_ENV": "production",
     "EXTRACTION_PRODUCTION_ENABLED": "true",
     "EXTRACTION_PRODUCTION_PORTION_ONLY": "false",
-    "EXTRACTION_SOURCE_ORIGIN": "https://extraction.peekaplate.app"
+    "EXTRACTION_SOURCE_ORIGIN": "https://extraction.peekaplate.app",
+    "PORTION_ANGLE_MODEL": "google/gemini-3.1-flash-image",
+    "PORTION_ANGLE_DAILY_LIMIT": "20"
   },
   "r2_buckets": [
     {
       "binding": "SOURCE_BUCKET",
+      "bucket_name": "peekaplate-production-assets"
+    },
+    {
+      "binding": "ANGLE_CACHE_BUCKET",
       "bucket_name": "peekaplate-production-assets"
     }
   ],
@@ -44,6 +50,10 @@
       {
         "name": "EXTRACTOR",
         "class_name": "ExtractionContainer"
+      },
+      {
+        "name": "ANGLE_GENERATOR",
+        "class_name": "PortionAngleGenerator"
       }
     ]
   },
@@ -51,13 +61,18 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["ExtractionContainer"]
+    },
+    {
+      "tag": "v2-angle-provider",
+      "new_sqlite_classes": ["PortionAngleGenerator"]
     }
   ],
   "secrets": {
     "required": [
       "EXTRACTION_SERVICE_SECRET",
       "EXTRACTION_SOURCE_SIGNING_SECRET",
-      "OPENROUTER_API_KEY"
+      "OPENROUTER_API_KEY",
+      "PORTION_ANGLE_SERVICE_TOKEN"
     ]
   }
 }

@@ -1,6 +1,7 @@
 // S09 presentation extracted from #172, with the same authored markup and tokens.
 // Demo fixtures/providers are supplied by menu.tsx; the signed-in adapter supplies persisted data.
 import { parseServingCountInput } from '@peekaplate/contracts/portion';
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -10,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { TextField } from '../foundations/TextField';
+import { PortionSurfacePreview } from '../owner-menu/PortionSurfacePreview';
 import { CategoryField, DietaryField, mergeCategories } from './category-field';
 import { Btn, Icon } from './controls';
 import type { MenuItem } from './data';
@@ -47,12 +49,11 @@ export function DishFormView({
   sourceNote,
   evidence,
   photo,
-  alternatePhoto,
   portionCalibrationControl,
   portionReview,
   onApprovePortion,
   onGeneratePortion,
-  allowOriginalAngle = false,
+  onReloadPortion,
 }: {
   ed: Extract<EditState, { step: 'form' | 'review' }>;
   setEd: (e: EditState) => void;
@@ -85,21 +86,22 @@ export function DishFormView({
   sourceNote?: ReactNode;
   evidence?: ReactNode;
   photo?: ReactNode;
-  alternatePhoto?: ReactNode;
   portionCalibrationControl?: ReactNode;
   /** Private owner-only preview, never public publication evidence. */
   portionReview?: {
-    status: 'processing' | 'needs_review' | 'failed';
+    status: 'uploading' | 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
+    surface?: PortionSurface;
     message?: string;
     approved?: boolean;
+    approvalBlocked?: boolean;
   };
   onApprovePortion?: () => void;
-  onGeneratePortion?: (useOriginalAngle?: boolean) => void;
-  allowOriginalAngle?: boolean;
+  onGeneratePortion?: () => void;
+  onReloadPortion?: () => void;
 }) {
+  const [readySurface, setReadySurface] = useState<PortionSurface | null>(null);
   const dr = ed.draft;
-  const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
   const latest = useRef(ed);
   latest.current = ed;
   const mounted = useRef(true);
@@ -303,14 +305,14 @@ export function DishFormView({
   const addIng = () => {
     const item = ingText.trim();
     const found = newAllergens([item]);
-    const added = addTo(
-      'ing',
-      ingText,
-      () => setIngText(''),
-      setIngError,
-      ingText,
-      proposeAllergens(found, [item]),
-    );
+    const proposal = proposeAllergens(found, [item]);
+    // A suggestion shown before Add must survive the edit and follow its saved ingredient.
+    const pending = sourcesOf([item], [...pendingAllergens.current]);
+    for (const code of Object.keys(pending)) {
+      const sources = proposal.algFrom ?? dr.algFrom ?? {};
+      proposal.algFrom = { ...sources, [code]: [...new Set([...(sources[code] ?? []), item])] };
+    }
+    const added = addTo('ing', ingText, () => setIngText(''), setIngError, ingText, proposal);
     if (added)
       setAlgNote(
         [
@@ -399,11 +401,13 @@ export function DishFormView({
                     {fieldErr('f-rights')}
                   </div>
                 )}
-                {alternatePhoto}
               </section>
               <section className="card s09-sidecard s09-sidecard--25d" aria-labelledby="s09-25d">
                 <h2 id="s09-25d">2.5D preview</h2>
-                {onGeneratePortion && !portionReview?.approved && (
+                {onGeneratePortion && (
+                  <p>We generate a three-quarter view from your photo for you to review.</p>
+                )}
+                {onGeneratePortion && (!portionReview?.approved || !portionReview.surface) && (
                   <Btn
                     kind="outlined"
                     size="md"
@@ -412,7 +416,7 @@ export function DishFormView({
                       busy ||
                       !dr.upload ||
                       !dr.rights ||
-                      pendingSuggestions ||
+                      portionReview?.status === 'uploading' ||
                       portionReview?.status === 'processing'
                     }
                     onClick={() => {
@@ -427,22 +431,16 @@ export function DishFormView({
                       onGeneratePortion();
                     }}
                   >
-                    Save photo and generate 2.5D
+                    {portionReview?.approved && !portionReview.surface
+                      ? 'Generate depth preview'
+                      : 'Generate 2.5D preview'}
                   </Btn>
                 )}
-                {onGeneratePortion && !portionReview?.approved && pendingSuggestions && (
-                  <p>Review the suggested ingredients and allergens before saving for 2.5D.</p>
-                )}
-                {onGeneratePortion && allowOriginalAngle && portionReview?.status === 'failed' && (
-                  <Btn
-                    kind="outlined"
-                    size="md"
-                    type="button"
-                    disabled={busy || !dr.upload || !dr.rights || pendingSuggestions}
-                    onClick={() => onGeneratePortion(true)}
-                  >
-                    Use original as three-quarter reference
-                  </Btn>
+                {portionReview?.approvalBlocked && portionReview.status === 'needs_review' && (
+                  <p>
+                    Continue to review saves this photo and all your dish edits. Then reopen the
+                    dish to approve its 2.5D preview.
+                  </p>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
                   <>
@@ -452,6 +450,12 @@ export function DishFormView({
                         alt={`Review-only 2.5D preview of ${dr.name || 'this dish'}`}
                       />
                     </div>
+                    {portionReview.surface && (
+                      <PortionSurfacePreview
+                        surface={portionReview.surface}
+                        onReady={(ready) => setReadySurface(ready ? portionReview.surface! : null)}
+                      />
+                    )}
                     <span className={`s09-chip${portionReview.approved ? ' good' : ''}`}>
                       {portionReview.approved ? 'Approved for publication review' : 'Needs review'}
                     </span>
@@ -465,7 +469,11 @@ export function DishFormView({
                         size="md"
                         type="button"
                         onClick={onApprovePortion}
-                        disabled={busy}
+                        disabled={
+                          busy ||
+                          portionReview.approvalBlocked ||
+                          (!!portionReview.surface && readySurface !== portionReview.surface)
+                        }
                       >
                         Approve 2.5D preview
                       </Btn>
@@ -474,15 +482,22 @@ export function DishFormView({
                 ) : (
                   <>
                     <span className="s09-chip">
-                      {portionReview?.status === 'processing'
-                        ? 'Processing'
-                        : portionReview?.status === 'failed'
-                          ? 'Failed'
-                          : 'Not available'}
+                      {portionReview?.status === 'uploading'
+                        ? 'Uploading photo'
+                        : portionReview?.status === 'processing'
+                          ? 'Processing'
+                          : portionReview?.status === 'loading'
+                            ? 'Loading saved preview'
+                            : portionReview?.status === 'unavailable'
+                              ? 'Preview unavailable'
+                              : portionReview?.status === 'failed'
+                                ? 'Failed'
+                                : 'Not available'}
                     </span>
                     {/* The S07 upload bar (onboarding.css): generation reports no percentage, so it
                         runs while processing and turns red, full width, when it fails. */}
-                    {(portionReview?.status === 'processing' ||
+                    {(portionReview?.status === 'uploading' ||
+                      portionReview?.status === 'processing' ||
                       portionReview?.status === 'failed') && (
                       <div
                         className={`pp-onboard-progress s09-25d-progress ${
@@ -499,12 +514,34 @@ export function DishFormView({
                         <span className="pp-onboard-progress__fill" />
                       </div>
                     )}
-                    <p role={portionReview?.status === 'failed' ? 'alert' : 'status'}>
+                    <p
+                      role={
+                        portionReview?.status === 'failed' ||
+                        portionReview?.status === 'unavailable'
+                          ? 'alert'
+                          : 'status'
+                      }
+                    >
                       {portionReview?.message ??
-                        (portionReview?.status === 'processing'
-                          ? 'Preparing the 2.5D preview from the dish photo.'
-                          : 'The original dish photo remains the View Portion fallback until an approved 2.5D preview is published.')}
+                        (portionReview?.status === 'uploading'
+                          ? 'Uploading your photo for the 2.5D preview. Your dish edits stay here.'
+                          : portionReview?.status === 'processing'
+                            ? 'Preparing the 2.5D preview from the dish photo.'
+                            : portionReview?.status === 'loading'
+                              ? 'Loading the saved preview. Your edits stay here.'
+                              : 'The original dish photo remains the View Portion fallback until an approved 2.5D preview is published.')}
                     </p>
+                    {portionReview?.status === 'unavailable' && onReloadPortion && (
+                      <Btn
+                        kind="outlined"
+                        size="md"
+                        type="button"
+                        onClick={onReloadPortion}
+                        disabled={busy}
+                      >
+                        Retry loading preview
+                      </Btn>
+                    )}
                   </>
                 )}
               </section>

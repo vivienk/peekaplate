@@ -8,9 +8,13 @@ import {
   type PublicMenuContentBundle,
   PublicPortionSchema,
 } from '@peekaplate/contracts';
+import { Hono } from 'hono';
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { approveDishDraftAtomic, createApp } from './index';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { approveDishDraftAtomic, type Bindings, createApp } from './index';
+import { reviewArtwork } from './ingredient-artwork';
+import { generateArtworkCandidates } from './ingredient-artwork-autogen';
+import { registerArtworkRoutes } from './ingredient-artwork-routes';
 import {
   promoteDraftPhoto,
   saveOwnerDishDraft,
@@ -18,7 +22,12 @@ import {
   storeDraftPhoto,
   verifyOwnerDish,
 } from './owner-menu';
-import { approvePrivatePortion, previewKey } from './owner-portion-preview';
+import {
+  approvePrivatePortion,
+  previewKey,
+  privatePreviewSurface,
+  readPrivatePortion,
+} from './owner-portion-preview';
 import {
   type ApproveDraft,
   preparedDishId,
@@ -258,9 +267,147 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
     await admin.end();
   });
 
-  it.each([false, true])(
+  it('automatically serves validated artwork for a published ingredient only', async () => {
+    const venue = await newVenue();
+    const label = 'fresh lentils';
+    await manualDish(
+      venue,
+      { ...full, ingredients: { status: 'confirmed', items: [label] } },
+      false,
+    );
+    await prepare(venue);
+    const [menu] = await listPreparedMenus(runtime, owner, venue);
+    expect(menu).toBeDefined();
+    const privateLabel = 'draft only herb';
+    const bytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAJElEQVR4nO3MMQEAAAgDoEU0ju01hIcPBCABADiarrkeAEA+LbVgAsefyYE+AAAAAElFTkSuQmCC',
+      'base64',
+    );
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (_url, init) => {
+      const { label: requested } = JSON.parse(String(init?.body)) as { label: string };
+      calls.push(requested);
+      return Response.json({
+        label: requested,
+        status: 'needs_review',
+        sha256: sha(bytes),
+        pngBase64: bytes.toString('base64'),
+        sourceAssetId: 'a'.repeat(64),
+        styleVersion: 'figma-149-2169.v1',
+        rightsConfirmed: true,
+        recipe: 'Synthetic valid icon',
+      });
+    }) as typeof fetch;
+    const stored = {
+      get: storage.get,
+      put: async (key: string, value: string | ArrayBuffer, options?: unknown) =>
+        storage.put(
+          key,
+          typeof value === 'string' ? await new Blob([value]).arrayBuffer() : value,
+          options,
+        ),
+    };
+    const env = {
+      INGREDIENT_ARTWORK_ENABLED: 'true',
+      INGREDIENT_ARTWORK_AUTOGEN: 'true',
+      EXTRACTION_SERVICE_URL: 'https://processor.example',
+      EXTRACTION_SERVICE_SECRET: 'synthetic',
+      INGESTION_REPORTS_BUCKET: stored,
+    } as unknown as Bindings;
+    const app = new Hono<{ Bindings: Bindings }>();
+    registerArtworkRoutes(app, {
+      verify: async () => owner,
+      authorizeVenue: async () => undefined,
+      database: async (_env, work) => work(runtime),
+    });
+    const path = `/public/venues/${venue}/ingredient-icons`;
+    const lookup = async () => {
+      const result = await app.request(
+        `${path}?label=${encodeURIComponent(label)}&label=${encodeURIComponent(privateLabel)}`,
+        {},
+        env,
+      );
+      return result.json();
+    };
+    const tick = async () => {
+      await admin.query(
+        "UPDATE app_private.ingredient_artwork_queue SET requested_at='-infinity' WHERE tenant_id=$1",
+        [venue],
+      );
+      return generateArtworkCandidates({ client: runtime, env, fetchImpl });
+    };
+    await tick();
+    expect(calls.filter((x) => x === label)).toHaveLength(1);
+    expect(await lookup()).toEqual({ schemaVersion: 1, icons: [] });
+
+    const approval = await approvePrepared(owner, venue, {
+      commandId: crypto.randomUUID(),
+      expectedVersion: 0,
+      menuId: menu!.menuId,
+      menuRevisionId: menu!.menuRevisionId,
+      contentApprovalId: menu!.contentApprovalId,
+      assetApprovalId: menu!.assetApprovalId,
+    });
+    await publishPrepared(owner, venue, {
+      commandId: crypto.randomUUID(),
+      expectedVersion: 0,
+      menuId: menu!.menuId,
+      approvalId: approval.approvalId,
+    });
+    await manualDish(
+      venue,
+      { ...full, ingredients: { status: 'confirmed', items: [privateLabel] } },
+      false,
+    );
+    expect((await tick()).approved).toBeGreaterThanOrEqual(1);
+    await tick();
+    expect(calls.filter((x) => x === privateLabel)).toHaveLength(1);
+    expect(await lookup()).toEqual({
+      schemaVersion: 1,
+      icons: [{ label, version: 1, status: 'approved', sha256: sha(bytes) }],
+    });
+    const image = await app.request(
+      `${path}/image?label=${encodeURIComponent(label)}&sha256=${sha(bytes)}`,
+      {},
+      env,
+    );
+    expect(image.status).toBe(200);
+    expect(sha(new Uint8Array(await image.arrayBuffer()))).toBe(sha(bytes));
+    const events = await admin.query(
+      "SELECT metadata FROM app_private.es_event WHERE tenant_id=$1 AND stream_type='ingredient_artwork'",
+      [venue],
+    );
+    expect(events.rows).toEqual([
+      {
+        metadata: expect.objectContaining({
+          actorId: null,
+          source: 'ingredient_artwork_automation',
+        }),
+      },
+    ]);
+    await reviewArtwork(
+      runtime,
+      owner,
+      venue,
+      {
+        commandId: crypto.randomUUID(),
+        label,
+        expectedVersion: 1,
+        status: 'revoked',
+        reason: 'Synthetic removal',
+      },
+      stored,
+    );
+    await tick();
+    expect(await lookup()).toEqual({ schemaVersion: 1, icons: [] });
+    expect(calls.filter((x) => x === label)).toHaveLength(1);
+  });
+
+  it.each([false, true, 'original', 'generated'] as const)(
     'includes only approved photo portions and serves immutable published measurements (calibrated %s)',
-    async (calibrated) => {
+    async (mode) => {
+      const calibrated = mode === true;
+      const composed = typeof mode === 'string';
       const venue = await newVenue();
       const draft = await manualDish(venue, full);
       const photo = (
@@ -292,7 +439,14 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
         });
         await verify(venue, draft);
       }
-      const key = previewKey(venue, draft, photo.id, photo.source_hash);
+      const key = previewKey(
+        venue,
+        draft,
+        photo.id,
+        photo.source_hash,
+        composed ? {} : undefined,
+        mode === 'generated' ? 3 : 2,
+      );
       const layers = [
         {
           name: 'background.svg',
@@ -311,11 +465,35 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
         dish_revision_id: photo.id,
         width: 128,
         height: 192,
+        ...(composed
+          ? {
+              composition: {
+                schema_version: 1,
+                source_sha256: photo.source_hash,
+                reference_sha256:
+                  mode === 'original'
+                    ? photo.source_hash
+                    : sha(new TextEncoder().encode('synthetic reference')),
+                normalization: mode,
+                geometry_is_estimated: true,
+              },
+            }
+          : {}),
         layers: layers.map((layer) => ({
           url: `https://portion-ingestion.invalid/${layer.name}`,
           depth: layer.depth,
           sha256: sha(layer.bytes),
           size_bytes: layer.bytes.byteLength,
+          ...(composed && layer.depth > 0
+            ? {
+                relief: {
+                  model: 'depth-anything-v2-small',
+                  model_sha256: 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+                  grid_size: 33,
+                  samples: Array(1089).fill(200),
+                },
+              }
+            : {}),
         })),
       });
       for (const layer of layers)
@@ -335,6 +513,9 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
       const withoutApproval = await prepare(venue);
       const unapprovedDish = dishes(await bundleOf(venue, withoutApproval.menuRevisionId))[0]!;
       expect(unapprovedDish.complete && unapprovedDish.portion).toBeUndefined();
+      const surface = composed
+        ? await privatePreviewSurface(storage, key, (await readPrivatePortion(storage, key))!)
+        : null;
       await approvePrivatePortion(
         {
           ...storage,
@@ -348,6 +529,8 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
         },
         key,
         owner,
+        surface?.reviewToken,
+        surface?.reviewToken,
       );
       const prepared = await prepare(venue);
       const bundle = await bundleOf(venue, prepared.menuRevisionId);
@@ -389,6 +572,25 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
       expect(
         (await readPreparedAsset(runtime, storage, venue, photo.id, foreground.sha256))?.bytes,
       ).toEqual(layers[1]!.bytes);
+      if (mode === 'original') {
+        const generatedKey = previewKey(venue, draft, photo.id, photo.source_hash, {}, 3);
+        objects.set(
+          `${generatedKey}/record.json`,
+          new TextEncoder().encode(
+            JSON.stringify({
+              status: 'failed',
+              photo_sha256: photo.source_hash,
+              dish_id: draft,
+              draft_revision_id: photo.id,
+            }),
+          ).buffer as ArrayBuffer,
+        );
+        // A private failed automatic attempt cannot revoke an already-published v2 original.
+        expect(
+          (await readPreparedAsset(runtime, storage, venue, photo.id, foreground.sha256))?.bytes,
+        ).toEqual(layers[1]!.bytes);
+        objects.delete(`${generatedKey}/record.json`);
+      }
       expect(
         await readPreparedAsset(runtime, storage, await newVenue(), photo.id, foreground.sha256),
       ).toBeNull();
@@ -496,6 +698,24 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
       serving_count: 3,
       dietary: ['vegan', 'gluten-free'],
     }));
+
+    const beforePrivatePreview = await readRestaurantSetup(runtime, owner, venue);
+    const privateBytes = png(3, 3);
+    await storeDraftPhoto(
+      runtime,
+      owner,
+      venue,
+      crypto.randomUUID(),
+      {
+        bytes: privateBytes,
+        sourceHash: sha(privateBytes),
+        idempotencyKey: crypto.randomUUID(),
+      },
+      'image/png',
+      storage.put,
+      true,
+    );
+    expect(await readRestaurantSetup(runtime, owner, venue)).toEqual(beforePrivatePreview);
 
     await expect(prepare(venue, editor)).rejects.toMatchObject({ status: 403 });
     const first = await prepare(venue);
@@ -816,6 +1036,24 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
       (await admin.query('SELECT id FROM app_private.dish_drafts WHERE tenant_id=$1', [venue]))
         .rowCount,
     ).toBe(0);
+    const emptySetup = await readRestaurantSetup(runtime, owner, venue);
+    const privateBytes = png(3, 3);
+    await storeDraftPhoto(
+      runtime,
+      owner,
+      venue,
+      crypto.randomUUID(),
+      {
+        bytes: privateBytes,
+        sourceHash: sha(privateBytes),
+        idempotencyKey: crypto.randomUUID(),
+      },
+      'image/png',
+      storage.put,
+      true,
+    );
+    expect(await readRestaurantSetup(runtime, owner, venue)).toEqual(emptySetup);
+    await expect(prepare(venue)).rejects.toMatchObject({ code: 'nothing_to_prepare' });
   });
 
   it('refuses while any active dish is unverified, and an editor cannot prepare', async () => {

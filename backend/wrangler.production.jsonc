@@ -9,6 +9,7 @@
   "minify": true,
   "send_metrics": false,
   "account_id": "51eda1917fd22a9478808a82d2980741",
+  "triggers": { "crons": ["*/15 * * * *"] },
   "queues": {
     "producers": [
       {
@@ -95,6 +96,8 @@
   // Add only the verified production Hyperdrive binding before enabling the owner workflow.
   "vars": {
     "APP_ENV": "production",
+    "INGREDIENT_ARTWORK_ENABLED": "true",
+    "INGREDIENT_ARTWORK_AUTOGEN": "true",
     "OWNER_WORKFLOW_ENABLED": "false",
     "OWNER_PRODUCTION_REPORTS_ENABLED": "false",
     "OWNER_PRODUCTION_REPORT_WINDOW": "sf-day",

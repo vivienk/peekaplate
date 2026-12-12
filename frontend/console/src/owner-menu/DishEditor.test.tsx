@@ -447,7 +447,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       button(render({ ...props, reviewConfirmed: true, licenseConfirmed: true })),
     ).not.toContain(' disabled=""');
   });
-  it('disables Save photo and generate 2.5D until photo rights are confirmed (S7-VIS-06)', () => {
+  it('disables Generate 2.5D preview until photo rights are confirmed (S7-VIS-06)', () => {
     const value = { ...emptyManualDish(), photoId: '00000000-0000-4000-8000-000000000111' };
     const props = {
       value,
@@ -457,7 +457,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       onGeneratePortion: noop,
     };
     const button = (html: string) =>
-      html.match(/<button[^>]*>Save photo and generate 2\.5D<\/button>/)?.[0] ?? '';
+      html.match(/<button[^>]*>Generate 2\.5D preview<\/button>/)?.[0] ?? '';
     expect(button(render({ ...props, reviewConfirmed: true, licenseConfirmed: false }))).toContain(
       'disabled=""',
     );

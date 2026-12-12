@@ -244,9 +244,32 @@ const EXPLICIT_WITHOUT = new RegExp(
   '\\b(?:no|non|without|sans|zero|free of) ' + EXCLUSION_LIST + '\\b',
   'g',
 );
+const JOINER = / (?:and|or|nor) /;
+// "X and Y-free Z" usually reads "X and (Y-free Z)": "shrimp and gluten-free pasta", "tuna and
+// egg-free mayo", "fish and gluten-free chips" all still contain X. So a "-free" list excludes the
+// term written next to "free", and an earlier joined term only while it is a group name that is
+// never itself a food ("gluten and dairy free"). Any food stays a possible allergen (MR-3).
+// A leading "no/without X or Y" negates the whole list, as before.
+const JOINABLE_FREE_TERMS: ReadonlySet<string> = new Set([
+  'dairy',
+  'gluten',
+  'lactose',
+  'tree nut',
+  'tree nuts',
+]);
 function excludedTerms(words: string): Set<string> {
-  const matches = [...words.matchAll(EXPLICIT_FREE), ...words.matchAll(EXPLICIT_WITHOUT)];
-  return new Set(matches.flatMap((match) => (match[1] ?? '').split(/ (?:and|or|nor) /)));
+  const excluded = new Set<string>();
+  for (const match of words.matchAll(EXPLICIT_FREE)) {
+    const terms = (match[1] ?? '').split(JOINER);
+    for (let i = terms.length - 1; i >= 0; i--) {
+      const term = terms[i] ?? '';
+      if (i < terms.length - 1 && !JOINABLE_FREE_TERMS.has(term)) break;
+      excluded.add(term);
+    }
+  }
+  for (const match of words.matchAll(EXPLICIT_WITHOUT))
+    for (const term of (match[1] ?? '').split(JOINER)) excluded.add(term);
+  return excluded;
 }
 
 function ruledOut(words: string, excluded: ReadonlySet<string>): Set<AllergenCode> {

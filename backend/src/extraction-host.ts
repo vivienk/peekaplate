@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { type ExtractionSource, readExtractionCapability } from './extraction-capability';
+import { type AngleEnv, angleRoute } from './portion-angle-provider';
+
+export { PortionAngleGenerator } from './portion-angle-provider';
 
 type Stub = { fetch(request: Request): Promise<Response> };
 export type ExtractionHostEnv = {
@@ -22,7 +25,8 @@ export type ExtractionHostEnv = {
       options: { onlyIf: { etagDoesNotMatch: string }; httpMetadata: { contentType: string } },
     ): Promise<unknown | null>;
   };
-} & Partial<Record<(typeof pipelineVariables)[number], string>>;
+} & AngleEnv &
+  Partial<Record<(typeof pipelineVariables)[number], string>>;
 
 const pipelineVariables = [
   'OCR_SPACE_API_KEY',
@@ -499,6 +503,9 @@ export default {
       return json('not_configured', 503);
     const containerName =
       environment === 'production' ? 'production-extractor' : 'staging-extractor';
+    if (new URL(request.url).pathname === '/v1/portion-angles' && !portionOnly) {
+      return angleRoute(request, env);
+    }
     const supplied = new TextEncoder().encode(request.headers.get('authorization') ?? '');
     const expected = new TextEncoder().encode(`Bearer ${secret}`);
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
@@ -541,6 +548,37 @@ export default {
           return await env.EXTRACTOR.getByName(containerName).fetch(request);
         return json('not_found', 404);
       }
+      if (url.pathname === '/v1/ingredient-icons/validate' && request.method === 'POST') {
+        if (!/^image\/png(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? ''))
+          return json('unsupported_media_type', 415);
+        const signal = AbortSignal.timeout(30_000);
+        const body = await readPortionBytes(request.body, 1_000_000, signal);
+        if (!body) return json('invalid_request', 413);
+        if (!body.byteLength) return json('invalid_request', 400);
+        const response = await env.EXTRACTOR.getByName(containerName).fetch(
+          new Request(url, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'image/png' },
+            body,
+            signal,
+            redirect: 'manual',
+          }),
+        );
+        const bytes = await readPortionBytes(response.body, 1024, signal);
+        if (response.status === 400) return json('ingredient_candidate_invalid', 400);
+        if (!response.ok || !bytes) return json('ingredient_validation_unavailable', 502);
+        const result: unknown = await new Response(bytes).json().catch(() => null);
+        if (
+          !record(result) ||
+          typeof result.sha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(result.sha256)
+        )
+          return json('ingredient_validation_unavailable', 502);
+        return Response.json(
+          { sha256: result.sha256 },
+          { headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
       if (url.pathname === '/v1/ingredient-icons/generate' && request.method === 'POST') {
         // Main API owns authenticated tenant/job reservations and image spend limits.
         // This service-authenticated bridge forwards once, with bounded input/output.
@@ -557,6 +595,20 @@ export default {
           }),
         );
         const bytes = await readPortionBytes(response.body, 1_400_000, signal);
+        if (response.status === 502 && bytes && bytes.byteLength <= 1024) {
+          const error = await new Response(bytes).json<{ error?: string }>().catch(() => null);
+          if (error?.error === 'ingredient_generation_unavailable')
+            return Response.json(
+              { error: error.error },
+              {
+                status: 502,
+                headers: {
+                  'X-Peekaplate-Artwork-Failure': 'reported',
+                  'Cache-Control': 'no-store',
+                },
+              },
+            );
+        }
         if (!response.ok || !bytes) return json('ingredient_generation_unavailable', 502);
         return new Response(bytes, {
           headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },

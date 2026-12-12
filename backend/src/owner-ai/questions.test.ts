@@ -83,6 +83,142 @@ function historicalReport() {
   });
 }
 
+function askDated(question: string, snapshot = historicalReport(), requestTime = now) {
+  return answerOwnerReportQuestion(
+    snapshot,
+    question,
+    requestTime,
+    ownerReportSnapshot(snapshot),
+    false,
+    true,
+    true,
+    true,
+  );
+}
+
+it('reads all available summary metrics from the separately authorized yesterday report', () => {
+  const snapshot = historicalReport();
+  const requestTime = new Date('2026-11-23T12:00:00.000Z');
+  expect(askDated('Give me an analysis report for yesterday', snapshot, requestTime)).toMatchObject(
+    {
+      status: 'reported_period',
+      timeWindow: { start: '2026-11-22T00:00:00.000Z', end: '2026-11-23T00:00:00.000Z' },
+      metrics: {
+        dish_opens: { status: 'NORMAL', value: 25 },
+        menu_sessions: { status: 'NORMAL', value: 30 },
+        verified_orders: { status: 'MISSING', value: null },
+      },
+    },
+  );
+  expect(askDated('Give me an analysis report for yesterday', snapshot)).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+  expect(askDated('How many dish openings were recorded', snapshot, requestTime)).toMatchObject({
+    status: 'reported_metric',
+    points: [{ label: 'Current period', value: 25 }],
+  });
+  expect(ask('Give me an analysis report', snapshot, true, true)).toMatchObject({
+    status: 'abstained',
+    reason: 'unsupported_question',
+  });
+});
+
+it('uses chronological UTC lines with missing values and measured zero kept distinct', () => {
+  const snapshot = historicalReport();
+  const dates = ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23'];
+  const days = [
+    { status: 'NORMAL', value: 25 },
+    { status: 'MISSING', value: null },
+    { status: 'VALID_ZERO', value: 0 },
+  ].map((opens, index) => ({
+    start_time: dates[index] + 'T00:00:00.000Z',
+    end_time: dates[index + 1] + 'T00:00:00.000Z',
+    opens,
+  }));
+  const summary = snapshot.summary!;
+  const current = { start_time: days[0]!.start_time, end_time: days[2]!.end_time };
+  const baseline = { start_time: '2026-11-17T00:00:00.000Z', end_time: current.start_time };
+  const baselineDays = ['17', '18', '19'].map((day, index) => ({
+    start_time: '2026-11-' + day + 'T00:00:00.000Z',
+    end_time: '2026-11-' + (18 + index) + 'T00:00:00.000Z',
+    opens: { status: 'MISSING', value: null },
+  }));
+  const signed = OwnerDishReportSchema.parse({
+    ...snapshot,
+    report_metadata: {
+      ...snapshot.report_metadata,
+      date_window: { ...current, duration_hours: 72 },
+    },
+    summary: {
+      ...summary,
+      periods: { current, baseline },
+      daily_opens: { current: days, baseline: baselineDays },
+    },
+  });
+  const question = 'Give me a line graph of dish openings for the last 3 days';
+  const requestTime = new Date('2026-11-23T12:00:00.000Z');
+  expect(askDated(question, signed, requestTime)).toMatchObject({ status: 'reported_trend', days });
+  expect(
+    askDated(
+      'Give me a line graph of dish openings',
+      {
+        ...signed,
+        report_metadata: {
+          ...signed.report_metadata,
+          calculation_version: report().report_metadata.calculation_version,
+        },
+      },
+      requestTime,
+    ),
+  ).toMatchObject({ status: 'abstained', reason: 'unusable_evidence' });
+  signed.report_metadata.freshness.is_stale = true;
+  expect(askDated(question, signed, requestTime)).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+});
+
+it('returns signed detail for a named dish and for each available dish', () => {
+  const snapshot = historicalReport();
+  const first = snapshot.dishes[0]!;
+  expect(askDated('How did Avocado Toast perform?', snapshot)).toMatchObject({
+    status: 'reported_dishes',
+    dishIds: [first.dish_id],
+  });
+  expect(askDated('Show all dishes', snapshot)).toMatchObject({
+    status: 'reported_dishes',
+    dishIds: snapshot.dishes.map((dish) => dish.dish_id),
+  });
+  expect(askDated('How did an unrecorded dish perform?', snapshot)).toMatchObject({
+    status: 'abstained',
+    reason: 'unusable_evidence',
+  });
+});
+
+it('answers additional overview metrics from the signed evidence and labels absent orders', () => {
+  const snapshot = historicalReport();
+  snapshot.summary!.current.avg_interaction_time_seconds = { value: 0.001, status: 'NORMAL' };
+  expect(askDated('How long did diners interact on average?', snapshot)).toMatchObject({
+    status: 'reported_period',
+    focus: 'avg_interaction_time_seconds',
+    metrics: { avg_interaction_time_seconds: { value: 0.001 } },
+  });
+  expect(askDated('How many verified orders were on record?', snapshot)).toMatchObject({
+    status: 'reported_period',
+    focus: 'verified_orders',
+    metrics: { verified_orders: { value: null, status: 'MISSING' } },
+  });
+  expect(askDated('How much revenue did we make?', snapshot)).toMatchObject({
+    status: 'abstained',
+    reason: 'unsupported_question',
+  });
+  expect(askDated('How many openings on this dashboard?', snapshot)).toMatchObject({
+    status: 'reported_metric',
+    points: [{ label: 'Current period', value: 25 }],
+  });
+});
+
 it.each([
   {
     question: 'How many restaurant visits did we get?',
