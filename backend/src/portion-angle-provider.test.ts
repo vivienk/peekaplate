@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,9 +19,14 @@ vi.mock('cloudflare:workers', () => ({
 import { type AngleEnv, angleRoute, PortionAngleGenerator } from './portion-angle-provider';
 
 const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=',
+  'base64',
+);
+const output = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lS8AAAAASUVORK5CYII=',
   'base64',
 );
+const pngHash = createHash('sha256').update(png).digest('hex');
 const token = 'synthetic-angle-token-'.repeat(4);
 afterEach(() => vi.unstubAllGlobals());
 function setup(limit = '20') {
@@ -73,7 +79,7 @@ function setup(limit = '20') {
   let actor = makeActor();
   env.ANGLE_GENERATOR = { getByName: () => actor };
   const provider = vi.fn(async () =>
-    Response.json({ data: [{ b64_json: png.toString('base64'), media_type: 'image/png' }] }),
+    Response.json({ data: [{ b64_json: output.toString('base64'), media_type: 'image/png' }] }),
   );
   vi.stubGlobal('fetch', provider);
   const request = (id = 'a', bytes = png, auth = token, prefix = '') =>
@@ -137,7 +143,7 @@ describe('private angle generation', () => {
     expect(prompts[1]).toContain('45 degrees above the horizontal tabletop');
     s.restart();
     const replay = await angleRoute(s.request('a', png, token, 'three-quarter-45-v3-wide:'), s.env);
-    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(output);
     expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
     expect(s.provider).toHaveBeenCalledTimes(2);
   });
@@ -150,7 +156,7 @@ describe('private angle generation', () => {
     expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
     s.restart();
     const replay = await angleRoute(s.request(), s.env);
-    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(output);
     expect(
       (await angleRoute(s.request('a', Buffer.concat([png, Buffer.from('different')])), s.env))
         .status,
@@ -179,19 +185,189 @@ describe('private angle generation', () => {
     expect(s.provider).toHaveBeenCalledTimes(1);
     expect(s.bucket.put).not.toHaveBeenCalled();
   });
-  it('expires private cached images while retaining spend tombstones', async () => {
+  it('locks a dropped 200 response body and never resubmits it on ordinary retry', async () => {
+    const s = setup();
+    s.provider.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.error(new Error('disconnected after headers'));
+          },
+        }),
+      ),
+    );
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect(s.provider).toHaveBeenCalledOnce();
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'failed' });
+  });
+  it.each(['echo', 'truncated'])(
+    'rejects %s image bytes before caching a generated reference',
+    async (variant) => {
+      const s = setup();
+      const bytes = variant === 'echo' ? png : png.subarray(0, 16);
+      s.provider.mockResolvedValueOnce(
+        Response.json({ data: [{ b64_json: bytes.toString('base64'), media_type: 'image/png' }] }),
+      );
+      expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+      expect(s.bucket.put).not.toHaveBeenCalled();
+      expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'refused' });
+      expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    },
+  );
+  it('lets an owner retry a refused provider call and keeps the failure body private', async () => {
+    const s = setup();
+    s.provider.mockResolvedValueOnce(new Response('PRIVATE_PROVIDER_BODY', { status: 402 }));
+    const failed = await angleRoute(s.request(), s.env);
+    expect(failed.status).toBe(502);
+    expect(await failed.text()).not.toContain('PRIVATE');
+    expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'refused' }]);
+    s.restart();
+    const retried = await angleRoute(s.request(), s.env);
+    expect(retried.status).toBe(200);
+    expect(Buffer.from(await retried.arrayBuffer())).toEqual(output);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+    expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'ready' }]);
+    expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 2 });
+    // A ready receipt replays for free.
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
+  it('bounds owner retries per photo per UTC day and re-arms them the next day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-08T10:00:00Z'));
+      const s = setup();
+      s.provider.mockImplementation(async () => new Response('down', { status: 503 }));
+      const statuses = [];
+      for (let attempt = 0; attempt < 4; attempt += 1)
+        statuses.push((await angleRoute(s.request(), s.env)).status);
+      expect(statuses).toEqual([502, 502, 502, 429]);
+      expect(await (await angleRoute(s.request(), s.env)).json()).toEqual({
+        error: 'angle_retry_limit',
+      });
+      expect(s.provider).toHaveBeenCalledTimes(3);
+      vi.setSystemTime(new Date('2026-12-09T00:00:01Z'));
+      expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+      expect(s.provider).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('keeps uncertain, legacy and in-flight receipts locked so they are never paid twice', async () => {
+    const s = setup();
+    s.provider.mockRejectedValueOnce(new Error('timeout after send'));
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    // A thrown fetch may have been paid for: it stays 'failed', never 'refused'.
+    expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'failed' }]);
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    // A failure written before the 'refused' status existed has no recorded outcome.
+    s.db
+      .prepare("INSERT INTO attempts VALUES (?, ?, 'failed', ?, NULL)")
+      .run('b'.repeat(64), pngHash, Date.now());
+    expect((await angleRoute(s.request('b'), s.env)).status).toBe(409);
+    let release!: (value: Response) => void;
+    s.provider.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => (release = resolve)),
+    );
+    const inFlight = angleRoute(s.request('c'), s.env);
+    await vi.waitFor(() => expect(s.provider).toHaveBeenCalledTimes(2));
+    expect((await angleRoute(s.request('c'), s.env)).status).toBe(409);
+    release(
+      Response.json({ data: [{ b64_json: output.toString('base64'), media_type: 'image/png' }] }),
+    );
+    expect((await inFlight).status).toBe(200);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
+  it('reports the daily cap separately and does not spend budget on a refused retry', async () => {
+    const s = setup('1');
+    s.provider.mockResolvedValueOnce(new Response('down', { status: 503 }));
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    const capped = await angleRoute(s.request(), s.env);
+    expect(capped.status).toBe(429);
+    expect(await capped.json()).toEqual({ error: 'angle_budget_exhausted' });
+    expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'refused' });
+    expect(s.provider).toHaveBeenCalledTimes(1);
+  });
+  it('still replays a recovery image already recorded by the production gateway (PR #337 mapping)', async () => {
+    const s = setup();
+    const original = 'a'.repeat(64);
+    const recovery = `${original}:recovery:1`;
+    s.db.prepare("INSERT INTO attempts VALUES (?, ?, 'failed', ?, NULL)").run(original, pngHash, 1);
+    s.db
+      .prepare("INSERT INTO attempts VALUES (?, ?, 'ready', ?, 'image/png')")
+      .run(recovery, pngHash, Date.now());
+    s.db.prepare('INSERT INTO attempt_recoveries VALUES (?, ?)').run(original, recovery);
+    await s.bucket.put(`portion-angle-references/${recovery}`, output, {
+      httpMetadata: { contentType: 'image/png' },
+    });
+    const replay = await angleRoute(s.request(), s.env);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(output);
+    expect(s.provider).not.toHaveBeenCalled();
+  });
+  it.each(['failed', 'submitting', 'expired'])(
+    'does not unlock a %s receipt after retention',
+    async (status) => {
+      const s = setup();
+      s.db
+        .prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, NULL)')
+        .run('a'.repeat(64), pngHash, status, 1);
+      await s.actor.alarm();
+      expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+      expect(s.provider).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['refused', 'expired', 'expired_ready', null])(
+    'never spends again on a mapped operator recovery (%s)',
+    async (status) => {
+      const s = setup();
+      const key = 'a'.repeat(64);
+      const recovery = key + ':recovery:1';
+      s.db.prepare('INSERT INTO attempt_recoveries VALUES (?, ?)').run(key, recovery);
+      if (status)
+        s.db
+          .prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, NULL)')
+          .run(recovery, pngHash, status, 1);
+      expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+      expect(s.provider).not.toHaveBeenCalled();
+      expect(s.db.prepare('SELECT * FROM daily_budget').all()).toEqual([]);
+    },
+  );
+  it('expires private cached images and lets a later request regenerate the reference', async () => {
     const s = setup();
     expect((await angleRoute(s.request(), s.env)).status).toBe(200);
     s.db.exec('UPDATE attempts SET created_at = 0');
     await s.actor.alarm();
     expect(s.bucket.delete).toHaveBeenCalledTimes(1);
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'expired_ready' });
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
+  it('waits for receipt cleanup before allowing another attempt after a refusal', async () => {
+    const s = setup();
+    s.provider.mockResolvedValueOnce(new Response('down', { status: 503 }));
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    s.db.exec('UPDATE attempts SET created_at = 0');
+    let finishDelete!: () => void;
+    s.bucket.delete.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishDelete = resolve)),
+    );
+    const cleanup = s.actor.alarm();
     expect((await angleRoute(s.request(), s.env)).status).toBe(409);
     expect(s.provider).toHaveBeenCalledTimes(1);
+    finishDelete();
+    await cleanup;
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({
+      status: 'expired_refused',
+    });
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(s.provider).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('angle provider workerd integration', () => {
-  it('persists a real SQL receipt and R2 result through authenticated requests', async () => {
+  it('persists a real SQL receipt, an owner retry and R2 replay through authenticated requests', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'angle-workerd-'));
     const config = join(directory, 'wrangler.json');
     await writeFile(
@@ -203,7 +379,7 @@ describe('angle provider workerd integration', () => {
         vars: {
           PORTION_ANGLE_SERVICE_TOKEN: token,
           OPENROUTER_API_KEY: 'synthetic',
-          PORTION_ANGLE_DAILY_LIMIT: '1',
+          PORTION_ANGLE_DAILY_LIMIT: '2',
         },
         durable_objects: {
           bindings: [{ name: 'ANGLE_GENERATOR', class_name: 'PortionAngleGenerator' }],
@@ -236,9 +412,20 @@ describe('angle provider workerd integration', () => {
           headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': id.repeat(64) },
           body: png,
         });
+      const refused = await worker.fetch('http://fixture.test/v1/portion-angles', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': 'a'.repeat(64),
+          'x-test-provider-refusal': '503',
+        },
+        body: png,
+      });
+      expect(refused.status).toBe(502);
+      // The owner's retry of a definite provider failure re-reserves the same receipt.
       const first = await call('a');
       expect(first.status).toBe(200);
-      expect(Buffer.from(await first.arrayBuffer())).toEqual(png);
+      expect(Buffer.from(await first.arrayBuffer())).toEqual(output);
       expect((await call('a')).status).toBe(200);
       expect((await call('b')).status).toBe(429);
     } finally {

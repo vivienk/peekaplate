@@ -6664,3 +6664,29 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-08T18:12:27.235Z","exitCode":1}
+```
+
+```json
+{"kind":"resolution","references":{"check":"test","timestamp":"2026-12-08T18:12:27.235Z","exitCode":1},"status":"resolved","cause":"scripts/generate-fixture-portions.test.mjs pins the SHA-256 of portion_ingestion.py; adding the allowlisted angle failure reason changed the pipeline source, so the PR147 fixture export was stale.","fix":"Regenerated frontend/diner/src/menu/fixture-assets/portion-fixtures.json with node scripts/generate-fixture-portions.mjs; only pipeline_sha256 changed, every ready portion identity and byte is unchanged.","regression":"node scripts/generate-fixture-portions.mjs --check and the full pnpm verify test pass."}
+```
+
+### 2026-12-11 — PR #339 review regressions (resolved)
+
+Concurrent preview calls started two processors, and cleanup unlocked uncertain
+receipts. The conditional R2 claim, stale-owner guard and outcome-specific expiry
+pass the owner-portion-preview and portion-angle-provider regressions. The workerd
+fixture now persists its marker. The production preflight test rejected the
+original shared database template and covers unresolved and staging bindings.
+
+### 2026-12-11 — Review follow-up on interrupted image requests
+
+A dropped HTTP 200 response body permitted a second submission. Echoed and
+truncated images were cached. A replacement preview could also be overwritten
+on either terminal write. The gateway now waits for the complete response,
+rejects unchanged input and checks image structure. The preview uses one
+conditional record for its claim and terminal state. Regression cases are in
+portion-angle-provider.test.ts and owner-portion-preview.test.ts.

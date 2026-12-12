@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "0fbde8d9a472a6f7aa927243be16d6154385aa483ff076667dc00f1f172a43c1"
+      "sourceFingerprint": "ef087f5d98523eaa23fdff49fa90a11bdb54ad35c39c3aa4321a01b77ebd8341"
     },
     {
       "id": "tokens",
@@ -296,7 +296,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/diner/src/menu/verifiedImage.ts",
         "frontend/diner/src/menu/publishedModel3d.ts",
         "frontend/diner/src/menu/privateAssetTransport.ts",
-        "frontend/diner/src/menu/privateAssetTransport.test.ts"
+        "frontend/diner/src/menu/privateAssetTransport.test.ts",
+        "frontend/diner/src/indexHtml.test.ts"
       ],
       "adrs": [
         "docs/adr/0004-visual-tiers.md"
@@ -305,12 +306,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8b38adf860b96e82e3f0f1dad90fb39d5a2062fab2c46c54b66dd7183b2b4b0c"
+      "sourceFingerprint": "3f099467087357797f7a1941d9462a7bad08fcd3efa33dc08e47402ce5d77fb4"
     },
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D uploads run independently of text saves and ingredient review, preserving edits with upload progress. Continue saves all edits; reopen to approve the photo-bound preview.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs and shows the last failure reason. Continue saves all edits; reopen to approve the photo-bound preview.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -512,7 +513,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/publish/draft-assets.test.ts",
         "frontend/console/src/owner-menu/PortionSurfacePreview.tsx",
         "frontend/console/src/owner-dashboard/report-summary.ts",
-        "frontend/console/src/owner-dashboard/report-summary.test.tsx"
+        "frontend/console/src/owner-dashboard/report-summary.test.tsx",
+        "frontend/console/src/owner/workspace-load.ts",
+        "frontend/console/src/owner/workspace-load.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -523,12 +526,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "980ba122388bda075b7c240ca3479872a6695080436f5df0b932bbc7bbb8c34f"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, and select automatic references explicitly. Approval/export require the active saved photo.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. Production configs mirror live flags, bindings and logs (CI guard); distinct origin, storage, Queue and audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, select automatic references explicitly and persist typed failures. Approval/export require the active saved photo.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -813,7 +816,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/portion-angle-provider.ts",
         "backend/src/portion-angle-provider.test.ts",
         "backend/src/portion-angle-provider.workerd-harness.ts",
-        "migrations/20261201010000_private_photo_preview_drafts.sql"
+        "migrations/20261201010000_private_photo_preview_drafts.sql",
+        "backend/src/ingredient-artwork-autogen.test.ts",
+        "docs/production-angle-provider.md"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -827,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "9d75940fc8134d0db915a4cd5416263f80bfd548ca136264dde89ce62fc4410e"
     },
     {
       "id": "database",
@@ -981,7 +986,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "scripts/staging-secrets.test.mjs",
         "docs/production-release.md",
         "scripts/playwright-summary.mjs",
-        "scripts/playwright-summary.test.mjs"
+        "scripts/playwright-summary.test.mjs",
+        "scripts/check-production-config.mjs",
+        "scripts/check-production-config.test.mjs"
       ],
       "adrs": [
         "docs/adr/0007-delivery-and-recovery.md",
@@ -992,7 +999,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "58f063e4f8f4a8d4d9cbe8b44a2585edd380348b057d3747f8219248d40d5a94"
+      "sourceFingerprint": "24903f1e4e968e938698c30e1bc54c54a9078bb50827750a484951b3bcb2cdd3"
     },
     {
       "id": "agents",
@@ -1200,7 +1207,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_ingredient_icon_service.py",
         "processing/src/peekaplate_processing/ingredient_openrouter.py",
         "processing/tests/test_ingredient_openrouter.py",
-        "scripts/probe-ingredient-openrouter.py"
+        "scripts/probe-ingredient-openrouter.py",
+        "processing/tests/test_angle_retry.py"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -1209,7 +1217,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "8ab4b07b962f515220bb1c56654a985eebe58aa89ee472d02fd3369c51d05267"
+      "sourceFingerprint": "e2f9f09cbf7a040a800c191a37267d2096e4e68e11694af35c59a88cdfd9c0f3"
     },
     {
       "id": "assets",
@@ -1244,65 +1252,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "console"
-      ],
-      "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
-      "files": [
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Verify the production owner flow and keep approval/publication explicit."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Apply PR292 full-serving three-quarter reference standard to new generated compositions: approximately 45 degrees above the tabletop in the generated image itself, preserved serving vessel, empty margins and real alpha. Reject subjects clipped at the frame edge. Version angle request identity without resetting budget receipts.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "processing/src/peekaplate_processing/angle_normalization.py",
-        "processing/src/peekaplate_processing/portion_ingestion.py"
-      ],
-      "next": "Verify real-photo generation against the original and selected reference before owner approval and QA publication."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "console",
-        "diner"
-      ],
-      "summary": "The scheduler validates private artwork and approves exact labels in hash-verified published menus. The optional Luna image fallback claims one separately metered call per published label after an explicit extractor failure. Artwork does not change recipes, allergens, or menu publication.",
-      "files": [
-        "backend/src/ingredient-artwork-autogen.ts",
-        "backend/src/ingredient-artwork-luna.ts",
-        "backend/src/ingredient-artwork.ts",
-        "backend/src/owner-prepare.integration.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Apply the fallback reservation migration before deploying the extractor and API. Verify the existing owner AI project's image-tool access, then enable the exact QA scope and check published artwork."
-    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1389,6 +1338,73 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-08",
+      "modules": [
+        "backend",
+        "processing",
+        "console",
+        "contracts"
+      ],
+      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-2xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and operator recovery mappings already in the production gateway (attempt_recoveries) are read-only for replay. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "processing/src/peekaplate_processing/angle_normalization.py",
+        "processing/src/peekaplate_processing/portion_service.py",
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/owner-menu-routes.ts",
+        "packages/contracts/src/portion.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-menu/jobs.ts"
+      ],
+      "next": "Deploy gateway, then processor, then API, then console; verify one known refusal and one ambiguous locked receipt separately. A run still dies 30s after its tab closes: move completion to a Queue or Durable Object."
+    },
+    {
+      "date": "2026-12-08",
+      "modules": [
+        "backend",
+        "delivery"
+      ],
+      "summary": "Production templates check expected settings and leave the dedicated database ID to the operator. Required settings include owner workflow, portion host and extraction enabled, PORTION_SERVICE_URL, live non-secret vars, secret names and Workers Logs. scripts/check-production-config.mjs (node test and CI quality step) fails on disabled flags or logs, dropped bindings or secret names, or secret names in vars.",
+      "files": [
+        "backend/wrangler.production.jsonc",
+        "backend/wrangler.extraction.production.jsonc",
+        "backend/wrangler.ocr.production.jsonc",
+        "scripts/check-production-config.mjs",
+        ".github/workflows/ci.yml",
+        "docs/production-release.md"
+      ],
+      "next": "Before a deploy from these files, confirm OWNER_REPORT_DISPLAY_ACTIONS_ENABLED, PRODUCTION_OBSERVATION_PROVENANCE_ENABLED and the dedicated HYPERDRIVE ID against the dashboard. Run the production config checker with --release."
+    },
+    {
+      "date": "2026-12-08",
+      "modules": [
+        "backend",
+        "console",
+        "diner"
+      ],
+      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; '-free' excludes only the adjacent term; the diner title is neutral.",
+      "files": [
+        "backend/src/ingredient-artwork-autogen.ts",
+        "frontend/console/src/owner/workspace-load.ts",
+        "frontend/console/src/owner-menu/dishForm.ts",
+        "frontend/diner/index.html"
+      ],
+      "next": "Measure a cold production owner load after deploy; re-arm labels marked failed once ING-8 has a sweeper."
+    },
+    {
+      "date": "2026-12-11",
+      "modules": [
+        "backend"
+      ],
+      "summary": "A single conditional record holds the active preview or its result. Completion cannot overwrite a new claim. Broken provider transfers remain locked. Echoes and incomplete image containers are rejected. Old ambiguous receipts stay locked and operator recoveries only replay. Production release checks require a dedicated, resolved database binding.",
+      "files": [
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/portion-angle-provider.ts",
+        "backend/wrangler.production.jsonc"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch before release."
     }
   ]
 }

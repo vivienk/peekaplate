@@ -190,14 +190,10 @@ describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
     expect(codes(['coconut-milk'])).toEqual([]);
     expect(codes(['wheat-free flour'])).toEqual([]);
     expect(codes(['egg-free mayo'])).toEqual([]);
-    expect(codes(['Egg and dairy free mayo'])).toEqual([]);
-    expect(codes(['Milk or egg free glaze'])).toEqual([]);
-    expect(codes(['Egg and tree nuts free mayo'])).toEqual([]);
-    expect(codes(['Egg or crustacean shellfish free glaze'])).toEqual([]);
     expect(codes(['Gluten and dairy free bread'])).toEqual([]);
+    expect(codes(['Gluten, dairy and tree nuts free brownie'])).toEqual([]);
     expect(codes(['Mayo without egg or dairy'])).toEqual([]);
     expect(codes(['Gluten and dairy free wheat starch'])).toEqual(['wheat']);
-    expect(codes(['Egg and dairy free tahini'])).toEqual(['sesame']);
     expect(codes(['Constructor-free tahini'])).toEqual(['sesame']);
     expect(codes(['Gluten free bread', 'Dairy-free cheese', 'No nuts', 'Vegan mayo'])).toEqual([]);
     expect(codes(['Rice_flour', 'Oat / milk'])).toEqual([]);
@@ -210,6 +206,31 @@ describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
     expect(codes(['Gluten-free wheat starch'])).toEqual(['wheat']);
     expect(codes(['Lactose-free milk'])).toEqual(['milk']);
     expect(codes(['Plant-based cheddar cheese'])).toEqual([]);
+  });
+
+  it('excludes only the term next to free/no, not an earlier food joined by and/or (MR-3)', () => {
+    // A "-free" qualifier binds to the term written next to it: these dishes still contain X.
+    expect(codes(['shrimp and gluten-free pasta'])).toEqual(['crustacean shellfish']);
+    expect(codes(['tuna and egg-free mayo'])).toEqual(['fish']);
+    expect(codes(['shrimp or dairy-free sauce'])).toEqual(['crustacean shellfish']);
+    expect(codes(['Fish and gluten-free chips'])).toEqual(['fish']);
+    // Egg, milk and fish are also foods, so a joined "-free" list may not rule them out; the
+    // owner removes an unneeded suggestion, while a missed allergen is not recoverable.
+    expect(codes(['Egg and dairy free mayo'])).toEqual(['egg']);
+    expect(codes(['Milk or egg free glaze'])).toEqual(['milk']);
+    expect(codes(['Egg and tree nuts free mayo'])).toEqual(['egg']);
+    expect(codes(['Egg or crustacean shellfish free glaze'])).toEqual(['egg']);
+    expect(codes(['Egg and dairy free tahini'])).toEqual(['egg', 'sesame']);
+  });
+
+  it('keeps single and leading exclusions working (MR-3 regressions, #312 cases)', () => {
+    expect(codes(['gluten-free pasta'])).toEqual([]);
+    expect(codes(['dairy-free cheese'])).toEqual([]);
+    expect(codes(['no nuts'])).toEqual([]);
+    expect(codes(['nut-free brownie'])).toEqual([]);
+    expect(codes(['Shrimp with no nuts'])).toEqual(['crustacean shellfish']);
+    expect(codes(['Mayo without egg or dairy with salmon'])).toEqual(['fish']);
+    expect(codes(['Pasta without cheese and eggs'])).toEqual(['wheat']);
   });
 
   it('suggests each supported allergen when its own name is the ingredient', () => {
