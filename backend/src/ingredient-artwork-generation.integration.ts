@@ -92,42 +92,6 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     );
     return { venue, job };
   }
-  it.each(['upload', 'background'] as const)(
-    '%s waits for dish confirmation and stops after confirmation is removed',
-    async (mode) => {
-      const { venue, job } = await seed(['coconut', 'lentil']);
-      const provider = vi.fn(async (_url: unknown, init?: RequestInit) =>
-        Response.json({ ...asset, label: JSON.parse(String(init?.body)).label }),
-      );
-      const generate = () =>
-        generateNextCandidate(
-          db,
-          mode === 'upload' ? actor : null,
-          venue,
-          mode === 'upload' ? job : null,
-          env,
-          provider,
-        );
-      await admin.query(
-        "UPDATE app_private.dish_drafts SET verification_status='not_verified' WHERE tenant_id=$1",
-        [venue],
-      );
-      expect(await generate()).toBe(false);
-      expect(provider).not.toHaveBeenCalled();
-      expect(await listCandidates(db, actor, venue, env)).toEqual([]);
-      await admin.query(
-        "UPDATE app_private.dish_drafts SET verification_status='verified' WHERE tenant_id=$1",
-        [venue],
-      );
-      expect(await generate()).toBe(true);
-      await admin.query(
-        "UPDATE app_private.dish_drafts SET verification_status='not_verified' WHERE tenant_id=$1",
-        [venue],
-      );
-      expect(await generate()).toBe(false);
-      expect(provider).toHaveBeenCalledTimes(1);
-    },
-  );
   it('generates once, retains private bytes, and publishes only after explicit approval', async () => {
     const { venue, job } = await seed();
     const provider = vi.fn(async () => Response.json(asset));
@@ -182,6 +146,42 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
       const result = await claimCandidate(db, actor, venue, job);
       if (ingredients?.length) expect(result).toMatchObject({ label: 'chickpea' });
       else expect(result).toBeNull();
+    },
+  );
+  it.each(['upload', 'background'] as const)(
+    '%s waits for dish confirmation and stops after confirmation is removed',
+    async (mode) => {
+      const { venue, job } = await seed(['coconut', 'lentil']);
+      const provider = vi.fn(async (_url: unknown, init?: RequestInit) =>
+        Response.json({ ...asset, label: JSON.parse(String(init?.body)).label }),
+      );
+      const generate = () =>
+        generateNextCandidate(
+          db,
+          mode === 'upload' ? actor : null,
+          venue,
+          mode === 'upload' ? job : null,
+          env,
+          provider,
+        );
+      await admin.query(
+        "UPDATE app_private.dish_drafts SET verification_status='not_verified' WHERE tenant_id=$1",
+        [venue],
+      );
+      expect(await generate()).toBe(false);
+      expect(provider).not.toHaveBeenCalled();
+      expect(await listCandidates(db, actor, venue, env)).toEqual([]);
+      await admin.query(
+        "UPDATE app_private.dish_drafts SET verification_status='verified' WHERE tenant_id=$1",
+        [venue],
+      );
+      expect(await generate()).toBe(true);
+      await admin.query(
+        "UPDATE app_private.dish_drafts SET verification_status='not_verified' WHERE tenant_id=$1",
+        [venue],
+      );
+      expect(await generate()).toBe(false);
+      expect(provider).toHaveBeenCalledTimes(1);
     },
   );
   it('can generate existing draft labels without an ingestion-time placeholder', async () => {
