@@ -40,17 +40,23 @@ export default {
       } as ExtractionHostEnv);
     };
     try {
+      const objects = new Map<string, Uint8Array>([['source', source]]);
       const record = await processPrivateDishPhoto({
         env: {
           EXTRACTION_SERVICE_URL: 'https://synthetic.invalid/extract',
           EXTRACTION_SERVICE_SECRET: secret,
         } as Bindings,
         bucket: {
-          get: async (key: string) =>
-            key === 'source'
-              ? { size: source.byteLength, arrayBuffer: async () => source.buffer }
-              : null,
-          put: async () => {},
+          get: async (key: string) => {
+            const value = objects.get(key);
+            return value ? { size: value.byteLength, arrayBuffer: async () => value.buffer } : null;
+          },
+          put: async (key: string, value: string) => {
+            objects.set(key, new TextEncoder().encode(value));
+          },
+          delete: async (key: string) => {
+            objects.delete(key);
+          },
         } as unknown as NonNullable<Bindings['INGESTION_REPORTS_BUCKET']>,
         venueId: '00000000-0000-4000-8000-000000000001',
         draftId: '00000000-0000-4000-8000-000000000002',

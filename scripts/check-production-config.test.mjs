@@ -10,7 +10,7 @@ const edited = (target, change) => (path) => {
   return JSON.stringify(config);
 };
 
-test('the committed production configs match the live flags, bindings and logs', () => {
+test('the production templates retain required flags, bindings and logs', () => {
   assert.deepEqual(checkProductionConfigs(real), []);
 });
 
@@ -75,6 +75,15 @@ for (const [name, file, change, expected] of [
     'ANGLE_GENERATOR',
   ],
   [
+    'production uses the staging database',
+    'backend/wrangler.production.jsonc',
+    (c) =>
+      (c.hyperdrive[0].id = parseJsonc(
+        real('backend/wrangler.jsonc'),
+      ).env.staging.hyperdrive[0].id),
+    'HYPERDRIVE',
+  ],
+  [
     'database binding dropped',
     'backend/wrangler.production.jsonc',
     (c) => delete c.hyperdrive,
@@ -92,3 +101,17 @@ for (const [name, file, change, expected] of [
     assert.equal(problems.length, 1, problems.join('\n'));
     assert.match(problems[0], new RegExp(`^${file.replaceAll('.', '\\.')}: .*${expected}`));
   });
+
+test('release preflight requires a resolved production-only Hyperdrive ID', () => {
+  const path = 'backend/wrangler.production.jsonc';
+  assert.match(checkProductionConfigs(real, true).join(' '), /HYPERDRIVE/);
+  assert.deepEqual(
+    checkProductionConfigs(
+      edited(path, (c) => {
+        c.hyperdrive[0].id = 'a'.repeat(32);
+      }),
+      true,
+    ),
+    [],
+  );
+});

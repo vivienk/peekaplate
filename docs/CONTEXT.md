@@ -832,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "6d910f960c4a45c1cab59eb78e222b88ae3bae78de9d96c602bc502460ac4bb8"
+      "sourceFingerprint": "eb28410c0c0a912f8126be2e80c34f5e08d56e93f0d0de2b58dc7c940f9a44f5"
     },
     {
       "id": "database",
@@ -999,7 +999,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "8b134d0b3ddea1ee67250cd9b1d444257732ac04a0b42af67cfee12f6e6a78fd"
+      "sourceFingerprint": "24903f1e4e968e938698c30e1bc54c54a9078bb50827750a484951b3bcb2cdd3"
     },
     {
       "id": "agents",
@@ -1255,24 +1255,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "console",
-        "diner"
-      ],
-      "summary": "The scheduler validates private artwork and approves exact labels in hash-verified published menus. The optional Luna image fallback claims one separately metered call per published label after an explicit extractor failure. Artwork does not change recipes, allergens, or menu publication.",
-      "files": [
-        "backend/src/ingredient-artwork-autogen.ts",
-        "backend/src/ingredient-artwork-luna.ts",
-        "backend/src/ingredient-artwork.ts",
-        "backend/src/owner-prepare.integration.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Apply the fallback reservation migration before deploying the extractor and API. Verify the existing owner AI project's image-tool access, then enable the exact QA scope and check published artwork."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Browser tests cover read-only retry after metadata failure or a stale surface token, preserving unsaved fields and rendering verified test layers. Save-conflict copy preserves the open editor.",
@@ -1365,7 +1347,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-2xx, unusable image, cache write) as refused and re-reserves it, or an expired receipt, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and operator recovery mappings already in the production gateway (attempt_recoveries) are read-only for replay. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, writes a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
+      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-2xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and operator recovery mappings already in the production gateway (attempt_recoveries) are read-only for replay. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "processing/src/peekaplate_processing/angle_normalization.py",
@@ -1376,7 +1358,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "frontend/console/src/owner-menu/jobs.ts"
       ],
-      "next": "Deploy gateway, then processor, then API, then console; retry one photo that failed on 2026-12-01 and confirm a single paid call. A run still dies 30s after its tab closes: move completion to a Queue or Durable Object."
+      "next": "Deploy gateway, then processor, then API, then console; verify one known refusal and one ambiguous locked receipt separately. A run still dies 30s after its tab closes: move completion to a Queue or Durable Object."
     },
     {
       "date": "2026-12-08",
@@ -1384,7 +1366,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "delivery"
       ],
-      "summary": "Production Wrangler configs mirror the live Workers: owner workflow, portion host and extraction enabled, PORTION_SERVICE_URL, live non-secret vars, secret names and Workers Logs. scripts/check-production-config.mjs (node test and CI quality step) fails on disabled flags or logs, dropped bindings or secret names, or secret names in vars.",
+      "summary": "Production templates check expected settings and leave the dedicated database ID to the operator. Required settings include owner workflow, portion host and extraction enabled, PORTION_SERVICE_URL, live non-secret vars, secret names and Workers Logs. scripts/check-production-config.mjs (node test and CI quality step) fails on disabled flags or logs, dropped bindings or secret names, or secret names in vars.",
       "files": [
         "backend/wrangler.production.jsonc",
         "backend/wrangler.extraction.production.jsonc",
@@ -1393,7 +1375,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         ".github/workflows/ci.yml",
         "docs/production-release.md"
       ],
-      "next": "Before a deploy from these files, confirm OWNER_REPORT_DISPLAY_ACTIONS_ENABLED, PRODUCTION_OBSERVATION_PROVENANCE_ENABLED and the committed HYPERDRIVE id (config peekaplate-staging-postgres) against the dashboard."
+      "next": "Before a deploy from these files, confirm OWNER_REPORT_DISPLAY_ACTIONS_ENABLED, PRODUCTION_OBSERVATION_PROVENANCE_ENABLED and the dedicated HYPERDRIVE ID against the dashboard. Run the production config checker with --release."
     },
     {
       "date": "2026-12-08",
@@ -1410,6 +1392,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/diner/index.html"
       ],
       "next": "Measure a cold production owner load after deploy; re-arm labels marked failed once ING-8 has a sweeper."
+    },
+    {
+      "date": "2026-12-11",
+      "modules": [
+        "backend"
+      ],
+      "summary": "One pending photo claim wins per preview. Old ambiguous receipts stay locked and operator recoveries only replay. Production release checks require a dedicated, resolved database binding.",
+      "files": [
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/portion-angle-provider.ts",
+        "backend/wrangler.production.jsonc"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch before release."
     }
   ]
 }

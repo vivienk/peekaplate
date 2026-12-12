@@ -90,15 +90,26 @@ function fixture(overrides: Partial<Bindings> = {}, failed = false) {
         }),
       ),
     );
-  const put = vi.fn(async (key: string, value: string | ArrayBuffer | ArrayBufferView) => {
-    const bytes =
-      typeof value === 'string'
-        ? new TextEncoder().encode(value)
-        : value instanceof ArrayBuffer
-          ? new Uint8Array(value)
-          : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    values.set(key, bytes);
-  });
+  const put = vi.fn(
+    async (
+      key: string,
+      value: string | ArrayBuffer | ArrayBufferView,
+      opts?: { onlyIf?: { etagDoesNotMatch?: string; etagMatches?: string } },
+    ) => {
+      const current = values.get(key);
+      if (opts?.onlyIf?.etagDoesNotMatch === '*' && current) return null;
+      if (opts?.onlyIf?.etagMatches && (!current || opts.onlyIf.etagMatches !== sha(current)))
+        return null;
+      const bytes =
+        typeof value === 'string'
+          ? new TextEncoder().encode(value)
+          : value instanceof ArrayBuffer
+            ? new Uint8Array(value)
+            : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      values.set(key, bytes);
+      return { etag: sha(bytes) };
+    },
+  );
   return {
     env: {
       EXTRACTION_SERVICE_URL: 'https://extract.example.test/',
@@ -109,7 +120,11 @@ function fixture(overrides: Partial<Bindings> = {}, failed = false) {
       get: vi.fn(async (key: string) => {
         const bytes = values.get(key);
         return bytes
-          ? { size: bytes.byteLength, arrayBuffer: async () => Uint8Array.from(bytes).buffer }
+          ? {
+              etag: sha(bytes),
+              size: bytes.byteLength,
+              arrayBuffer: async () => Uint8Array.from(bytes).buffer,
+            }
           : null;
       }),
       put,
@@ -369,6 +384,54 @@ describe('private portion service transport', () => {
     expect(base.bucket.put).toHaveBeenCalledWith(
       `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`,
       expect.any(String),
+    );
+  });
+  it.each([false, true])(
+    'claims one run for simultaneous requests, including a stale marker (%s)',
+    async (stale) => {
+      const input = fixture();
+      const key = previewKey(id(1), id(2), id(3), sourceHash);
+      if (stale)
+        await input.bucket.put(
+          key + '/pending.json',
+          JSON.stringify({
+            status: 'processing',
+            dish_id: id(2),
+            draft_revision_id: id(3),
+            photo_sha256: sourceHash,
+            started_at: new Date(1).toISOString(),
+          }),
+        );
+      const fetcher = vi.fn(async () => Response.json(readyPayload()));
+      vi.stubGlobal('fetch', fetcher);
+      const result = await Promise.all([
+        processPrivateDishPhoto(input),
+        processPrivateDishPhoto(input),
+      ]);
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(result.map((r) => r.status).sort()).toEqual(['needs_review', 'processing']);
+      expect(await input.bucket.get?.(key + '/pending.json')).toBeNull();
+    },
+  );
+  it('leaves a newer run intact when a superseded processor finishes', async () => {
+    const input = fixture();
+    const key = previewKey(id(1), id(2), id(3), sourceHash);
+    const marker = key + '/pending.json';
+    const newer = JSON.stringify({
+      status: 'processing',
+      dish_id: id(2),
+      draft_revision_id: id(3),
+      photo_sha256: sourceHash,
+      started_at: new Date(Date.now() + 1000).toISOString(),
+    });
+    vi.stubGlobal('fetch', async () => {
+      await input.bucket.put(marker, newer);
+      return Response.json(readyPayload());
+    });
+    await expect(processPrivateDishPhoto(input)).rejects.toThrow();
+    expect(await input.bucket.get?.(key + '/record.json')).toBeNull();
+    expect(new TextDecoder().decode(await (await input.bucket.get?.(marker))?.arrayBuffer())).toBe(
+      newer,
     );
   });
   it('answers a retry during an in-flight generation with processing instead of a second run', async () => {

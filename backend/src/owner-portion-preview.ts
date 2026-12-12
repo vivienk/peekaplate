@@ -89,7 +89,7 @@ export async function readPortionProgress(
   bucket: Pick<Bucket, 'get'>,
   key: string,
   now = Date.now(),
-): Promise<(PortionProgress & { fresh: boolean }) | null> {
+): Promise<(PortionProgress & { fresh: boolean; etag: string | undefined }) | null> {
   if (!bucket.get) throw new Error('storage_unavailable');
   const item = await bucket.get(`${key}/pending.json`);
   if (!item) return null;
@@ -105,7 +105,7 @@ export async function readPortionProgress(
     !/^[a-f0-9]{64}$/.test(value.photo_sha256)
   )
     throw new Error('invalid_record');
-  return { ...value, fresh: now - started < PENDING_PORTION_TTL_MS };
+  return { ...value, etag: item.etag, fresh: now - started < PENDING_PORTION_TTL_MS };
 }
 
 /** Owner-visible state: an in-flight run, the saved record, or an interrupted run. */
@@ -115,7 +115,7 @@ export async function readPortionState(
 ): Promise<PrivatePreview | PortionProgress | null> {
   const progress = await readPortionProgress(bucket, key);
   if (progress?.fresh) {
-    const { fresh: _fresh, ...state } = progress;
+    const { fresh: _fresh, etag: _etag, ...state } = progress;
     return state;
   }
   const record = await readPrivatePortion(bucket, key);
@@ -304,20 +304,34 @@ export async function processPrivateDishPhoto(input: {
   // Another request (another tab, or the editor before a reload) is generating this photo.
   const inFlight = await readPortionProgress(bucket, key);
   if (inFlight?.fresh) {
-    const { fresh: _fresh, ...progress } = inFlight;
+    const { fresh: _fresh, etag: _etag, ...progress } = inFlight;
     return progress;
   }
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
-  const previous = await readPrivatePortion(bucket, key).catch(() => null);
-  // A new run replaces the last failure; a cut-off run then reads as interrupted.
-  if (previous?.status === 'failed') await bucket.delete?.(`${key}/record.json`);
-  await bucket.put(
-    `${key}/pending.json`,
-    JSON.stringify({ status: 'processing', ...identity, started_at: new Date().toISOString() }),
-  );
+  // A check followed by an unconditional write lets two tabs start the same paid job.
+  // Only replace an interrupted run if its marker has not changed since the read.
+  const markerKey = `${key}/pending.json`;
+  const progress: PortionProgress = {
+    status: 'processing',
+    ...identity,
+    started_at: new Date().toISOString(),
+  };
+  const claim = await bucket.put(markerKey, JSON.stringify(progress), {
+    onlyIf: inFlight?.etag ? { etagMatches: inFlight.etag } : { etagDoesNotMatch: '*' },
+  });
+  if (claim === null) return (await readPortionState(bucket, key)) ?? progress;
+  const ownsMarker = async () => {
+    const current = await readPortionProgress(bucket, key);
+    return current?.fresh && current.started_at === progress.started_at;
+  };
   let stage: PortionProcessingError['stage'] = 'config';
   const controller = new AbortController();
   try {
+    // The first request may have completed between the initial read and this claim.
+    const completed = await readReady();
+    if (completed) return completed;
+    if ((await readPrivatePortion(bucket, key))?.status === 'failed')
+      await bucket.delete?.(`${key}/record.json`);
     return await generate();
   } catch (error) {
     const failure = failureFor(error, stage, controller.signal.aborted);
@@ -328,11 +342,12 @@ export async function processPrivateDishPhoto(input: {
       failureReason: failure.reason,
       message: 'Processing failed; original photo retained.',
     };
-    if (!(await readReady().catch(() => null)))
+    if ((await ownsMarker().catch(() => false)) && !(await readReady().catch(() => true)))
       await bucket.put(`${key}/record.json`, JSON.stringify(failed)).catch(() => {});
     throw failure;
   } finally {
-    await Promise.resolve(bucket.delete?.(`${key}/pending.json`)).catch(() => {});
+    if (await ownsMarker().catch(() => false))
+      await Promise.resolve(bucket.delete?.(markerKey)).catch(() => {});
   }
 
   async function generate(): Promise<PrivatePreview> {
@@ -512,6 +527,7 @@ export async function processPrivateDishPhoto(input: {
     stage = 'storage';
     const completed = await readReady();
     if (completed) return completed;
+    if (!(await ownsMarker())) throw new Error('processing_interrupted');
     for (const layer of privateLayers) {
       await bucket.put(`${key}/${layer.filename}`, layer.bytes.buffer as ArrayBuffer, {
         httpMetadata: {
@@ -521,6 +537,7 @@ export async function processPrivateDishPhoto(input: {
     }
     const serialized = JSON.stringify(record);
     if (new TextEncoder().encode(serialized).byteLength > 24_000) throw new Error('invalid_record');
+    if (!(await ownsMarker())) throw new Error('processing_interrupted');
     await bucket.put(`${key}/record.json`, serialized);
     return record;
   }

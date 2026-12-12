@@ -172,24 +172,22 @@ a controlled retry; synthetic tests do not establish the production root cause.
 
 ## Owner retries
 
-Before this change any failed receipt made every retry of that draft/photo/source
-return HTTP 409 for good, so photos that failed during the 2026-12-01 provider
-outage could only be fixed by uploading a new photo. This owner-facing retry is the
-path for that; it needs no operator environment variable.
+A new Generate request can retry a known failure without an operator override.
+The API claims one pending marker per preview using a conditional R2 write.
+Concurrent requests see processing. A retry can replace a stale marker only if
+its ETag still matches.
 
-- A receipt whose outcome is known is marked `refused` instead of `failed`: the
-  request never left the Worker, the provider answered non-2xx, it returned an
-  unusable image, or the private cache write failed. The owner's next Generate may
-  re-reserve a `refused` receipt, or an `expired` one (older than seven days).
-- A thrown fetch (timeout or reset after sending), a legacy `failed` receipt written
-  before `refused` existed and an in-flight (`submitting`) receipt stay locked with
-  HTTP 409 `angle_attempt_unavailable` until they expire, so an uncertain call is
-  never paid for twice. Nothing is stored beyond the status: no source bytes,
-  credentials or provider bodies.
+- A known failure is marked `refused` when the request never left the Worker,
+  the provider answered non-2xx, returned an unusable image, or the private cache write failed.
+  An owner can retry that outcome. After seven days, normal receipts marked
+  `expired_ready` or `expired_refused` also allow regeneration.
+- A timeout after sending, a legacy failure, an in-flight attempt and an
+  undifferentiated `expired` receipt remain blocked with HTTP 409 even after cleanup.
+  Expiry cannot prove whether the call was billed. A mapped operator recovery
+  can only replay a matching ready image. It cannot reserve another attempt.
 - Retries are bounded to two per photo per UTC day (`attempt_retries`) and still
   count against `PORTION_ANGLE_DAILY_LIMIT`. A capped retry returns HTTP 429
-  `angle_retry_limit` ("Retry limit reached for this photo today"). A refused retry
-  spends nothing.
+  `angle_retry_limit` ("Retry limit reached for this photo today"). A retry blocked by the limit spends nothing.
 - Compatibility with the production gateway: it already holds operator recovery
   mappings (`attempt_recoveries`, original key to recovery attempt) written by the
   separate operator-recovery change in PR #337. This code only creates that table if

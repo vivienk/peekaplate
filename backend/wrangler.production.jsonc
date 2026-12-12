@@ -108,16 +108,14 @@
       "persist": true
     }
   },
-  // The live API binds Hyperdrive config "peekaplate-staging-postgres" (intentional: one shared
-  // database). Its id is the non-secret one recorded in docs/operations.md and used by staging.
-  // Without this block a deploy from this file would remove the live binding.
+  // In an operator copy, supply the verified production binding before a dry run.
+  // Never use the staging database ID (ADR 0012).
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "bef46ec5f5044d0ea5f9e48450895b64"
+      "id": "SET_VERIFIED_PRODUCTION_HYPERDRIVE_ID"
     }
   ],
-  // Mirrors the live production Worker (2026-12-04 dashboard). RELEASE_SHA is set per deploy.
   "vars": {
     "APP_ENV": "production",
     "INGREDIENT_ARTWORK_ENABLED": "true",

@@ -81,9 +81,8 @@ export const maxRetriesPerKeyPerDay = 2;
 // One global coordinator atomically reserves spend before any network call. Receipts
 // survive restarts and replays never spend. An owner retry may re-reserve a receipt only
 // when its outcome is known: status 'refused' (the request never left, the provider
-// answered non-2xx or sent an unusable image, or the cache write failed) or 'expired'.
-// A thrown fetch (timeout, reset), an in-flight attempt and a receipt written before this
-// status existed stay 'failed'/'submitting': an ambiguous call is never paid for twice.
+// answered non-2xx or sent an unusable image, or the cache write failed) or
+// 'expired_ready' (a cached success was removed). Ambiguous receipts stay locked.
 export class PortionAngleGenerator extends DurableObject<AngleEnv> {
   constructor(ctx: DurableObjectState, env: AngleEnv) {
     super(ctx, env);
@@ -128,22 +127,28 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
     const sql = this.ctx.storage.sql;
     let attemptId = id;
     const outcome = this.ctx.storage.transactionSync(() => {
-      attemptId =
-        sql
-          .exec<{ recovery_id: string }>(
-            'SELECT recovery_id FROM attempt_recoveries WHERE original_id = ?',
-            id,
-          )
-          .toArray()[0]?.recovery_id ?? id;
+      const recovery = sql
+        .exec<{ recovery_id: string }>(
+          'SELECT recovery_id FROM attempt_recoveries WHERE original_id = ?',
+          id,
+        )
+        .toArray()[0];
+      attemptId = recovery?.recovery_id ?? id;
       const prior = sql
         .exec<{ source_hash: string; status: string }>(
           'SELECT source_hash, status FROM attempts WHERE id = ?',
           attemptId,
         )
         .toArray()[0];
+      if (prior && prior.source_hash !== hash) return 'conflict';
+      if (recovery) return prior?.status === 'ready' ? 'ready' : 'recovery_unavailable';
       if (prior) {
-        if (prior.source_hash !== hash) return 'conflict';
-        if (prior.status !== 'refused' && prior.status !== 'expired') return prior.status;
+        if (
+          prior.status !== 'refused' &&
+          prior.status !== 'expired_refused' &&
+          prior.status !== 'expired_ready'
+        )
+          return prior.status;
         const retried =
           sql
             .exec<{ used: number }>(
@@ -264,20 +269,38 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
     }
   }
   async alarm(): Promise<void> {
-    const expired = this.ctx.storage.sql
+    const sql = this.ctx.storage.sql;
+    const cutoff = Date.now() - retention;
+    const expired = sql
       .exec<{ id: string }>(
-        "SELECT id FROM attempts WHERE created_at <= ? AND status != 'expired' LIMIT 100",
-        Date.now() - retention,
+        "SELECT id FROM attempts WHERE created_at <= ? AND status NOT IN ('expired', 'expired_ready', 'expired_refused') LIMIT 100",
+        cutoff,
       )
       .toArray();
     for (const { id } of expired) {
+      // A refusal can be retried between alarm iterations. Claim only stale rows and
+      // lock them until R2 cleanup finishes, including across an alarm retry.
+      const [claimed] = sql
+        .exec<{ id: string }>(
+          `UPDATE attempts SET status = CASE status
+            WHEN 'ready' THEN 'expiring_ready'
+            WHEN 'refused' THEN 'expiring_refused'
+            ELSE status END
+            WHERE id = ? AND created_at <= ? RETURNING id`,
+          id,
+          cutoff,
+        )
+        .toArray();
+      if (!claimed) continue;
       await this.env.ANGLE_CACHE_BUCKET?.delete(`portion-angle-references/${id}`);
-      this.ctx.storage.sql.exec(
-        "UPDATE attempts SET status = 'expired', media_type = NULL WHERE id = ?",
+      sql.exec(
+        `UPDATE attempts SET status = CASE status
+          WHEN 'expiring_ready' THEN 'expired_ready'
+          WHEN 'expiring_refused' THEN 'expired_refused'
+          ELSE 'expired' END, media_type = NULL WHERE id = ?`,
         id,
       );
     }
-    // Keep small durable tombstones; an expired receipt may be re-reserved by a later retry.
     await this.ctx.storage.setAlarm(Date.now() + 24 * 60 * 60 * 1000);
   }
 }

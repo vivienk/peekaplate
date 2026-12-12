@@ -272,13 +272,61 @@ describe('private angle generation', () => {
     expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
     expect(s.provider).not.toHaveBeenCalled();
   });
+  it.each(['failed', 'submitting', 'expired'])(
+    'does not unlock a %s receipt after retention',
+    async (status) => {
+      const s = setup();
+      s.db
+        .prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, NULL)')
+        .run('a'.repeat(64), pngHash, status, 1);
+      await s.actor.alarm();
+      expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+      expect(s.provider).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['refused', 'expired', 'expired_ready', null])(
+    'never spends again on a mapped operator recovery (%s)',
+    async (status) => {
+      const s = setup();
+      const key = 'a'.repeat(64);
+      const recovery = key + ':recovery:1';
+      s.db.prepare('INSERT INTO attempt_recoveries VALUES (?, ?)').run(key, recovery);
+      if (status)
+        s.db
+          .prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, NULL)')
+          .run(recovery, pngHash, status, 1);
+      expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+      expect(s.provider).not.toHaveBeenCalled();
+      expect(s.db.prepare('SELECT * FROM daily_budget').all()).toEqual([]);
+    },
+  );
   it('expires private cached images and lets a later request regenerate the reference', async () => {
     const s = setup();
     expect((await angleRoute(s.request(), s.env)).status).toBe(200);
     s.db.exec('UPDATE attempts SET created_at = 0');
     await s.actor.alarm();
     expect(s.bucket.delete).toHaveBeenCalledTimes(1);
-    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'expired' });
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'expired_ready' });
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(s.provider).toHaveBeenCalledTimes(2);
+  });
+  it('waits for receipt cleanup before allowing another attempt after a refusal', async () => {
+    const s = setup();
+    s.provider.mockResolvedValueOnce(new Response('down', { status: 503 }));
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    s.db.exec('UPDATE attempts SET created_at = 0');
+    let finishDelete!: () => void;
+    s.bucket.delete.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishDelete = resolve)),
+    );
+    const cleanup = s.actor.alarm();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+    finishDelete();
+    await cleanup;
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({
+      status: 'expired_refused',
+    });
     expect((await angleRoute(s.request(), s.env)).status).toBe(200);
     expect(s.provider).toHaveBeenCalledTimes(2);
   });

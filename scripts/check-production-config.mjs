@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Production Wrangler configs must match the live Workers: a deploy from this repository
+// Check the production Wrangler templates: a deploy from this repository
 // must never switch off the owner workflow, 2.5D processing or Workers Logs, drop a
 // binding a live route depends on, or carry a secret value. Names only, never values.
 import { readFileSync } from 'node:fs';
@@ -45,9 +45,16 @@ const durableObject = (name) => (config) =>
 const queue = (binding) => (config) =>
   config.queues?.producers?.some((item) => item.binding === binding) ||
   `missing queue producer ${binding}`;
-const hyperdrive = (binding) => (config) =>
-  config.hyperdrive?.some((item) => item.binding === binding && /^[a-f0-9]{32}$/.test(item.id)) ||
-  `missing Hyperdrive binding ${binding}`;
+const hyperdrive = (config, stagingIds, release) => {
+  const bindings = config.hyperdrive?.filter((item) => item.binding === 'HYPERDRIVE') ?? [];
+  if (bindings.length !== 1) return 'expected one HYPERDRIVE binding';
+  const id = bindings[0].id;
+  if (!release && id === 'SET_VERIFIED_PRODUCTION_HYPERDRIVE_ID') return true;
+  return (
+    (/^[a-f0-9]{32}$/.test(id) && !stagingIds.includes(id)) ||
+    'HYPERDRIVE requires a dedicated production ID'
+  );
+};
 const logs = (config) =>
   config.observability?.enabled !== false &&
   config.observability?.logs?.enabled === true &&
@@ -74,8 +81,7 @@ export const productionRules = {
     r2('OBSERVATION_ARCHIVE_BUCKET'),
     queue('INGESTION_QUEUE'),
     queue('OBSERVATION_QUEUE'),
-    // The live API's database (config "peekaplate-staging-postgres", intentional).
-    hyperdrive('HYPERDRIVE'),
+    hyperdrive,
     logs,
     noSecretValues,
   ],
@@ -115,7 +121,11 @@ export const productionRules = {
 /** Returns "<file>: <problem>" lines; empty when every production config passes. */
 export function checkProductionConfigs(
   read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'),
+  release = false,
 ) {
+  const stagingIds = parseJsonc(read('backend/wrangler.jsonc')).env.staging.hyperdrive.map(
+    ({ id }) => id,
+  );
   const problems = [];
   for (const [path, rules] of Object.entries(productionRules)) {
     let config;
@@ -126,7 +136,7 @@ export function checkProductionConfigs(
       continue;
     }
     for (const rule of rules) {
-      const result = rule(config);
+      const result = rule(config, stagingIds, release);
       if (result !== true) problems.push(`${path}: ${result}`);
     }
   }
@@ -134,7 +144,7 @@ export function checkProductionConfigs(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const problems = checkProductionConfigs();
+  const problems = checkProductionConfigs(undefined, process.argv.includes('--release'));
   for (const problem of problems) console.error(`::error title=Production config::${problem}`);
   if (problems.length) process.exit(1);
   console.log(`Production configs OK (${Object.keys(productionRules).length} files).`);
