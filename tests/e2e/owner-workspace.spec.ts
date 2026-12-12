@@ -6251,3 +6251,112 @@ for (const failure of [409, 503, 'surface'] as const) {
     expect(requests).toBe(2);
   });
 }
+
+test('Suggest allergens scans the description and unsubmitted text without Add', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  await page.locator('#f-desc').fill('Rice with sesame');
+  await page.locator('#f-ing').fill('Shrimp');
+  await page.locator('#f-alg').fill('Cheddar cheese');
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  const allergens = page.getByRole('list', { name: 'Allergens', exact: true });
+  for (const code of ['sesame', 'crustacean shellfish', 'milk']) {
+    await expect(allergens.getByRole('listitem').filter({ hasText: code })).toContainText(
+      'Suggested',
+    );
+  }
+  await expect(page.locator('#f-ing')).toHaveValue('Shrimp');
+  await expect(page.locator('#f-alg')).toHaveValue('Cheddar cheese');
+  await expect(page.getByRole('list', { name: 'Ingredients', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue to review' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  await expect(allergens.getByRole('listitem')).toHaveCount(3);
+  await page.locator('#f-desc').fill('Rice with lime');
+  await expect(allergens).not.toContainText('sesame');
+  await expect(allergens).toContainText('crustacean shellfish');
+  await expect(allergens).toContainText('milk');
+  await page.locator('#f-ing').fill('');
+  await page.locator('#f-alg').fill('');
+  await page.locator('#f-desc').fill('Dairy-free rice without eggs');
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  await expect(allergens).toHaveCount(0);
+  await expect(page.getByText(/This does not mean the dish is allergen-free/)).toBeVisible();
+});
+
+test('a pending allergen follows its ingredient through Add and Remove', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  const ingredient = 'Shrimp and gluten-free pasta';
+  await page.locator('#f-ing').fill(ingredient);
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  const allergens = page.getByRole('list', { name: 'Allergens', exact: true });
+  const shellfish = allergens.getByRole('listitem').filter({ hasText: 'crustacean shellfish' });
+  await expect(shellfish).toContainText('Suggested');
+  await page.locator('#f-ing').press('Enter');
+  await expect(shellfish).toContainText('Suggested');
+  await page.getByRole('button', { name: `Remove ${ingredient}`, exact: true }).click();
+  await expect(allergens).toHaveCount(0);
+});
+
+test('Suggest removes replaced pending sources and preserves other support', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  const suggest = page.getByRole('button', { name: 'Suggest allergens', exact: true });
+  const allergens = page.getByRole('list', { name: 'Allergens', exact: true });
+  await page.locator('#f-desc').fill('Salmon with vegan mayo');
+  await page.locator('#f-ing').fill('Shrimp');
+  await page.locator('#f-alg').fill('Cheddar cheese');
+  await suggest.click();
+  await expect(allergens.getByRole('listitem').filter({ hasText: /^fish/ })).toHaveCount(1);
+  await expect(allergens).not.toContainText('egg');
+  await page.locator('#f-ing').fill('Rice');
+  await expect(allergens).not.toContainText('crustacean shellfish');
+  await expect(allergens).toContainText('milk');
+  await page.locator('#f-alg').fill('');
+  await expect(allergens).not.toContainText('milk');
+  await expect(allergens.getByRole('listitem').filter({ hasText: /^fish/ })).toHaveCount(1);
+  await page.locator('#f-desc').fill('Porridge with oat milk and butter');
+  await suggest.click();
+  await expect(allergens).toContainText('milk');
+  await page.locator('#f-alg').fill('Butter');
+  await suggest.click();
+  await page.locator('#f-desc').fill('Porridge with oat milk');
+  await expect(allergens.getByRole('listitem').filter({ hasText: 'milk' })).toContainText(
+    'Suggested',
+  );
+  await page.locator('#f-ing').fill('Rice');
+  await page.locator('#f-ing').press('Enter');
+  await expect(allergens.getByRole('listitem').filter({ hasText: 'milk' })).toContainText(
+    'Suggested',
+  );
+  await page.locator('#f-desc').fill('Porridge with oat milk and butter');
+  await page.locator('#f-alg').fill('');
+  await expect(allergens).toContainText('milk');
+  // Either pending field can support the same proposal.
+  await page.locator('#f-ing').fill('Shrimp');
+  await page.locator('#f-alg').fill('Shrimp');
+  await suggest.click();
+  await page.locator('#f-ing').fill('Rice');
+  await expect(allergens).toContainText('crustacean shellfish');
+  await page.locator('#f-alg').fill('');
+  await expect(allergens).not.toContainText('crustacean shellfish');
+  // Once reviewed, a declaration is not removed by editing a transient input.
+  await page.locator('#f-ing').fill('Shrimp');
+  await suggest.click();
+  await page.locator('#f-ai').check();
+  await page.locator('#f-ing').fill('Rice');
+  await expect(allergens).toContainText('crustacean shellfish');
+  await expect(allergens).not.toContainText('Suggested');
+});

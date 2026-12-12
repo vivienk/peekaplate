@@ -6664,3 +6664,36 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+
+November 30 Suggest input regression: the focused workspace browser test failed
+before the fix because Suggest allergens inspected only added ingredient chips.
+It now checks the current description and unsubmitted ingredient/allergen text.
+The regression asserts proposed tags, unchanged inputs, no duplicate tags,
+source invalidation, and explicit no-allergen-free messaging. Local setup also
+required Node 24.16.0; the host default 24.14.0 failed the engine check.
+The existing description-provenance assertion also needed the newly tracked
+raw description alongside its ingredient chip; its stale-removal assertion is
+retained.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:47:39.717Z","exitCode":1}
+```
+The context check rejected a console summary over its 1,000-character limit;
+the summary was shortened before refreshing its fingerprint.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:48:01.202Z","exitCode":1}
+```
+
+November 30 PR312 review regressions: the new matcher test reproduced missing
+fish in “Salmon with vegan mayo”; the new browser case reproduced shellfish
+remaining after unsubmitted Shrimp was replaced with Rice. Scope qualifiers
+to phrases while preserving joined exclusions, and invalidate pending-source
+proposals on edits while retaining other support and reviewed declarations.
+
+### 2026-12-11 — PR #312 review regression (resolved)
+
+The workspace Chromium regression reproduced pending proposals disappearing on Add and on editing an unrelated ingredient or description. The editor now follows saved and pending support separately. The focused owner-workspace.spec.ts cases cover Add, removal, other edits and review before save.

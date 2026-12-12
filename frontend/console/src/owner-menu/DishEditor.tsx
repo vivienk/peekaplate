@@ -137,7 +137,7 @@ export function DishEditor({
         }}
         ed={{ step: 'form', draft: menu, origId: menu.id }}
         orig={menu.id ? menu : null}
-        setEd={(next) => {
+        setEd={(next, pendingAllergenCodes = []) => {
           if (busy || (next.step !== 'form' && next.step !== 'review')) return;
           const dish = next.draft;
           const parsed = PublicMenuAllergenCodeSchema.array().safeParse(dish.alg);
@@ -191,11 +191,15 @@ export function DishEditor({
             descriptionChanged ||
             dish.name !== value.name ||
             JSON.stringify(ingredients) !== JSON.stringify(value.ingredients.items);
-          // If the inputs change, discard unreviewed proposals without traceable ingredient
-          // support. This includes legacy pending drafts and earlier model results.
+          // If the inputs change, discard proposals with no saved or pending text support.
           const stale = new Set(
             evidenceChanged
-              ? dish.aiAlg.filter((code) => value.aiAlg?.includes(code) && !allergenSources[code])
+              ? dish.aiAlg.filter(
+                  (code) =>
+                    value.aiAlg?.includes(code) &&
+                    !allergenSources[code] &&
+                    !pendingAllergenCodes.includes(code),
+                )
               : [],
           );
           const kept = pruneStaleAllergens(
@@ -204,7 +208,8 @@ export function DishEditor({
               aiAlg: dish.aiAlg.filter((code) => dish.alg.includes(code) && !stale.has(code)),
               sources: allergenSources,
             },
-            ingredients,
+            [...ingredients, dish.desc].filter((text) => text.trim()),
+            pendingAllergenCodes,
           );
           const aiAlg = kept.aiAlg;
           const keptAllergens = parsed.data.filter((code) => kept.alg.includes(code));

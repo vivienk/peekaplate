@@ -244,9 +244,32 @@ const EXPLICIT_WITHOUT = new RegExp(
   '\\b(?:no|non|without|sans|zero|free of) ' + EXCLUSION_LIST + '\\b',
   'g',
 );
+const JOINER = / (?:and|or|nor) /;
+// "X and Y-free Z" usually reads "X and (Y-free Z)": "shrimp and gluten-free pasta", "tuna and
+// egg-free mayo", "fish and gluten-free chips" all still contain X. So a "-free" list excludes the
+// term written next to "free", and an earlier joined term only while it is a group name that is
+// never itself a food ("gluten and dairy free"). Any food stays a possible allergen (MR-3).
+// A leading "no/without X or Y" negates the whole list, as before.
+const JOINABLE_FREE_TERMS: ReadonlySet<string> = new Set([
+  'dairy',
+  'gluten',
+  'lactose',
+  'tree nut',
+  'tree nuts',
+]);
 function excludedTerms(words: string): Set<string> {
-  const matches = [...words.matchAll(EXPLICIT_FREE), ...words.matchAll(EXPLICIT_WITHOUT)];
-  return new Set(matches.flatMap((match) => (match[1] ?? '').split(/ (?:and|or|nor) /)));
+  const excluded = new Set<string>();
+  for (const match of words.matchAll(EXPLICIT_FREE)) {
+    const terms = (match[1] ?? '').split(JOINER);
+    for (let i = terms.length - 1; i >= 0; i--) {
+      const term = terms[i] ?? '';
+      if (i < terms.length - 1 && !JOINABLE_FREE_TERMS.has(term)) break;
+      excluded.add(term);
+    }
+  }
+  for (const match of words.matchAll(EXPLICIT_WITHOUT))
+    for (const term of (match[1] ?? '').split(JOINER)) excluded.add(term);
+  return excluded;
 }
 
 function ruledOut(words: string, excluded: ReadonlySet<string>): Set<AllergenCode> {
@@ -267,10 +290,30 @@ export function allergensFromIngredients(
   ingredients: readonly string[],
 ): { allergen: AllergenCode; ingredient: string }[] {
   const found: { allergen: AllergenCode; ingredient: string }[] = [];
-  const candidates = ingredients.map((ingredient) => {
-    const words = wordsOf(ingredient);
-    const excluded = excludedTerms(words);
-    return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+  const candidates = ingredients.flatMap((ingredient) => {
+    const text = wordsOf(ingredient);
+    // Keep joined exclusions intact ("egg and dairy free", "without egg or dairy")
+    // while separating qualifiers from unrelated ingredient phrases.
+    const exclusions = [...text.matchAll(EXPLICIT_FREE), ...text.matchAll(EXPLICIT_WITHOUT)];
+    const boundaries = [
+      ...text.matchAll(/[,;.!?]+|\b(?:with|and|plus|alongside|served on|topped with)\b/g),
+    ].filter(
+      (boundary) =>
+        !exclusions.some(
+          (span) => boundary.index >= span.index && boundary.index < span.index + span[0].length,
+        ),
+    );
+    const phrases: string[] = [];
+    let start = 0;
+    for (const boundary of boundaries) {
+      phrases.push(text.slice(start, boundary.index));
+      start = boundary.index + boundary[0].length;
+    }
+    phrases.push(text.slice(start));
+    return phrases.map((words) => {
+      const excluded = excludedTerms(words);
+      return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+    });
   });
   for (const [allergen, pattern] of ALLERGEN_WORDS) {
     const match = candidates.find(({ words, excluded, excludedCodes }) => {
@@ -294,21 +337,23 @@ export function allergensFromIngredients(
 /**
  * Drops word-match allergen suggestions whose source ingredients are all gone (Sai, #299 review).
  * Only unreviewed suggestions with a recorded source are dropped; allergens the owner typed, AI
- * suggestions and reviewed allergens stay.
+ * suggestions and reviewed allergens stay. Pending text supports proposals without becoming a
+ * saved source.
  */
 export function pruneStaleAllergens(
   allergens: { alg: string[]; aiAlg: string[]; sources: Readonly<Record<string, string[]>> },
   ingredients: readonly string[],
+  pendingAllergenCodes: readonly string[] = [],
 ): { alg: string[]; aiAlg: string[]; sources: Record<string, string[]> } {
   const sources: Record<string, string[]> = {};
   const stale = new Set<string>();
-  for (const code of Object.keys(allergens.sources)) {
+  for (const code of new Set([...Object.keys(allergens.sources), ...pendingAllergenCodes])) {
     if (!allergens.aiAlg.includes(code)) continue;
     const left = ingredients.filter((item) =>
       allergensFromIngredients([item]).some((match) => match.allergen === code),
     );
     if (left.length) sources[code] = left;
-    else stale.add(code);
+    else if (!pendingAllergenCodes.includes(code)) stale.add(code);
   }
   return {
     alg: allergens.alg.filter((code) => !stale.has(code)),

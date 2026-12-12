@@ -624,7 +624,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       ingredients: { status: 'proposed', items: ['Rice', 'peanuts'] },
       descriptionIngredients: ['peanuts'],
       allergens: { status: 'proposed', items: ['peanut'] },
-      allergenSources: { peanut: ['peanuts'] },
+      allergenSources: { peanut: ['peanuts', 'Rice with peanuts'] },
     });
     onChange.mockClear();
     render({ value: suggested, onChange });
