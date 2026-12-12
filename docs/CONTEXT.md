@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "c5baed9619e7c4038246581db5a8f2c163046b036961abdfafa6d47e9470d29b"
     },
     {
       "id": "database",
@@ -1209,7 +1209,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "8ab4b07b962f515220bb1c56654a985eebe58aa89ee472d02fd3369c51d05267"
+      "sourceFingerprint": "dd9622ff868e0c1c0fec2884efbfe3061c730ffce1716a9afbe77256016d178c"
     },
     {
       "id": "assets",
@@ -1244,20 +1244,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1389,6 +1375,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Icon generation claims require owner-confirmed dishes for both upload and scheduled requests. Verification requeues the venue; existing approved-label reuse and published-menu artwork mapping remain unchanged.",
+      "files": [
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/owner-menu.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts",
+        "backend/src/owner-menu.integration.ts"
+      ],
+      "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     }
   ]
 }

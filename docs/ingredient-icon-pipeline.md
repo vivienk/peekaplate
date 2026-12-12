@@ -153,7 +153,16 @@ labels and failed or rejected candidates stay private. Screen 13 preview is unch
 Owner-typed ingredient saves record placeholders with `first_draft_id`; OCR saves record job
 placeholders. Both queue the venue. The 15-minute scheduler reads queued venue ids through a
 restricted security-definer function, then uses tenant-scoped transactions. It considers only
-current, non-rejected drafts from completed uploads or manually entered dishes. Exhausted venues
+owner-verified, current, non-rejected drafts from completed uploads or manually entered dishes.
+Confirmation requeues the venue inside the verification transaction. Saves and extraction can
+record placeholders, but do not authorize a provider call. Editing a dish clears verification;
+its changed ingredients become eligible only after confirmation again.
+The existing fallback for an already published ingredient remains scoped to the live
+menu and a prior eligible failed reservation. A draft edit cannot add a new label
+to that published set. Approved icons are reused
+by normalized ingredient label; diner requests use the published dish ingredients and never
+start generation. Queueing is immediate; processing waits for the next scheduler pass and its
+existing per-run and spending limits. Exhausted venues
 rotate to the end of the queue so they cannot starve other venues.
 
 Each provider call commits a reservation before sending a single label to
@@ -519,7 +528,10 @@ Final verification rerun: PASS — 538 Python tests in 51.950 seconds, including
 After reconciling develop: PASS `pnpm verify lint typecheck test context:check docs:check` — 1,584 unit tests (4 skipped) and 79 script tests. Node 24.16 and installed frozen dependencies were used with automatic dependency reinstallation disabled (`pnpm_config_verify_deps_before_run=`). The indexed-PNG regression passes in both backend (7 focused cases) and Python delivery (6 focused cases). No application conflict occurred; context and append-only error records were reconciled.
 
 
-## Owner upload integration (November 29, 2026)
+## Historical owner upload integration (November 29, 2026)
+
+The background-generation section above supersedes this initial workspace trigger
+and manual artwork review flow. Current generation requires dish confirmation.
 
 The owner workspace now starts decorative generation when an uploaded source has
 finished extraction and the owner reaches dish review. It resumes unclaimed work

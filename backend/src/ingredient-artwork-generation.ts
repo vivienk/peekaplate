@@ -112,7 +112,8 @@ export async function claimCandidate(
         AND r.extraction_id=j.active_review_extraction_id AND r.candidate_id=COALESCE(d.candidate_id,d.draft_id)
        WHERE d.tenant_id=$1 AND ($2::uuid IS NULL OR d.job_id=$2)
        AND (d.job_id IS NULL OR j.status IN ('complete','incomplete'))
-       AND d.removed_at IS NULL AND d.review_status NOT IN ('rejected','superseded')
+       AND d.removed_at IS NULL AND d.verification_status='verified'
+       AND d.review_status NOT IN ('rejected','superseded')
        AND (r.review_status IS NULL OR r.review_status <> 'rejected')`,
       [venue, job],
     );

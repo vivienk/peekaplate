@@ -86,8 +86,8 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
       [venue, job, labels],
     );
     await admin.query(
-      `INSERT INTO app_private.dish_drafts(id,tenant_id,job_id,draft_id,draft_index,name,ingredients,source_id,source_text,evidence)
-      VALUES($1,$2,$3,'synthetic',0,'Synthetic dish',$4::jsonb,'synthetic','Synthetic ingredient text','{}')`,
+      `INSERT INTO app_private.dish_drafts(id,tenant_id,job_id,draft_id,draft_index,name,ingredients,source_id,source_text,evidence,verification_status)
+      VALUES($1,$2,$3,'synthetic',0,'Synthetic dish',$4::jsonb,'synthetic','Synthetic ingredient text','{}','verified')`,
       [crypto.randomUUID(), venue, job, JSON.stringify(labels)],
     );
     return { venue, job };
@@ -148,6 +148,42 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
       else expect(result).toBeNull();
     },
   );
+  it.each(['upload', 'background'] as const)(
+    '%s waits for dish confirmation and stops after confirmation is removed',
+    async (mode) => {
+      const { venue, job } = await seed(['coconut', 'lentil']);
+      const provider = vi.fn(async (_url: unknown, init?: RequestInit) =>
+        Response.json({ ...asset, label: JSON.parse(String(init?.body)).label }),
+      );
+      const generate = () =>
+        generateNextCandidate(
+          db,
+          mode === 'upload' ? actor : null,
+          venue,
+          mode === 'upload' ? job : null,
+          env,
+          provider,
+        );
+      await admin.query(
+        "UPDATE app_private.dish_drafts SET verification_status='not_verified' WHERE tenant_id=$1",
+        [venue],
+      );
+      expect(await generate()).toBe(false);
+      expect(provider).not.toHaveBeenCalled();
+      expect(await listCandidates(db, actor, venue, env)).toEqual([]);
+      await admin.query(
+        "UPDATE app_private.dish_drafts SET verification_status='verified' WHERE tenant_id=$1",
+        [venue],
+      );
+      expect(await generate()).toBe(true);
+      await admin.query(
+        "UPDATE app_private.dish_drafts SET verification_status='not_verified' WHERE tenant_id=$1",
+        [venue],
+      );
+      expect(await generate()).toBe(false);
+      expect(provider).toHaveBeenCalledTimes(1);
+    },
+  );
   it('can generate existing draft labels without an ingestion-time placeholder', async () => {
     const { venue, job } = await seed(['lentil']);
     await admin.query('DELETE FROM app_private.ingredient_artwork_placeholder WHERE tenant_id=$1', [
@@ -178,8 +214,8 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
       [later, venue],
     );
     await admin.query(
-      `INSERT INTO app_private.dish_drafts(id,tenant_id,job_id,draft_id,draft_index,name,ingredients,source_id,source_text,evidence)
-      VALUES($1,$2,$3,'later',0,'Synthetic dish','["coconut"]','synthetic','Synthetic text','{}')`,
+      `INSERT INTO app_private.dish_drafts(id,tenant_id,job_id,draft_id,draft_index,name,ingredients,source_id,source_text,evidence,verification_status)
+      VALUES($1,$2,$3,'later',0,'Synthetic dish','["coconut"]','synthetic','Synthetic text','{}','verified')`,
       [crypto.randomUUID(), venue, later],
     );
     expect((await claimCandidate(db, actor, venue, later))?.label).toBe('coconut');
