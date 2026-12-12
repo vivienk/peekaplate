@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "cdb9a7416b3ff4bd57c7e5a574e078acb6da33320386a52a167ecdfd121e6b29"
     },
     {
       "id": "database",
@@ -992,7 +992,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "58f063e4f8f4a8d4d9cbe8b44a2585edd380348b057d3747f8219248d40d5a94"
+      "sourceFingerprint": "64b468fd2446463cb7d75087f435ef8eb1a4eb9261206871e082af3ad892d3aa"
     },
     {
       "id": "agents",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,27 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend",
+        "delivery"
+      ],
+      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
+      "files": [
+        "backend/src/owner-report-evidence.ts",
+        "backend/src/owner-report-publications.ts",
+        "backend/src/owner-report-display-actions.ts",
+        "backend/src/owner-report-summary.ts",
+        "backend/src/owner-report.ts",
+        "backend/src/index.ts",
+        "backend/src/owner-report.data17.test.ts",
+        "backend/src/owner-report-summary.test.ts",
+        "backend/src/owner-production-report.integration.ts",
+        "docs/production-release.md"
+      ],
+      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
     }
   ]
 }

@@ -6,7 +6,6 @@ import {
   PRODUCTION_REPORT_FILTER,
   REPORT_PUBLICATION_FILTER,
   REPORT_PUBLICATIONS,
-  TODAY_REPORT_EVIDENCE,
 } from './owner-report-evidence';
 
 type DisplayAction = 'portion_previews_shown' | 'comparisons_started';
@@ -33,7 +32,7 @@ const verifiedPortions = `portions AS MATERIALIZED (
     )
 )`;
 
-const query = `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, ${verifiedPortions},
+const query = `WITH ${REPORT_PUBLICATIONS}, ${verifiedPortions},
 comparisons AS (
   SELECT DISTINCT dish.id AS dish_id, obs.session_id, obs.authorized_publication_id, obs.comparison_id
   FROM app_private.owner_observation_v1 obs
@@ -53,9 +52,9 @@ comparisons AS (
 SELECT counts.*, dish.name AS "dishName" FROM counts
 LEFT JOIN app_private.dish_current dish ON dish.tenant_id=$1 AND dish.dish_id=counts."dishId"`;
 
-const rangeTotalsQuery = `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, ${verifiedPortions}
-SELECT COUNT(*) FILTER (WHERE occurred_at >= $7) AS current_count,
-       COUNT(*) FILTER (WHERE occurred_at < $7) AS baseline_count
+const rangeTotalsQuery = `WITH ${REPORT_PUBLICATIONS}, ${verifiedPortions}
+SELECT COUNT(*) FILTER (WHERE occurred_at >= $5) AS current_count,
+       COUNT(*) FILTER (WHERE occurred_at < $5) AS baseline_count
 FROM portions`;
 
 export async function readOwnerReportRangePortionTotals(
