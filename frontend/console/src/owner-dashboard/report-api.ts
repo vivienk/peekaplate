@@ -107,9 +107,15 @@ export async function fetchOwnerReport({
   if (response.status === 403) return { kind: 'denied' };
   if (response.status === 503) return { kind: 'unavailable' };
   if (!response.ok) return { kind: 'error' };
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    return { kind: 'error' };
+  }
   let body: unknown;
   try {
-    body = await response.json();
+    body = JSON.parse(text);
   } catch {
     return { kind: 'invalid' };
   }

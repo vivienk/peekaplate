@@ -413,6 +413,8 @@ test('the production day report retries transient failures but stops after acces
     if (pathname.endsWith('/profile')) return route.fulfill({ headers, json: { profile: null } });
     if (pathname.endsWith('/jobs')) return route.fulfill({ headers, json: { jobs: [] } });
     if (pathname.endsWith('/drafts')) return route.fulfill({ headers, json: { drafts: [] } });
+    if (pathname.endsWith('/analytics/dishes/export'))
+      return route.fulfill({ status: 503, headers });
     if (!pathname.endsWith('/analytics/dishes')) return route.fulfill({ status: 404, headers });
     reportReads++;
     if (reportReads === 2) return route.fulfill({ status: 503, headers });
@@ -473,6 +475,9 @@ test('the production day report retries transient failures but stops after acces
   const refreshWarning = page.getByText('Couldn’t refresh. Showing the last report.');
   await expect(refreshWarning).toBeVisible();
   await expect(table.getByText('Report response 1')).toBeVisible();
+  await page.getByRole('button', { name: 'Download CSV' }).click();
+  await expect(page.getByText('Couldn’t download the CSV. Try again.')).toBeVisible();
+  await expect(refreshWarning).toBeVisible();
   await page.clock.runFor(60_000);
   await expect.poll(() => reportReads).toBe(3);
   await expect(refreshWarning).toBeVisible();

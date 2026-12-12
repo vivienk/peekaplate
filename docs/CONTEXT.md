@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a9f51dded4bdcc511e4b466cd97a438f1ab796b2388e5a432e4a0a0bdc67d275"
+      "sourceFingerprint": "db10128e3a921424f21c3aef1d1199df66fb5ca7eaf9df31ecc8606bf2746375"
     },
     {
       "id": "backend",
@@ -1382,7 +1382,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "summary": "Dish Performance downloads CSV for the selected interval via the shared authorised report reader. Automatic refresh failures preserve values only for the same owner and venue.",
+      "summary": "Dish Performance downloads CSV for the selected interval via the shared authorised report reader. Automatic refresh failures preserve values only for the same owner and venue. A transfer interrupted after headers is a transient error. CSV and refresh warnings display independently.",
       "files": [
         "frontend/console/src/owner-dashboard/report-data.tsx",
         "backend/src/index.ts",

@@ -942,12 +942,17 @@ function LiveDashboardReport({
             ? 'Refreshing report…'
             : refreshFailed
               ? 'Couldn’t refresh. Showing the last report.'
-              : csvStatus === 'busy'
-                ? 'Preparing CSV…'
-                : csvStatus === 'failed'
-                  ? 'Couldn’t download the CSV. Try again.'
-                  : ''}
+              : ''}
         </span>
+        {page === 'performance' && (
+          <span className="muted" aria-live="polite">
+            {csvStatus === 'busy'
+              ? 'Preparing CSV…'
+              : csvStatus === 'failed'
+                ? 'Couldn’t download the CSV. Try again.'
+                : ''}
+          </span>
+        )}
       </div>
     ) : null;
   const reportContent = (

@@ -1,6 +1,6 @@
 import type { OwnerDishReport } from '@peekaplate/contracts/owner-report';
 import { describe, expect, it, vi } from 'vitest';
-import { fetchOwnerReportCsv, type ReportState } from './report-api';
+import { fetchOwnerReport, fetchOwnerReportCsv, type ReportState } from './report-api';
 import { type ReportLoad, settleReport } from './report-data';
 import { UNEEZA_REPORT } from './uneeza-report';
 
@@ -21,6 +21,26 @@ describe('report refresh keeps the last good report only for automatic refreshes
       expect(next.state).toBe(ready);
       expect(next).toMatchObject({ refreshing: false, background: false, refreshFailed: true });
     }
+  });
+
+  it('keeps the shown report if the connection drops while reading a successful response', async () => {
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"schema_version":'));
+          controller.error(new TypeError('connection closed'));
+        },
+      }),
+      { headers: { 'Content-Type': 'application/json' } },
+    );
+    const next = await fetchOwnerReport({
+      apiBase: 'https://api.example.test',
+      venueId: UNEEZA_REPORT.venue_id,
+      accessToken: 'owner-token',
+      fetch: async () => response,
+    });
+    expect(next).toEqual({ kind: 'error' });
+    expect(settleReport(shown(true), next)).toMatchObject({ state: ready, refreshFailed: true });
   });
 
   it('replaces the report at once on sign-out, denied access or an invalid report', () => {
