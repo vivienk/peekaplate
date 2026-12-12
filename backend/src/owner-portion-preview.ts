@@ -85,41 +85,19 @@ export class PortionProcessingError extends Error {
   }
 }
 
-export async function readPortionProgress(
-  bucket: Pick<Bucket, 'get'>,
-  key: string,
-  now = Date.now(),
-): Promise<(PortionProgress & { fresh: boolean; etag: string | undefined }) | null> {
-  if (!bucket.get) throw new Error('storage_unavailable');
-  const item = await bucket.get(`${key}/pending.json`);
-  if (!item) return null;
-  const bytes = await item.arrayBuffer();
-  if (bytes.byteLength > 2_000) throw new Error('invalid_record');
-  const value = JSON.parse(new TextDecoder().decode(bytes)) as PortionProgress;
-  const started = Date.parse(value?.started_at);
-  if (
-    value?.status !== 'processing' ||
-    !Number.isFinite(started) ||
-    !id.test(value.dish_id) ||
-    !id.test(value.draft_revision_id) ||
-    !/^[a-f0-9]{64}$/.test(value.photo_sha256)
-  )
-    throw new Error('invalid_record');
-  return { ...value, etag: item.etag, fresh: now - started < PENDING_PORTION_TTL_MS };
+// A single conditional record holds the active claim or its result. An old worker
+// cannot delete or overwrite a replacement claim while completing its own run.
+function processingFresh(progress: PortionProgress) {
+  return Date.now() - Date.parse(progress.started_at) < PENDING_PORTION_TTL_MS;
 }
 
-/** Owner-visible state: an in-flight run, the saved record, or an interrupted run. */
 export async function readPortionState(
   bucket: Pick<Bucket, 'get'>,
   key: string,
 ): Promise<PrivatePreview | PortionProgress | null> {
-  const progress = await readPortionProgress(bucket, key);
-  if (progress?.fresh) {
-    const { fresh: _fresh, etag: _etag, ...state } = progress;
-    return state;
-  }
-  const record = await readPrivatePortion(bucket, key);
-  if (record || !progress) return record;
+  const progress = (await readPreviewSlot(bucket, key))?.value;
+  if (!progress || progress.status !== 'processing' || processingFresh(progress))
+    return progress ?? null;
   return {
     status: 'failed',
     photo_sha256: progress.photo_sha256,
@@ -159,20 +137,31 @@ export async function readPrivatePortion(
   key: string,
 ): Promise<PrivatePreview | null> {
   if (!bucket.get) throw new Error('storage_unavailable');
+  const value = (await readPreviewSlot(bucket, key))?.value;
+  return value?.status === 'processing' ? null : (value ?? null);
+}
+
+async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
+  if (!bucket.get) throw new Error('storage_unavailable');
   const item = await bucket.get(`${key}/record.json`);
   if (!item) return null;
   const bytes = await item.arrayBuffer();
   if (bytes.byteLength > 24_000) throw new Error('invalid_record');
   const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
   if (!value || typeof value !== 'object') throw new Error('invalid_record');
-  const record = value as PrivatePreview;
+  const record = value as PrivatePreview | PortionProgress;
   if (
-    !['needs_review', 'failed'].includes(record.status) ||
+    !['processing', 'needs_review', 'failed'].includes(record.status) ||
     !id.test(record.dish_id) ||
     !id.test(record.draft_revision_id) ||
     !/^[a-f0-9]{64}$/.test(record.photo_sha256)
   ) {
     throw new Error('invalid_record');
+  }
+  if (record.status === 'processing') {
+    if (bytes.byteLength > 2000 || !Number.isFinite(Date.parse(record.started_at)))
+      throw new Error('invalid_record');
+    return { value: record, etag: item.etag };
   }
   if (record.portion) {
     const parsed = PublicPortionSchema.safeParse(record.portion);
@@ -185,9 +174,13 @@ export async function readPrivatePortion(
       throw new Error('invalid_private_portion');
     }
   }
-  return record.status === 'failed'
-    ? { ...record, failureReason: parsePortionFailureReason(record.failureReason) }
-    : record;
+  return {
+    etag: item.etag,
+    value:
+      record.status === 'failed'
+        ? { ...record, failureReason: parsePortionFailureReason(record.failureReason) }
+        : record,
+  };
 }
 
 export async function privatePreviewImage(bucket: Bucket, key: string, record: PrivatePreview) {
@@ -287,51 +280,49 @@ export async function processPrivateDishPhoto(input: {
     composition,
     composition?.requireGeneratedAngle ? 3 : 2,
   );
-  const readReady = async () => {
-    const record = await readPrivatePortion(bucket, key);
-    if (record?.status !== 'needs_review') return null;
-    if (
-      composition?.requireGeneratedAngle &&
-      record.portion?.composition?.normalization !== 'generated'
-    )
-      return null;
-    if (composition?.useOriginalAngle && record.portion?.composition?.normalization !== 'original')
+  const previous = await readPreviewSlot(bucket, key);
+  const prior = previous?.value;
+  const checkReady = (prior: PrivatePreview) => {
+    if (composition?.useOriginalAngle && prior.portion?.composition?.normalization !== 'original')
       throw new Error('another_angle_already_processed');
-    return record;
+    if (
+      !composition?.requireGeneratedAngle ||
+      prior.portion?.composition?.normalization === 'generated'
+    )
+      return prior;
+    throw new Error('another_angle_already_processed');
   };
-  const existing = await readReady();
-  if (existing) return existing;
-  // Another request (another tab, or the editor before a reload) is generating this photo.
-  const inFlight = await readPortionProgress(bucket, key);
-  if (inFlight?.fresh) {
-    const { fresh: _fresh, etag: _etag, ...progress } = inFlight;
-    return progress;
-  }
+  if (prior?.status === 'needs_review') return checkReady(prior);
+  if (prior?.status === 'processing' && processingFresh(prior)) return prior;
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
-  // A check followed by an unconditional write lets two tabs start the same paid job.
-  // Only replace an interrupted run if its marker has not changed since the read.
-  const markerKey = `${key}/pending.json`;
+  const markerKey = `${key}/record.json`;
   const progress: PortionProgress = {
     status: 'processing',
     ...identity,
     started_at: new Date().toISOString(),
   };
+  if (previous && !previous.etag) throw new Error('storage_unavailable');
   const claim = await bucket.put(markerKey, JSON.stringify(progress), {
-    onlyIf: inFlight?.etag ? { etagMatches: inFlight.etag } : { etagDoesNotMatch: '*' },
+    onlyIf: previous?.etag ? { etagMatches: previous.etag } : { etagDoesNotMatch: '*' },
   });
-  if (claim === null) return (await readPortionState(bucket, key)) ?? progress;
-  const ownsMarker = async () => {
-    const current = await readPortionProgress(bucket, key);
-    return current?.fresh && current.started_at === progress.started_at;
-  };
+  if (claim === null) {
+    const winner = await readPortionState(bucket, key);
+    return winner?.status === 'needs_review' ? checkReady(winner) : (winner ?? progress);
+  }
+  if (
+    !claim ||
+    typeof claim !== 'object' ||
+    !('etag' in claim) ||
+    typeof claim.etag !== 'string' ||
+    !claim.etag
+  )
+    throw new Error('storage_unavailable');
+  const claimEtag = claim.etag;
+  const finish = (record: string) =>
+    bucket.put(markerKey, record, { onlyIf: { etagMatches: claimEtag } });
   let stage: PortionProcessingError['stage'] = 'config';
   const controller = new AbortController();
   try {
-    // The first request may have completed between the initial read and this claim.
-    const completed = await readReady();
-    if (completed) return completed;
-    if ((await readPrivatePortion(bucket, key))?.status === 'failed')
-      await bucket.delete?.(`${key}/record.json`);
     return await generate();
   } catch (error) {
     const failure = failureFor(error, stage, controller.signal.aborted);
@@ -342,12 +333,8 @@ export async function processPrivateDishPhoto(input: {
       failureReason: failure.reason,
       message: 'Processing failed; original photo retained.',
     };
-    if ((await ownsMarker().catch(() => false)) && !(await readReady().catch(() => true)))
-      await bucket.put(`${key}/record.json`, JSON.stringify(failed)).catch(() => {});
+    await finish(JSON.stringify(failed)).catch(() => {});
     throw failure;
-  } finally {
-    if (await ownsMarker().catch(() => false))
-      await Promise.resolve(bucket.delete?.(markerKey)).catch(() => {});
   }
 
   async function generate(): Promise<PrivatePreview> {
@@ -402,8 +389,9 @@ export async function processPrivateDishPhoto(input: {
       for (let attempt = 0; ; attempt += 1) {
         if (attempt > 0) {
           // Another caller's disconnect-surviving write or in-flight run may have finished during backoff.
-          const cached = await readReady();
-          if (cached) return cached;
+          const current = await readPreviewSlot(bucket, key);
+          if (current?.value.status === 'needs_review') return checkReady(current.value);
+          if (current?.etag !== claimEtag) throw new Error('processing_interrupted');
         }
         const response = await fetch(endpointUrl, {
           method: 'POST',
@@ -525,20 +513,24 @@ export async function processPrivateDishPhoto(input: {
           }),
     };
     stage = 'storage';
-    const completed = await readReady();
-    if (completed) return completed;
-    if (!(await ownsMarker())) throw new Error('processing_interrupted');
     for (const layer of privateLayers) {
-      await bucket.put(`${key}/${layer.filename}`, layer.bytes.buffer as ArrayBuffer, {
+      const path = `${key}/${layer.filename}`;
+      const existing = await bucket.get(path);
+      // Snapshot the target before checking ownership. A newer writer changing
+      // either the claim or the target must win, even at the TTL boundary.
+      if ((await readPreviewSlot(bucket, key))?.etag !== claimEtag)
+        throw new Error('processing_interrupted');
+      const stored = await bucket.put(path, layer.bytes.buffer as ArrayBuffer, {
+        onlyIf: existing?.etag ? { etagMatches: existing.etag } : { etagDoesNotMatch: '*' },
         httpMetadata: {
           contentType: layer.filename.endsWith('.svg') ? 'image/svg+xml' : 'image/webp',
         },
       });
+      if (stored === null) throw new Error('processing_interrupted');
     }
     const serialized = JSON.stringify(record);
     if (new TextEncoder().encode(serialized).byteLength > 24_000) throw new Error('invalid_record');
-    if (!(await ownsMarker())) throw new Error('processing_interrupted');
-    await bucket.put(`${key}/record.json`, serialized);
+    if ((await finish(serialized)) === null) throw new Error('processing_interrupted');
     return record;
   }
 }

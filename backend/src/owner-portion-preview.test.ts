@@ -178,14 +178,15 @@ function expectOnlyFailureStored(
   const key = previewKey(id(1), id(2), id(3), sourceHash, composition);
   const put = input.bucket.put as unknown as ReturnType<typeof vi.fn>;
   expect(put.mock.calls.map((call) => call[0])).toEqual([
-    `${key}/pending.json`,
+    `${key}/record.json`,
     `${key}/record.json`,
   ]);
   expect(JSON.parse(String(put.mock.calls[1]?.[1]))).toMatchObject({
     status: 'failed',
     failureReason: reason,
   });
-  expect(input.bucket.delete).toHaveBeenCalledWith(`${key}/pending.json`);
+  expect(input.bucket.delete).not.toHaveBeenCalled();
+  expect(put.mock.calls[1]?.[2]).toMatchObject({ onlyIf: { etagMatches: expect.any(String) } });
 }
 
 // Narrow to a finished run; a fresh pending marker from another request is never expected here.
@@ -383,7 +384,8 @@ describe('private portion service transport', () => {
     await waitUntil.mock.calls[0]?.[0];
     expect(base.bucket.put).toHaveBeenCalledWith(
       `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`,
-      expect.any(String),
+      expect.stringContaining('"status":"failed"'),
+      { onlyIf: { etagMatches: expect.any(String) } },
     );
   });
   it.each([false, true])(
@@ -393,7 +395,7 @@ describe('private portion service transport', () => {
       const key = previewKey(id(1), id(2), id(3), sourceHash);
       if (stale)
         await input.bucket.put(
-          key + '/pending.json',
+          key + '/record.json',
           JSON.stringify({
             status: 'processing',
             dish_id: id(2),
@@ -410,13 +412,49 @@ describe('private portion service transport', () => {
       ]);
       expect(fetcher).toHaveBeenCalledOnce();
       expect(result.map((r) => r.status).sort()).toEqual(['needs_review', 'processing']);
-      expect(await input.bucket.get?.(key + '/pending.json')).toBeNull();
+      expect(await readPrivatePortion(input.bucket, key)).toMatchObject({ status: 'needs_review' });
+    },
+  );
+  it.each(['success', 'failure'])(
+    'cannot overwrite a replacement claim during the final %s write',
+    async (outcome) => {
+      const input = fixture();
+      const path = previewKey(id(1), id(2), id(3), sourceHash) + '/record.json';
+      const newer = JSON.stringify({
+        status: 'processing',
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        photo_sha256: sourceHash,
+        started_at: new Date(Date.now() + 5000).toISOString(),
+      });
+      const put = input.bucket.put.bind(input.bucket);
+      let superseded = false;
+      input.bucket.put = async (key, value, options) => {
+        if (
+          !superseded &&
+          key === path &&
+          typeof value === 'string' &&
+          JSON.parse(value).status !== 'processing'
+        ) {
+          superseded = true;
+          await put(path, newer);
+        }
+        return put(key, value, options);
+      };
+      vi.stubGlobal('fetch', async () =>
+        outcome === 'success' ? Response.json(readyPayload()) : new Response(null, { status: 400 }),
+      );
+      await processPrivateDishPhoto(input).catch(() => null);
+      expect(superseded).toBe(true);
+      expect(new TextDecoder().decode(await (await input.bucket.get?.(path))?.arrayBuffer())).toBe(
+        newer,
+      );
     },
   );
   it('leaves a newer run intact when a superseded processor finishes', async () => {
     const input = fixture();
     const key = previewKey(id(1), id(2), id(3), sourceHash);
-    const marker = key + '/pending.json';
+    const marker = key + '/record.json';
     const newer = JSON.stringify({
       status: 'processing',
       dish_id: id(2),
@@ -429,7 +467,7 @@ describe('private portion service transport', () => {
       return Response.json(readyPayload());
     });
     await expect(processPrivateDishPhoto(input)).rejects.toThrow();
-    expect(await input.bucket.get?.(key + '/record.json')).toBeNull();
+    expect(await readPrivatePortion(input.bucket, key)).toBeNull();
     expect(new TextDecoder().decode(await (await input.bucket.get?.(marker))?.arrayBuffer())).toBe(
       newer,
     );
@@ -487,7 +525,7 @@ describe('private portion service transport', () => {
     base.env.INGESTION_REPORTS_BUCKET = base.bucket;
     const key = previewKey(id(1), id(2), id(3), sourceHash, {}, 3);
     await base.bucket.put(
-      `${key}/pending.json`,
+      `${key}/record.json`,
       JSON.stringify({
         status: 'processing',
         photo_sha256: sourceHash,

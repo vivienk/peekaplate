@@ -49,10 +49,17 @@ export default {
         bucket: {
           get: async (key: string) => {
             const value = objects.get(key);
-            return value ? { size: value.byteLength, arrayBuffer: async () => value.buffer } : null;
+            return value
+              ? {
+                  etag: createHash('sha256').update(value).digest('hex'),
+                  size: value.byteLength,
+                  arrayBuffer: async () => value.buffer,
+                }
+              : null;
           },
           put: async (key: string, value: string) => {
             objects.set(key, new TextEncoder().encode(value));
+            return { etag: createHash('sha256').update(value).digest('hex') };
           },
           delete: async (key: string) => {
             objects.delete(key);

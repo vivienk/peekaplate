@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { logoDimensions } from './bundle-producer/logo-image';
 
 export type AngleEnv = {
   PORTION_ANGLE_SERVICE_TOKEN?: string;
@@ -230,14 +231,17 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
           ],
         }),
       });
-      outcomeKnown = true;
       if (!response.ok) {
+        outcomeKnown = true;
         await response.body?.cancel();
         throw new Error('Provider unavailable');
       }
-      const payload = JSON.parse(
-        (await boundedBytes(response.body, 16_100_000)).toString('utf8'),
-      ) as { data?: Array<{ b64_json?: string; media_type?: string }> };
+      // Headers alone do not establish an outcome. A lost body may already have been billed.
+      const raw = await boundedBytes(response.body, 16_100_000);
+      outcomeKnown = true;
+      const payload = JSON.parse(raw.toString('utf8')) as {
+        data?: Array<{ b64_json?: string; media_type?: string }>;
+      };
       const item = payload.data?.length === 1 ? payload.data[0] : undefined;
       if (!item?.b64_json || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.b64_json))
         throw new Error('Invalid image');
@@ -245,11 +249,21 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
       const outputMime = mediaType(bytes);
       if (
         !outputMime ||
+        bytes.equals(source) ||
         !bytes.length ||
         bytes.length > maxBytes ||
         (item.media_type && item.media_type !== outputMime)
       )
         throw new Error('Invalid image');
+      // Reuse the bounded PNG/JPEG container check. Full decoding stays in the processor.
+      if (outputMime === 'image/webp') {
+        if (
+          bytes.length < 20 ||
+          bytes.readUInt32LE(4) !== bytes.length - 8 ||
+          !['VP8 ', 'VP8L', 'VP8X'].includes(bytes.toString('ascii', 12, 16))
+        )
+          throw new Error('Invalid image');
+      } else logoDimensions(bytes, outputMime);
       await bucket.put(cacheKey, bytes, { httpMetadata: { contentType: outputMime } });
       sql.exec(
         "UPDATE attempts SET status = 'ready', media_type = ? WHERE id = ?",

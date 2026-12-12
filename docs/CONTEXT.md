@@ -832,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "eb28410c0c0a912f8126be2e80c34f5e08d56e93f0d0de2b58dc7c940f9a44f5"
+      "sourceFingerprint": "9d75940fc8134d0db915a4cd5416263f80bfd548ca136264dde89ce62fc4410e"
     },
     {
       "id": "database",
@@ -1398,7 +1398,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "backend"
       ],
-      "summary": "One pending photo claim wins per preview. Old ambiguous receipts stay locked and operator recoveries only replay. Production release checks require a dedicated, resolved database binding.",
+      "summary": "A single conditional record holds the active preview or its result. Completion cannot overwrite a new claim. Broken provider transfers remain locked. Echoes and incomplete image containers are rejected. Old ambiguous receipts stay locked and operator recoveries only replay. Production release checks require a dedicated, resolved database binding.",
       "files": [
         "backend/src/owner-portion-preview.ts",
         "backend/src/portion-angle-provider.ts",

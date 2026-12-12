@@ -345,12 +345,8 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     let key = previewKey(venue, draftId, photoId, photo.source_hash, composition);
     const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
     const generatedKey = previewKey(venue, draftId, photoId, photo.source_hash, composition, 3);
-    // A generation in flight has only pending.json until its record is written.
     const stored = async (candidate: string) =>
-      Boolean(
-        (await bucket.get!(`${candidate}/record.json`)) ??
-          (await bucket.get!(`${candidate}/pending.json`)),
-      );
+      Boolean(await bucket.get!(`${candidate}/record.json`));
     if (automaticReference || (!generating && !photo.reference && (await stored(generatedKey))))
       key = generatedKey;
     // Preserve historical review/export reads until a new composition exists.

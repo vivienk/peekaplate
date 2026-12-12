@@ -178,13 +178,16 @@ Concurrent requests see processing. A retry can replace a stale marker only if
 its ETag still matches.
 
 - A known failure is marked `refused` when the request never left the Worker,
-  the provider answered non-2xx, returned an unusable image, or the private cache write failed.
+  the provider answered non-2xx, returned a complete but malformed payload, echoed the input, failed an image container check, or the private cache write failed.
   An owner can retry that outcome. After seven days, normal receipts marked
   `expired_ready` or `expired_refused` also allow regeneration.
-- A timeout after sending, a legacy failure, an in-flight attempt and an
+- A timeout after sending, a dropped HTTP 200 response body, a legacy failure, an in-flight attempt and an
   undifferentiated `expired` receipt remain blocked with HTTP 409 even after cleanup.
   Expiry cannot prove whether the call was billed. A mapped operator recovery
   can only replay a matching ready image. It cannot reserve another attempt.
+- PNG, JPEG and WebP checks at the gateway cover structure and signatures. The
+  processor decodes the pixels. A later decode failure cannot authorize another
+  paid submission. Keep the original and reconcile the cached result.
 - Retries are bounded to two per photo per UTC day (`attempt_retries`) and still
   count against `PORTION_ANGLE_DAILY_LIMIT`. A capped retry returns HTTP 429
   `angle_retry_limit` ("Retry limit reached for this photo today"). A retry blocked by the limit spends nothing.

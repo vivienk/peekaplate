@@ -19,6 +19,10 @@ vi.mock('cloudflare:workers', () => ({
 import { type AngleEnv, angleRoute, PortionAngleGenerator } from './portion-angle-provider';
 
 const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=',
+  'base64',
+);
+const output = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lS8AAAAASUVORK5CYII=',
   'base64',
 );
@@ -75,7 +79,7 @@ function setup(limit = '20') {
   let actor = makeActor();
   env.ANGLE_GENERATOR = { getByName: () => actor };
   const provider = vi.fn(async () =>
-    Response.json({ data: [{ b64_json: png.toString('base64'), media_type: 'image/png' }] }),
+    Response.json({ data: [{ b64_json: output.toString('base64'), media_type: 'image/png' }] }),
   );
   vi.stubGlobal('fetch', provider);
   const request = (id = 'a', bytes = png, auth = token, prefix = '') =>
@@ -139,7 +143,7 @@ describe('private angle generation', () => {
     expect(prompts[1]).toContain('45 degrees above the horizontal tabletop');
     s.restart();
     const replay = await angleRoute(s.request('a', png, token, 'three-quarter-45-v3-wide:'), s.env);
-    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(output);
     expect((await angleRoute(s.request('b'), s.env)).status).toBe(429);
     expect(s.provider).toHaveBeenCalledTimes(2);
   });
@@ -152,7 +156,7 @@ describe('private angle generation', () => {
     expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
     s.restart();
     const replay = await angleRoute(s.request(), s.env);
-    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(output);
     expect(
       (await angleRoute(s.request('a', Buffer.concat([png, Buffer.from('different')])), s.env))
         .status,
@@ -181,6 +185,36 @@ describe('private angle generation', () => {
     expect(s.provider).toHaveBeenCalledTimes(1);
     expect(s.bucket.put).not.toHaveBeenCalled();
   });
+  it('locks a dropped 200 response body and never resubmits it on ordinary retry', async () => {
+    const s = setup();
+    s.provider.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.error(new Error('disconnected after headers'));
+          },
+        }),
+      ),
+    );
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect(s.provider).toHaveBeenCalledOnce();
+    expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'failed' });
+  });
+  it.each(['echo', 'truncated'])(
+    'rejects %s image bytes before caching a generated reference',
+    async (variant) => {
+      const s = setup();
+      const bytes = variant === 'echo' ? png : png.subarray(0, 16);
+      s.provider.mockResolvedValueOnce(
+        Response.json({ data: [{ b64_json: bytes.toString('base64'), media_type: 'image/png' }] }),
+      );
+      expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+      expect(s.bucket.put).not.toHaveBeenCalled();
+      expect(s.db.prepare('SELECT status FROM attempts').get()).toEqual({ status: 'refused' });
+      expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    },
+  );
   it('lets an owner retry a refused provider call and keeps the failure body private', async () => {
     const s = setup();
     s.provider.mockResolvedValueOnce(new Response('PRIVATE_PROVIDER_BODY', { status: 402 }));
@@ -191,7 +225,7 @@ describe('private angle generation', () => {
     s.restart();
     const retried = await angleRoute(s.request(), s.env);
     expect(retried.status).toBe(200);
-    expect(Buffer.from(await retried.arrayBuffer())).toEqual(png);
+    expect(Buffer.from(await retried.arrayBuffer())).toEqual(output);
     expect(s.provider).toHaveBeenCalledTimes(2);
     expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'ready' }]);
     expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 2 });
@@ -240,7 +274,7 @@ describe('private angle generation', () => {
     await vi.waitFor(() => expect(s.provider).toHaveBeenCalledTimes(2));
     expect((await angleRoute(s.request('c'), s.env)).status).toBe(409);
     release(
-      Response.json({ data: [{ b64_json: png.toString('base64'), media_type: 'image/png' }] }),
+      Response.json({ data: [{ b64_json: output.toString('base64'), media_type: 'image/png' }] }),
     );
     expect((await inFlight).status).toBe(200);
     expect(s.provider).toHaveBeenCalledTimes(2);
@@ -265,11 +299,11 @@ describe('private angle generation', () => {
       .prepare("INSERT INTO attempts VALUES (?, ?, 'ready', ?, 'image/png')")
       .run(recovery, pngHash, Date.now());
     s.db.prepare('INSERT INTO attempt_recoveries VALUES (?, ?)').run(original, recovery);
-    await s.bucket.put(`portion-angle-references/${recovery}`, png, {
+    await s.bucket.put(`portion-angle-references/${recovery}`, output, {
       httpMetadata: { contentType: 'image/png' },
     });
     const replay = await angleRoute(s.request(), s.env);
-    expect(Buffer.from(await replay.arrayBuffer())).toEqual(png);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(output);
     expect(s.provider).not.toHaveBeenCalled();
   });
   it.each(['failed', 'submitting', 'expired'])(
@@ -391,7 +425,7 @@ describe('angle provider workerd integration', () => {
       // The owner's retry of a definite provider failure re-reserves the same receipt.
       const first = await call('a');
       expect(first.status).toBe(200);
-      expect(Buffer.from(await first.arrayBuffer())).toEqual(png);
+      expect(Buffer.from(await first.arrayBuffer())).toEqual(output);
       expect((await call('a')).status).toBe(200);
       expect((await call('b')).status).toBe(429);
     } finally {

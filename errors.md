@@ -6681,3 +6681,12 @@ receipts. The conditional R2 claim, stale-owner guard and outcome-specific expir
 pass the owner-portion-preview and portion-angle-provider regressions. The workerd
 fixture now persists its marker. The production preflight test rejected the
 original shared database template and covers unresolved and staging bindings.
+
+### 2026-12-11 — Review follow-up on interrupted image requests
+
+A dropped HTTP 200 response body permitted a second submission. Echoed and
+truncated images were cached. A replacement preview could also be overwritten
+on either terminal write. The gateway now waits for the complete response,
+rejects unchanged input and checks image structure. The preview uses one
+conditional record for its claim and terminal state. Regression cases are in
+portion-angle-provider.test.ts and owner-portion-preview.test.ts.
