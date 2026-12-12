@@ -1,4 +1,6 @@
 import { PublicPortionSchema, ServingCountSchema } from './portion';
+import { PublicAngledPortionV1Schema } from './portion-angle';
+import { PublicPortionModelV1Schema } from './portion-model';
 
 export * from './owner-actions';
 export * from './owner-ai';
@@ -7,13 +9,18 @@ export {
   type PlateCalibration,
   PlateCalibrationSchema,
   type PlateDimensions,
+  type PortionFailureReason,
+  PortionFailureReasonSchema,
   type PublicPortion,
   PublicPortionSchema,
   parsePlateDimensions,
+  parsePortionFailureReason,
   parseServingCountInput,
   resolveServingCount,
   ServingCountSchema,
 } from './portion';
+export * from './portion-angle';
+export * from './portion-model';
 
 import { z } from 'zod';
 import {
@@ -110,7 +117,7 @@ export const CreateDishRevisionSchema = z.strictObject({
   expectedVersion: z.number().int().nonnegative().max(2_147_483_646),
   name: postgresText.trim().min(1).max(160),
   description: postgresText.trim().max(4000),
-  facts: ApprovedDishFactsSchema.optional(),
+  facts: ApprovedDishFactsSchema.omit({ alternatePhoto: true }).optional(),
 });
 
 export const DishRevisionSchema = z.strictObject({
@@ -222,6 +229,8 @@ export const PublicMenuIncompleteDishSchema = z.strictObject({
 
 export const PublicMenuCompleteDishSchema = z.strictObject({
   portion: PublicPortionSchema.optional(),
+  portion_model: PublicPortionModelV1Schema.optional(),
+  portion_angle: PublicAngledPortionV1Schema.optional(),
   serving_count: ServingCountSchema.optional(),
   ...publicMenuDishIdentity,
   complete: z.literal(true),
@@ -296,6 +305,22 @@ export const PublicMenuContentBundleSchema = z
         }
         dishIds.add(dish.dish_id);
         if (dish.complete) {
+          // A 3D model generated from a reviewed angled fallback must cite
+          // those exact approved bytes, not an unrelated camera image.
+          if (
+            dish.portion_model &&
+            ((dish.portion_model.generation_input === 'approved_angle' && !dish.portion_angle) ||
+              (dish.portion_angle &&
+                (dish.portion_model.source_photo_sha256 !==
+                  dish.portion_angle.source_photo_sha256 ||
+                  dish.portion_model.source_angle_sha256 !== dish.portion_angle.sha256)))
+          ) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['categories', categoryIndex, 'dishes', dishIndex, 'portion_model'],
+              message: '3D model must match the approved three-quarter reference and source photo',
+            });
+          }
           const ingredientIds = new Set<string>();
           for (const [ingredientIndex, ingredient] of dish.ingredients.entries()) {
             if (ingredientIds.has(ingredient.ingredient_id)) {

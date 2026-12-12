@@ -223,10 +223,10 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     const html = render({ value: proposed, onChange, onReviewConfirmedChange: noop });
     expect(captured.props!.ed.draft.aiIng).toEqual(['Carrot']);
     expect(captured.props!.ed.draft.aiAlg).toEqual(['milk']);
-    expect(html).toContain('Suggested by AI');
+    expect(html).toContain('Suggested. Check it before you continue.');
     expect(html).toContain('Allergens not confirmed');
     // The review box names allergens whenever AI suggested some, because ticking it confirms them.
-    expect(html).toContain('I reviewed the AI-drafted text, ingredients and allergens.');
+    expect(html).toContain('I reviewed the text, ingredients and allergens.');
     const reviewed = captured.props!;
     reviewed.setEd({ ...reviewed.ed, draft: { ...reviewed.ed.draft, aiReviewed: true } });
     const accepted = onChange.mock.lastCall![0];
@@ -261,7 +261,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
   it('keeps unreviewed AI allergens unconfirmed and the original review wording without them', () => {
     const value = emptyManualDish();
     const plain = render({ value, onReviewConfirmedChange: noop });
-    expect(plain).toContain('I reviewed the AI-drafted text and ingredients. They are accurate.');
+    expect(plain).toContain('I reviewed the text and ingredients. They are accurate.');
     expect(plain).not.toContain('ingredients and allergens');
   });
 
@@ -447,7 +447,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       button(render({ ...props, reviewConfirmed: true, licenseConfirmed: true })),
     ).not.toContain(' disabled=""');
   });
-  it('disables Save photo and generate 2.5D until photo rights are confirmed (S7-VIS-06)', () => {
+  it('disables Generate 2.5D preview until photo rights are confirmed (S7-VIS-06)', () => {
     const value = { ...emptyManualDish(), photoId: '00000000-0000-4000-8000-000000000111' };
     const props = {
       value,
@@ -457,7 +457,7 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       onGeneratePortion: noop,
     };
     const button = (html: string) =>
-      html.match(/<button[^>]*>Save photo and generate 2\.5D<\/button>/)?.[0] ?? '';
+      html.match(/<button[^>]*>Generate 2\.5D preview<\/button>/)?.[0] ?? '';
     expect(button(render({ ...props, reviewConfirmed: true, licenseConfirmed: false }))).toContain(
       'disabled=""',
     );
@@ -470,5 +470,194 @@ describe('live Screen 9 on the authored #172 presentation', () => {
   });
   it('disables editable descendants while an existing save is running', () => {
     expect(render({ busy: true })).toContain('<fieldset disabled=""');
+  });
+
+  it('enables both Suggest buttons without the AI service', () => {
+    captured.buttons = [];
+    render();
+    for (const label of ['Suggest ingredients', 'Suggest allergens'])
+      expect(captured.buttons.find((b) => b['aria-label'] === label)?.disabled).toBe(false);
+  });
+
+  it('proposes allergens named by ingredients without the AI service and requires review', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Cheddar cheese', 'Shrimp', 'Coconut milk'] },
+      },
+      onChange,
+    });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest allergens')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'proposed', items: ['milk', 'crustacean shellfish'] },
+        aiAlg: ['milk', 'crustacean shellfish'],
+        aiUsed: true,
+      }),
+    );
+  });
+
+  it('adds description ingredients and the allergens they name without the AI service', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        description: 'Smashed avocado, poached egg and feta on sourdough',
+        ingredients: { status: 'confirmed', items: ['Avocado'] },
+      },
+      onChange,
+    });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest ingredients')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ingredients: {
+          status: 'proposed',
+          items: ['Avocado', 'poached egg', 'feta', 'sourdough'],
+        },
+        allergens: { status: 'proposed', items: ['milk', 'egg', 'wheat'] },
+        aiUsed: true,
+      }),
+    );
+  });
+
+  it('does not repeat an allergen the dish already lists and never claims allergen-free', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Butter', 'Rice'] },
+        allergens: { status: 'confirmed', items: ['milk'] },
+      },
+      onChange,
+    });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest allergens')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('drops a word-match allergen suggestion when its ingredient is removed (Sai, #299)', () => {
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Shrimp', 'Rice'] },
+        allergens: { status: 'proposed', items: ['crustacean shellfish'] },
+        aiAlg: ['crustacean shellfish'],
+        allergenSources: { 'crustacean shellfish': ['Shrimp'] },
+        aiUsed: true,
+      },
+      onChange,
+    });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, ing: ['Rice'] } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'unknown', items: [] },
+        aiAlg: [],
+        allergenSources: {},
+      }),
+    );
+  });
+
+  it('keeps the suggestion while a second ingredient supports it', () => {
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Shrimp', 'Lobster'] },
+        allergens: { status: 'proposed', items: ['milk', 'crustacean shellfish'] },
+        aiAlg: ['crustacean shellfish'],
+        allergenSources: { 'crustacean shellfish': ['Shrimp'] },
+      },
+      onChange,
+    });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, ing: ['Lobster'] } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'proposed', items: ['milk', 'crustacean shellfish'] },
+        allergenSources: { 'crustacean shellfish': ['Lobster'] },
+      }),
+    );
+  });
+
+  it('clears an untraceable saved proposal when its inputs change', () => {
+    const onChange = vi.fn();
+    render({
+      value: {
+        ...emptyManualDish(),
+        ingredients: { status: 'confirmed', items: ['Shrimp', 'Rice'] },
+        allergens: { status: 'proposed', items: ['crustacean shellfish'] },
+        aiAlg: ['crustacean shellfish'],
+      },
+      onChange,
+    });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, ing: ['Rice'] } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'unknown', items: [] },
+        aiAlg: [],
+      }),
+    );
+  });
+
+  it('clears a description ingredient and its allergen suggestion when the description changes', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    const value = {
+      ...emptyManualDish(),
+      description: 'Rice with peanuts',
+      ingredients: { status: 'confirmed' as const, items: ['Rice'] },
+    };
+    render({ value, onChange });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest ingredients')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const suggested = onChange.mock.calls.at(-1)![0];
+    expect(suggested).toMatchObject({
+      ingredients: { status: 'proposed', items: ['Rice', 'peanuts'] },
+      descriptionIngredients: ['peanuts'],
+      allergens: { status: 'proposed', items: ['peanut'] },
+      allergenSources: { peanut: ['peanuts'] },
+    });
+    onChange.mockClear();
+    render({ value: suggested, onChange });
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, desc: 'Rice with lime' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: 'Rice with lime',
+        ingredients: { status: 'confirmed', items: ['Rice'] },
+        aiIng: [],
+        allergens: { status: 'unknown', items: [] },
+        aiAlg: [],
+      }),
+    );
+  });
+
+  it('keeps the ingredient-name suggestions when the AI check fails', async () => {
+    captured.buttons = [];
+    const onChange = vi.fn();
+    render({
+      value: { ...emptyManualDish(), ingredients: { status: 'confirmed', items: ['Butter'] } },
+      onChange,
+      suggestAllergens: async () => {
+        throw new Error('unavailable');
+      },
+    });
+    captured.buttons.find((b) => b['aria-label'] === 'Suggest allergens')!.onClick?.({} as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allergens: { status: 'proposed', items: ['milk'] },
+        allergenSources: { milk: ['Butter'] },
+      }),
+    );
   });
 });

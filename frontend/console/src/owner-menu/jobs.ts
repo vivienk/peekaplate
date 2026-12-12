@@ -1,3 +1,4 @@
+import { type PortionFailureReason, parsePortionFailureReason } from '@peekaplate/contracts';
 // FE-06.2: one processing state for Screen 8 from the stored job states of an upload group. It
 // reports counts only: the API gives no provider progress, so there is no percentage or timer.
 import { type MenuJob, OwnerMenuApiError } from './api';
@@ -85,6 +86,18 @@ const ERROR_COPY: Record<string, string> = {
     'The extraction limit has been reached. Add dishes manually or contact your administrator.',
   menu_file_link_required:
     'That page is not a single menu file. Paste a direct link to the PDF or image instead.',
+  invalid_source_url: 'Enter a valid public web address starting with http:// or https://.',
+  ssrf_destination_prohibited:
+    'This web address cannot be accessed. Use a public restaurant website or menu file URL.',
+  url_access_denied:
+    'We could not access that link because the website blocked or restricted it. Check that it is public, or upload a PDF or photos instead.',
+  url_fetch_timeout:
+    'The website took too long to respond. Try again, or upload a PDF or photos instead.',
+  url_fetch_failed:
+    'We could not load that web address. Check the link and try again, or upload a PDF or photos instead.',
+  url_source_too_large: 'That page or file is too large. Try a smaller menu file or upload photos.',
+  invalid_upload_format: 'The file could not be read as a valid PDF, JPEG, or PNG.',
+  body_too_large: 'Each file must be 12 MB or smaller.',
   pdf_page_limit: 'This PDF has more than 10 pages. Upload a shorter PDF or a few photos.',
   invalid_pdf: 'This PDF could not be read. Try another file or add the dishes by hand.',
   file_too_large: 'Each file must be 12 MB or smaller.',
@@ -101,10 +114,55 @@ export function errorMessage(code: string): string {
   return ERROR_COPY[code] ?? 'Something went wrong. Try again, or add the dishes by hand.';
 }
 
-/** Honest copy when a 2.5D generation request fails or times out on the client. */
-export function portionFailureMessage(reason: unknown): string {
-  if (reason instanceof OwnerMenuApiError && reason.code === 'timeout') {
-    return '2.5D preview is still processing or timed out waiting for a response. Please try again in a moment. The original photo is retained.';
+/** Request failures are not evidence that the processor failed. */
+export function portionFailureMessage(
+  reason: unknown,
+  operation: 'load' | 'generate' = 'generate',
+): string {
+  const retained = ' Your unsaved edits are still here. The original photo is retained.';
+  if (reason instanceof OwnerMenuApiError) {
+    if (reason.status === 409) {
+      return (
+        'The saved preview changed. Retry loading the latest preview without changing your edits.' +
+        retained
+      );
+    }
+    if (reason.status === 401 || reason.status === 403) {
+      return 'We could not access the preview. Keep this tab open to preserve your edits and check your sign-in and restaurant access in another tab.';
+    }
+    if (reason.code === 'timeout' && operation === 'generate') {
+      return (
+        '2.5D preview is still processing or timed out waiting for a response. Please try again by loading the saved preview before generating again.' +
+        retained
+      );
+    }
   }
-  return '2.5D processing failed. Please try again or use another photo. The original photo is retained.';
+  return (
+    (operation === 'load'
+      ? 'We could not load the saved 2.5D preview. Retry loading it without generating again.'
+      : 'We could not confirm whether 2.5D generation completed. Retry loading the saved preview before generating again.') +
+    retained
+  );
+}
+
+const PORTION_PROCESSING_FAILURES: Record<PortionFailureReason, string> = {
+  angle_normalization_unavailable:
+    'We could not create the three-quarter reference. The angle-generation step is unavailable or returned an unusable image.',
+  automatic_cutout_unavailable: 'We could not remove the background from the reference image.',
+  invalid_mask: 'Background removal returned an unusable mask.',
+  composition_subject_clipped:
+    'The composed image was rejected because the food or serving vessel touches an image edge.',
+  cutout_requires_visible_subject_and_transparent_background:
+    'Background removal did not produce a visible dish with a transparent background.',
+  depth_estimation_unavailable:
+    'The reference image was prepared, but we could not estimate its depth for interactive 2.5D.',
+  delivery_budget_exceeded: 'The composed preview could not fit within the supported asset size.',
+  processing_failed:
+    'We couldn’t generate the three-quarter 2.5D preview. The specific reason was not recorded for this attempt.',
+};
+export function portionProcessingFailureMessage(reason: unknown): string {
+  return (
+    PORTION_PROCESSING_FAILURES[parsePortionFailureReason(reason)] +
+    ' Your original photo is retained. Your unsaved edits are still here.'
+  );
 }

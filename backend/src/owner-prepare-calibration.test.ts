@@ -26,10 +26,21 @@ const source = new Uint8Array(
   ),
 );
 
-function snapshot(servingCount?: number, plateOverrides: Partial<PlateCalibration> = {}) {
+function snapshot(
+  servingCount?: number,
+  plateOverrides: Partial<PlateCalibration> = {},
+  compositionVersion?: 1 | 2,
+) {
   const sourceHash = sha(source);
   const storageKey = `menu-assets/${venue}/${photo}/${sourceHash}`;
-  const key = previewKey(venue, draft, photo, sourceHash);
+  const key = previewKey(
+    venue,
+    draft,
+    photo,
+    sourceHash,
+    compositionVersion ? {} : undefined,
+    compositionVersion,
+  );
   const layers = [
     { name: 'background.svg', bytes: new TextEncoder().encode('<svg/>'), depth: 0 },
     {
@@ -44,11 +55,32 @@ function snapshot(servingCount?: number, plateOverrides: Partial<PlateCalibratio
     dish_revision_id: photo,
     width: 64,
     height: 64,
+    ...(compositionVersion
+      ? {
+          composition: {
+            schema_version: 1,
+            source_sha256: sourceHash,
+            reference_sha256: 'e'.repeat(64),
+            normalization: 'generated',
+            geometry_is_estimated: true,
+          },
+        }
+      : {}),
     layers: layers.map((layer) => ({
       url: `https://portion-ingestion.invalid/${layer.name}`,
       sha256: sha(layer.bytes),
       size_bytes: layer.bytes.length,
       depth: layer.depth,
+      ...(compositionVersion === 2 && layer.depth > 0
+        ? {
+            relief: {
+              model: 'depth-anything-v2-small',
+              model_sha256: 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+              grid_size: 33,
+              samples: Array(1089).fill(200),
+            },
+          }
+        : {}),
     })),
   });
   const plate: PlateCalibration = {
@@ -67,13 +99,15 @@ function snapshot(servingCount?: number, plateOverrides: Partial<PlateCalibratio
     ...privatePortion,
     dish_id: dish,
     dish_revision_id: revision,
-    physical_size: {
-      plate,
-      source: 'owner',
-      validation_status: 'pending',
-      foreground_sha256: foreground.sha256,
-      ...(servingCount === undefined ? {} : { serving_count: servingCount }),
-    },
+    physical_size: compositionVersion
+      ? undefined
+      : {
+          plate,
+          source: 'owner',
+          validation_status: 'pending',
+          foreground_sha256: foreground.sha256,
+          ...(servingCount === undefined ? {} : { serving_count: servingCount }),
+        },
     layers: privatePortion.layers.map((layer) => ({
       ...layer,
       url: assetUrl(origin, venue, photo, layer.sha256),
@@ -127,6 +161,7 @@ function snapshot(servingCount?: number, plateOverrides: Partial<PlateCalibratio
         status: 'approved',
         source_sha256: sourceHash,
         portion_sha256: sha(json(privatePortion)),
+        ...(compositionVersion === 2 ? { surface_review_sha256: sha(json(privatePortion)) } : {}),
         approved_by: actor,
         approved_at: '2026-11-17T19:00:00.000Z',
       }),
@@ -211,5 +246,19 @@ describe('immutable measured portion asset rereads', () => {
     expect(await fixture.read()).toBeNull();
     fixture.objects.delete(fixture.storageKey);
     expect(await fixture.read()).toBeNull();
+  });
+});
+
+describe('immutable composition storage versions', () => {
+  it('retains v1 snapshot bytes when a new v2 review coexists', async () => {
+    const old = snapshot(undefined, {}, 1);
+    const newer = snapshot(undefined, {}, 2);
+    for (const [key, bytes] of newer.objects) old.objects.set(key, bytes);
+    expect((await old.read())?.bytes).toEqual(old.foreground);
+    expect(old.storage.get).toHaveBeenCalledWith(`${old.key}/approval.json`);
+    expect(old.storage.get).not.toHaveBeenCalledWith(`${newer.key}/approval.json`);
+    expect((await newer.read())?.bytes).toEqual(newer.foreground);
+    old.objects.delete(`${old.key}/approval.json`);
+    expect(await old.read()).toBeNull();
   });
 });

@@ -36,10 +36,13 @@ export type DishForm = {
   allergens: { status: ValueStatus; items: AllergenCode[] };
   dietary?: PublicMenuDietaryCode[];
   photoId: string | null;
+  alternatePhoto?: OwnerDishFields['alternatePhoto'];
   // Editor-only AI markers; save commands persist review status, never these display tags.
   aiIng?: string[];
   descriptionIngredients?: string[];
   aiAlg?: string[];
+  /** Word-match allergen suggestions and the ingredients that suggested each one. */
+  allergenSources?: Record<string, string[]>;
   aiUsed?: boolean;
   // Extracted dishes only: where the values came from, kept visible next to the form.
   source: {
@@ -123,6 +126,196 @@ export function allergenFromLabel(text: string): AllergenCode | null {
 
 export const SUPPORTED_ALLERGENS_HINT =
   'Use milk, egg, fish, crustacean shellfish, nuts, peanut, wheat, soy or sesame.';
+
+// Gluten and generic shellfish stay unmapped (see ALLERGEN_ALIASES), but the owner is told what to
+// add instead of only seeing "not supported".
+const GLUTEN_NOTE =
+  'Gluten isn’t one of the supported allergens. If the dish contains wheat, add wheat. Barley, rye and oats aren’t listed yet.';
+const SHELLFISH_NOTE =
+  'Shellfish isn’t one of the supported allergens. For shrimp, crab or lobster, add crustacean shellfish. Clams, mussels, oysters and squid aren’t listed yet.';
+const UNSUPPORTED_NOTES: Readonly<Record<string, string>> = {
+  gluten: GLUTEN_NOTE,
+  shellfish: SHELLFISH_NOTE,
+  'shell fish': SHELLFISH_NOTE,
+};
+
+/** Why a typed allergen cannot be added, with what to add instead when there is a close one. */
+export function unsupportedAllergenMessage(text: string): string {
+  const key = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  return Object.hasOwn(UNSUPPORTED_NOTES, key)
+    ? (UNSUPPORTED_NOTES[key] ?? '')
+    : `“${text.trim()}” isn’t a supported allergen. ${SUPPORTED_ALLERGENS_HINT}`;
+}
+
+// Ingredients that point to an allergen with no supported code yet. They are never mapped to a
+// code; the owner only sees a note so the dish can be described accurately.
+const UNSUPPORTED_WORDS: ReadonlyArray<readonly [RegExp, (ingredient: string) => string]> = [
+  [
+    /\b(?:gluten|barley|rye|malt)\b/,
+    (ingredient) =>
+      `“${ingredient}” may contain gluten that isn’t wheat. Only wheat is a supported allergen; add it if the dish has wheat.`,
+  ],
+  [
+    /\b(?:shellfish|clams?|mussels?|oysters?|scallops?|squid|calamari|octopus|cockles?|whelks?)\b/,
+    (ingredient) =>
+      `“${ingredient}” may be shellfish that isn’t a crustacean. Only crustacean shellfish (shrimp, crab, lobster) is supported.`,
+  ],
+];
+
+// One spelling for matching: "Coconut-milk", "coconut_milk" and "Coconut  milk" read the same.
+const wordsOf = (item: string) =>
+  item
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[-_/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Notes for ingredients that point to an allergen without a supported code. */
+export function unsupportedAllergenNotes(ingredients: readonly string[]): string[] {
+  const notes: string[] = [];
+  for (const [words, note] of UNSUPPORTED_WORDS) {
+    const ingredient = ingredients.find((item) => {
+      const name = wordsOf(item);
+      const unqualified = name
+        .replace(EXPLICIT_FREE, '')
+        .replace(EXPLICIT_WITHOUT, '')
+        .replace(/\bcrustacean shellfish\b/g, '');
+      return words.test(unqualified);
+    });
+    if (ingredient) notes.push(note(ingredient));
+  }
+  return notes;
+}
+
+// Ingredient names that may contain a supported allergen (Jeffin, Nov 30). A whole-word match,
+// no AI. Matches are suggestions only: the owner reviews them, and no match never means
+// allergen-free. Plant milks, butters and flours name their real source first, so they are
+// matched by that source instead (almond milk → nuts, soy milk → soy, barley flour → none).
+// Generic "shellfish" and "gluten" stay unmapped for the same reason as ALLERGEN_ALIASES.
+const PLANT =
+  '(?<!\\b(?:coconut|oat|rice|soy|soya|almond|cashew|peanut|nut|seed|sunflower|apple|cocoa|cacao|shea|hemp|vegan|plant based) )';
+const OTHER_GRAINS =
+  '(?<!\\b(?:rice|corn|maize|almond|coconut|chickpea|gram|oat|buckwheat|barley|rye|sorghum|millet|teff|quinoa|amaranth|potato|tapioca|cassava|arrowroot|lentil|pea|bean|soy|soya|cauliflower) )';
+const ALLERGEN_WORDS: ReadonlyArray<readonly [AllergenCode, RegExp]> = [
+  [
+    'milk',
+    new RegExp(
+      `${PLANT}\\b(?:milk|dairy|cream|butter|buttermilk|cheeses?|yogh?urts?|ghee|paneer|mozzarella|parmesan|cheddar|feta|ricotta|mascarpone|brie|gouda|halloumi|burrata|whey)\\b`,
+    ),
+  ],
+  ['egg', /\b(?:eggs?|egg yolks?|mayonnaise|mayo|aioli|meringue)\b/],
+  [
+    'fish',
+    /\b(?:fish|salmon|tuna|cod|anchov(?:y|ies)|sardines?|mackerel|trout|tilapia|halibut|haddock|snapper|sea bass|swordfish|catfish)\b/,
+  ],
+  [
+    'crustacean shellfish',
+    /\b(?:crustaceans?|shrimps?|prawns?|crabs?|lobsters?|crayfish|crawfish|langoustines?|scampi)\b/,
+  ],
+  [
+    'nuts',
+    /\b(?:nuts?|tree nuts?|almonds?|cashews?|walnuts?|pecans?|pistachios?|hazelnuts?|macadamias?|brazil nuts?|pine nuts?|praline|marzipan)\b/,
+  ],
+  ['peanut', /\b(?:peanuts?|groundnuts?)\b/],
+  [
+    'wheat',
+    new RegExp(
+      `${OTHER_GRAINS}\\b(?:wheat|spelt|flour|breads?|breadcrumbs?|panko|pasta|spaghetti|couscous|semolina|seitan|bulgur|sourdough|brioche|croutons?|baguette|naan|pita)\\b`,
+    ),
+  ],
+  ['soy', /\b(?:soy|soya|soybeans?|tofu|edamame|tempeh|miso)\b/],
+  ['sesame', /\b(?:sesame|tahini)\b/],
+];
+
+// Respect explicit exclusions without treating "lactose-free" as milk-free or
+// generic gluten-free labeling as a contradiction of an explicitly named wheat source.
+const RULED_OUT_ALIASES: Readonly<Record<string, readonly AllergenCode[]>> = {
+  dairy: ['milk'],
+  nut: ['nuts', 'peanut'],
+  nuts: ['nuts', 'peanut'],
+  shellfish: ['crustacean shellfish'],
+};
+const ANIMAL: readonly AllergenCode[] = ['milk', 'egg', 'fish', 'crustacean shellfish'];
+const EXCLUSION_TERM = '(?:crustacean shellfish|tree nuts?|[a-z]+)';
+const EXCLUSION_LIST = '(' + EXCLUSION_TERM + '(?: (?:and|or|nor) ' + EXCLUSION_TERM + ')*)';
+const EXPLICIT_FREE = new RegExp('\\b' + EXCLUSION_LIST + ' free\\b', 'g');
+const EXPLICIT_WITHOUT = new RegExp(
+  '\\b(?:no|non|without|sans|zero|free of) ' + EXCLUSION_LIST + '\\b',
+  'g',
+);
+function excludedTerms(words: string): Set<string> {
+  const matches = [...words.matchAll(EXPLICIT_FREE), ...words.matchAll(EXPLICIT_WITHOUT)];
+  return new Set(matches.flatMap((match) => (match[1] ?? '').split(/ (?:and|or|nor) /)));
+}
+
+function ruledOut(words: string, excluded: ReadonlySet<string>): Set<AllergenCode> {
+  const out = new Set<AllergenCode>(/\bvegan\b/.test(words) ? ANIMAL : []);
+  for (const term of excluded) {
+    if (Object.hasOwn(RULED_OUT_ALIASES, term)) {
+      for (const code of RULED_OUT_ALIASES[term] ?? []) out.add(code);
+    }
+    for (const [code, pattern] of ALLERGEN_WORDS) if (pattern.test(term)) out.add(code);
+    const code = allergenFromLabel(term);
+    if (code) out.add(code);
+  }
+  return out;
+}
+
+/** Each supported allergen an ingredient name may contain, with the first ingredient naming it. */
+export function allergensFromIngredients(
+  ingredients: readonly string[],
+): { allergen: AllergenCode; ingredient: string }[] {
+  const found: { allergen: AllergenCode; ingredient: string }[] = [];
+  const candidates = ingredients.map((ingredient) => {
+    const words = wordsOf(ingredient);
+    const excluded = excludedTerms(words);
+    return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+  });
+  for (const [allergen, pattern] of ALLERGEN_WORDS) {
+    const match = candidates.find(({ words, excluded, excludedCodes }) => {
+      if (allergen === 'wheat' && excluded.has('gluten') && !/\b(?:wheat|spelt)\b/.test(words))
+        return false;
+      if (
+        allergen === 'milk' &&
+        /\b(?:vegan|plant based|(?:soy|oat|rice|almond|cashew|coconut) (?:milk|cream|cheddar|cheese|butter))\b/.test(
+          words,
+        ) &&
+        !/\b(?:whey|milk protein)\b/.test(words)
+      )
+        return false;
+      return pattern.test(words) && !excludedCodes.has(allergen);
+    });
+    if (match) found.push({ allergen, ingredient: match.ingredient });
+  }
+  return found;
+}
+
+/**
+ * Drops word-match allergen suggestions whose source ingredients are all gone (Sai, #299 review).
+ * Only unreviewed suggestions with a recorded source are dropped; allergens the owner typed, AI
+ * suggestions and reviewed allergens stay.
+ */
+export function pruneStaleAllergens(
+  allergens: { alg: string[]; aiAlg: string[]; sources: Readonly<Record<string, string[]>> },
+  ingredients: readonly string[],
+): { alg: string[]; aiAlg: string[]; sources: Record<string, string[]> } {
+  const sources: Record<string, string[]> = {};
+  const stale = new Set<string>();
+  for (const code of Object.keys(allergens.sources)) {
+    if (!allergens.aiAlg.includes(code)) continue;
+    const left = ingredients.filter((item) =>
+      allergensFromIngredients([item]).some((match) => match.allergen === code),
+    );
+    if (left.length) sources[code] = left;
+    else stale.add(code);
+  }
+  return {
+    alg: allergens.alg.filter((code) => !stale.has(code)),
+    aiAlg: allergens.aiAlg.filter((code) => !stale.has(code)),
+    sources,
+  };
+}
 
 // Ingredients named in a dish's own description (Jeffin, Nov 29): the menu scan sometimes lists
 // only some of them. A plain text split, no AI. Ignore a whole clause if it contains a negation,
@@ -230,8 +423,13 @@ export function dishFromReviewItem(
     }),
     // Only an explicit owner correction can add these; extraction never supplies them.
     allergens: effective.allergens ?? { status: 'unknown', items: [] },
+    ...(effective.allergens?.status === 'proposed' && {
+      aiAlg: [...effective.allergens.items],
+      aiUsed: true,
+    }),
     ...(effective.dietary !== undefined && { dietary: [...effective.dietary] }),
     photoId: effective.photo_id ?? null,
+    ...(effective.alternate_photo !== undefined && { alternatePhoto: effective.alternate_photo }),
     source: {
       extractionId,
       candidateId: review.candidateId,
@@ -272,9 +470,55 @@ export function dishFromManualDraft(draft: DishDraft): DishForm {
       : {}),
     ingredients: { status: fields.ingredients.status, items: [...fields.ingredients.items] },
     allergens: { status: fields.allergens.status, items: [...fields.allergens.items] },
+    // A saved list that is still only proposed reopens tagged and needing review; which items
+    // were suggested is not stored, so every item in that list is treated as a suggestion.
+    ...(fields.ingredients.status === 'proposed' && { aiIng: [...fields.ingredients.items] }),
+    ...(fields.allergens.status === 'proposed' && { aiAlg: [...fields.allergens.items] }),
+    ...((fields.ingredients.status === 'proposed' || fields.allergens.status === 'proposed') && {
+      aiUsed: true,
+    }),
     ...(fields.dietary !== undefined && { dietary: [...fields.dietary] }),
     photoId: fields.photoId,
+    ...(fields.alternatePhoto !== undefined && { alternatePhoto: fields.alternatePhoto }),
     source: null,
+  };
+}
+
+/**
+ * The form reloaded after a save (for example Save photo and generate 2.5D), with the editor's
+ * suggestion markers kept for items that are still saved as proposed (Sai, #299 review). Saving
+ * never confirms a suggestion, and items the owner already reviewed stay reviewed.
+ */
+export function keepSuggestionMarkers(previous: DishForm, restored: DishForm): DishForm {
+  const ingProposed = restored.ingredients.status === 'proposed';
+  const algProposed = restored.allergens.status === 'proposed';
+  // Markers the editor never set fall back to the reloaded form's own (description items for a
+  // scanned dish, the whole proposed list for a saved draft).
+  const still = (marked: readonly string[], items: readonly string[], proposed: boolean) =>
+    proposed ? marked.filter((item) => items.includes(item)) : [];
+  const aiIng = still(
+    previous.aiIng ?? restored.aiIng ?? [],
+    restored.ingredients.items,
+    ingProposed,
+  );
+  const aiAlg = still(
+    previous.aiAlg ?? restored.aiAlg ?? [],
+    restored.allergens.items,
+    algProposed,
+  );
+  const sources = Object.fromEntries(
+    Object.entries(previous.allergenSources ?? {}).filter(([code]) => aiAlg.includes(code)),
+  );
+  const descriptionIngredients = (previous.descriptionIngredients ?? []).filter((item) =>
+    aiIng.includes(item),
+  );
+  return {
+    ...restored,
+    aiIng,
+    aiAlg,
+    ...(Object.keys(sources).length > 0 && { allergenSources: sources }),
+    ...(descriptionIngredients.length > 0 && { descriptionIngredients }),
+    aiUsed: Boolean(previous.aiUsed || restored.aiUsed),
   };
 }
 
@@ -307,6 +551,7 @@ export function manualSaveCommand(
       allergens: list(form.allergens),
       ...(form.dietary !== undefined ? { dietary: form.dietary } : {}),
       photoId: form.photoId,
+      ...(form.alternatePhoto !== undefined ? { alternatePhoto: form.alternatePhoto } : {}),
       ...(form.servingCount !== undefined
         ? { servingCount: servingCountValue(form.servingCount) }
         : {}),
@@ -364,6 +609,12 @@ export function reviewCorrection(
   )
     corrected.dietary = form.dietary;
   if (form.photoId !== (effective.photo_id ?? null)) corrected.photo_id = form.photoId;
+  if (
+    form.alternatePhoto !== undefined &&
+    (form.alternatePhoto?.photoId !== effective.alternate_photo?.photoId ||
+      form.alternatePhoto?.sourcePhotoId !== effective.alternate_photo?.sourcePhotoId)
+  )
+    corrected.alternate_photo = form.alternatePhoto;
   if (
     form.portionCalibration !== undefined &&
     JSON.stringify(form.portionCalibration) !==

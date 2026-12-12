@@ -5,9 +5,11 @@ import hashlib
 import io
 import json
 import os
+import re
 import struct
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -145,8 +147,8 @@ def validate_glb(data):
 
 def prepare(review_dir, output_dir, source='cutout'):
     review_dir, output_dir = Path(review_dir), Path(output_dir)
-    if source not in ('cutout', 'presentation'):
-        raise ExtractionError('Choose cutout or presentation explicitly.')
+    if source not in ('cutout', 'presentation', 'approved_angle', 'approved_composition'):
+        raise ExtractionError('Choose cutout, presentation, approved_angle or approved_composition explicitly.')
     raw = read(review_dir / 'review-manifest.json', MAX_JSON_BYTES)
     try:
         review = json.loads(raw)
@@ -156,8 +158,22 @@ def prepare(review_dir, output_dir, source='cutout'):
             raise ValueError()
         for key in ('dish_id', 'revision_id'):
             UUID(review['dish'][key])
-        filename = source + '.png'
+        filename = 'composition.png' if source == 'approved_composition' else 'angle.png' if source == 'approved_angle' else source + '.png'
         image = read(review_dir / filename, MAX_IMAGE_BYTES)
+        if source in ('approved_angle', 'approved_composition'):
+            approval = review['composition_approval' if source == 'approved_composition' else 'angle_approval']
+            if not isinstance(approval, dict) or not isinstance(review['provenance'], dict):
+                raise ValueError()
+            photo_hash = approval.get('source_photo_sha256')
+            approved_at = datetime.fromisoformat(approval['approved_at'])
+            if (approval.get('status') != 'approved'
+                    or approval.get('sha256') != digest(image)
+                    or photo_hash != review['provenance'].get('source_photo_sha256')
+                    or not isinstance(photo_hash, str)
+                    or not re.fullmatch(r'[a-f0-9]{64}', photo_hash)
+                    or str(UUID(approval['approved_by'])) != approval['approved_by']
+                    or approved_at.utcoffset() is None):
+                raise ValueError()
         fallback = read(review_dir / 'fallback.jpg', MAX_IMAGE_BYTES)
         for name, data in [(filename, image), ('fallback.jpg', fallback)]:
             if review['files'][name]['sha256'] != digest(data) or review['files'][name]['bytes'] != len(data):
@@ -169,6 +185,9 @@ def prepare(review_dir, output_dir, source='cutout'):
            'status': 'prepared', 'task_id': None, 'dish': review['dish'],
            'source': {'review_asset_id': review['asset_id'], 'review_manifest_sha256': digest(raw),
                       'variant': source, 'sha256': digest(image), 'bytes': len(image),
+                      **({'source_photo_sha256': review['provenance']['source_photo_sha256'],
+                          ('approved_portion_reference_sha256' if source == 'approved_composition' else 'approved_angle_sha256'): digest(image)} if source in ('approved_angle', 'approved_composition') else {}),
+                      **({'approved_portion_sha256': review['provenance']['approved_portion_sha256']} if source == 'approved_composition' else {}),
                       'width': width, 'height': height},
            'fallback': {'sha256': digest(fallback), 'bytes': len(fallback)},
            'options': dict(OPTIONS), 'review': {'status': 'needs_review'},
@@ -314,7 +333,7 @@ def main(argv=None):
     prep = commands.add_parser('prepare', help='Verify/copy a PR25 review input; no network or credits.')
     prep.add_argument('--review-dir', type=Path, required=True)
     prep.add_argument('--output-dir', type=Path, required=True)
-    prep.add_argument('--source', choices=['cutout', 'presentation'], default='cutout')
+    prep.add_argument('--source', choices=['cutout', 'presentation', 'approved_angle', 'approved_composition'], default='cutout')
     execute = commands.add_parser('run', help='Submit once or resume an existing Tripo task.')
     execute.add_argument('--job-dir', type=Path, required=True)
     execute.add_argument('--wait-seconds', type=int, default=600)

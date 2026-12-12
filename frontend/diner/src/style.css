@@ -352,6 +352,21 @@ main:has(> .pp-compare) {
   background: #1f222a;
 }
 
+/* An approved 2.5D cutout sits on the page without the photo's square crop, in the same footprint. */
+.pp-card__media--cutout {
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+img.pp-dish-image--cutout {
+  object-fit: contain;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(var(--pp-shadow-dish));
+}
+
 .pp-card__body {
   flex: 1 1 0;
   min-width: 0;
@@ -867,6 +882,20 @@ main:has(> .pp-compare) {
   filter: none;
 }
 
+.pp-detail__static-image {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+}
+
+/* View Portion keeps its own approved assets and the original photo. */
+.pp-detail:not(.pp-detail--preview) .pp-detail__image-wrap--static > .pp-detail__image,
+.pp-detail--preview .pp-detail__static-image {
+  display: none;
+}
+
 .pp-detail__section {
   display: flex;
   flex-direction: column;
@@ -920,6 +949,7 @@ main:has(> .pp-compare) {
   line-height: 24px;
   color: #a8a59e;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .pp-allergen-section {
@@ -1628,26 +1658,6 @@ main:has(> .pp-compare) {
   column-gap: 12px;
 }
 
-.pp-compare[data-dish-count="3"] .pp-compare__pair {
-  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr) 1px minmax(0, 1fr);
-  column-gap: 4px;
-}
-
-.pp-compare[data-dish-count="3"] .pp-compare__view {
-  padding: 4px 6px;
-  justify-content: center;
-}
-
-.pp-compare[data-dish-count="3"] .pp-compare__view span {
-  display: none;
-}
-
-.pp-compare[data-dish-count="3"] .pp-compare__replace {
-  max-width: 100%;
-  padding-inline: 4px;
-  overflow-wrap: anywhere;
-}
-
 .pp-compare__divider {
   background: rgba(113, 115, 122, 0.3);
 }
@@ -2103,7 +2113,8 @@ main:has(> .pp-compare) {
 .pp-local3d button[hidden] {
   display: none;
 }
-.pp-detail__image-wrap[data-model3d="true"] .pp-portion__css {
+.pp-detail__image-wrap[data-model3d="true"] .pp-portion__css,
+.pp-detail__image-wrap[data-angled-portion="true"] .pp-portion__css {
   visibility: hidden;
 }
 

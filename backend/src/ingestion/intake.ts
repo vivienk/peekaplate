@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import { getDocumentProxy } from 'unpdf';
 import { withOwnerMenuTransaction } from '../owner-menu';
-import { type SafeFetchResult, safeFetch } from '../retrieval/fetcher';
-import { parseHtmlSource } from '../retrieval/parser';
+import { isHtmlContentType, type SafeFetchResult, safeFetch } from '../retrieval/fetcher';
+import { discoverMenuAssets } from '../retrieval/parser';
 import { canonicalStringify } from '../review-command';
 import {
   createIngestionJob,
@@ -72,22 +72,108 @@ export function selectUnambiguousMenuFile(links: readonly string[]): string | nu
   return explicitlyNamed.length === 1 ? (explicitlyNamed[0] ?? null) : null;
 }
 
+function normalizeRemoteContentType(contentType: string, finalUrl: string): string {
+  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime === 'image/jpg') return 'image/jpeg';
+  if (mime === 'application/octet-stream' || mime === '') {
+    try {
+      const pathname = new URL(finalUrl).pathname.toLowerCase();
+      if (pathname.endsWith('.pdf')) return 'application/pdf';
+      if (pathname.endsWith('.png')) return 'image/png';
+      if (pathname.endsWith('.jpg') || pathname.endsWith('.jpeg')) return 'image/jpeg';
+    } catch {
+      // Keep original contentType; readMenuUpload will reject if unsupported.
+    }
+  }
+  return mime || 'application/octet-stream';
+}
+
+/**
+ * Wraps safeFetch for menu URL intake, mapping SSRF and network/HTTP errors to
+ * structured IngestionError codes instead of falling through as 503.
+ */
+export const MENU_URL_FETCH_BUDGET_MS = 20_000;
+
+export async function safeFetchMenuSource(
+  url: string,
+  signal: AbortSignal,
+): Promise<SafeFetchResult> {
+  try {
+    return await safeFetch(url, { signal });
+  } catch (error: unknown) {
+    if (error instanceof IngestionError) throw error;
+    if (error instanceof Error && error.name === 'SecurityValidationError') {
+      const code = (error as { code?: string }).code;
+      if (code === 'INVALID_URL' || code === 'MISSING_HOSTNAME') {
+        throw new IngestionError('invalid_source_url', 400, error.message);
+      }
+      if (code === 'DNS_LOOKUP_FAILED' || code === 'NO_DNS_RECORDS') {
+        throw new IngestionError('url_fetch_failed', 422, error.message);
+      }
+      throw new IngestionError('ssrf_destination_prohibited', 400, error.message);
+    }
+    if (error instanceof Error && error.name === 'FetchError') {
+      const { code, statusCode } = error as { code?: string; statusCode?: number };
+      if (code === 'RESPONSE_TOO_LARGE') {
+        throw new IngestionError('url_source_too_large', 413, error.message);
+      }
+      if (code === 'REQUEST_TIMEOUT') {
+        throw new IngestionError('url_fetch_timeout', 504, error.message);
+      }
+      if (code === 'HTTP_ERROR' && (statusCode === 401 || statusCode === 403)) {
+        throw new IngestionError('url_access_denied', 422, error.message);
+      }
+      throw new IngestionError('url_fetch_failed', 422, error.message);
+    }
+    throw error;
+  }
+}
+
+export type ReachedMenuSource = {
+  source: SafeFetchResult;
+  fileUrls: string[] | null;
+};
+
+/** Resolves at most one HTML menu subpage. Both URL-intake paths share this result. */
+export async function followMenuPage(
+  source: SafeFetchResult,
+  signal: AbortSignal,
+): Promise<ReachedMenuSource> {
+  if (!isHtmlContentType(source.contentType)) return { source, fileUrls: null };
+  const assets = discoverMenuAssets(source.content, source.finalUrl);
+  if (assets.fileUrls.length > 0 || assets.pageUrls.length !== 1)
+    return { source, fileUrls: assets.fileUrls };
+
+  const page = await safeFetchMenuSource(assets.pageUrls[0]!, signal);
+  return {
+    source: page,
+    fileUrls: isHtmlContentType(page.contentType)
+      ? discoverMenuAssets(page.content, page.finalUrl).fileUrls
+      : null,
+  };
+}
+
 export async function materializeMenuUrl(
   url: string,
   key: string,
-  fetchedSource?: SafeFetchResult,
+  reachedSource?: ReachedMenuSource,
+  signal = AbortSignal.timeout(MENU_URL_FETCH_BUDGET_MS),
 ): Promise<MenuUpload> {
-  let source = fetchedSource ?? (await safeFetch(url));
-  if (source.contentType.split(';')[0]?.trim().toLowerCase() === 'text/html') {
-    const candidates = parseHtmlSource(source.content, 'menu-url', source.finalUrl).discoveredLinks;
-    const selected = selectUnambiguousMenuFile(candidates);
+  const reached =
+    reachedSource ?? (await followMenuPage(await safeFetchMenuSource(url, signal), signal));
+  let source = reached.source;
+  if (reached.fileUrls !== null) {
+    const selected = selectUnambiguousMenuFile(reached.fileUrls);
     if (!selected) throw new IngestionError('menu_file_link_required', 422);
-    source = await safeFetch(selected);
+    source = await safeFetchMenuSource(selected, signal);
   }
   const upload = await readMenuUpload(
     new Request(source.finalUrl, {
       method: 'POST',
-      headers: { 'Content-Type': source.contentType, 'Idempotency-Key': key },
+      headers: {
+        'Content-Type': normalizeRemoteContentType(source.contentType, source.finalUrl),
+        'Idempotency-Key': key,
+      },
       body: source.bytes as BodyInit,
     }),
   );
