@@ -24,6 +24,7 @@ import {
   approveDishDraft,
   claimIngestionJob,
   getIngestionJob,
+  listDishDrafts,
   persistExtractedDrafts,
 } from './ingestion/repository';
 import { extractStaticMenu } from './ingestion/static-menu';
@@ -39,6 +40,7 @@ import {
 } from './owner-menu';
 import { cleanupStagedMenuPhotos } from './owner-menu-retention';
 import { previewKey } from './owner-portion-preview';
+import { readRestaurantSetup } from './restaurant-profile';
 import { saveCandidateReviewCommand } from './review-command';
 
 const runtimeUrl = process.env.PEEKAPLATE_DB_TEST_URL;
@@ -497,6 +499,49 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     );
     expect(kept.rows[0]?.approved_facts.photoId).toBe(photo.id);
   });
+  it('keeps private preview uploads out of menu review until an explicit first save', async () => {
+    const id = crypto.randomUUID();
+    const upload = image();
+    const put = vi.fn(async () => {});
+    const setup = await readRestaurantSetup(runtime, actor, venue);
+    const photo = await storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put, true);
+    expect(
+      await storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put, true),
+    ).toEqual(JSON.parse(JSON.stringify(photo)));
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(await readRestaurantSetup(runtime, actor, venue)).toEqual(setup);
+    expect((await listDishDrafts(runtime, { tenantId: venue })).some((row) => row.id === id)).toBe(
+      false,
+    );
+    await expect(
+      storeDraftPhoto(runtime, actor, venue, id, upload, 'image/png', put),
+    ).rejects.toMatchObject({ code: 'command_conflict' });
+    await save(id, { ...verifiableDish, photoId: photo.id }, 0);
+    expect(
+      (await listDishDrafts(runtime, { tenantId: venue })).find((row) => row.id === id)?.name,
+    ).toBe(verifiableDish.name);
+  });
+
+  it('preserves an accepted draft and its verification when a private replacement is discarded', async () => {
+    const id = crypto.randomUUID();
+    await save(id, verifiableDish);
+    await approveDishDraftAtomic(runtime, actor, venue, id, {
+      commandId: crypto.randomUUID(),
+      expectedDraftVersion: 1,
+      confirmed: true,
+    });
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET verification_status='verified' WHERE id=$1",
+      [id],
+    );
+    const before = (await admin.query('SELECT * FROM app_private.dish_drafts WHERE id=$1', [id]))
+      .rows[0];
+    await storeDraftPhoto(runtime, actor, venue, id, image(), 'image/png', async () => {}, true);
+    const after = (await admin.query('SELECT * FROM app_private.dish_drafts WHERE id=$1', [id]))
+      .rows[0];
+    expect(after).toEqual(before);
+  });
+
   it('exports a private portion only while its photo remains approved on the current dish revision', async () => {
     const draftId = crypto.randomUUID();
     const fields = {
@@ -630,6 +675,18 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
       dishRevisionId: publishedRevision.revisionId,
     });
 
+    await storeDraftPhoto(
+      runtime,
+      actor,
+      venue,
+      draftId,
+      { ...replacement, idempotencyKey: crypto.randomUUID() },
+      'image/png',
+      storage.put,
+      true,
+    );
+    expect((await exportPortion()).status).toBe(200);
+
     const revision = {
       dishId,
       name: 'Renamed fictional soup',
@@ -665,6 +722,62 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect([afterReplacement.status, afterRemoval.status]).toEqual([409, 409]);
     expect(await afterReplacement.json()).toEqual({ error: 'approved_dish_revision_unavailable' });
     expect(await afterRemoval.json()).toEqual({ error: 'approved_dish_revision_unavailable' });
+
+    // An explicit automatic generation ignores a stored verified legacy reference.
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET manual_fields=jsonb_set(manual_fields,'{alternatePhoto}',$2::jsonb) WHERE id=$1",
+      [draftId, JSON.stringify({ photoId: nextPhoto.id, sourcePhotoId: photo.id })],
+    );
+    const generatedKey = previewKey(venue, draftId, photo.id, original.sourceHash, {}, 3);
+    expect((await app.request(`${path}?reference=generated`, { headers }, env)).status).toBe(404);
+    expect((await app.request(`${path}/image?reference=generated`, { headers }, env)).status).toBe(
+      404,
+    );
+    for (const [name, data] of [...objects]) {
+      if (name.startsWith(`${key}/`))
+        await storage.put(`${generatedKey}/${name.slice(key.length + 1)}`, data);
+    }
+    const generatedRecord = JSON.parse(
+      new TextDecoder().decode(objects.get(`${generatedKey}/record.json`)!),
+    );
+    generatedRecord.portion.composition = {
+      schema_version: 1,
+      source_sha256: original.sourceHash,
+      reference_sha256: createHash('sha256').update('synthetic generated reference').digest('hex'),
+      normalization: 'generated',
+      geometry_is_estimated: true,
+    };
+    await storage.put(`${generatedKey}/record.json`, JSON.stringify(generatedRecord));
+    objects.delete(`${generatedKey}/approval.json`);
+    expect(
+      (await app.request(`${path}?reference=generated`, { method: 'POST', headers }, env)).status,
+    ).toBe(200);
+    expect((await app.request(`${path}?reference=generated`, { headers }, env)).status).toBe(200);
+    expect((await app.request(path, { headers }, env)).status).toBe(404);
+    await admin.query(
+      "UPDATE app_private.dish_drafts SET manual_fields=manual_fields-'alternatePhoto' WHERE id=$1",
+      [draftId],
+    );
+
+    for (const name of [...objects.keys()]) {
+      if (name.startsWith(`${generatedKey}/`)) objects.delete(name);
+    }
+    // Private preview reads survive an unsaved/replaced selection, but cannot be approved/exported.
+    await save(draftId, { ...fields, photoId: nextPhoto.id }, 2);
+    expect((await app.request(path, { headers }, env)).status).toBe(200);
+    expect(
+      (
+        await app.request(
+          `${path}/image?review=${review.portionReview.reviewToken}`,
+          { headers },
+          env,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await app.request(`${path}/approve`, { method: 'POST', headers }, env)).status).toBe(
+      404,
+    );
+    expect((await exportPortion()).status).toBe(404);
 
     await rejectDraftPhoto(runtime, actor, venue, draftId, photo.id, crypto.randomUUID());
     for (const url of [path, `${path}/approve`]) {
@@ -1345,7 +1458,12 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     );
     expect(preview.status).toBe(200);
     expect(await preview.json()).toEqual({
-      portionReview: { ...previewRecord, reviewToken: null, approved: false },
+      portionReview: {
+        ...previewRecord,
+        failureReason: 'processing_failed',
+        reviewToken: null,
+        approved: false,
+      },
     });
     const changed = (
       await admin.query(
@@ -1545,43 +1663,46 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     ).toBe('verified');
   });
 
-  it('retention scopes restricted reads and distinguishes pending and orphaned portion files', async () => {
-    const draftId = crypto.randomUUID();
-    await save(draftId);
-    const photo = await storeDraftPhoto(
-      runtime,
-      actor,
-      venue,
-      draftId,
-      image(),
-      'image/png',
-      async () => {},
-    );
-    const pending = `${previewKey(venue, draftId, photo.id, photo.source_hash)}/record.json`;
-    const orphan = `${previewKey(venue, draftId, crypto.randomUUID(), photo.source_hash)}/record.json`;
-    const storage = {
-      list: async ({ prefix }: { prefix: string }) => ({
-        objects: [photo.storage_key, pending, orphan]
-          .filter((key) => key.startsWith(prefix))
-          .map((key) => ({ key, uploaded: new Date(0) })),
-      }),
-      get: async () => null,
-      put: async () => {},
-      delete: vi.fn(async () => {}),
-    };
-    const result = await cleanupStagedMenuPhotos({
-      storage,
-      client: runtime,
-      retentionConfig: { orphanGraceDays: 1 },
-    });
-    expect(result.protectedPending).toBe(2);
-    expect(result.orphansDeleted).toBe(1);
-    expect(storage.delete).toHaveBeenCalledExactlyOnceWith(orphan);
-    expect(
-      (await runtime.query("SELECT current_setting('app.tenant_id',true) AS tenant")).rows[0]
-        .tenant,
-    ).toBe('');
-  });
+  it.each([undefined, 1, 2, 3] as const)(
+    'retention scopes pending and orphaned portion files (version %s)',
+    async (version) => {
+      const draftId = crypto.randomUUID();
+      await save(draftId);
+      const photo = await storeDraftPhoto(
+        runtime,
+        actor,
+        venue,
+        draftId,
+        image(),
+        'image/png',
+        async () => {},
+      );
+      const pending = `${previewKey(venue, draftId, photo.id, photo.source_hash, version ? {} : undefined, version)}/record.json`;
+      const orphan = `${previewKey(venue, draftId, crypto.randomUUID(), photo.source_hash, version ? {} : undefined, version)}/record.json`;
+      const storage = {
+        list: async ({ prefix }: { prefix: string }) => ({
+          objects: [photo.storage_key, pending, orphan]
+            .filter((key) => key.startsWith(prefix))
+            .map((key) => ({ key, uploaded: new Date(0) })),
+        }),
+        get: async () => null,
+        put: async () => {},
+        delete: vi.fn(async () => {}),
+      };
+      const result = await cleanupStagedMenuPhotos({
+        storage,
+        client: runtime,
+        retentionConfig: { orphanGraceDays: 1 },
+      });
+      expect(result.protectedPending).toBe(2);
+      expect(result.orphansDeleted).toBe(1);
+      expect(storage.delete).toHaveBeenCalledExactlyOnceWith(orphan);
+      expect(
+        (await runtime.query("SELECT current_setting('app.tenant_id',true) AS tenant")).rows[0]
+          .tenant,
+      ).toBe('');
+    },
+  );
 
   it('HTTP verification requires authority and reviewed version before accepting the draft', async () => {
     const id = crypto.randomUUID();

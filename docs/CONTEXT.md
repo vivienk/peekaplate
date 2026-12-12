@@ -13,7 +13,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "contracts",
       "status": "foundation",
-      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
+      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. Private portion failures use allowlisted stage codes with a generic legacy fallback. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
       "paths": [
         "packages/contracts/src/index.ts",
         "packages/contracts/src/index.test.ts",
@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "e391504538a8c5b998679b5ed72c34ff93875118b230335503b88b3ece6b7786"
+      "sourceFingerprint": "0fbde8d9a472a6f7aa927243be16d6154385aa483ff076667dc00f1f172a43c1"
     },
     {
       "id": "tokens",
@@ -310,7 +310,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. One rights-confirmed photo starts composition. Optional references require confirmation. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D uploads run independently of text saves and ingredient review, preserving edits with upload progress. Continue saves all edits; reopen to approve the photo-bound preview.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -523,12 +523,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "c9d235b7ad28d02136f14e055e9c4b6fb87bbbadac43bd801d64883b12005c05"
+      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Same-day PostHog copies require corroborated exact identity; ambiguous evidence leaves cutoffs unavailable. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Manual reference resolution is tenant/draft scoped. Ingredient art uses confirmed drafts and current corrections; confirmation queues the venue. Approval requires verified published labels.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. Production workflow/extraction are opt-in with distinct origin, storage, Queue and capability audience. Portion-only deployment requires matching source origin; OCR transport is separate. New composition approvals use separate reference-bound keys, verify all preview/export layers and preserve legacy records. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, and select automatic references explicitly. Approval/export require the active saved photo.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -812,7 +812,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/wrangler.ocr.production.jsonc",
         "backend/src/portion-angle-provider.ts",
         "backend/src/portion-angle-provider.test.ts",
-        "backend/src/portion-angle-provider.workerd-harness.ts"
+        "backend/src/portion-angle-provider.workerd-harness.ts",
+        "migrations/20261201010000_private_photo_preview_drafts.sql"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -826,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "b26b7fa6b31d512a7139e26274177f4994a7a694c88b7175d8a0f45094e08fbc"
+      "sourceFingerprint": "dd4032e643cddf09472099d1cc4e7e471f1b4ce369672b16d6b1957492bffeaf"
     },
     {
       "id": "database",
@@ -919,7 +920,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "delivery",
       "status": "foundation",
-      "summary": "The required CI gate checks each selected database and parallel browser job. Reviewed main release is deployed to staging only with exact SHA checks. A manual extraction workflow deploys the paired private host/container; menu consumer is single-message/concurrency with three retries and DLQ. Existing diner connection, owner report release, protected credentials and observation settings remain. Migration, controlled menu activation and owner upload-to-draft evidence are pending. The production preparation uses separate Pages, Queues and R2 configuration during the Meta freeze. Production database provisioning, domain cutover and hosted acceptance remain pending. Production portion rollout requires the exact reviewed container, private production storage, custom domain and a paired dedicated API binding. Production reporting remains gated on verified provenance and disclosure.",
+      "summary": "The required CI gate checks the Python job and each selected database and sharded browser job; branch pushes run every lane. Reviewed main release is deployed to staging only with exact SHA checks. A manual extraction workflow deploys the paired private host/container; menu consumer is single-message/concurrency with three retries and DLQ. Existing diner connection, owner report release, protected credentials and observation settings remain. Migration, controlled menu activation and owner upload-to-draft evidence are pending. The production preparation uses separate Pages, Queues and R2 configuration during the Meta freeze. Production database provisioning, domain cutover and hosted acceptance remain pending. Production portion rollout requires the exact reviewed container, private production storage, custom domain and a paired dedicated API binding. Production reporting remains gated on verified provenance and disclosure.",
       "paths": [
         "README.md",
         "SECURITY.md",
@@ -978,7 +979,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "playwright.portion-published.config.ts",
         "scripts/staging-secrets.mjs",
         "scripts/staging-secrets.test.mjs",
-        "docs/production-release.md"
+        "docs/production-release.md",
+        "scripts/playwright-summary.mjs",
+        "scripts/playwright-summary.test.mjs"
       ],
       "adrs": [
         "docs/adr/0007-delivery-and-recovery.md",
@@ -989,7 +992,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "73d163266e55387eb3725d16b76dc180b352a02a6dd0dfdce7f01414ada7e1d8"
+      "sourceFingerprint": "58f063e4f8f4a8d4d9cbe8b44a2585edd380348b057d3747f8219248d40d5a94"
     },
     {
       "id": "agents",
@@ -1206,7 +1209,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "393678b72b2dc4fe3fbc65b1e864fde83a335a6eb48954a8714768996dffe788"
+      "sourceFingerprint": "dd9622ff868e0c1c0fec2884efbfe3061c730ffce1716a9afbe77256016d178c"
     },
     {
       "id": "assets",
@@ -1241,54 +1244,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "contracts",
-        "backend",
-        "console"
-      ],
-      "summary": "Owner chat uses the PR172 conversation and suggestions and #311 metrics. Undated questions read full retained venue history by default. Explicit date questions use the signed UTC range; comparisons to the previous period use a separate Latest report. Lifetime references bind the authorized history start and settlement anchor. The lifetime aggregate recomputes distinct cohorts without a comparison baseline or daily series. Dashboard filters leave independent turns and pending requests in place. Venue or account changes clear the thread.",
-      "files": [
-        "frontend/console/src/owner/OwnerChat.tsx",
-        "frontend/console/src/owner/owner-chat.css",
-        "packages/contracts/src/owner-analysis.ts",
-        "backend/src/owner-ai/questions.ts",
-        "frontend/console/src/owner/OwnerWorkspace.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Deploy the question API before the console so the signed response negotiation and CORS allowlist are in place. Validate dated questions from Latest on a QA restaurant after release."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Claims use OCR ingredients and active owner corrections for the matching tenant/job/candidate, including older drafts without placeholders. The processor uses the existing cutout model to normalize opaque provider images before PNG validation and private review. Ingredient facts, spend limits, artwork approvals and published menus remain unchanged.",
-      "files": [
-        "backend/src/ingredient-artwork-generation.ts",
-        "backend/src/ingredient-artwork-generation.integration.ts",
-        "processing/src/peekaplate_processing/ingredient_icon_service.py",
-        "processing/src/peekaplate_processing/cutout.py",
-        "processing/tests/test_ingredient_icon_service.py"
-      ],
-      "next": "After an approved extraction image rollout, verify a fresh extracted label reaches owner review before any deliberate recovery of earlier failed reservations."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1374,6 +1329,52 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/menu-review.spec.ts"
       ],
       "next": "Verify remove and restore on a disposable production draft."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "console"
+      ],
+      "summary": "Separated private 2.5D upload/generation from dish-text saves and ingredient review. Blank new draft identities do not persist unreviewed text. Upload progress, unsaved edits, active-photo approval/export and rejected-photo guards are covered by focused tests. Hosted acceptance remains pending.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "backend/src/owner-menu-routes.ts",
+        "backend/src/owner-menu.integration.ts",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Review the separate branch and validate hosted real-photo generation before merge/deployment."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "console",
+        "backend"
+      ],
+      "summary": "Coordinator fixes isolate private uploads from accepted dish state and menu readiness, hide unsaved preview identities, explicitly generate automatic reference previews, and clarify full-save approval flow. Save replays the same private upload after a lost response. Automatic v3 artifacts preserve published v2 originals; public delivery requires an exact approved snapshot. DB regressions cover state preservation, staging replay/readiness and legacy cache selection; browser coverage includes retry and explicit save/reopen/approve. Production unchanged.",
+      "files": [
+        "backend/src/owner-menu.ts",
+        "backend/src/owner-menu-routes.ts",
+        "backend/src/ingestion/repository.ts",
+        "migrations/20261201010000_private_photo_preview_drafts.sql",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Run final full CI and preview acceptance; merge #333 then #334 only after human approval of final commits."
+    },
+    {
+      "date": "2026-12-04",
+      "modules": [
+        "delivery"
+      ],
+      "summary": "CI shards browser-core 3 ways and browser-workspace 2 ways and moves Python tests into a processing job; the ci aggregator still fails on any failed or cancelled selected job. Path filters now include shared packages, fixtures, test data and the diner model proxy, and branch pushes run every lane. PR edits no longer cancel code runs; branch pushes are never cancelled. Retry-only passes become warnings, and traces upload only on failure or retry.",
+      "files": [
+        ".github/workflows/ci.yml",
+        "scripts/playwright-summary.mjs",
+        "scripts/playwright-summary.test.mjs",
+        "docs/verification.md"
+      ],
+      "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
     },
     {
       "date": "2026-12-01",

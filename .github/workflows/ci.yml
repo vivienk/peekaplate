@@ -9,9 +9,13 @@ on:
 permissions:
   contents: read
 
+# PRs: a new push cancels the superseded run. Title/body edits use their own group, so an edit never
+# cancels the code run for the same commit (both runs report a complete `ci`). A base-branch change
+# changes the code under test, so it stays in the code group and supersedes the old-base run.
+# Branch pushes: one group per commit and no cancellation, so every develop/main commit gets a verdict.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, github.event.action == 'edited' && !github.event.changes.base && 'edited' || 'code') || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -21,11 +25,13 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      db: ${{ steps.filter.outputs.db }}
-      browser: ${{ steps.filter.outputs.browser }}
+      # Pushes to protected branches always run every lane; path selection only narrows PRs.
+      db: ${{ github.event_name != 'pull_request' || steps.filter.outputs.db == 'true' }}
+      browser: ${{ github.event_name != 'pull_request' || steps.filter.outputs.browser == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: filter
+        if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
@@ -33,7 +39,11 @@ jobs:
               - 'backend/**'
               - 'migrations/**'
               - 'tests/db/**'
-              - 'packages/contracts/**'
+              - 'tests/data05/**'
+              - 'packages/**'
+              - 'processing/tests/fixtures/**'
+              - 'test-data/**'
+              - 'tests/fixtures/**'
               - 'scripts/test-db*'
               - 'scripts/verify*'
               - 'package.json'
@@ -42,21 +52,24 @@ jobs:
               - 'tsconfig*.json'
               - 'vitest.config.ts'
               - 'vitest.db.config.ts'
+              - '.node-version'
               - '.github/workflows/ci.yml'
             browser:
               - 'frontend/**'
               - 'backend/**'
-              - 'packages/contracts/**'
-              - 'packages/analytics/**'
-              - 'packages/tokens/**'
+              - 'packages/**'
+              - 'processing/tests/fixtures/**'
+              - 'test-data/**'
               - 'tests/e2e/**'
-              - 'tests/fixtures/portion/**'
+              - 'tests/fixtures/**'
               - 'tests/owner-ai-browser/**'
               - 'tests/restaurant-links/**'
               - 'tests/review-preview/**'
               - 'processing/src/peekaplate_processing/review_preview*.py'
               - 'playwright.review-preview.config.ts'
               - 'scripts/check-bundle*'
+              - 'scripts/local-model-proxy.mjs'
+              - 'scripts/playwright-summary.mjs'
               - 'scripts/node-ts-hooks.mjs'
               - 'scripts/verify*'
               - 'playwright.config.ts'
@@ -73,29 +86,29 @@ jobs:
               - 'pnpm-workspace.yaml'
               - 'tsconfig*.json'
               - 'vitest.config.ts'
+              - '.node-version'
               - '.github/workflows/ci.yml'
 
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    permissions:
+      contents: read
+      pull-requests: read # PR documentation reads the PR's current body
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pnpm comes from package.json `packageManager`, Node from `.node-version`.
+      - &pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          version: 11.25.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.16.0
-      - run: pnpm install --frozen-lockfile
+          node-version-file: .node-version
+      - &install
+        run: pnpm install --frozen-lockfile
       - name: Code quality and unit tests
         run: pnpm verify lint typecheck test
-      - name: Python processing tests and package
-        run: |
-          python3 -m venv "$RUNNER_TEMP/peekaplate-uv"
-          "$RUNNER_TEMP/peekaplate-uv/bin/pip" install --disable-pip-version-check uv==0.12.10
-          "$RUNNER_TEMP/peekaplate-uv/bin/uv" sync --project processing --extra service --frozen
-          "$RUNNER_TEMP/peekaplate-uv/bin/uv" run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests
-          "$RUNNER_TEMP/peekaplate-uv/bin/uv" build --project processing
       - run: pnpm verify build
       - name: Context freshness
         if: ${{ !cancelled() }}
@@ -105,7 +118,35 @@ jobs:
         run: pnpm verify docs:check
       - name: PR documentation
         if: ${{ !cancelled() }}
-        run: pnpm verify pr:check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # Check the PR's current body rather than the event's copy: an edit made while this run is in
+          # flight starts its own run, and this one must not report the stale body afterwards.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            event="$RUNNER_TEMP/pull-request-body.json"
+            if gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '{pull_request: {body: .body}}' > "$event"; then
+              export GITHUB_EVENT_PATH="$event"
+            else
+              echo "::warning title=PR documentation::Could not read the current PR body; checking the event's copy."
+            fi
+          fi
+          unset GH_TOKEN # the token is only for the API call above, not for repository scripts
+          pnpm verify pr:check
+
+  processing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Python processing tests and package
+        run: |
+          python3 -m venv "$RUNNER_TEMP/peekaplate-uv"
+          "$RUNNER_TEMP/peekaplate-uv/bin/pip" install --disable-pip-version-check uv==0.12.10
+          "$RUNNER_TEMP/peekaplate-uv/bin/uv" sync --project processing --extra service --frozen
+          "$RUNNER_TEMP/peekaplate-uv/bin/uv" run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests
+          "$RUNNER_TEMP/peekaplate-uv/bin/uv" build --project processing
 
   database:
     needs: changes
@@ -113,71 +154,129 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-        with:
-          version: 11.25.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.16.0
-      - run: pnpm install --frozen-lockfile
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
       - name: Install Chromium for the real token-to-fact database regression
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm verify test:db
 
+  # Browser lanes: every config is headless, so only the headless shell is installed. Each Playwright
+  # run writes its own output folder and JSON report; the summary step turns tests that passed only on
+  # retry into warnings, and traces are uploaded only when a test failed or needed a retry.
   browser-core:
+    name: browser-core (${{ matrix.shard }}/3)
     needs: changes
     if: &browser_selected needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
-      - &browser_checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - &browser_pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - &chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Playwright (default config shard; PostHog and restaurant links in shard 3)
+        id: e2e
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          status=0
+          e2e() {
+            local label=$1
+            shift
+            PLAYWRIGHT_JSON_OUTPUT_FILE="test-results/playwright-reports/$label.json" \
+              pnpm exec playwright test --reporter=dot,json --output "test-results/$label" "$@" || status=1
+          }
+          e2e "core-$SHARD" --shard "$SHARD/3"
+          # The two small configs start their own servers, so they run once, in the last shard.
+          if [ "$SHARD" = 3 ]; then
+            e2e posthog --config playwright.posthog.config.ts
+            e2e restaurant-links --config playwright.restaurant-links.config.ts
+          fi
+          exit "$status"
+      - &summary
+        id: summary
+        name: Browser test summary
+        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
+        continue-on-error: true
+        run: node scripts/playwright-summary.mjs test-results/playwright-reports/*.json
+      - &evidence
+        name: Upload Playwright traces and reports
+        if: ${{ !cancelled() && (steps.e2e.outcome == 'failure' || steps.summary.outputs.evidence == 'true') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          version: 11.25.0
-      - &browser_node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.16.0
-      - &browser_install
-        run: pnpm install --frozen-lockfile
-      - &browser_chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm verify test:e2e:core
+          name: playwright-${{ github.job }}-${{ strategy.job-index }}-attempt-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   browser-workspace:
+    name: browser-workspace (${{ matrix.shard }}/2)
     needs: changes
     if: *browser_selected
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
-      - *browser_checkout
-      - *browser_pnpm
-      - *browser_node
-      - *browser_install
-      - *browser_chromium
-      - run: pnpm verify test:e2e:workspace
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - *chromium
+      - name: Playwright (workspace shard)
+        id: e2e
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          PLAYWRIGHT_JSON_OUTPUT_FILE="test-results/playwright-reports/workspace-$SHARD.json" \
+            pnpm exec playwright test --config playwright.workspace.config.ts --reporter=dot,json \
+            --output "test-results/workspace-$SHARD" --shard "$SHARD/2"
+      - *summary
+      - *evidence
 
   browser-flows:
     needs: changes
     if: *browser_selected
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - *browser_checkout
-      - *browser_pnpm
-      - *browser_node
-      - *browser_install
-      - *browser_chromium
-      - run: pnpm verify test:e2e:flows
-      - name: Offline dish review preview
-        run: pnpm exec playwright test --config playwright.review-preview.config.ts
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - *chromium
+      - name: Playwright (auth, owner AI, published portion, review preview)
+        id: e2e
+        run: |
+          status=0
+          e2e() {
+            local label=$1
+            shift
+            PLAYWRIGHT_JSON_OUTPUT_FILE="test-results/playwright-reports/$label.json" \
+              pnpm exec playwright test --reporter=dot,json --output "test-results/$label" "$@" || status=1
+          }
+          e2e auth --config playwright.auth.config.ts
+          e2e owner-ai --config playwright.owner-ai.config.ts
+          e2e portion-published --config playwright.portion-published.config.ts
+          # Offline dish review preview
+          e2e review-preview --config playwright.review-preview.config.ts
+          exit "$status"
+      - *summary
+      - *evidence
 
   ci:
     if: always()
-    needs: [changes, quality, database, browser-core, browser-workspace, browser-flows]
+    needs: [changes, quality, processing, database, browser-core, browser-workspace, browser-flows]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -186,13 +285,26 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           QUALITY: ${{ needs.quality.result }}
+          PROCESSING: ${{ needs.processing.result }}
           DATABASE_SELECTED: ${{ needs.changes.outputs.db }}
           DATABASE: ${{ needs.database.result }}
           BROWSER_SELECTED: ${{ needs.changes.outputs.browser }}
+          # A sharded job's result is failure or cancelled if any shard was.
           BROWSER_CORE: ${{ needs.browser-core.result }}
           BROWSER_WORKSPACE: ${{ needs.browser-workspace.result }}
           BROWSER_FLOWS: ${{ needs.browser-flows.result }}
         run: |
+          {
+            echo '| Job | Selected | Result |'
+            echo '| --- | --- | --- |'
+            echo "| changes | true | $CHANGES |"
+            echo "| quality | true | $QUALITY |"
+            echo "| processing | true | $PROCESSING |"
+            echo "| database | $DATABASE_SELECTED | $DATABASE |"
+            echo "| browser-core | $BROWSER_SELECTED | $BROWSER_CORE |"
+            echo "| browser-workspace | $BROWSER_SELECTED | $BROWSER_WORKSPACE |"
+            echo "| browser-flows | $BROWSER_SELECTED | $BROWSER_FLOWS |"
+          } >> "$GITHUB_STEP_SUMMARY"
           require_lane() {
             case "$2:$3" in
               true:success|false:skipped) return 0 ;;
@@ -201,6 +313,7 @@ jobs:
           }
           test "$CHANGES" = success
           test "$QUALITY" = success
+          test "$PROCESSING" = success
           require_lane database "$DATABASE_SELECTED" "$DATABASE"
           require_lane browser-core "$BROWSER_SELECTED" "$BROWSER_CORE"
           require_lane browser-workspace "$BROWSER_SELECTED" "$BROWSER_WORKSPACE"

@@ -1,7 +1,12 @@
 // Private S09 2.5D processing bridge. Draft identities MUST NOT be treated as
 // approved public dish revisions: publication remains a separate trusted step.
 import { createHash } from 'node:crypto';
-import { type PublicPortion, PublicPortionSchema } from '@peekaplate/contracts';
+import {
+  type PortionFailureReason,
+  type PublicPortion,
+  PublicPortionSchema,
+  parsePortionFailureReason,
+} from '@peekaplate/contracts';
 import { portionLayerName } from '@peekaplate/contracts/portion';
 import type { Bindings } from './index';
 
@@ -16,7 +21,7 @@ export function previewKey(
   photoId: string,
   sourceHash: string,
   composition?: { reference_photo_id?: string | undefined },
-  version: 1 | 2 = 2,
+  version: 1 | 2 | 3 = 2,
 ) {
   for (const value of [venueId, draftId, photoId]) {
     if (!id.test(value)) throw new Error('invalid_identity');
@@ -53,6 +58,7 @@ export type PrivatePreview = {
   /** Private draft/photo identities only. Never use as the published portion directly. */
   portion?: PublicPortion;
   message?: string;
+  failureReason?: PortionFailureReason;
 };
 
 export async function readPrivatePortion(
@@ -86,7 +92,9 @@ export async function readPrivatePortion(
       throw new Error('invalid_private_portion');
     }
   }
-  return record;
+  return record.status === 'failed'
+    ? { ...record, failureReason: parsePortionFailureReason(record.failureReason) }
+    : record;
 }
 
 export async function privatePreviewImage(bucket: Bucket, key: string, record: PrivatePreview) {
@@ -162,6 +170,7 @@ export async function processPrivateDishPhoto(input: {
     referenceKey?: string;
     referenceSize?: number;
     useOriginalAngle?: boolean;
+    requireGeneratedAngle?: boolean;
   };
   busyRetryDelaysMs?: readonly number[];
 }) {
@@ -178,10 +187,22 @@ export async function processPrivateDishPhoto(input: {
     // Recheck R2 through the full 30s the disconnected request can still finish.
     busyRetryDelaysMs = [2_000, 4_000, 6_000, 6_000, 6_000, 6_000],
   } = input;
-  const key = previewKey(venueId, draftId, photoId, sourceHash, composition);
+  const key = previewKey(
+    venueId,
+    draftId,
+    photoId,
+    sourceHash,
+    composition,
+    composition?.requireGeneratedAngle ? 3 : 2,
+  );
   const readReady = async () => {
     const record = await readPrivatePortion(bucket, key);
     if (record?.status !== 'needs_review') return null;
+    if (
+      composition?.requireGeneratedAngle &&
+      record.portion?.composition?.normalization !== 'generated'
+    )
+      return null;
     if (composition?.useOriginalAngle && record.portion?.composition?.normalization !== 'original')
       throw new Error('another_angle_already_processed');
     return record;
@@ -287,6 +308,7 @@ export async function processPrivateDishPhoto(input: {
     portion?: unknown;
     layers?: unknown;
     publication_eligible?: unknown;
+    reason?: unknown;
   };
   if (result.publication_eligible !== false) throw new Error('invalid_processor_provenance');
   const portion = result.portion ? PublicPortionSchema.parse(result.portion) : null;
@@ -299,6 +321,7 @@ export async function processPrivateDishPhoto(input: {
     (!portion.composition ||
       portion.composition.source_sha256 !== sourceHash ||
       portion.composition.reference_photo_id !== composition.reference_photo_id ||
+      (composition.requireGeneratedAngle && portion.composition.normalization !== 'generated') ||
       (composition.useOriginalAngle && portion.composition.normalization !== 'original') ||
       (composition.referenceHash &&
         portion.composition.reference_sha256 !== composition.referenceHash))
@@ -339,6 +362,7 @@ export async function processPrivateDishPhoto(input: {
           portion,
         }
       : {
+          failureReason: parsePortionFailureReason(result.reason),
           message: composition
             ? 'Perspective normalization or composition unavailable; original photo retained.'
             : 'Cutout unavailable; original photo retained.',

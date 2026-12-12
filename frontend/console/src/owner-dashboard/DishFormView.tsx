@@ -89,11 +89,12 @@ export function DishFormView({
   portionCalibrationControl?: ReactNode;
   /** Private owner-only preview, never public publication evidence. */
   portionReview?: {
-    status: 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
+    status: 'uploading' | 'loading' | 'unavailable' | 'processing' | 'needs_review' | 'failed';
     previewUrl?: string;
     surface?: PortionSurface;
     message?: string;
     approved?: boolean;
+    approvalBlocked?: boolean;
   };
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
@@ -101,7 +102,6 @@ export function DishFormView({
 }) {
   const [readySurface, setReadySurface] = useState<PortionSurface | null>(null);
   const dr = ed.draft;
-  const pendingSuggestions = dr.aiIng.length > 0 || dr.aiAlg.length > 0;
   const latest = useRef(ed);
   latest.current = ed;
   const mounted = useRef(true);
@@ -387,7 +387,7 @@ export function DishFormView({
                       busy ||
                       !dr.upload ||
                       !dr.rights ||
-                      pendingSuggestions ||
+                      portionReview?.status === 'uploading' ||
                       portionReview?.status === 'processing'
                     }
                     onClick={() => {
@@ -404,11 +404,14 @@ export function DishFormView({
                   >
                     {portionReview?.approved && !portionReview.surface
                       ? 'Generate depth preview'
-                      : 'Save photo and generate 2.5D'}
+                      : 'Generate 2.5D preview'}
                   </Btn>
                 )}
-                {onGeneratePortion && !portionReview?.approved && pendingSuggestions && (
-                  <p>Review the suggested ingredients and allergens before saving for 2.5D.</p>
+                {portionReview?.approvalBlocked && portionReview.status === 'needs_review' && (
+                  <p>
+                    Continue to review saves this photo and all your dish edits. Then reopen the
+                    dish to approve its 2.5D preview.
+                  </p>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
                   <>
@@ -439,6 +442,7 @@ export function DishFormView({
                         onClick={onApprovePortion}
                         disabled={
                           busy ||
+                          portionReview.approvalBlocked ||
                           (!!portionReview.surface && readySurface !== portionReview.surface)
                         }
                       >
@@ -449,19 +453,22 @@ export function DishFormView({
                 ) : (
                   <>
                     <span className="s09-chip">
-                      {portionReview?.status === 'processing'
-                        ? 'Processing'
-                        : portionReview?.status === 'loading'
-                          ? 'Loading saved preview'
-                          : portionReview?.status === 'unavailable'
-                            ? 'Preview unavailable'
-                            : portionReview?.status === 'failed'
-                              ? 'Failed'
-                              : 'Not available'}
+                      {portionReview?.status === 'uploading'
+                        ? 'Uploading photo'
+                        : portionReview?.status === 'processing'
+                          ? 'Processing'
+                          : portionReview?.status === 'loading'
+                            ? 'Loading saved preview'
+                            : portionReview?.status === 'unavailable'
+                              ? 'Preview unavailable'
+                              : portionReview?.status === 'failed'
+                                ? 'Failed'
+                                : 'Not available'}
                     </span>
                     {/* The S07 upload bar (onboarding.css): generation reports no percentage, so it
                         runs while processing and turns red, full width, when it fails. */}
-                    {(portionReview?.status === 'processing' ||
+                    {(portionReview?.status === 'uploading' ||
+                      portionReview?.status === 'processing' ||
                       portionReview?.status === 'failed') && (
                       <div
                         className={`pp-onboard-progress s09-25d-progress ${
@@ -487,11 +494,13 @@ export function DishFormView({
                       }
                     >
                       {portionReview?.message ??
-                        (portionReview?.status === 'processing'
-                          ? 'Preparing the 2.5D preview from the dish photo.'
-                          : portionReview?.status === 'loading'
-                            ? 'Loading the saved preview. Your edits stay here.'
-                            : 'The original dish photo remains the View Portion fallback until an approved 2.5D preview is published.')}
+                        (portionReview?.status === 'uploading'
+                          ? 'Uploading your photo for the 2.5D preview. Your dish edits stay here.'
+                          : portionReview?.status === 'processing'
+                            ? 'Preparing the 2.5D preview from the dish photo.'
+                            : portionReview?.status === 'loading'
+                              ? 'Loading the saved preview. Your edits stay here.'
+                              : 'The original dish photo remains the View Portion fallback until an approved 2.5D preview is published.')}
                     </p>
                     {portionReview?.status === 'unavailable' && onReloadPortion && (
                       <Btn

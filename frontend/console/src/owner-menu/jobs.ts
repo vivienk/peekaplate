@@ -1,3 +1,4 @@
+import { type PortionFailureReason, parsePortionFailureReason } from '@peekaplate/contracts';
 // FE-06.2: one processing state for Screen 8 from the stored job states of an upload group. It
 // reports counts only: the API gives no provider progress, so there is no percentage or timer.
 import { type MenuJob, OwnerMenuApiError } from './api';
@@ -141,5 +142,27 @@ export function portionFailureMessage(
       ? 'We could not load the saved 2.5D preview. Retry loading it without generating again.'
       : 'We could not confirm whether 2.5D generation completed. Retry loading the saved preview before generating again.') +
     retained
+  );
+}
+
+const PORTION_PROCESSING_FAILURES: Record<PortionFailureReason, string> = {
+  angle_normalization_unavailable:
+    'We could not create the three-quarter reference. The angle-generation step is unavailable or returned an unusable image.',
+  automatic_cutout_unavailable: 'We could not remove the background from the reference image.',
+  invalid_mask: 'Background removal returned an unusable mask.',
+  composition_subject_clipped:
+    'The composed image was rejected because the food or serving vessel touches an image edge.',
+  cutout_requires_visible_subject_and_transparent_background:
+    'Background removal did not produce a visible dish with a transparent background.',
+  depth_estimation_unavailable:
+    'The reference image was prepared, but we could not estimate its depth for interactive 2.5D.',
+  delivery_budget_exceeded: 'The composed preview could not fit within the supported asset size.',
+  processing_failed:
+    'We couldn’t generate the three-quarter 2.5D preview. The specific reason was not recorded for this attempt.',
+};
+export function portionProcessingFailureMessage(reason: unknown): string {
+  return (
+    PORTION_PROCESSING_FAILURES[parsePortionFailureReason(reason)] +
+    ' Your original photo is retained. Your unsaved edits are still here.'
   );
 }

@@ -151,3 +151,20 @@ and framing with the original, then review depth tilt and the diner AR fallback
 using that approved candidate. A prompt is not an angle measurement or a visual
 acceptance result. Real-image generation and hosted acceptance of this revision
 remain NOT RUN; no deployment or paid model request is part of this code change.
+
+## Failed-preview diagnostics
+
+Private preview records now retain an allowlisted `failureReason` from the processor.
+Authenticated generation and saved-preview reads expose the same code; the owner
+editor maps it to stage-specific copy for angle normalization, background removal,
+clipped composition, depth estimation or delivery size. Unknown provider text is
+never copied into this field. Legacy failed records use `processing_failed` and
+explicitly say the reason was not recorded. Reloading cannot recover a discarded
+historical reason; a future controlled processing attempt is needed.
+
+This does not regenerate, approve or publish an asset. Existing request-error
+retry remains read-only and keeps unsaved form values. Processor failures remain
+separate from unavailable reads. The angle adapter still groups provider failures
+under angle normalization unavailable; exact provider HTTP errors are not exposed.
+Production diagnosis of the previously failed dish remains pending deployment and
+a controlled retry; synthetic tests do not establish the production root cause.

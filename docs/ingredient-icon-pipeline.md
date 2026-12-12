@@ -156,7 +156,10 @@ restricted security-definer function, then uses tenant-scoped transactions. It c
 owner-verified, current, non-rejected drafts from completed uploads or manually entered dishes.
 Confirmation requeues the venue inside the verification transaction. Saves and extraction can
 record placeholders, but do not authorize a provider call. Editing a dish clears verification;
-its changed ingredients become eligible only after confirmation again. Approved icons are reused
+its changed ingredients become eligible only after confirmation again.
+The existing fallback for an already published ingredient remains scoped to the live
+menu and a prior eligible failed reservation. A draft edit cannot add a new label
+to that published set. Approved icons are reused
 by normalized ingredient label; diner requests use the published dish ingredients and never
 start generation. Queueing is immediate; processing waits for the next scheduler pass and its
 existing per-run and spending limits. Exhausted venues

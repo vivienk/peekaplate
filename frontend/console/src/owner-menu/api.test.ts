@@ -438,6 +438,28 @@ describe('timeouts', () => {
     }
   });
 
+  it('keeps explicit automatic-reference reads separate from legacy saved previews', async () => {
+    const record = {
+      status: 'needs_review',
+      reviewToken: 'b'.repeat(64),
+      dish_id: JOB,
+      draft_revision_id: JOB,
+      approved: false,
+    };
+    const { api, calls } = client(
+      Array.from({ length: 3 }, () => ({ status: 200, body: { portionReview: record } })),
+    );
+    await api.generateDraftPortion(VENUE, JOB, JOB);
+    await api.readDraftPortion(VENUE, JOB, JOB, true);
+    await api.readDraftPortion(VENUE, JOB, JOB);
+    expect(calls.map((call) => new URL(call.url).searchParams.get('reference'))).toEqual([
+      'generated',
+      'generated',
+      null,
+    ]);
+    expect(calls.map((call) => call.init.method)).toEqual(['POST', 'GET', 'GET']);
+  });
+
   it('gives portion generation longer than the 220s server bound without raising regular upload timeouts', async () => {
     vi.useFakeTimers();
     const hanging = ((_url: string, init: RequestInit) =>
@@ -509,3 +531,34 @@ it('saves and reloads the Screen 5 profile through the authenticated versioned e
   expect(header(calls[0], 'Authorization')).toBe('Bearer staff-token');
   expect(JSON.parse(String(calls[0]?.init.body))).toEqual(input);
 });
+
+it.each([
+  'depth_estimation_unavailable',
+  'composition_subject_clipped',
+  'PRIVATE_PROVIDER_DETAIL',
+  undefined,
+])(
+  'parses safe failed-preview diagnostics without accepting arbitrary text: %s',
+  async (failureReason) => {
+    const { api } = client([
+      {
+        status: 200,
+        body: {
+          portionReview: {
+            status: 'failed',
+            dish_id: JOB,
+            draft_revision_id: JOB,
+            failureReason,
+          },
+        },
+      },
+    ]);
+    const result = await api.readDraftPortion(VENUE, JOB, JOB);
+    expect(result?.failureReason).toBe(
+      failureReason === 'depth_estimation_unavailable' ||
+        failureReason === 'composition_subject_clipped'
+        ? failureReason
+        : 'processing_failed',
+    );
+  },
+);
