@@ -7,6 +7,8 @@ import {
   PublicPortionSchema,
 } from '@peekaplate/contracts';
 
+import { portionLayerName } from '@peekaplate/contracts/portion';
+
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -117,8 +119,8 @@ export function prepareApprovedPortion(
   ) {
     throw new Error('Missing or invalid owner 2.5D approval evidence');
   }
-  if (exportData.layers.length !== 2 || portion.layers.length !== 2) {
-    throw new Error('S09 export requires one foreground and one background');
+  if (exportData.layers.length !== portion.layers.length) {
+    throw new Error('S09 export must include every reviewed layer');
   }
   const plate = expected.portionCalibration
     ? PlateCalibrationSchema.parse(expected.portionCalibration)
@@ -134,8 +136,8 @@ export function prepareApprovedPortion(
   }
   const files: PreparedPortionFile[] = [];
   const rewrittenLayers = [];
-  for (const layer of portion.layers) {
-    const name = layer.depth === 0 ? 'background.svg' : 'dish.webp';
+  for (const [index, layer] of portion.layers.entries()) {
+    const name = portionLayerName(portion, index);
     const match = exportData.layers.find((item) => item.name === name);
     if (
       !match ||

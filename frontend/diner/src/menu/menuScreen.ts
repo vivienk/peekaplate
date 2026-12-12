@@ -5,7 +5,6 @@ import {
   type Comparison,
   comparisonDishes,
   dishComparedPayloads,
-  MAX_COMPARE_CHOICES,
   replaceExclusions,
   replaceSide,
   startComparison,
@@ -53,7 +52,7 @@ import {
   searchEmptyMarkup,
   searchPanelMarkup,
 } from './searchView';
-import type { CompleteDish, Menu, MenuLoadResult } from './types';
+import type { CompleteDish, Menu, MenuLoadResult, MenuSource } from './types';
 
 const SCENARIO_NAMES: ReadonlySet<FixtureScenario> = new Set<FixtureScenario>([
   'demo',
@@ -417,7 +416,8 @@ function runLeaveScreen(): void {
   prev();
 }
 
-export function mountMenuScreen(container: HTMLElement): void {
+export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource): void {
+  const send: typeof track = draftSource ? () => {} : track;
   try {
     runLeaveScreen();
   } catch {
@@ -461,7 +461,7 @@ export function mountMenuScreen(container: HTMLElement): void {
   const entrySource = 'direct_link' as const;
   const production = import.meta.env.MODE === 'production';
   const canTrackUi = () =>
-    (!production && fixtureMode) || (isLiveTracking() && isTrackingAllowed());
+    !draftSource && ((!production && fixtureMode) || (isLiveTracking() && isTrackingAllowed()));
 
   const cleanupExposure = () => {
     exposureTimers.forEach((timer) => window.clearTimeout(timer));
@@ -528,8 +528,8 @@ export function mountMenuScreen(container: HTMLElement): void {
                 return;
               const exposureId = newExposureId();
               exposureIds.set(dishId, exposureId);
-              // track() never throws. category_filter is left out until matrix 3.1 is confirmed.
-              track('dish_viewed', {
+              // send() never throws. category_filter is left out until matrix 3.1 is confirmed.
+              send('dish_viewed', {
                 publication_revision_id: menu.publicationRevisionId,
                 dish_id: dish.dishId,
                 dish_revision_id: dish.dishRevisionId,
@@ -601,7 +601,7 @@ export function mountMenuScreen(container: HTMLElement): void {
     const stopImages = renderMenu(container, menu, (dish) => showDetail(dish, 'menu_card'));
     const state = saveState;
     const stopSave = attachSave(() =>
-      bindMenuSave(container, { saveState: state, menu, send: track, onOpenSaved: openSaved }),
+      bindMenuSave(container, { saveState: state, menu, send: send, onOpenSaved: openSaved }),
     );
     leaveScreen = () => {
       stopImages();
@@ -668,7 +668,7 @@ export function mountMenuScreen(container: HTMLElement): void {
       Boolean(compareBack),
       () => {
         if (!canTrackUi()) return;
-        track('dish_portion_opened', {
+        send('dish_portion_opened', {
           publication_revision_id: menu.publicationRevisionId,
           dish_id: dish.dishId,
           dish_revision_id: dish.dishRevisionId,
@@ -679,6 +679,7 @@ export function mountMenuScreen(container: HTMLElement): void {
       container.querySelector('.pp-detail__back')?.setAttribute('aria-label', 'Back to Saved');
     }
     const state = saveState;
+    // This anonymous request includes ingredient labels, so only published menus may use it.
     const stopArtwork =
       menu.source === 'published' && import.meta.env.VITE_PUBLIC_API_URL
         ? mountLiveArtwork(container, dish, {
@@ -687,7 +688,7 @@ export function mountMenuScreen(container: HTMLElement): void {
           })
         : () => {};
     const stopSave = attachSave(() =>
-      bindDetailSave(container, { saveState: state, menu, send: track }),
+      bindDetailSave(container, { saveState: state, menu, send: send }),
     );
     leaveScreen = () => {
       stopPortion();
@@ -722,7 +723,7 @@ export function mountMenuScreen(container: HTMLElement): void {
             ? { navRelation: 'back_navigation' as const }
             : {}),
       };
-      const openingId = trackDishDetailOpened(menu, dish, opening, track, newOpeningId);
+      const openingId = trackDishDetailOpened(menu, dish, opening, send, newOpeningId);
       if (!openingId) return;
       openingClock = startOpeningClock(
         {
@@ -731,7 +732,7 @@ export function mountMenuScreen(container: HTMLElement): void {
           dish_revision_id: dish.dishRevisionId,
           opening_id: openingId,
         },
-        { send: track },
+        { send: send },
       );
 
       // The page scrolls, not the container, so scroll is listened for on window.
@@ -765,7 +766,6 @@ export function mountMenuScreen(container: HTMLElement): void {
     leaveScreen = renderComparePicker(container, {
       menu,
       keptDishes: [dish],
-      selectionLimit: MAX_COMPARE_CHOICES,
       onClose: () => {
         showDetail(dish, from, true);
         container.querySelector<HTMLElement>('.pp-detail__compare')?.focus();
@@ -828,7 +828,7 @@ export function mountMenuScreen(container: HTMLElement): void {
         state.isSaveAvailable(),
         focus?.side,
       ))
-        track('dish_compared', payload);
+        send('dish_compared', payload);
     } catch {}
   };
 
@@ -848,7 +848,6 @@ export function mountMenuScreen(container: HTMLElement): void {
     leaveScreen = renderComparePicker(container, {
       menu,
       keptDishes,
-      selectionLimit: 1,
       exclude: replaceExclusions(comparison),
       confirmLabel: 'Replace Dish',
       title: 'Replace Dish',
@@ -869,7 +868,7 @@ export function mountMenuScreen(container: HTMLElement): void {
     leaveScreen = renderSavedScreen(container, {
       saveState,
       menu,
-      send: track,
+      send: send,
       recordView,
       onOpenDish: (dish) => showDetail(dish, 'saved_screen'),
       onBack: leaveSaved,
@@ -969,7 +968,7 @@ export function mountMenuScreen(container: HTMLElement): void {
         bindMenuSave(container, {
           saveState: state,
           menu: next,
-          send: track,
+          send: send,
           onOpenSaved: openSaved,
         }),
       );
@@ -1014,7 +1013,7 @@ export function mountMenuScreen(container: HTMLElement): void {
     activeLoad?.abort();
     const controller = new AbortController();
     activeLoad = controller;
-    const mode = menuMode(import.meta.env.VITE_MENU_SOURCE);
+    const mode = draftSource ? 'draft' : menuMode(import.meta.env.VITE_MENU_SOURCE);
     fixtureMode = mode === 'fixture';
     renderLoading(container);
 
@@ -1025,8 +1024,9 @@ export function mountMenuScreen(container: HTMLElement): void {
 
     // Fixture mode calls load() synchronously, exactly as before. Live mode loads the published
     // adapter on demand (dynamic import), so fixture builds do not carry or run it.
-    const loading: Promise<MenuLoadResult> =
-      mode === 'live'
+    const loading: Promise<MenuLoadResult> = draftSource
+      ? draftSource.load(controller.signal)
+      : mode === 'live'
         ? Promise.all([
             import('./published'),
             import('../tracking'),
@@ -1115,7 +1115,10 @@ export function mountMenuScreen(container: HTMLElement): void {
         }
         currentMenu = result.menu;
         // One Save state per visit; a retry after a failed load creates it then.
-        saveState ??= createSaveState({ venueId: result.menu.venueId });
+        saveState ??= createSaveState({
+          venueId: result.menu.venueId,
+          ...(draftSource ? { storage: null } : {}),
+        });
         // Only after a successful load: removes withdrawn dishes and enables saving.
         saveState.reconcile(result.menu);
         if (isSavedRoute()) showSaved();

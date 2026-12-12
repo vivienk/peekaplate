@@ -1,4 +1,5 @@
 import {
+  OWNER_REPORT_DATED_ANALYSIS_MEDIA_TYPE,
   OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
   OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
   OwnerReportQuestionRequestSchema,
@@ -37,6 +38,7 @@ export function createOwnerReportQuestionClient(options: {
           'application/json',
           OWNER_REPORT_RECORDED_VISITS_MEDIA_TYPE,
           OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
+          OWNER_REPORT_DATED_ANALYSIS_MEDIA_TYPE,
         ].join(', '),
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',

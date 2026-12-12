@@ -147,8 +147,8 @@ def validate_glb(data):
 
 def prepare(review_dir, output_dir, source='cutout'):
     review_dir, output_dir = Path(review_dir), Path(output_dir)
-    if source not in ('cutout', 'presentation', 'approved_angle'):
-        raise ExtractionError('Choose cutout, presentation or approved_angle explicitly.')
+    if source not in ('cutout', 'presentation', 'approved_angle', 'approved_composition'):
+        raise ExtractionError('Choose cutout, presentation, approved_angle or approved_composition explicitly.')
     raw = read(review_dir / 'review-manifest.json', MAX_JSON_BYTES)
     try:
         review = json.loads(raw)
@@ -158,10 +158,10 @@ def prepare(review_dir, output_dir, source='cutout'):
             raise ValueError()
         for key in ('dish_id', 'revision_id'):
             UUID(review['dish'][key])
-        filename = 'angle.png' if source == 'approved_angle' else source + '.png'
+        filename = 'composition.png' if source == 'approved_composition' else 'angle.png' if source == 'approved_angle' else source + '.png'
         image = read(review_dir / filename, MAX_IMAGE_BYTES)
-        if source == 'approved_angle':
-            approval = review['angle_approval']
+        if source in ('approved_angle', 'approved_composition'):
+            approval = review['composition_approval' if source == 'approved_composition' else 'angle_approval']
             if not isinstance(approval, dict) or not isinstance(review['provenance'], dict):
                 raise ValueError()
             photo_hash = approval.get('source_photo_sha256')
@@ -186,7 +186,8 @@ def prepare(review_dir, output_dir, source='cutout'):
            'source': {'review_asset_id': review['asset_id'], 'review_manifest_sha256': digest(raw),
                       'variant': source, 'sha256': digest(image), 'bytes': len(image),
                       **({'source_photo_sha256': review['provenance']['source_photo_sha256'],
-                          'approved_angle_sha256': digest(image)} if source == 'approved_angle' else {}),
+                          ('approved_portion_reference_sha256' if source == 'approved_composition' else 'approved_angle_sha256'): digest(image)} if source in ('approved_angle', 'approved_composition') else {}),
+                      **({'approved_portion_sha256': review['provenance']['approved_portion_sha256']} if source == 'approved_composition' else {}),
                       'width': width, 'height': height},
            'fallback': {'sha256': digest(fallback), 'bytes': len(fallback)},
            'options': dict(OPTIONS), 'review': {'status': 'needs_review'},
@@ -332,7 +333,7 @@ def main(argv=None):
     prep = commands.add_parser('prepare', help='Verify/copy a PR25 review input; no network or credits.')
     prep.add_argument('--review-dir', type=Path, required=True)
     prep.add_argument('--output-dir', type=Path, required=True)
-    prep.add_argument('--source', choices=['cutout', 'presentation', 'approved_angle'], default='cutout')
+    prep.add_argument('--source', choices=['cutout', 'presentation', 'approved_angle', 'approved_composition'], default='cutout')
     execute = commands.add_parser('run', help='Submit once or resume an existing Tripo task.')
     execute.add_argument('--job-dir', type=Path, required=True)
     execute.add_argument('--wait-seconds', type=int, default=600)

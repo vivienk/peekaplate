@@ -146,6 +146,23 @@ describe('createApp ingredient artwork wiring', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it('reports missing candidates when staff tries to reject them', async () => {
+    const { app, query } = appFixture();
+    query.mockImplementation(
+      async (sql) =>
+        (String(sql).includes('SELECT permission')
+          ? { rows: [{ permission: 'owner' }] }
+          : { rows: [], rowCount: 0 }) as never,
+    );
+    const id = crypto.randomUUID();
+    const response = await app.request(
+      `/venues/${venue}/ingredient-icons/candidates/${id}/reject`,
+      { method: 'POST', headers },
+      env,
+    );
+    expect(response.status).toBe(404);
+  });
+
   it('uses artwork-specific body limits and private review preflight before staff work', async () => {
     const { app, verify, query } = appFixture();
     const reviewPath = `/venues/${venue}/ingredient-icons/review`;

@@ -1,5 +1,5 @@
 // Report data page: the owner dish report (owner_report.v1) with its display states. Values are
-// shown exactly as the API returns them; nothing is recalculated here. S3-RES-03 connects it to the
+// formatted for display; nothing is recalculated here. S3-RES-03 connects it to the
 // report API (#107). Without the API settings (static previews) it shows a saved copy of a report
 // from Uneeza's synthetic P0 v2 data, labelled as such.
 import {
@@ -13,6 +13,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react';
 import { type LiveMenuRow, LivePerf } from './pages';
 import { fetchOwnerReport, type ReportState } from './report-api';
+import { formatOwnerReportCell, formatOwnerReportValue } from './report-format';
 import { Note } from './ui';
 import { UNEEZA_REPORT } from './uneeza-report';
 
@@ -35,12 +36,6 @@ const STATUS_TEXT: Record<Exclude<Status, 'NORMAL' | 'VALID_ZERO'>, string> = {
   STALE: 'Out of date',
   EVIDENCE_CHECK_FAILED: 'Couldn’t verify',
 };
-
-export function formatOwnerReportValue(value: number, kind: Kind): string {
-  if (kind === 'rate') return `${Math.round(value * 1000) / 10}%`;
-  if (kind === 'seconds') return `${value} s`;
-  return value.toLocaleString('en-US');
-}
 
 function show(cell: Cell, kind: Kind) {
   if (cell.status !== 'NORMAL' && cell.status !== 'VALID_ZERO') {
@@ -254,6 +249,7 @@ export function ReportView({
   onRetry,
   refreshing = false,
   refreshControl,
+  dateFilter,
   presentation = 'data',
   savedMenu = [],
 }: {
@@ -263,45 +259,68 @@ export function ReportView({
   onRetry?: () => void;
   refreshing?: boolean;
   refreshControl?: ReactNode;
-  presentation?: 'data' | 'performance';
+  dateFilter?: ReactNode;
+  presentation?: 'data' | 'performance' | 'insight';
 }) {
-  if (state.kind === 'ready')
-    return (
+  const content =
+    state.kind === 'ready' ? (
       <ReportTable
         report={state.report}
         saved={saved}
         presentation={presentation}
-        refreshControl={refreshControl}
+        refreshControl={presentation === 'data' ? refreshControl : undefined}
         savedMenu={savedMenu}
       />
+    ) : state.kind === 'loading' ? (
+      <div className="card" role="status">
+        {OWNER_REPORT_STATE_TEXT.loading}
+      </div>
+    ) : (
+      <div className="card" role={state.kind === 'error' ? 'alert' : 'status'}>
+        <p>{OWNER_REPORT_STATE_TEXT[state.kind]}</p>
+        {state.kind === 'error' && onRetry && (
+          <button type="button" className="btn primary" onClick={onRetry} disabled={refreshing}>
+            {refreshing ? 'Retrying…' : 'Try again'}
+          </button>
+        )}
+      </div>
     );
+  if (presentation === 'performance') {
+    const metadata = state.kind === 'ready' ? state.report.report_metadata : undefined;
+    const zone = isOwnerProductionCalendarVersion(metadata?.calculation_version)
+      ? OWNER_REPORT_TIME_ZONE
+      : 'UTC';
+    return (
+      <div className="performance-page stack">
+        <div className="pagehead">
+          <span className="eyebrow">
+            Dish performance
+            {metadata &&
+              ` · ${formatOwnerReportTime(metadata.date_window.start_time, zone)} – ${formatOwnerReportTime(metadata.date_window.end_time, zone)} (end exclusive)`}
+          </span>
+          <div className="pagehead__row">
+            <h1>What diners did with each dish</h1>
+            {dateFilter}
+          </div>
+          <p className="lede">
+            Review visits, open rates and engagement by dish. Verified orders need linked order
+            records.
+          </p>
+          {refreshControl}
+        </div>
+        {content}
+      </div>
+    );
+  }
+  if (state.kind === 'ready' || presentation === 'insight') return content;
   return (
     <div className="stack">
       <div className="pagehead">
-        <span className="eyebrow">
-          {presentation === 'performance' ? 'Dish performance' : 'Report data'}
-        </span>
-        <h1>
-          {presentation === 'performance'
-            ? 'What diners did with each dish'
-            : 'Dish report from the report API'}
-        </h1>
+        <span className="eyebrow">Report data</span>
+        <h1>Dish report from the report API</h1>
         {refreshControl}
       </div>
-      {state.kind === 'loading' ? (
-        <div className="card" role="status">
-          {OWNER_REPORT_STATE_TEXT.loading}
-        </div>
-      ) : (
-        <div className="card" role={state.kind === 'error' ? 'alert' : 'status'}>
-          <p>{OWNER_REPORT_STATE_TEXT[state.kind]}</p>
-          {state.kind === 'error' && onRetry && (
-            <button type="button" className="btn primary" onClick={onRetry} disabled={refreshing}>
-              {refreshing ? 'Retrying…' : 'Try again'}
-            </button>
-          )}
-        </div>
-      )}
+      {content}
     </div>
   );
 }
@@ -319,7 +338,7 @@ export function ReportData({
   onAccessFailure?: (kind: 'signed_out' | 'denied') => void;
   /** The report on screen, or null while none is (loading, failed or denied). */
   onReport?: (report: OwnerDishReport | null, reference?: string) => void;
-  presentation?: 'data' | 'performance';
+  presentation?: 'data' | 'performance' | 'insight';
 }) {
   const { state, retry, refreshing } = useOwnerReport(source);
   useEffect(() => {
@@ -352,19 +371,64 @@ function ReportTable({
   report: OwnerDishReport;
   savedMenu: readonly Pick<LiveMenuRow, 'id' | 'name'>[];
   saved: boolean;
-  presentation: 'data' | 'performance';
+  presentation: 'data' | 'performance' | 'insight';
   refreshControl?: ReactNode;
 }) {
   const m = r.report_metadata;
   const reportDay = isOwnerProductionCalendarVersion(m.calculation_version);
   const zone = reportDay ? OWNER_REPORT_TIME_ZONE : 'UTC';
+  if (presentation === 'insight')
+    return (
+      <>
+        {r.source === 'synthetic' && <Note kind="warn">Synthetic test data. Not real diners.</Note>}
+        <div className="scrollx">
+          <table className="tbl rpt-tbl">
+            <thead>
+              <tr>
+                <th>Dish</th>
+                {COLUMNS.map(([key, label]) => (
+                  <th key={key} className="r">
+                    {label}
+                  </th>
+                ))}
+                <th className="r">Comparison participations</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.dishes.map((dish) => (
+                <tr key={dish.dish_id}>
+                  <td>{dish.name}</td>
+                  {COLUMNS.map(([key, , kind]) => (
+                    <td key={key} className="r num">
+                      {formatOwnerReportCell(dish.metrics[key], kind)}
+                    </td>
+                  ))}
+                  <td className="r num">
+                    {formatOwnerReportCell(dish.display_actions?.comparisons_started, 'count')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {r.dishes.length === 0 && <p className="empty">No dish measurements for this period.</p>}
+        <p className="rpt-note">
+          Dish measurements: {formatOwnerReportTime(m.date_window.start_time, zone)} –{' '}
+          {formatOwnerReportTime(m.date_window.end_time, zone)}.{' '}
+          {m.coverage.measurable_dishes_count} of {m.coverage.total_dishes_monitored} dishes
+          measurable.
+        </p>
+        <p className="rpt-note">
+          <b>Unknown outcomes:</b> Dish-level ordered quantities and repeat-open counts are not
+          available in this report. Missing values are not measured zeros.
+        </p>
+      </>
+    );
   if (presentation === 'performance')
     return (
       <LivePerf
         report={r}
         savedMenu={savedMenu}
-        headerAction={refreshControl}
-        period={`${formatOwnerReportTime(m.date_window.start_time, zone)} – ${formatOwnerReportTime(m.date_window.end_time, zone)} (end exclusive)`}
         summary={`${m.coverage.measurable_dishes_count} measurable · report ${m.report_status.toLowerCase()} · ${freshnessLabel(m.freshness.is_stale)}`}
         notice={
           saved ? (

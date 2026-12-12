@@ -53,27 +53,13 @@ describe('startComparison', () => {
     expect(newId).not.toHaveBeenCalled();
   });
 
-  it('accepts two different candidates and rejects duplicates or a third pick', async () => {
+  it('rejects missing and multiple candidates before creating an ID', async () => {
     const menu = await loadMenu('demo');
     const newId = idSequence();
     const candidates = [DISH.harvestPowerBowl, DISH.salmonPokeBowl];
-    expect(startComparison(menu, DISH.avocadoToast, candidates, newId)).toMatchObject({
-      firstDishId: DISH.avocadoToast,
-      otherDishId: DISH.harvestPowerBowl,
-      thirdDishId: DISH.salmonPokeBowl,
-    });
-    expect(
-      startComparison(menu, DISH.avocadoToast, [...candidates, DISH.eggsBenedict], newId),
-    ).toBeNull();
-    expect(
-      startComparison(
-        menu,
-        DISH.avocadoToast,
-        [DISH.harvestPowerBowl, DISH.harvestPowerBowl],
-        newId,
-      ),
-    ).toBeNull();
-    expect(newId).toHaveBeenCalledTimes(1);
+    expect(startComparison(menu, DISH.avocadoToast, [], newId)).toBeNull();
+    expect(startComparison(menu, DISH.avocadoToast, candidates, newId)).toBeNull();
+    expect(newId).not.toHaveBeenCalled();
   });
 });
 

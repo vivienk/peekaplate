@@ -203,3 +203,25 @@ describe('staged photo retention', () => {
     ).rejects.toThrow('invalid_menu_retention_cursor');
   });
 });
+
+it.each(['generated', photoId])(
+  'cleans orphan composed layers for reference %s',
+  async (reference) => {
+    const f = fixture();
+    const keys = [
+      'approval.json',
+      'record.json',
+      'background.svg',
+      'layer-1.webp',
+      'layer-2.webp',
+    ].map((name) => `${portionPrefix}/composition-v1/${reference}/${name}`);
+    f.storage.list.mockImplementation(async (options: unknown) => ({
+      objects: keys
+        .filter((key) => key.startsWith((options as { prefix: string }).prefix))
+        .map((key) => ({ key, uploaded: new Date(0) })),
+    }));
+    const result = await cleanupStagedMenuPhotos({ ...f, retentionConfig: { orphanGraceDays: 1 } });
+    expect(result.orphansDeleted).toBe(5);
+    expect(f.storage.delete.mock.calls.map(([key]) => key)).toEqual(keys);
+  },
+);
