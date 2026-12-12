@@ -13,8 +13,9 @@ a fixed preservation prompt, one source image, one output and 512px resolution.
 `PORTION_ANGLE_MODEL` defaults to `google/gemini-3.1-flash-image`.
 
 `PortionAngleGenerator` reserves each attempt in durable SQLite before calling
-the provider. The same ID cannot spend twice, including failed or ambiguous calls
-and process restarts. Different bytes with the same ID fail closed. A global
+the provider. Replays, concurrent duplicates, in-flight and ambiguous calls never
+spend twice, including across process restarts; see [Owner retries](#owner-retries)
+for failures with a known outcome. Different bytes with the same ID fail closed. A global
 `PORTION_ANGLE_DAILY_LIMIT` defaults to 20 attempts per UTC day (valid range 1–100).
 Successful images remain in private R2 under `portion-angle-references/` for seven
 days, with daily cleanup and durable tombstones. Provider responses and redirects
@@ -168,3 +169,79 @@ separate from unavailable reads. The angle adapter still groups provider failure
 under angle normalization unavailable; exact provider HTTP errors are not exposed.
 Production diagnosis of the previously failed dish remains pending deployment and
 a controlled retry; synthetic tests do not establish the production root cause.
+
+## Owner retries
+
+A new Generate request can retry a known failure without an operator override.
+The API claims one pending marker per preview using a conditional R2 write.
+Concurrent requests see processing. A retry can replace a stale marker only if
+its ETag still matches.
+
+- A known failure is marked `refused` when the request never left the Worker,
+  the provider answered non-2xx, returned a complete but malformed payload, echoed the input, failed an image container check, or the private cache write failed.
+  An owner can retry that outcome. After seven days, normal receipts marked
+  `expired_ready` or `expired_refused` also allow regeneration.
+- A timeout after sending, a dropped HTTP 200 response body, a legacy failure, an in-flight attempt and an
+  undifferentiated `expired` receipt remain blocked with HTTP 409 even after cleanup.
+  Expiry cannot prove whether the call was billed. A mapped operator recovery
+  can only replay a matching ready image. It cannot reserve another attempt.
+- PNG, JPEG and WebP checks at the gateway cover structure and signatures. The
+  processor decodes the pixels. A later decode failure cannot authorize another
+  paid submission. Keep the original and reconcile the cached result.
+- Retries are bounded to two per photo per UTC day (`attempt_retries`) and still
+  count against `PORTION_ANGLE_DAILY_LIMIT`. A capped retry returns HTTP 429
+  `angle_retry_limit` ("Retry limit reached for this photo today"). A retry blocked by the limit spends nothing.
+- The operator recovery below is a separate, explicitly scoped exception for
+  a failed original receipt. It never grants an ordinary owner retry on an
+  ambiguous outcome or a second recovery for the same request.
+- The processor clears its local `attempt.json` marker after any definite gateway
+  answer, so the retry reaches the gateway; timeouts keep the marker. The gateway's
+  429 `angle_budget_exhausted` and 409 `angle_attempt_unavailable` reach the owner as
+  their own failure reasons ("Daily 2.5D limit reached" and "could not be confirmed").
+
+## One-attempt recovery
+
+Only a failed original receipt younger than seven days is eligible for operator recovery. The request checks this age even during cache cleanup. A known refusal
+follows the owner retry policy above, including its ordinary daily cap.
+New requests now retain an allowlisted failure category and optional provider HTTP
+status in private durable SQL; neither source bytes, credentials nor provider bodies
+are logged. Legacy reasons remain unknown. Live diagnostic events include only the
+opaque attempt identity, outcome, safe failure code and provider status.
+
+After inspecting the failure and obtaining approval for one additional paid attempt,
+an operator may set `PORTION_ANGLE_RECOVERY_REQUEST_ID` on the angle Worker to the
+**exact** original idempotency key. Never use a wildcard or reset a receipt. The next
+authenticated request with matching original bytes may reserve one child attempt.
+By default it shares the original daily cap, preserves the original receipt, and atomically
+records a permanent original-to-recovery mapping. Concurrent requests, restarts,
+removing/reapplying the setting and failed recovery replays cannot reserve another
+replacement. In-flight, successful, expired and source-conflicting original attempts
+are not eligible for a new recovery. Existing recovery mappings survive expiry of
+the original receipt and the removal of the temporary setting.
+
+Remove the setting after the one attempt. Successful results replay from private R2
+through the same composition pipeline. No draft edits, approvals or published assets
+are changed by authorizing recovery. The processor can also retain a local ambiguous
+submission marker; if it blocks before reaching the gateway, reconcile that marker
+without deleting the durable gateway receipt. Do not mint a new photo/revision just
+to bypass the duplicate-charge guard.
+
+Check both layers before attempting a recovery. If the processor reports a local
+`submitting` marker, first match the original request ID and source hash against
+the gateway receipt. An in-flight, absent or mismatched receipt is a stop
+condition. A scoped gateway setting cannot clear a processor marker. If there is
+no supported processor reconciliation path for that marker, leave it in place
+and escalate. The gateway tests alone do not establish end-to-end recovery.
+
+This is an operator recovery facility, not automatic retries or an owner-facing
+unlimited retry button. If the original error was discarded, approval must acknowledge
+that an earlier charge cannot be ruled out. A second failed recovery stays locked.
+
+If the daily cap is already exhausted, explicit approval for an additional, bounded
+paid recovery may be represented by a second setting,
+`PORTION_ANGLE_RECOVERY_OVER_CAP_REQUEST_ID`, equal to the **same exact original key**.
+This never admits ordinary requests over the cap. It admits only that request's one
+child, still counts it in daily usage, and cannot bypass its existing child receipt.
+Verify current model/resolution pricing against the approved amount before setting
+it. Remove both temporary settings after the attempt. Do not raise the normal daily
+limit or configure this exception as a default.

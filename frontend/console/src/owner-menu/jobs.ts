@@ -159,9 +159,23 @@ const PORTION_PROCESSING_FAILURES: Record<PortionFailureReason, string> = {
   delivery_budget_exceeded: 'The composed preview could not fit within the supported asset size.',
   processing_failed:
     'We couldn’t generate the three-quarter 2.5D preview. The specific reason was not recorded for this attempt.',
+  angle_budget_exhausted:
+    'Daily 2.5D limit reached. Generation resets at 00:00 UTC; try again after that.',
+  angle_retry_limit:
+    'Retry limit reached for this photo today. Try again after 00:00 UTC, or upload a different photo.',
+  angle_attempt_unavailable:
+    'The previous 2.5D attempt for this photo could not be confirmed, so it was not repeated to avoid a second charge. Try again later, or upload a different photo.',
+  processor_busy:
+    'The 2.5D service stayed busy with other previews for over a minute and a half. Try again in a few minutes.',
+  processing_timeout: '2.5D generation took longer than the 5-minute limit. Try again.',
+  processing_interrupted:
+    '2.5D generation stopped before it finished, for example because the page was closed or reloaded. Generate again; a reference that was already created is reused at no extra cost.',
+  service_unavailable: 'The 2.5D service is unavailable right now. Try again later.',
 };
+// Owner copy for a failed attempt. The reason is an allowlisted code, never provider text.
 export function portionProcessingFailureMessage(reason: unknown): string {
   return (
+    'Last attempt failed: ' +
     PORTION_PROCESSING_FAILURES[parsePortionFailureReason(reason)] +
     ' Your original photo is retained. Your unsaved edits are still here.'
   );

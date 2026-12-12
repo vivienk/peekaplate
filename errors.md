@@ -6664,3 +6664,64 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-08T18:12:27.235Z","exitCode":1}
+```
+
+```json
+{"kind":"resolution","references":{"check":"test","timestamp":"2026-12-08T18:12:27.235Z","exitCode":1},"status":"resolved","cause":"scripts/generate-fixture-portions.test.mjs pins the SHA-256 of portion_ingestion.py; adding the allowlisted angle failure reason changed the pipeline source, so the PR147 fixture export was stale.","fix":"Regenerated frontend/diner/src/menu/fixture-assets/portion-fixtures.json with node scripts/generate-fixture-portions.mjs; only pipeline_sha256 changed, every ready portion identity and byte is unchanged.","regression":"node scripts/generate-fixture-portions.mjs --check and the full pnpm verify test pass."}
+```
+
+### 2026-12-11 — PR #339 review regressions (resolved)
+
+Concurrent preview calls started two processors, and cleanup unlocked uncertain
+receipts. The conditional R2 claim, stale-owner guard and outcome-specific expiry
+pass the owner-portion-preview and portion-angle-provider regressions. The workerd
+fixture now persists its marker. The production preflight test rejected the
+original shared database template and covers unresolved and staging bindings.
+
+### 2026-12-11 — Review follow-up on interrupted image requests
+
+A dropped HTTP 200 response body permitted a second submission. Echoed and
+truncated images were cached. A replacement preview could also be overwritten
+on either terminal write. The gateway now waits for the complete response,
+rejects unchanged input and checks image structure. The preview uses one
+conditional record for its claim and terminal state. Regression cases are in
+portion-angle-provider.test.ts and owner-portion-preview.test.ts.
+
+## 2026-12-01 — same-photo angle retry locked
+
+A live same-photo retry returned HTTP 409 from the angle gateway. Non-ready receipts
+were intentionally protected against repeat spend, but there was no bounded operator
+recovery path and provider causes were discarded. The original provider failure is
+unknown; a failed receipt alone does not prove a rejected photo or exhausted credit.
+Three new regressions failed before the change: exact-scope recovery, recovery daily
+budget enforcement and retained safe provider diagnostics. The fix preserves original
+receipts and atomically reserves at most one explicitly authorized child attempt.
+Tests cover concurrent calls, restart, scope removal, original expiry, conflicts,
+in-flight/ready sources, failed recovery lockout, and real workerd SQL/R2 replay.
+
+Validation setup: the initial context summary exceeded the 1000-character limit; shortened without changing scope. The first OCR dry run attempted an unrelated container rebuild and lacked Docker on PATH; use a Worker-only bundle and preserve the live pinned container image for this gateway-only release.
+
+Production deployment observation: the first gateway-only API upload preserved
+settings bindings but omitted `resources.script_runtime.containers`, which is not
+returned by the settings endpoint. OCR container startup reported `Extraction image
+is unavailable`. Restored the prior version immediately, then redeployed the same
+reviewed module with the exact runtime container name/class/digest from the prior
+version. Verified binding equality and container-image equality after deployment.
+Recovery remained disabled throughout this correction; no receipt was reset.
+
+The authorized live recovery then returned HTTP 429 before a provider call because
+the 20-attempt daily cap was exhausted. The temporary scope was removed. The user
+had explicitly approved one additional recovery up to $0.10; a separate exact-key
+over-cap scope now permits only that one child while ordinary requests stay capped
+and usage still increments. The over-cap regression failed before this correction.
+
+### 2026-12-11 — Operator recovery while R2 cleanup is pending (resolved)
+
+The combined gateway could reserve a replacement for an expired failed receipt
+while R2 deletion was still pending. The age of the original is now checked in
+the reservation transaction. The paused-delete regression in
+portion-angle-provider.test.ts verifies zero reservations and zero provider calls.
