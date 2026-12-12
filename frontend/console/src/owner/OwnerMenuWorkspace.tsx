@@ -43,6 +43,7 @@ import {
   portionFailureMessage,
   portionProcessingFailureMessage,
 } from '../owner-menu/jobs';
+import { dishStatusTone, portionTone } from '../owner-menu/pillTone';
 import {
   type CalibrationPhoto,
   calibrationMatchesPhoto,
@@ -1794,9 +1795,13 @@ export function OwnerMenuWorkspace({
                         {effective?.priceAmount ?? draft.price_amount ?? '—'}{' '}
                         {effective?.priceCurrency ?? draft.price_currency ?? ''}
                       </span>
-                      <span className="lab st">{draft.review_status}</span>
+                      <span className="lab st" data-tone={dishStatusTone(draft.review_status)}>
+                        {draft.review_status}
+                      </span>
                       <span className="hidem">
-                        <span className="lab st">Review in dish</span>
+                        <span className="lab st" data-tone={portionTone('review_in_dish')}>
+                          Review in dish
+                        </span>
                       </span>
                       <Btn
                         kind="outlined"

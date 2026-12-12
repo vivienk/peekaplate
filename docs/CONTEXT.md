@@ -512,7 +512,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/publish/draft-assets.test.ts",
         "frontend/console/src/owner-menu/PortionSurfacePreview.tsx",
         "frontend/console/src/owner-dashboard/report-summary.ts",
-        "frontend/console/src/owner-dashboard/report-summary.test.tsx"
+        "frontend/console/src/owner-dashboard/report-summary.test.tsx",
+        "frontend/console/src/owner-menu/pillTone.ts",
+        "frontend/console/src/owner-menu/pillTone.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -523,7 +525,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "1e7eada1a9ee435dcbf3a64fed8135b4c7121935e39c7e9e2defe28f29670365"
     },
     {
       "id": "backend",
@@ -1247,20 +1249,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1377,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-11-29",
+      "modules": [
+        "console"
+      ],
+      "summary": "Menu > Your dishes colours the Status and 2.5D Preview pills by meaning using token colours: in review yellow, approved green, error red, unknown neutral. Labels, size and layout are unchanged.",
+      "files": [
+        "frontend/console/src/owner-menu/pillTone.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-dashboard/menu-presentation.css"
+      ],
+      "next": "When the Menu table reads per-dish 2.5D state, pass it to portionTone instead of the review_in_dish placeholder."
     }
   ]
 }
