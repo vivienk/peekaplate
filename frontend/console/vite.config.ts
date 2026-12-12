@@ -13,6 +13,29 @@ import { OWNER_AUTH_PATH, OWNER_PAGE_PATHS, ownerPageForPath } from './src/owner
 const includeDemos = process.env.PEEKAPLATE_PREVIEW_DEMOS === 'true';
 const page = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
+// Avoid overlapping deny/self frame policies: only the draft document is frameable.
+const PRODUCTION_CONSOLE_HEADERS = [
+  '/*',
+  '  Strict-Transport-Security: max-age=2592000',
+  ...[
+    '/',
+    '/index.html',
+    `${OWNER_AUTH_PATH}*`,
+    '/auth-confirm*',
+    '/auth-reset*',
+    ...Object.values(OWNER_PAGE_PATHS),
+  ].flatMap((path) => [
+    path,
+    '  X-Frame-Options: DENY',
+    "  Content-Security-Policy: frame-ancestors 'none'",
+  ]),
+  '/diner-draft.html',
+  '  X-Frame-Options: SAMEORIGIN',
+  "  Content-Security-Policy: frame-ancestors 'self'",
+  '  Cache-Control: no-store',
+  '',
+].join('\n');
+
 function ownerRoutes(production: boolean): Plugin {
   return {
     name: 'owner-routes',
@@ -32,6 +55,7 @@ function ownerRoutes(production: boolean): Plugin {
         ...Object.values(OWNER_PAGE_PATHS).map((path) => `${path} ${OWNER_AUTH_PATH} 200`),
       ];
       this.emitFile({ type: 'asset', fileName: '_redirects', source: `${redirects.join('\n')}\n` });
+      this.emitFile({ type: 'asset', fileName: '_headers', source: PRODUCTION_CONSOLE_HEADERS });
     },
   };
 }
@@ -68,6 +92,7 @@ export default defineConfig(({ command, mode }) => ({
     rollupOptions: {
       input: {
         main: page('index.html'),
+        dinerDraft: page('diner-draft.html'),
         ...(includeDemos
           ? {
               foundations: page('foundations.html'),

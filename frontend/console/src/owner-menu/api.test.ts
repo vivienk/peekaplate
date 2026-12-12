@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createOwnerMenuClient, OwnerMenuApiError, sha256Hex } from './api';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createOwnerMenuClient, OwnerMenuApiError, PORTION_TIMEOUT_MS, sha256Hex } from './api';
 import { JOB, reviewSession, VENUE } from './fixtures.test-helpers';
 
 type Call = { url: string; init: RequestInit };
@@ -378,6 +378,10 @@ describe('owner menu client', () => {
 });
 
 describe('timeouts', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('fails a request with no answer as a retryable timeout instead of waiting forever', async () => {
     // A fetch that never answers until it is aborted.
     const hanging = ((_url: string, init: RequestInit) =>
@@ -396,6 +400,101 @@ describe('timeouts', () => {
       code: 'timeout',
       isRetryable: true,
     });
+  });
+
+  it('reads the saved portion and approval without requesting generation', async () => {
+    const record = {
+      status: 'needs_review',
+      reviewToken: 'b'.repeat(64),
+      dish_id: JOB,
+      draft_revision_id: JOB,
+      approved: true,
+    };
+    const { api, calls } = client([
+      { status: 200, body: { portionReview: record } },
+      { status: 404, body: { error: 'not_found' } },
+      { status: 404, body: { error: 'photo_not_found' } },
+      { status: 200, body: { portionReview: { ...record, dish_id: VENUE } } },
+    ]);
+
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toEqual({
+      status: 'needs_review',
+      hasRelief: false,
+      reviewToken: 'b'.repeat(64),
+      approved: true,
+    });
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toBeNull();
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).rejects.toMatchObject({
+      code: 'photo_not_found',
+    });
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).rejects.toMatchObject({
+      code: 'invalid_response',
+    });
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      expect(call.init.method).toBe('GET');
+      expect(call.url).toMatch(`/venues/${VENUE}/drafts/${JOB}/photos/${JOB}/portion`);
+      expect(header(call, 'Authorization')).toBe('Bearer staff-token');
+    }
+  });
+
+  it('keeps explicit automatic-reference reads separate from legacy saved previews', async () => {
+    const record = {
+      status: 'needs_review',
+      reviewToken: 'b'.repeat(64),
+      dish_id: JOB,
+      draft_revision_id: JOB,
+      approved: false,
+    };
+    const { api, calls } = client(
+      Array.from({ length: 3 }, () => ({ status: 200, body: { portionReview: record } })),
+    );
+    await api.generateDraftPortion(VENUE, JOB, JOB);
+    await api.readDraftPortion(VENUE, JOB, JOB, true);
+    await api.readDraftPortion(VENUE, JOB, JOB);
+    expect(calls.map((call) => new URL(call.url).searchParams.get('reference'))).toEqual([
+      'generated',
+      'generated',
+      null,
+    ]);
+    expect(calls.map((call) => call.init.method)).toEqual(['POST', 'GET', 'GET']);
+  });
+
+  it('gives portion generation longer than the 220s server bound without raising regular upload timeouts', async () => {
+    vi.useFakeTimers();
+    const hanging = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        );
+      })) as unknown as typeof fetch;
+    const api = createOwnerMenuClient({
+      baseUrl: 'https://peekaplate-api-staging.vxkong.workers.dev',
+      getToken: () => 'staff-token',
+      fetch: hanging,
+    });
+    expect(PORTION_TIMEOUT_MS).toBeGreaterThan(220_000);
+
+    // Regular photo uploads still time out at 120s.
+    const uploadFailure = api
+      .uploadDraftPhoto(VENUE, JOB, new Blob(['x'], { type: 'image/png' }), 'photo_key_0123456789')
+      .catch((error: unknown) => error);
+    // Portion generation stays alive past 120s and past the 220s server bound.
+    let portionSettled = false;
+    const portionFailure = api.generateDraftPortion(VENUE, JOB, JOB).catch((error: unknown) => {
+      portionSettled = true;
+      return error;
+    });
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    await expect(uploadFailure).resolves.toMatchObject({ code: 'timeout', isRetryable: true });
+    expect(portionSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(portionSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(PORTION_TIMEOUT_MS - 220_000);
+    await expect(portionFailure).resolves.toMatchObject({ code: 'timeout', isRetryable: true });
   });
 });
 
@@ -432,3 +531,34 @@ it('saves and reloads the Screen 5 profile through the authenticated versioned e
   expect(header(calls[0], 'Authorization')).toBe('Bearer staff-token');
   expect(JSON.parse(String(calls[0]?.init.body))).toEqual(input);
 });
+
+it.each([
+  'depth_estimation_unavailable',
+  'composition_subject_clipped',
+  'PRIVATE_PROVIDER_DETAIL',
+  undefined,
+])(
+  'parses safe failed-preview diagnostics without accepting arbitrary text: %s',
+  async (failureReason) => {
+    const { api } = client([
+      {
+        status: 200,
+        body: {
+          portionReview: {
+            status: 'failed',
+            dish_id: JOB,
+            draft_revision_id: JOB,
+            failureReason,
+          },
+        },
+      },
+    ]);
+    const result = await api.readDraftPortion(VENUE, JOB, JOB);
+    expect(result?.failureReason).toBe(
+      failureReason === 'depth_estimation_unavailable' ||
+        failureReason === 'composition_subject_clipped'
+        ? failureReason
+        : 'processing_failed',
+    );
+  },
+);

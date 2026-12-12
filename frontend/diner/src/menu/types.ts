@@ -1,4 +1,8 @@
-import type { PublicPortion } from '@peekaplate/contracts';
+import type {
+  PublicAngledPortionV1,
+  PublicPortion,
+  PublicPortionModelV1,
+} from '@peekaplate/contracts';
 // The diner's internal menu model: what screens, search and event triggers read. Screens import
 // this module only; the data format lives in ./wire and is read only by the adapter.
 export const DIETARY_VALUES = ['Vegan', 'Vegetarian', 'Gluten-free'] as const;
@@ -42,6 +46,8 @@ export type CompleteDish = {
   cameraSample?: true;
   previewPortion?: PublicPortion;
   portion?: PublicPortion;
+  portionModel?: PublicPortionModelV1;
+  angledPortion?: PublicAngledPortionV1;
   servingCount?: number;
   kind: 'complete';
   dishId: string;
@@ -62,7 +68,7 @@ export type Dish = IncompleteDish | CompleteDish;
 export type MenuCategory = { categoryId: string; name: string; dishes: Dish[] };
 
 export type Menu = {
-  source: 'fixture' | 'published';
+  source: 'fixture' | 'published' | 'draft';
   // Visible label screens must show for non-published data, e.g. "Fixture data".
   notice: string | null;
   // Restaurant and menu identity, e.g. so Saved dishes are stored per restaurant (DIN-02).

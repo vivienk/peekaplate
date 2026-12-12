@@ -36,14 +36,18 @@ export function parseHtmlSource(
   let hasStructuredMenu = false;
   const structuredMenuSegments: ExtractedSegment[] = [];
   const seenStructuredItems = new Set<string>();
+  const uncommented = stripHtmlComments(htmlContent);
+  const markup = stripScriptAndStyle(uncommented);
 
   // 1. Extract JSON-LD scripts before stripping tags
-  const jsonLdRegex =
-    /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = jsonLdRegex.exec(htmlContent)) !== null) {
-    const rawJson = match[1];
-    if (!rawJson) continue;
+  for (const [, attrs = '', rawJson = ''] of uncommented.matchAll(
+    /<script\b([^>]*)>([\s\S]*?)<\/script>/gi,
+  )) {
+    if (
+      readHtmlAttr(attrs, 'type').toLowerCase() !== 'application/ld+json' ||
+      readHtmlAttr(attrs, 'src')
+    )
+      continue;
     try {
       const parsed = JSON.parse(rawJson);
       if (hasMenuItemEntity(parsed)) {
@@ -76,12 +80,8 @@ export function parseHtmlSource(
   }
 
   // 2. Discover potential menu links
-  const anchorRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  while ((match = anchorRegex.exec(htmlContent)) !== null) {
-    const rawHref = match[1];
-    const rawLinkText = match[2];
-    if (!rawHref || !rawLinkText) continue;
-    const href = rawHref.trim();
+  for (const [href, rawLinkText] of htmlAnchors(markup)) {
+    if (!rawLinkText) continue;
     const linkText = rawLinkText.toLowerCase();
     if (
       (href.toLowerCase().includes('menu') ||
@@ -102,9 +102,7 @@ export function parseHtmlSource(
   }
 
   // 3. Remove non-content elements (<script>, <style>, <nav>, <footer>, <header>, etc.)
-  let cleaned = htmlContent
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+  let cleaned = markup
     .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, '')
     .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, '')
     .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, '')
@@ -291,6 +289,150 @@ export function decodeCodePoint(cp: number): string {
     return '\uFFFD';
   }
   return String.fromCodePoint(cp);
+}
+
+export type DiscoveredMenuAssets = {
+  fileUrls: string[];
+  pageUrls: string[];
+};
+
+const SUPPORTED_FILE_EXT = /\.(pdf|png|jpe?g)$/i;
+const SUPPORTED_IMAGE_EXT = /\.(png|jpe?g)$/i;
+const NON_HTML_EXT = /\.(pdf|png|jpe?g|webp|svg|gif|ico|css|js|json|xml|zip)$/i;
+const NON_MENU_IMAGE_NAME = /(?:^|[-_./])(logo|icon|favicon|sprite|avatar|badge)(?:[-_./]|$)/i;
+const NON_MENU_PAGE_HINT =
+  /\b(catering|gift|merch|career|privacy|terms|login|signin|cart|checkout)\b/i;
+
+function resolveHttpUrl(raw: string, baseUrl: string): string | null {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('#') ||
+    /^(?:javascript|mailto|tel|data|blob):/i.test(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const resolved = new URL(trimmed, baseUrl);
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    resolved.hash = '';
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function readHtmlAttr(attrs: string, name: string): string {
+  for (const [, key, double, single, unquoted] of attrs.matchAll(
+    /(?:^|\s)([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+  )) {
+    if (key?.toLowerCase() === name) return (double ?? single ?? unquoted ?? '').trim();
+  }
+  return '';
+}
+
+function stripHtmlComments(html: string): string {
+  return html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+}
+
+function stripScriptAndStyle(html: string): string {
+  return html.replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+}
+
+function* htmlAnchors(markup: string): Generator<[string, string]> {
+  for (const [, attrs = '', body = ''] of markup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = readHtmlAttr(attrs, 'href');
+    if (href) yield [decodeHtmlEntities(href), body];
+  }
+}
+
+/**
+ * Discovers candidate menu PDF/image URLs and bounded same-origin menu subpage
+ * links from fetched HTML, ignoring inline script/style template blocks.
+ */
+export function discoverMenuAssets(htmlContent: string, baseUrl: string): DiscoveredMenuAssets {
+  const fileUrls: string[] = [];
+  const pageUrls: string[] = [];
+  const pushFile = (url: string) => {
+    if (!fileUrls.includes(url) && fileUrls.length < 30) fileUrls.push(url);
+  };
+  const pushPage = (url: string) => {
+    if (!pageUrls.includes(url) && pageUrls.length < 10) pageUrls.push(url);
+  };
+
+  let baseOrigin = '';
+  let normalizedBase = '';
+  try {
+    const parsedBase = new URL(baseUrl);
+    baseOrigin = parsedBase.origin;
+    parsedBase.hash = '';
+    normalizedBase = parsedBase.toString().replace(/\/+$/, '');
+  } catch {
+    return { fileUrls, pageUrls };
+  }
+
+  // Strip script/style blocks so JS template strings (e.g. `<img src="${...}">`)
+  // are never mistaken for real DOM menu resources.
+  const markup = stripScriptAndStyle(stripHtmlComments(htmlContent));
+
+  for (const [href, body] of htmlAnchors(markup)) {
+    const resolved = resolveHttpUrl(href, baseUrl);
+    if (!resolved) continue;
+    const parsed = new URL(resolved);
+    if (SUPPORTED_FILE_EXT.test(parsed.pathname)) {
+      pushFile(resolved);
+      continue;
+    }
+    const linkText = body.replace(/<[^>]+>/g, ' ').trim();
+    const combined = `${parsed.pathname} ${linkText}`;
+    if (
+      parsed.origin === baseOrigin &&
+      !NON_HTML_EXT.test(parsed.pathname) &&
+      /\bmenu\b/i.test(combined) &&
+      !NON_MENU_PAGE_HINT.test(combined) &&
+      resolved.replace(/\/+$/, '') !== normalizedBase
+    ) {
+      pushPage(resolved);
+    }
+  }
+
+  for (const [, tag = '', attrs = ''] of markup.matchAll(/<(iframe|embed|object)\b([^>]*)>/gi)) {
+    const attr = tag.toLowerCase() === 'object' ? 'data' : 'src';
+    const resolved = resolveHttpUrl(decodeHtmlEntities(readHtmlAttr(attrs, attr)), baseUrl);
+    if (resolved && SUPPORTED_FILE_EXT.test(new URL(resolved).pathname)) {
+      pushFile(resolved);
+    }
+  }
+
+  let match: RegExpExecArray | null;
+  const imgRegex = /<(?:img|source)\b([^>]*)>/gi;
+  while ((match = imgRegex.exec(markup)) !== null) {
+    const attrs = match[1] ?? '';
+    const srcsetFirst = readHtmlAttr(attrs, 'srcset').split(',')[0]?.trim().split(/\s+/)[0] ?? '';
+    const rawSrc =
+      readHtmlAttr(attrs, 'src') ||
+      readHtmlAttr(attrs, 'data-src') ||
+      readHtmlAttr(attrs, 'data-lazy-src') ||
+      srcsetFirst;
+    const resolved = resolveHttpUrl(rawSrc, baseUrl);
+    if (!resolved) continue;
+    const pathname = new URL(resolved).pathname;
+    if (!SUPPORTED_IMAGE_EXT.test(pathname)) continue;
+    const filename = pathname.split('/').pop() ?? '';
+    if (NON_MENU_IMAGE_NAME.test(filename)) continue;
+    const hintText = [
+      filename,
+      readHtmlAttr(attrs, 'alt'),
+      readHtmlAttr(attrs, 'title'),
+      readHtmlAttr(attrs, 'id'),
+      readHtmlAttr(attrs, 'class'),
+    ].join(' ');
+    if (/\bmenu\b/i.test(hintText) || /menu/i.test(filename)) {
+      pushFile(resolved);
+    }
+  }
+
+  return { fileUrls, pageUrls };
 }
 
 export function decodeHtmlEntities(str: string): string {

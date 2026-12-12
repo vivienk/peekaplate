@@ -3,12 +3,19 @@
 // state that says why there is none. A failed request is never shown as a measured zero.
 // Imports only the owner-report contract, so the rest of the contracts package (including its
 // analytics export schemas) stays out of the dashboard bundle.
-import { type OwnerDishReport, OwnerDishReportSchema } from '@peekaplate/contracts/owner-report';
+import {
+  OWNER_REPORT_LIFETIME_VERSION,
+  OWNER_REPORT_MAX_RANGE_DAYS,
+  OWNER_REPORT_RANGE_VERSION,
+  type OwnerDishReport,
+  OwnerDishReportSchema,
+  type OwnerReportRangeRequest,
+} from '@peekaplate/contracts/owner-report';
 import { PRODUCTION_OWNER_API_ORIGIN } from '../owner/api-origin';
 
 export type ReportState =
   | { kind: 'loading' }
-  | { kind: 'ready'; report: OwnerDishReport; reference?: string }
+  | { kind: 'ready'; report: OwnerDishReport; reference?: string; rangeMaxDays?: number }
   // 401: no valid sign-in. Owner sign-in is S4-FE-04 (Ehab).
   | { kind: 'signed_out' }
   // 403: not a member of this restaurant, or membership was removed.
@@ -25,25 +32,59 @@ export type ReportRequest = {
   venueId: string;
   // The signed-in owner's access token, or null when nobody is signed in.
   accessToken: string | null;
+  range?: OwnerReportRangeRequest | undefined;
+  lifetime?: boolean;
   fetch?: typeof fetch;
   signal?: AbortSignal;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function reportUrl(apiBase: string, venueId: string): string {
+export function reportUrl(
+  apiBase: string,
+  venueId: string,
+  range?: OwnerReportRangeRequest,
+  lifetime = false,
+): string {
   const base = apiBase.replace(/\/+$/, '');
-  const query =
+  const query = new URLSearchParams(
     base === PRODUCTION_OWNER_API_ORIGIN
-      ? 'source=production&displayActions=true'
-      : 'source=synthetic';
+      ? 'source=production&displayActions=true&summaryMetrics=true'
+      : 'source=synthetic',
+  );
+  if (range) {
+    query.set('start_time', range.start_time);
+    query.set('end_time', range.end_time);
+  }
+  if (lifetime) query.set('history', 'all');
   return `${base}/api/v1/venues/${encodeURIComponent(venueId)}/analytics/dishes?${query}`;
+}
+
+function matchesRange(
+  report: OwnerDishReport,
+  range: OwnerReportRangeRequest | undefined,
+  lifetime: boolean,
+) {
+  const isLifetime = report.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
+  if (lifetime || isLifetime) return lifetime === isLifetime && !range;
+  const isRange = report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+  if (!range) return !isRange;
+  const current = report.summary?.periods.current;
+  if (!isRange || !current || Date.parse(current.start_time) !== Date.parse(range.start_time)) {
+    return false;
+  }
+  const requestedEnd = Date.parse(range.end_time);
+  const end = Date.parse(current.end_time);
+  // The server can clip the final selected UTC day at the settled evidence cutoff.
+  return end <= requestedEnd && end >= requestedEnd - 86_400_000;
 }
 
 export async function fetchOwnerReport({
   apiBase,
   venueId,
   accessToken,
+  range,
+  lifetime = false,
   fetch: doFetch = fetch,
   signal,
 }: ReportRequest): Promise<ReportState> {
@@ -51,7 +92,7 @@ export async function fetchOwnerReport({
   if (!UUID.test(venueId)) return { kind: 'invalid' };
   let response: Response;
   try {
-    response = await doFetch(reportUrl(apiBase, venueId), {
+    response = await doFetch(reportUrl(apiBase, venueId, range, lifetime), {
       method: 'GET',
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
       // Reports are per owner and per restaurant: never reuse a cached copy.
@@ -78,14 +119,20 @@ export async function fetchOwnerReport({
   if (
     !parsed.success ||
     parsed.data.venue_id.toLowerCase() !== venueId.toLowerCase() ||
-    parsed.data.source !== (production ? 'production' : 'synthetic')
+    parsed.data.source !== (production ? 'production' : 'synthetic') ||
+    !matchesRange(parsed.data, range, lifetime)
   ) {
     return { kind: 'invalid' };
   }
   const reference = response.headers.get('X-Owner-Report-Ref');
+  const rangeLimit = response.headers.get('X-Owner-Report-Range-Max-Days');
+  const rangeMaxDays = Number(rangeLimit);
   return {
     kind: 'ready',
     report: parsed.data,
+    ...(/^[1-9][0-9]*$/.test(rangeLimit ?? '') && rangeMaxDays <= OWNER_REPORT_MAX_RANGE_DAYS
+      ? { rangeMaxDays }
+      : {}),
     ...(reference && reference.length <= 2048 && /^[\x21-\x7e]+$/.test(reference)
       ? { reference }
       : {}),
@@ -103,11 +150,13 @@ export async function fetchOwnerReportCsv({
   venueId,
   accessToken,
   fetch: doFetch = fetch,
+  range,
+  signal,
   now = new Date(),
 }: ReportRequest & { now?: Date }): Promise<ReportExport> {
   if (!accessToken) return { kind: 'signed_out' };
   if (!UUID.test(venueId)) return { kind: 'invalid' };
-  const url = reportUrl(apiBase, venueId).replace(
+  const url = reportUrl(apiBase, venueId, range).replace(
     '/analytics/dishes?',
     '/analytics/dishes/export?',
   );
@@ -118,6 +167,7 @@ export async function fetchOwnerReportCsv({
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'text/csv' },
       cache: 'no-store',
       credentials: 'omit',
+      ...(signal ? { signal } : {}),
     });
   } catch {
     return { kind: 'error' };
@@ -127,7 +177,12 @@ export async function fetchOwnerReportCsv({
   if (response.status === 503) return { kind: 'unavailable' };
   if (!response.ok || !(response.headers.get('Content-Type') ?? '').startsWith('text/csv'))
     return { kind: 'error' };
-  const csv = await response.blob();
+  let csv: Blob;
+  try {
+    csv = await response.blob();
+  } catch {
+    return { kind: 'error' };
+  }
   const venue = venueId.toLowerCase().replace(/[^a-z0-9-]/g, '');
   return {
     kind: 'ready',

@@ -66,6 +66,26 @@ describe('Dish Performance CSV download', () => {
       now: new Date('2026-11-27T12:00:00Z'),
     });
 
+  it('preserves the selected range and reports a failed body read so retry is available', async () => {
+    const range = { start_time: '2026-11-20T00:00:00.000Z', end_time: '2026-11-22T00:00:00.000Z' };
+    const response = csvResponse();
+    vi.spyOn(response, 'blob').mockRejectedValue(new Error('network'));
+    const fetch = vi.fn(async () => response);
+    expect(
+      await fetchOwnerReportCsv({
+        apiBase: 'https://api.example.test',
+        venueId: VENUE,
+        accessToken: 'owner-token',
+        range,
+        fetch,
+      }),
+    ).toEqual({ kind: 'error' });
+    const [url] = fetch.mock.calls[0] as unknown as [string];
+    expect(new URL(url).searchParams.get('start_time')).toBe(range.start_time);
+    expect(new URL(url).searchParams.get('end_time')).toBe(range.end_time);
+    expect((await call(vi.fn(async () => csvResponse()))).kind).toBe('ready');
+  });
+
   it('reads the existing export endpoint with the owner token, never a token in the link', async () => {
     const fetch = vi.fn(async () => csvResponse());
     const result = await call(fetch);

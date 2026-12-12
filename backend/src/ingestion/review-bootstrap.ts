@@ -7,7 +7,7 @@ import {
   verifyReviewArtifact,
 } from '../review-artifact';
 import { upsertExtractionReviewSession } from '../review-command';
-import { structuredHtmlReviewResult } from './html-menu';
+import { isWebsiteMenuSourceKind, structuredHtmlReviewResult } from './html-menu';
 import { type DishDraftRow, getIngestionJob, IngestionError } from './repository';
 
 export async function bootstrapMenuReview(
@@ -23,12 +23,12 @@ export async function bootstrapMenuReview(
     getIngestionJob(client, venue, jobId, { inTransaction: true }),
   );
   if (!job) throw new IngestionError('job_not_found', 404);
-  // HTML metadata drafts are stored with their exact source text and immutable
+  // HTML drafts are stored with their source text and immutable
   // source hash at intake. Only the backend constructs candidate originals.
   // Upsert enforces the same completed job + source hash + report-key binding
   // used by the Python producer; no user-provided candidates are trusted.
   const provenance = job.source_provenance as Record<string, unknown> | null;
-  if (job.source_type === 'url' && provenance?.kind === 'jsonld_menu') {
+  if (job.source_type === 'url' && isWebsiteMenuSourceKind(provenance?.kind)) {
     if (!job.result_storage_key) throw new IngestionError('review_not_ready', 409);
     const drafts = await withOwnerMenuTransaction(client, actor, venue, async () => {
       const result = await client.query<DishDraftRow>(

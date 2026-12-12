@@ -18,7 +18,7 @@ from peekaplate_processing.assets import read_source
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.spatial import open_layer_image
 
-RECIPE = 'photo-to-portion-v3'
+RECIPE = 'photo-to-portion-v5-35-degree'
 MAX_BUDGET = 180_000
 
 
@@ -28,7 +28,9 @@ def digest(data):
 
 def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                       capture_evidence, mask_path=None, expected_sha256=None,
-                      budget_bytes=MAX_BUDGET, serving_width_mm=None, plate_calibration=None):
+                      budget_bytes=MAX_BUDGET, serving_width_mm=None, plate_calibration=None,
+                      normalize_angle=False, reference_path=None, reference_photo_id=None,
+                      angle_provider=None, use_original_angle=False):
     """Create/reuse an immutable review artifact from one ingested photo.
 
     Mask dimensions refer to the EXIF-oriented source, not a resized T0 variant.
@@ -41,9 +43,47 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
     if serving_width_mm is not None and (type(serving_width_mm) is not int or not 30 <= serving_width_mm <= 1000):
         raise ExtractionError('Owner serving width must be an integer from 30 to 1000 mm.')
     data = read_source(Path(input_path))
+    source_data = data
+    source_format, _, source_image = open_layer_image(data)
+    source_image.close()
     source_hash = digest(data)
     if expected_sha256 is not None and source_hash != expected_sha256:
         raise ExtractionError('Photo source hash conflict.')
+    composition = None
+    normalization_failed = False
+    if normalize_angle:
+        try:
+            if use_original_angle and reference_path:
+                raise ExtractionError('Conflicting angle references')
+            if use_original_angle:
+                reference = data
+                normalization = 'original'
+            elif reference_path:
+                reference = read_source(Path(reference_path))
+                normalization = 'manual'
+            else:
+                if angle_provider is None:
+                    raise ExtractionError('Angle normalization unavailable')
+                from peekaplate_processing.angle_normalization import ANGLE_STANDARD
+                reference = angle_provider.normalize(data, digest(f'{ANGLE_STANDARD}/{dish_id}/{revision_id}/{source_hash}'.encode()))
+                normalization = 'generated'
+                if digest(reference) == source_hash:
+                    raise ExtractionError('Angle provider returned the original unchanged')
+            if not reference or len(reference) > 12_000_000:
+                raise ExtractionError('Invalid angle reference')
+            _, _, validated_angle = open_layer_image(reference)
+            validated_angle.close()
+            composition = {'schema_version': 1, 'source_sha256': source_hash,
+                'reference_sha256': digest(reference),
+                'normalization': normalization,
+                'geometry_is_estimated': True}
+            if reference_photo_id:
+                composition['reference_photo_id'] = str(UUID(str(reference_photo_id)))
+            data = reference
+            # Original-photo calibration cannot measure a new estimated perspective.
+            plate_calibration = None
+        except ExtractionError:
+            normalization_failed = True
     mask_bytes = read_source(Path(mask_path)) if mask_path else None
     image_format, has_alpha, image = open_layer_image(data)
     from peekaplate_processing.plate_calibration import validate_plate
@@ -54,7 +94,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
         raise
     automatic = None
     segmentation_failed = False
-    if not mask_bytes:
+    if not mask_bytes and not normalization_failed:
         with image.convert('RGBA') as probe:
             with probe.getchannel('A') as alpha:
                 needs_cutout = alpha.getextrema()[0] == 255
@@ -64,14 +104,17 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                 mask_bytes, automatic = automatic_mask(image)
             except ExtractionError:
                 segmentation_failed = True
-    identity = {'recipe': RECIPE, 'dish_id': dish_id, 'revision_id': revision_id,
+    recipe = 'photo-to-portion-v6-45-degree' if composition and composition['normalization'] == 'generated' else RECIPE
+    identity = {'recipe': recipe, 'dish_id': dish_id, 'revision_id': revision_id,
                 'source_sha256': source_hash, 'mask_sha256': digest(mask_bytes) if mask_bytes else None,
                 'budget_bytes': budget_bytes, 'capture_evidence': capture_evidence,
+                'composition': composition, 'normalization_failed': normalization_failed,
                 'serving_width_mm': serving_width_mm, 'plate_calibration': plate, 'segmentation': automatic, 'segmentation_failed': segmentation_failed}
     asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
     prefix = f'https://portion-ingestion.invalid/{asset_id}/'
-    files = {'photo.' + {'PNG': 'png', 'WEBP': 'webp', 'JPEG': 'jpg'}[image_format]: data}
-    reason, portion = ('automatic_cutout_unavailable' if segmentation_failed else None), None
+    files = {'photo.' + {'PNG': 'png', 'WEBP': 'webp', 'JPEG': 'jpg'}[source_format]: source_data}
+    reason, portion = ('angle_normalization_unavailable' if normalization_failed else
+                       'automatic_cutout_unavailable' if segmentation_failed else None), None
     try:
         rgba = image.convert('RGBA')
         try:
@@ -91,9 +134,29 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
 
             alpha = rgba.getchannel('A')
             low, high = alpha.getextrema()
+            # A transparent image can still be a clipped close-up. Do not call it
+            # a complete three-quarter composition when its subject touches an edge.
+            # Ignore faint segmentation halos, but never invent missing edge pixels.
+            with alpha.point(lambda value: 255 if value >= 32 else 0) as solid:
+                bounds = solid.getbbox()
             alpha.close()
+            if reason is None and composition and bounds and (
+                    bounds[0] == 0 or bounds[1] == 0 or
+                    bounds[2] == rgba.width or bounds[3] == rgba.height):
+                reason = 'composition_subject_clipped'
             if reason is None and (low != 0 or high == 0):
                 reason = 'cutout_requires_visible_subject_and_transparent_background'
+            relief = None
+            if reason is None and composition:
+                from peekaplate_processing.portion_depth import estimate_relief
+                try:
+                    relief = estimate_relief(rgba)
+                except ExtractionError:
+                    reason = 'depth_estimation_unavailable'
+            identity['relief'] = relief
+            identity['depth_failed'] = reason == 'depth_estimation_unavailable'
+            asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
+            prefix = f'https://portion-ingestion.invalid/{asset_id}/'
             if reason is None:
                 # Reuse exact transparent WebP bytes if no orientation/resize/mask is needed.
                 def candidates():
@@ -110,7 +173,11 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                         finally:
                             candidate.close()
                 for foreground, (width, height) in candidates():
-                    background = f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"></svg>'.encode()
+                    background = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">' +
+                        (f'<defs><radialGradient id="shadow"><stop stop-color="#000" stop-opacity=".22"/>'
+                         f'<stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient></defs>'
+                         f'<ellipse cx="{width/2}" cy="{height*.78}" rx="{width*.39}" ry="{height*.13}" fill="url(#shadow)"/>'
+                         if composition else '') + '</svg>').encode()
                     if len(foreground) + len(background) > budget_bytes:
                         continue
                     files.update({'dish.webp': foreground, 'background.svg': background})
@@ -120,6 +187,9 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                                'layers': [{'url': prefix + name, 'sha256': digest(files[name]),
                                            'size_bytes': len(files[name]), 'depth': depth}
                                           for name, depth in [('background.svg', 0), ('dish.webp', 1)]]}
+                    if composition:
+                        portion['composition'] = composition
+                        portion['layers'][1]['relief'] = relief
                     if plate is not None:
                         portion['physical_size'] = {'plate': plate, 'source': 'owner',
                             'validation_status': 'pending', 'foreground_sha256': digest(foreground)}

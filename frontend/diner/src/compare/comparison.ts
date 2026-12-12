@@ -2,15 +2,13 @@ import { completeDishes } from '../menu/adapter';
 import type { CompleteDish, Menu } from '../menu/types';
 import { isSelectable, type PickerExclusions } from './picker';
 
-export type CompareSide = 'first' | 'other' | 'third';
-export const MAX_COMPARE_CHOICES = 2;
+export type CompareSide = 'first' | 'other';
 
 export type Comparison = {
   comparisonId: string;
   // The dish Compare started from ("Keeping") is first; the picked dish is other.
   firstDishId: string;
   otherDishId: string;
-  thirdDishId?: string;
 };
 
 export type CompareAction = 'start' | 'replace';
@@ -35,20 +33,20 @@ function findComplete(menu: Menu, dishId: string): CompleteDish | undefined {
   return completeDishes(menu).find((d) => d.dishId === dishId);
 }
 
-// The kept dish and each pick must be distinct, complete dishes from the displayed menu.
+// The kept dish and the single pick must be distinct, complete dishes from the displayed menu.
 export function startComparison(
   menu: Menu,
   keptDishId: string,
   pickedDishIds: readonly string[],
   newId: NewComparisonId,
 ): Comparison | null {
-  const [otherDishId, thirdDishId] = pickedDishIds;
-  const ids = [keptDishId, ...pickedDishIds];
+  const [otherDishId] = pickedDishIds;
   if (
     !otherDishId ||
-    pickedDishIds.length > MAX_COMPARE_CHOICES ||
-    new Set(ids).size !== ids.length ||
-    ids.some((id) => !findComplete(menu, id))
+    pickedDishIds.length !== 1 ||
+    keptDishId === otherDishId ||
+    !findComplete(menu, keptDishId) ||
+    !findComplete(menu, otherDishId)
   ) {
     return null;
   }
@@ -56,18 +54,16 @@ export function startComparison(
     comparisonId: newId(),
     firstDishId: keptDishId,
     otherDishId,
-    ...(thirdDishId ? { thirdDishId } : {}),
   };
 }
 
-const sides: readonly CompareSide[] = ['first', 'other', 'third'];
+const sides: readonly CompareSide[] = ['first', 'other'];
 
 export function comparisonDishes(menu: Menu, comparison: Comparison) {
   const shown: { side: CompareSide; dish: CompleteDish }[] = [];
   for (const side of sides) {
     const id = comparison[`${side}DishId`];
-    if (side === 'third' && id === undefined) continue;
-    const dish = id === undefined ? undefined : findComplete(menu, id);
+    const dish = findComplete(menu, id);
     if (!dish || shown.some((entry) => entry.dish.dishId === id)) return [];
     shown.push({ side, dish });
   }
@@ -75,12 +71,8 @@ export function comparisonDishes(menu: Menu, comparison: Comparison) {
 }
 
 // The picker excludes every shown dish when replacing a side.
-export function replaceExclusions({
-  firstDishId,
-  otherDishId,
-  thirdDishId,
-}: Comparison): PickerExclusions {
-  return thirdDishId ? [firstDishId, otherDishId, thirdDishId] : [firstDishId, otherDishId];
+export function replaceExclusions({ firstDishId, otherDishId }: Comparison): PickerExclusions {
+  return [firstDishId, otherDishId];
 }
 
 // Replacing changes the pair without starting a new comparison, so the ID is kept (TRK-01 plan;
@@ -97,8 +89,8 @@ export function replaceSide(
   return { ...comparison, [slot]: replacementDishId };
 }
 
-// The existing observation contract records pairs. A result emits its new anchor/candidate
-// pairs under one comparison ID. Counts of completed starts use distinct IDs, not row count.
+// The existing observation contract records a pair and preserves the comparison ID on replacement.
+// Reports still count distinct start IDs so they also handle historical multi-pair results.
 export function dishComparedPayloads(
   menu: Menu,
   comparison: Comparison,

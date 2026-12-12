@@ -2,6 +2,8 @@
 // renders into a container and navigates through callbacks; it is built with DOM methods, so dish
 // text is never parsed as markup. Copy and look are provisional until the Figma Saved frames are
 // applied.
+import savedEmptyIcon from '../assets/icons/ui/dish.svg';
+import { createDishImageScope, dishPhoto } from '../menu/dishImage';
 import { BACK_ICON } from '../menu/navButton';
 import { formatPrice } from '../menu/price';
 import type { CompleteDish, Menu } from '../menu/types';
@@ -74,6 +76,7 @@ export function renderSavedScreen(
 
   const stopToasts = mountToastArea(toastArea, saveState);
   let stopHearts: (() => void)[] = [];
+  let images = createDishImageScope();
 
   function heart(item: SavedItem): HTMLButtonElement {
     const button = el('button', 'pp-saved__save');
@@ -104,18 +107,21 @@ export function renderSavedScreen(
     const open = el('button', 'pp-saved__open');
     open.type = 'button';
     // A dish without an image gets the menu card's empty image box (DIN-01), so rows line up.
-    if (dish.images) {
+    const photo = dishPhoto(dish, 'card');
+    if (photo) {
       const image = el('img', 'pp-saved__image');
-      image.src = dish.images.card.url;
-      image.alt = dish.images.card.alt;
-      image.width = dish.images.card.width;
-      image.height = dish.images.card.height;
+      image.loading = 'lazy';
+      image.src = photo.url;
+      image.alt = photo.alt;
+      image.width = photo.width;
+      image.height = photo.height;
       open.append(image);
     } else {
       const missing = el('span', 'pp-saved__image pp-card__image--missing');
       missing.setAttribute('aria-hidden', 'true');
       open.append(missing);
     }
+    images.mount(open.querySelector('.pp-saved__image'), dish);
     // As Figma's DishCard_Saved (691:7715): category, name, then the price in orange.
     const text = el('span', 'pp-saved__text');
     text.append(
@@ -138,15 +144,25 @@ export function renderSavedScreen(
     );
     for (const stop of stopHearts) stop();
     stopHearts = [];
+    images.stop();
+    images = createDishImageScope();
     notice.hidden = saveState.mode() !== 'session-only';
     const items = savedItems(saveState, menu);
     if (items.length === 0) {
-      // Figma Saved_Empty (722:8589). The plate-and-cutlery illustration comes in a follow-up PR.
+      // Figma Saved_Empty (722:8589): the plate-and-cutlery picture, then the words and the hint.
       const empty = el('div', 'pp-saved__empty');
+      // Decoration only: the words below carry the meaning.
+      const picture = el('img', 'pp-saved__empty-image');
+      picture.src = savedEmptyIcon;
+      picture.alt = '';
+      picture.width = 120;
+      picture.height = 120;
+      picture.setAttribute('aria-hidden', 'true');
       const browse = el('button', 'pp-saved__browse', 'Browse menu');
       browse.type = 'button';
       browse.addEventListener('click', onBack);
       empty.append(
+        picture,
         el('p', 'pp-saved__empty-text', 'No saved dishes yet'),
         el('p', 'pp-saved__empty-hint', 'Save dishes you like to find them here later.'),
         browse,
@@ -183,6 +199,7 @@ export function renderSavedScreen(
 
   return () => {
     stop();
+    images.stop();
     for (const stopHeart of stopHearts) stopHeart();
     stopToasts();
     container.replaceChildren();

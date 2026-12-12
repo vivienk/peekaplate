@@ -97,3 +97,24 @@ test('extraction deployment resolves the locked backend CLI and guards main SHA'
   assert.match(workflow, /pnpm exec wrangler deploy --config wrangler\.extraction\.jsonc/);
   assert.match(workflow, /test "\$GITHUB_SHA" = "\$EXPECTED_SHA"/);
 });
+
+test('production OCR and ingredient generation stay separate from portion-only hosting', () => {
+  const ocr = JSON.parse(
+    readFileSync(new URL('../backend/wrangler.ocr.production.jsonc', import.meta.url), 'utf8'),
+  );
+  const portion = JSON.parse(
+    readFileSync(
+      new URL('../backend/wrangler.extraction.production.jsonc', import.meta.url),
+      'utf8',
+    ),
+  );
+  assert.equal(ocr.name, 'peekaplate-extraction-production');
+  assert.notEqual(ocr.name, portion.name);
+  assert.equal(ocr.routes[0].pattern, 'extraction.peekaplate.app');
+  assert.equal(ocr.vars.APP_ENV, 'production');
+  assert.equal(ocr.vars.EXTRACTION_PRODUCTION_PORTION_ONLY, 'false');
+  assert.equal(portion.vars.EXTRACTION_PRODUCTION_PORTION_ONLY, 'true');
+  assert.equal(ocr.r2_buckets[0].bucket_name, 'peekaplate-production-assets');
+  assert.ok(ocr.secrets.required.includes('OPENROUTER_API_KEY'));
+  assert.equal(ocr.vars.OPENROUTER_API_KEY, undefined);
+});

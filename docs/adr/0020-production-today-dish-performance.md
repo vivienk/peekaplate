@@ -9,6 +9,11 @@ the same settled cutoff as Overview. Keep the existing metrics, provenance check
 authorization and freshness rules. One eligible visit or display action can contribute. Unavailable
 denominators and verified orders without linked order evidence remain unavailable.
 
+Overview can show today’s average active time once the whole reported window is
+after the dish cutover. The average uses finalized openings from that exact
+window. If the report contains only a partial eligible dish window, display the
+dish average on Dish Performance and keep the Overview timing unavailable.
+
 The API, CSV and signed AI reference use the today-to-date dish window. Each current cutoff is
 sealed separately from the completed-day report. The baseline summary comes from the sealed
 Pacific midnight snapshot. A later cutoff can pick up late matches for the same day.

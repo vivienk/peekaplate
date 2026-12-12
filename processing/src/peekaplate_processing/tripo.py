@@ -116,7 +116,7 @@ class TripoClient:
     def download(self, url):
         # Provider output only; no bearer token on CDN requests, no redirects or arbitrary hosts.
         parsed = urlsplit(url) if isinstance(url, str) else None
-        if (not parsed or parsed.scheme != 'https' or parsed.hostname != 'cdn.tripo3d.ai'
+        if (not parsed or parsed.scheme != 'https' or parsed.hostname not in ('cdn.tripo3d.ai', 'openapi-dl.data.tripo3d.com')
                 or parsed.username or parsed.password or parsed.port not in (None, 443)):
             raise ExtractionError('Unexpected Tripo output host; download requires provider review.')
         return self._request(Request(url, headers={'Accept': 'model/gltf-binary'}),

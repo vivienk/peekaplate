@@ -48,3 +48,17 @@ export const PublicArtworkSchema = z
       .max(100),
   })
   .strict();
+
+export const ArtworkCandidateSchema = z
+  .object({
+    id: z.uuid(),
+    label: ArtworkLabelSchema,
+    status: z.enum(['generating', 'needs_review', 'failed', 'rejected', 'approved']),
+    approval: ArtworkCommandSchema.optional(),
+  })
+  .strict();
+export type ArtworkCandidate = z.infer<typeof ArtworkCandidateSchema>;
+export const ArtworkCandidatesSchema = z
+  .object({ candidates: z.array(ArtworkCandidateSchema).max(500) })
+  .strict();
+export const GenerateArtworkSchema = z.object({ jobId: z.uuid() }).strict();

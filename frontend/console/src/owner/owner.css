@@ -549,10 +549,12 @@ body:has(.owner-root) {
   flex: 0 0 300px;
   display: flex;
   flex-direction: column;
+  min-height: 0;
   border-left: 1px solid var(--pp-role-outline-variant);
   background: var(--pp-color-neutral-50);
 }
 .owner-ai__head {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: var(--pp-space-12);
@@ -577,6 +579,9 @@ body:has(.owner-root) {
 }
 .owner-ai__body {
   flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: var(--pp-space-16);
@@ -587,25 +592,6 @@ body:has(.owner-root) {
   font-size: var(--pp-font-size-paragraph-1);
   line-height: var(--pp-line-height-paragraph-1);
   font-weight: var(--pp-font-weight-semibold);
-}
-/* Live AI panel (#187): the analysis API takes a dish and a focus, so the composer stacks two
- * pickers styled as the Figma composer input, with the send button beside the focus. */
-.owner-ai__composer.owner-ai__composer--pickers {
-  flex-direction: column;
-  align-items: stretch;
-}
-.owner-ai__composer--pickers > .owner-ai__input.owner-ai__input {
-  box-sizing: border-box;
-  flex: none;
-  width: 100%;
-}
-.owner-ai__row {
-  display: flex;
-  align-items: center;
-  gap: var(--pp-space-8);
-}
-select.owner-ai__input {
-  appearance: auto;
 }
 .owner-ai__answer {
   display: flex;
@@ -621,28 +607,65 @@ select.owner-ai__input {
   font-size: var(--pp-font-size-paragraph-2);
   line-height: var(--pp-line-height-button-label);
 }
+.owner-ai__chart {
+  margin: 0;
+}
+.owner-ai__values {
+  display: grid;
+  gap: var(--pp-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.owner-ai__values li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--pp-space-4) var(--pp-space-8);
+  overflow-wrap: anywhere;
+}
+.owner-ai__chart-track {
+  grid-column: 1 / -1;
+  display: block;
+  height: var(--pp-space-8);
+  border-radius: var(--pp-radius-full);
+  background: var(--pp-color-neutral-200);
+  overflow: hidden;
+}
+.owner-ai__chart-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--pp-color-orange-500);
+}
 .owner-ai__error {
   color: var(--pp-role-input-text-error); /* error-700 on light; Figma color/error */
   font-size: var(--pp-font-size-paragraph-2);
 }
 .owner-ai__composer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--pp-space-8);
   padding: var(--pp-space-16);
   border-top: 1px solid var(--pp-role-outline-variant);
+  background: var(--pp-color-neutral-50);
 }
 .owner-ai__input {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 42px; /* Figma composer height: no size token */
-  padding: 0 var(--pp-space-16);
+  max-height: 128px;
+  padding: 10px var(--pp-space-16);
   border: 1px solid var(--pp-role-outline-solid);
-  border-radius: var(--pp-radius-full);
+  border-radius: 20px;
   background: var(--pp-color-neutral-50);
   color: var(--pp-role-on-surface);
   font: inherit;
   font-size: var(--pp-font-size-paragraph-2);
+  line-height: 1.4;
+  resize: none;
+  overflow-y: hidden;
+  box-sizing: border-box;
 }
 .owner-ai__input::placeholder {
   color: var(--pp-role-on-surface-variant);

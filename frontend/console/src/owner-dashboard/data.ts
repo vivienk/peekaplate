@@ -717,6 +717,12 @@ export type MenuItem = {
   /** Allergens the owner listed on Screen 9; hidden from diners until approved. */
   alg: string[];
   aiAlg: string[];
+  /** Ingredients a local Suggest took from the description; cleared when the description changes. */
+  descIng?: string[];
+  /** Word-match allergen suggestions and the ingredients that suggested each one. */
+  algFrom?: Record<string, string[]>;
+  /** Dietary labels the owner listed on Screen 9 (up to two of Vegan, Vegetarian, Gluten-free). */
+  diet: string[];
   upload: string | null;
   rights: boolean;
   aiUsed: boolean;
@@ -741,6 +747,7 @@ export const newDraft = (): MenuItem => ({
   aiIng: [],
   alg: [],
   aiAlg: [],
+  diet: [],
   upload: null,
   rights: false,
   aiUsed: false,
@@ -760,6 +767,7 @@ export const initialMenu = (): MenuItem[] =>
     aiIng: [],
     alg: [],
     aiAlg: [],
+    diet: [],
     upload: null,
     rights: false,
     aiUsed: false,
@@ -780,7 +788,7 @@ export function suggestIng(name: string): string[] {
   return out.length ? [...new Set(out)] : ['Seasonal vegetables', 'Fresh herbs'];
 }
 
-// Demo stand-in for "Suggest with AI" on allergens: keyword rules over the name and ingredients.
+// Demo stand-in for "Suggest" on allergens: keyword rules over the name and ingredients.
 // Suggestions are proposals only; the owner must review them before diners can see anything.
 export function suggestAlg(name: string, ing: string[]): string[] {
   const s = [name, ...ing].join(' ').toLowerCase();
