@@ -164,6 +164,18 @@ describe('published adapter', () => {
     const dish = result.menu.categories[0]?.dishes[1];
     if (!dish || dish.kind !== 'complete') throw new Error('expected complete');
     expect(dish.allergens).toEqual([]);
+    expect(dish.allergensConfirmed).toBe(false);
+  });
+
+  it('keeps a reviewed empty list distinct from an unconfirmed list on published dishes', () => {
+    const source = structuredClone(validDelivery);
+    Object.assign(source.content.categories[0]!.dishes[1]!, { allergens: [] });
+    const result = deliveryToMenu(parsePublishedDelivery(source));
+    if (result.status !== 'ready') throw new Error('expected ready');
+    expect(result.menu.categories[0]?.dishes[1]).toMatchObject({
+      allergens: [],
+      allergensConfirmed: true,
+    });
   });
 
   it('maps dietary codes to display values', () => {

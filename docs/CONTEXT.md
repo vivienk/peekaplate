@@ -305,7 +305,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8b38adf860b96e82e3f0f1dad90fb39d5a2062fab2c46c54b66dd7183b2b4b0c"
+      "sourceFingerprint": "373e8a234a405c63c2904a97b1b4969bba11d877fc255fd1d96094194b14566d"
     },
     {
       "id": "console",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-11",
+      "modules": [
+        "diner"
+      ],
+      "summary": "Diner Detail and Compare distinguish unconfirmed allergens from a reviewed empty list. The public adapter retains that distinction.",
+      "files": [
+        "frontend/diner/src/menu/adapter.ts",
+        "frontend/diner/src/menu/published.test.ts",
+        "frontend/diner/src/compare/resultScreen.ts"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch before release."
     }
   ]
 }
