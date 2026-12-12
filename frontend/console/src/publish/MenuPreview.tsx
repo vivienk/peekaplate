@@ -14,6 +14,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { ActionButton, ErrorBanner } from '../auth/parts';
 import checkIcon from '../onboarding/assets/check.svg';
 import { OnboardingLayout } from '../onboarding/OnboardingLayout';
+import { MenuQrCode } from './MenuQrCode';
 import './publish.css';
 
 export type MenuPreviewProps = {
@@ -189,59 +190,80 @@ export function MenuPreview({
             </div>
           </div>
 
-          <section className="pp-menu-preview__panel" aria-labelledby={`${ids}-link`}>
-            <div className="pp-menu-preview__panel-head">
-              <h2 id={`${ids}-link`}>Your menu link</h2>
-              {!published && <span className="pp-menu-preview__badge">Draft</span>}
-            </div>
-            {published && publishedUrl ? (
-              <>
-                <div className="pp-menu-preview__url-row">
-                  <label className="pp-visually-hidden" htmlFor={`${ids}-url`}>
-                    Menu link
-                  </label>
-                  <input
-                    ref={urlRef}
-                    id={`${ids}-url`}
-                    className="pp-menu-preview__url"
-                    value={publishedUrl}
-                    readOnly
-                    onFocus={(event) => event.currentTarget.select()}
-                  />
-                  <ActionButton variant="outlined" size="medium" onClick={() => void copy()}>
-                    Copy Link
-                  </ActionButton>
+          <div className="pp-menu-preview__side">
+            {/* QR card (Jeffin, Nov 29): shown once the published link has loaded, above the link card,
+              so diners can open the same link by scanning a printed code. */}
+            {published && publishedUrl && (
+              <section
+                className="pp-menu-preview__panel pp-menu-preview__qr"
+                aria-labelledby={`${ids}-qr`}
+              >
+                <div className="pp-menu-preview__panel-head">
+                  <h2 id={`${ids}-qr`}>Scan to open your menu</h2>
                 </div>
-                <p className="pp-menu-preview__helper">
-                  Your menu is public. Anyone with this link can open it.
-                </p>
-              </>
-            ) : published ? (
-              <>
-                <p className="pp-menu-preview__helper">
-                  Your menu is published. We couldn’t load its link yet.
-                </p>
-                {onRetryLink && (
-                  <ActionButton
-                    variant="outlined"
-                    size="medium"
-                    busy={publishing}
-                    busyLabel="Loading"
-                    onClick={onRetryLink}
-                  >
-                    Get diner link
-                  </ActionButton>
-                )}
-              </>
-            ) : (
-              <p className="pp-menu-preview__helper">
-                Your menu link appears here after you publish. Until then diners can’t open your
-                menu; only you and your staff can see this preview.
-              </p>
+                <div className="pp-menu-preview__qr-row">
+                  <MenuQrCode url={publishedUrl} />
+                  <p className="pp-menu-preview__helper">
+                    Diners can scan this code with their phone camera. Print it for tables or the
+                    counter. It opens the same link as below.
+                  </p>
+                </div>
+              </section>
             )}
-            {!preparing && <p className="pp-menu-preview__summary">{summary}</p>}
-            {panelNote && <p className="pp-menu-preview__helper">{panelNote}</p>}
-          </section>
+            <section className="pp-menu-preview__panel" aria-labelledby={`${ids}-link`}>
+              <div className="pp-menu-preview__panel-head">
+                <h2 id={`${ids}-link`}>Your menu link</h2>
+                {!published && <span className="pp-menu-preview__badge">Draft</span>}
+              </div>
+              {published && publishedUrl ? (
+                <>
+                  <div className="pp-menu-preview__url-row">
+                    <label className="pp-visually-hidden" htmlFor={`${ids}-url`}>
+                      Menu link
+                    </label>
+                    <input
+                      ref={urlRef}
+                      id={`${ids}-url`}
+                      className="pp-menu-preview__url"
+                      value={publishedUrl}
+                      readOnly
+                      onFocus={(event) => event.currentTarget.select()}
+                    />
+                    <ActionButton variant="outlined" size="medium" onClick={() => void copy()}>
+                      Copy Link
+                    </ActionButton>
+                  </div>
+                  <p className="pp-menu-preview__helper">
+                    Your menu is public. Anyone with this link can open it.
+                  </p>
+                </>
+              ) : published ? (
+                <>
+                  <p className="pp-menu-preview__helper">
+                    Your menu is published. We couldn’t load its link yet.
+                  </p>
+                  {onRetryLink && (
+                    <ActionButton
+                      variant="outlined"
+                      size="medium"
+                      busy={publishing}
+                      busyLabel="Loading"
+                      onClick={onRetryLink}
+                    >
+                      Get diner link
+                    </ActionButton>
+                  )}
+                </>
+              ) : (
+                <p className="pp-menu-preview__helper">
+                  Your menu link appears here after you publish. Until then diners can’t open your
+                  menu; only you and your staff can see this preview.
+                </p>
+              )}
+              {!preparing && <p className="pp-menu-preview__summary">{summary}</p>}
+              {panelNote && <p className="pp-menu-preview__helper">{panelNote}</p>}
+            </section>
+          </div>
         </div>
 
         <div className="pp-onboard__actions pp-menu-preview__actions">

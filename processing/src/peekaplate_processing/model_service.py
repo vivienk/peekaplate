@@ -51,7 +51,7 @@ class CreateJob(BaseModel):
     model_config = ConfigDict(extra='forbid')
     job_id: UUID
     review_asset_id: str = Field(pattern=r'^review_[a-f0-9]{32}$')
-    source: Literal['cutout', 'presentation'] = 'cutout'
+    source: Literal['cutout', 'presentation', 'approved_angle', 'approved_composition'] = 'cutout'
 
 
 def create_app(settings=None, *, client_factory=None, runner=run):

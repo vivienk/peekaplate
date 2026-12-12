@@ -1,3 +1,4 @@
+import base64
 import json
 import hashlib
 import io
@@ -26,6 +27,18 @@ class PortionServiceTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.path, content=b'photo').status_code, 401)
         self.assertEqual(self.client.post(self.path, content=b'invalid', headers=self.headers).status_code, 422)
         self.assertEqual(self.client.post(self.path, content=b'x' * 12_000_001, headers=self.headers).status_code, 413)
+
+    def test_composition_upload_without_provider_reports_explicit_fallback(self):
+        data = io.BytesIO()
+        with Image.new('RGBA', (80, 60)) as image:
+            image.paste((120, 80, 40, 255), (20, 15, 60, 45))
+            image.save(data, format='PNG')
+        with patch('peekaplate_processing.angle_normalization.configured_provider', return_value=None):
+            result = self.client.post(self.path, headers={**self.headers, 'X-Portion-Composition': '1'},
+                json={'source': base64.b64encode(data.getvalue()).decode()}).json()
+        self.assertEqual(result['reason'], 'angle_normalization_unavailable')
+        self.assertIsNone(result['portion'])
+        self.assertFalse(result['publication_eligible'])
 
     def test_uploaded_opaque_photo_returns_matching_review_portion(self):
         photo, mask = io.BytesIO(), io.BytesIO()

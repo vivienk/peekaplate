@@ -30,6 +30,9 @@ import {
   WK_PREVIEWS,
   WK_TIME,
 } from './data';
+import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
+import { DateRangeFilter } from './date-range-filter';
+import { formatOwnerReportCell, formatOwnerReportSeconds } from './report-format';
 import {
   Btn,
   ChartCard,
@@ -62,6 +65,8 @@ export interface LiveDashboardInput {
   restaurantName: string;
   period?: string | undefined;
   reportContent?: ReactNode;
+  reportSummary?: ReactNode;
+  reportEvidence?: ReactNode;
   reportRefresh?: ReactNode;
   summary?: OwnerDishReport['summary'];
   summaryFreshness?: boolean | null | undefined;
@@ -69,41 +74,38 @@ export interface LiveDashboardInput {
   summaryBatch?: boolean;
   summaryDay?: boolean;
   summaryToday?: boolean;
+  summaryRange?: boolean;
+  rangeStatus?: string | undefined;
 }
 
 type OverviewSummary = NonNullable<OwnerDishReport['summary']>;
 type OverviewMetric = keyof OverviewSummary['current'];
 function overviewMetric(summary: OverviewSummary | undefined, key: OverviewMetric) {
-  const display = (
-    cell: OverviewSummary['current'][OverviewMetric] | undefined,
-    withUnit = true,
-  ) => {
-    if ((cell?.status === 'NORMAL' || cell?.status === 'VALID_ZERO') && cell.value !== null)
-      return `${key === 'avg_interaction_time_seconds' ? cell.value : cell.value.toLocaleString('en-US')}${withUnit && key === 'avg_interaction_time_seconds' ? ' s' : ''}`;
-    switch (cell?.status) {
-      case 'SUPPRESSED':
-        return 'Not enough visits yet';
-      case 'NOT_MEASURABLE':
-        return 'Not measurable';
-      case 'STALE':
-        return 'Out of date';
-      case 'EVIDENCE_CHECK_FAILED':
-        return 'Couldn’t verify';
-      default:
-        return 'Unavailable';
-    }
-  };
+  const display = (cell: OverviewSummary['current'][OverviewMetric] | undefined, withUnit = true) =>
+    formatOwnerReportCell(
+      cell,
+      key === 'avg_interaction_time_seconds' ? 'seconds' : 'count',
+      withUnit,
+    );
   const current = summary?.current[key];
   const observed = current?.status === 'NORMAL' || current?.status === 'VALID_ZERO';
   return {
     value: display(current, false),
     ...(observed && key === 'avg_interaction_time_seconds' ? { unit: 's' } : {}),
-    foot: `Previous period: ${display(summary?.baseline[key])}`,
+    foot:
+      key === 'verified_orders' && current?.status === 'MISSING'
+        ? 'Requires verified order data.'
+        : `Previous period: ${display(summary?.baseline[key])}`,
     tag: <Lab k={observed ? (key === 'verified_orders' ? 'ver' : 'obs') : 'unk'} />,
   };
 }
 const overviewWindow = (period: { start_time: string; end_time: string }) =>
   `${period.start_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')} – ${period.end_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')}`;
+const utcDay = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric',
+});
 const pacificTime = new Intl.DateTimeFormat('en-US', {
   timeZone: OWNER_REPORT_TIME_ZONE,
   month: 'short',
@@ -208,6 +210,11 @@ export function Overview({
   sim,
   openDish,
   live,
+  onDateRangeChange,
+  onDateRangeReset,
+  liveRange,
+  rangeMaxDays,
+  suggestedAction,
 }: {
   go: (p: Page) => void;
   sim: { scn: Scenario };
@@ -216,15 +223,23 @@ export function Overview({
   openDish: (id: string) => void;
   openInsight?: (id: string) => void;
   live?: LiveDashboardInput & { menu: readonly LiveMenuRow[] };
+  /** Called with the applied range as a half-open UTC window, for the report request. */
+  onDateRangeChange?: (window: UtcWindow, range: DateRange) => void;
+  onDateRangeReset?: () => void;
+  liveRange?: DateRange | null;
+  rangeMaxDays?: number | undefined;
+  suggestedAction?: ReactNode;
 }) {
+  const [dateRange, setDateRange] = useState<DateRange>(() => presetRange('last-7', new Date()));
   const empty = !!live || sim.scn === 'empty';
   const daily = live?.summary?.daily_opens;
-  const dailyLabels = daily?.current.map(
-    (bucket) => `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
+  const dailyLabels = daily?.current.map((bucket) =>
+    live?.summaryRange
+      ? utcDay.format(new Date(bucket.start_time))
+      : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
   );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
-    bucket.opens.value ??
-    (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'Unavailable');
+    bucket.opens.value ?? (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
   const batches = live?.summaryBatch && daily ? [...daily.baseline, ...daily.current] : undefined;
   const dayTotals =
     live?.summaryDay && live.summary
@@ -241,36 +256,49 @@ export function Overview({
           },
         ]
       : undefined;
-  const windowLabel = live?.summaryDay ? pacificWindow : overviewWindow;
+
   const batchLabels = batches?.map(
     ({ end_time }) => `${end_time.slice(5, 10)} ${end_time.slice(11, 16)} UTC`,
   );
   const sorted = bySort('open');
   return (
-    <div className="stack">
+    <div className="stack owner-overview">
       <div className="pagehead">
         <span className="eyebrow">Overview · {live ? live.restaurantName : REST.period}</span>
-        <h1>{live ? 'How your menu did this period' : 'How your menu did this week'}</h1>
+        <div className="pagehead__row">
+          <h1>{live ? 'How your menu did this period' : 'How your menu did this week'}</h1>
+          {(!live || onDateRangeChange) && (
+            <DateRangeFilter
+              value={live ? (liveRange ?? null) : dateRange}
+              onClear={onDateRangeReset}
+              maxDays={rangeMaxDays}
+              onApply={(range) => {
+                if (!live) setDateRange(range);
+                onDateRangeChange?.(toUtcWindow(range), range);
+              }}
+            />
+          )}
+        </div>
         {live?.reportRefresh}
+        {live?.summary && (
+          <p className="sub">
+            {live.period} ·{' '}
+            {live.summaryFreshness == null
+              ? 'Freshness unverified'
+              : live.summaryFreshness
+                ? 'Report may be out of date'
+                : 'Freshness verified'}
+          </p>
+        )}
       </div>
-      {empty && (
+      {empty && !live?.summary && (
         <Note icon="info">
-          {live
-            ? live.summary
-              ? `Current period: ${windowLabel(live.summary.periods.current)}. Previous period: ${windowLabel(live.summary.periods.baseline)}. ${live.summaryFreshness === null || live.summaryFreshness === undefined ? 'Freshness not known.' : live.summaryFreshness ? 'Report is out of date.' : 'Report is up to date.'}`
-              : 'Summary unavailable. Your saved dishes are listed below; no measurements are inferred.'
-            : 'No diner data yet. Your dishes are listed below with no numbers. Data appears once diners use the menu.'}
-        </Note>
-      )}
-      {live?.summary && live.summarySource === 'production' && (
-        <Note icon="info">
-          {live.summaryToday
-            ? 'Today’s visits and dish opens update as activity settles. Dish Performance shows verified dish metrics for the range on that page.'
-            : live.summaryDay
-              ? 'Today’s menu visits and dish opens update as activity settles. Dish performance, active time and 2.5D previews use the previous completed San Francisco day.'
-              : live.summaryBatch
-                ? 'Refresh shows the latest completed five-minute batch. Dish-level rates need enough visits.'
-                : 'Today counts PostHog events matched to our records. Earlier UTC days use Supabase. Allow for delivery delays when comparing periods.'}
+          <span aria-live={live ? 'polite' : undefined}>
+            {live
+              ? (live.rangeStatus ??
+                'Summary unavailable. Your saved dishes are listed below; no measurements are inferred.')
+              : 'No diner data yet. Your dishes are listed below with no numbers. Data appears once diners use the menu.'}
+          </span>
         </Note>
       )}
       {(live || !empty) && (
@@ -341,6 +369,7 @@ export function Overview({
         </div>
       )}
       <div className="stack">
+        {suggestedAction}
         {dayTotals && (
           <ChartCard
             title="Dish opens by day"
@@ -403,7 +432,7 @@ export function Overview({
                   ? (daily?.current.map((bucket, i) => [
                       dailyLabels![i],
                       dailyValue(bucket),
-                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'Unavailable',
+                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'N/A',
                     ]) ?? [])
                   : DAYS.map((d, i) => [d, DAILY_NOW[i], DAILY_PREV[i]])
             }
@@ -413,6 +442,7 @@ export function Overview({
             ) : (
               <LineChart
                 labels={batchLabels ?? (live ? (dailyLabels ?? []) : DAYS)}
+                {...(live?.summaryRange && { maxAxisLabels: 6 })}
                 unit=""
                 desc={
                   batches
@@ -564,26 +594,18 @@ function B({ children }: { children: ReactNode }) {
 
 export function Report({
   go,
-  acts,
-  setAct,
   live,
+  dateFilter,
+  suggestedAction,
 }: {
   go: (p: Page) => void;
   acts: Acts;
   setAct: SetAct;
   live?: LiveDashboardInput;
+  dateFilter?: ReactNode;
+  suggestedAction?: ReactNode;
 }) {
   const [why, setWhy] = useState(false);
-  const [mode, setMode] = useState<'view' | 'edit'>('view');
-  const a = acts.rep || { status: 'suggested', text: RPT_ACT };
-  const [t, setT] = useState(a.text);
-  const set = (p: Partial<ActionState>) => setAct('rep', { ...a, ...p });
-  const st =
-    a.status === 'suggested'
-      ? ['Awaiting review', 'st']
-      : a.status === 'approved'
-        ? ['Approved', 'good']
-        : ['Dismissed', 'st'];
   return (
     <div className="stack">
       <div className="rpt-head">
@@ -596,7 +618,7 @@ export function Report({
         >
           Back to Dashboard
         </Btn>
-        <div className="rpt-title">
+        <div className="rpt-title pagehead__row">
           <div>
             <span
               className="eyebrow"
@@ -611,6 +633,9 @@ export function Report({
               <p className="muted">Illustrative sample data — not live restaurant measurements.</p>
             )}
           </div>
+          {dateFilter}
+        </div>
+        <div className="row">
           <Btn
             kind="outlined"
             size="md"
@@ -620,8 +645,8 @@ export function Report({
           >
             Why am I seeing this?
           </Btn>
+          {live?.reportRefresh}
         </div>
-        {live?.reportRefresh}
         {why &&
           (live ? (
             <div className="ins-box" role="region" aria-label="Why am I seeing this?">
@@ -632,26 +657,25 @@ export function Report({
             <EvidencePanel />
           ))}
       </div>
-      <section className="card" aria-labelledby="rs-h">
-        <div className="row" style={{ gap: 10 }}>
-          <h2 id="rs-h">Summary</h2>
-        </div>
-        {live ? (
-          <p className="rpt-sum">
-            {live.reportContent
-              ? 'Report availability and dish measurements are shown below. No aggregate totals or generated recommendations are inferred.'
-              : 'Report unavailable. No validated report has been loaded for this restaurant.'}
-          </p>
-        ) : (
-          <p className="rpt-sum">
-            During 1–14 Sep 2025, diners opened dish details <B>1,494 times</B> across{' '}
-            <B>5 dishes</B> and started <B>111 comparisons</B>. Harvest Power Bowl received the most
-            detail views (<B>412</B>); Garden Avocado Salad had the most comparison participations:{' '}
-            <B>78</B>. Verified order outcomes are unavailable because no eligible order or checkout
-            source is connected.
-          </p>
-        )}
-      </section>
+      {(!live || live.reportSummary) && (
+        <section className="card" aria-labelledby="rs-h">
+          <div className="row" style={{ gap: 10 }}>
+            <h2 id="rs-h">Summary</h2>
+            {live?.reportEvidence}
+          </div>
+          {live ? (
+            <p className="rpt-sum">{live.reportSummary}</p>
+          ) : (
+            <p className="rpt-sum">
+              During 1–14 Sep 2025, diners opened dish details <B>1,494 times</B> across{' '}
+              <B>5 dishes</B> and started <B>111 comparisons</B>. Harvest Power Bowl received the
+              most detail views (<B>412</B>); Garden Avocado Salad had the most comparison
+              participations: <B>78</B>. Verified order outcomes are unavailable because no eligible
+              order or checkout source is connected.
+            </p>
+          )}
+        </section>
+      )}
       <section className="card" aria-labelledby="rd-h">
         <h2 id="rd-h">Dish numbers</h2>
         {live ? (
@@ -689,94 +713,24 @@ export function Report({
           </>
         )}
       </section>
-      <section
-        className={`card rpt-act${a.status === 'dismissed' ? ' dismissed' : ''}`}
-        aria-labelledby="ra-h"
-      >
-        <div className="row" style={{ gap: 10 }}>
-          <h2 id="ra-h">
-            <Icon n="spark" s={17} /> Suggested action
-          </h2>
-          <span className={`lab ${live ? 'st' : st[1]}`}>
-            <span className="dot" />
-            {live ? 'No suggestion available' : st[0]}
-          </span>
-        </div>
-        {live ? (
-          <p className="rpt-rec">No validated suggested action is available here.</p>
-        ) : mode === 'edit' ? (
-          <div className="field">
-            <label htmlFor="rep-ed">Edit the wording</label>
-            <textarea id="rep-ed" value={t} onChange={(e) => setT(e.target.value)} />
-            <div className="row">
-              <Btn
-                kind="primary"
-                size="md"
-                type="button"
-                onClick={() => {
-                  set({ text: t });
-                  setMode('view');
-                }}
-              >
-                Save wording
-              </Btn>
-              <Btn
-                kind="outlined"
-                size="md"
-                type="button"
-                onClick={() => {
-                  setT(a.text);
-                  setMode('view');
-                }}
-              >
-                Cancel
-              </Btn>
-            </div>
+      {suggestedAction ?? (
+        <section className="card rpt-act" aria-labelledby="ra-h">
+          <div className="row">
+            <h2 id="ra-h">
+              <Icon n="spark" s={17} /> Suggested action
+            </h2>
+            <span className="lab st">
+              <span className="dot" />
+              No suggestion available
+            </span>
           </div>
-        ) : (
-          <>
-            <p className="rpt-rec">{a.text}</p>
-            <p className="rpt-why">
-              <b>Why:</b> Avocado Toast had 298 detail views and 47 comparison participations. These
-              are engagement signals and do not establish completed orders.
-            </p>
-            {a.status === 'suggested' ? (
-              <div className="row">
-                <Btn
-                  kind="outlined"
-                  size="md"
-                  icon="edit"
-                  type="button"
-                  onClick={() => setMode('edit')}
-                >
-                  Edit wording
-                </Btn>
-                <Btn
-                  kind="primary"
-                  size="md"
-                  icon="check"
-                  type="button"
-                  onClick={() => set({ status: 'approved' })}
-                >
-                  Approve
-                </Btn>
-                <Btn kind="text" type="button" onClick={() => set({ status: 'dismissed' })}>
-                  Dismiss
-                </Btn>
-              </div>
-            ) : (
-              <div className="row">
-                <span className="muted">
-                  {a.status === 'approved' ? 'Approved. Nothing is sent to diners.' : 'Dismissed.'}
-                </span>
-                <Btn kind="text" type="button" onClick={() => set({ status: 'suggested' })}>
-                  Undo
-                </Btn>
-              </div>
-            )}
-          </>
-        )}
-      </section>
+          <p className="rpt-rec">
+            {live
+              ? 'Choose a reporting period with recorded menu visits or dish opens to see a suggestion.'
+              : RPT_ACT}
+          </p>
+        </section>
+      )}
     </div>
   );
 }
@@ -1401,7 +1355,6 @@ function PerfFrame({
   summary,
   table,
   notice,
-  headerAction,
   q,
   setQ,
   tab,
@@ -1410,12 +1363,11 @@ function PerfFrame({
   action,
   body,
 }: {
-  period: string;
-  description: ReactNode;
+  period?: string;
+  description?: ReactNode;
   summary: ReactNode;
   table: ReactNode;
   notice?: ReactNode;
-  headerAction?: ReactNode;
   q: string;
   setQ: (value: string) => void;
   tab: string;
@@ -1426,12 +1378,13 @@ function PerfFrame({
 }) {
   return (
     <div className="performance-page stack">
-      <div className="pagehead">
-        <span className="eyebrow">Dish performance · {period}</span>
-        <h1>What diners did with each dish</h1>
-        <p className="lede">{description}</p>
-        {headerAction}
-      </div>
+      {period && (
+        <div className="pagehead">
+          <span className="eyebrow">Dish performance · {period}</span>
+          <h1>What diners did with each dish</h1>
+          <p className="lede">{description}</p>
+        </div>
+      )}
       {notice}
       <section className="card" aria-labelledby="ad-h">
         <div className="card-h">
@@ -1491,19 +1444,15 @@ function PerfFrame({
 
 export function LivePerf({
   report,
-  period,
   summary,
   notice,
-  headerAction,
   columns,
   display,
   savedMenu = [],
 }: {
   report: OwnerDishReport;
-  period: string;
   summary: ReactNode;
   notice: ReactNode;
-  headerAction?: ReactNode;
   columns: [
     keyof OwnerDishReport['dishes'][number]['metrics'],
     string,
@@ -1564,6 +1513,7 @@ export function LivePerf({
       >
         <HBars
           legend={false}
+          formatValue={column[2] === 'seconds' ? formatOwnerReportSeconds : String}
           max={
             column[2] === 'rate'
               ? 1
@@ -1593,14 +1543,12 @@ export function LivePerf({
             ? 'No dishes match your search.'
             : batch
               ? 'Dish metrics appear when enough eligible visits are recorded in a completed batch.'
-              : 'Measurements are unavailable for this report period.'}
+              : 'No measured dish activity for this period. Choose another date range to see recorded activity.'}
         </div>
       </section>
     );
   return (
     <PerfFrame
-      period={period}
-      description="Review visits, open rates and engagement by dish. Verified orders are unavailable without an eligible order or checkout source."
       summary={
         <>
           {report.dishes.length
@@ -1610,7 +1558,6 @@ export function LivePerf({
         </>
       }
       notice={notice}
-      headerAction={headerAction}
       q={q}
       setQ={setQ}
       tab={tab}
@@ -1643,17 +1590,29 @@ export function LivePerf({
                   ))}
                 </tr>
               ))}
+              {/* No reportable dishes yet: list the saved menu in the same columns, with a dash for
+                  each measurement, so owners see their dishes in place rather than a separate list. */}
+              {!report.dishes.length &&
+                menuMatches.map(({ id, name }) => (
+                  <tr key={id} className="tbl-pending">
+                    <td>
+                      <b>{name}</b>
+                    </td>
+                    {columns.map(([key]) => (
+                      <td key={key} className="r num">
+                        <span aria-hidden="true">—</span>
+                        <span className="sr">No data for this period</span>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
             </tbody>
           </table>
           {!report.dishes.length && menuMatches.length > 0 && (
-            <div className="empty">
-              <p>Saved menu</p>
-              <ul>
-                {menuMatches.map(({ id, name }) => (
-                  <li key={id}>{name}</li>
-                ))}
-              </ul>
-            </div>
+            <p className="tbl-note">
+              These are your saved dishes. A dash (—) means a measurement is unavailable for this
+              reporting period.
+            </p>
           )}
           {dishes.length === 0 && (report.dishes.length > 0 || menuMatches.length === 0) && (
             <div className="empty">

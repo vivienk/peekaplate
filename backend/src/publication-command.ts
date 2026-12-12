@@ -9,7 +9,12 @@ import {
   type WithdrawMenu,
 } from '@peekaplate/contracts';
 import type { Client } from 'pg';
-import { ownerMenuId, type PreparedStorage, verifyPublishedSnapshot } from './owner-prepare';
+import {
+  currentCapturedAnglesAvailable,
+  ownerMenuId,
+  type PreparedStorage,
+  verifyPublishedSnapshot,
+} from './owner-prepare';
 import { assignRestaurantLink } from './restaurant-link';
 
 export type ApproveMenuRevisionInput = ApproveMenuRevision & { menuId: string };
@@ -218,7 +223,7 @@ async function assertCurrentOwnerSnapshot(
         AND c.extraction_id = j.active_review_extraction_id
         AND c.candidate_id = COALESCE(d.candidate_id, d.draft_id)
       WHERE d.tenant_id = $1
-        AND d.removed_at IS NULL
+        AND d.removed_at IS NULL AND NOT d.preview_only
         AND d.review_status NOT IN ('rejected', 'superseded')
         AND (c.review_status IS NULL OR c.review_status <> 'rejected')
       FOR SHARE OF d`,
@@ -226,7 +231,10 @@ async function assertCurrentOwnerSnapshot(
   );
   if (
     current.rows.length !== prepared.size ||
-    current.rows.some((row) => !row.ready || !prepared.delete(`${row.dish_id}:${row.revision_id}`))
+    current.rows.some(
+      (row) => !row.ready || !prepared.delete(`${row.dish_id}:${row.revision_id}`),
+    ) ||
+    !(await currentCapturedAnglesAvailable(client, storage, snapshot.content, snapshot.origin))
   ) {
     throw new PublicationCommandError('menu_not_verified', 409);
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchOwnerActions } from './owner-actions-api';
+import { createOwnerAction, fetchOwnerActions } from './owner-actions-api';
 
 const venueId = '00000000-0000-4000-8000-000000000123';
 const options = () => ({
@@ -7,6 +7,51 @@ const options = () => ({
   venueId,
   getAccessToken: async () => 'owner-token',
   signal: new AbortController().signal,
+});
+
+it('sends the explicit private action command and checks the returned receipt', async () => {
+  const input = {
+    commandId: venueId,
+    menuId: venueId,
+    menuRevisionId: venueId,
+    insightKey: 'description-review:10:20',
+    category: 'description_update' as const,
+    note: 'Review the descriptions.',
+  };
+  const action = {
+    ...input,
+    commandId: undefined,
+    actionId: venueId,
+    venueId,
+    status: 'planned',
+    version: 1,
+    createdBy: venueId,
+    updatedBy: venueId,
+    createdAt: '2026-11-17T00:00:00Z',
+    updatedAt: '2026-11-17T00:00:00Z',
+  };
+  const send = vi.fn(
+    async (_target: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ schemaVersion: 1, action })),
+  );
+  expect(await createOwnerAction({ ...options(), fetch: send }, input)).toEqual({ kind: 'saved' });
+  expect(send.mock.calls[0]).toEqual([
+    `http://127.0.0.1:8787/venues/${venueId}/owner-insight-actions`,
+    expect.objectContaining({ method: 'POST', credentials: 'omit' }),
+  ]);
+  expect(JSON.parse(send.mock.calls[0]?.[1]?.body as string)).toEqual(input);
+  for (const changed of [{ note: 'Different plan' }, { status: 'active' }]) {
+    expect(
+      await createOwnerAction(
+        {
+          ...options(),
+          fetch: async () =>
+            new Response(JSON.stringify({ schemaVersion: 1, action: { ...action, ...changed } })),
+        },
+        input,
+      ),
+    ).toEqual({ kind: 'unavailable' });
+  }
 });
 describe('saved owner actions reader', () => {
   it('reads actual empty results with owner auth and no browser credentials/cache', async () => {

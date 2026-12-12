@@ -88,6 +88,26 @@
   flex-wrap: wrap;
 }
 
+.s09-alternate-photo {
+  display: grid;
+  min-width: 0;
+  gap: var(--pp-space-8);
+  margin-block-start: var(--pp-space-8);
+  padding-block-start: var(--pp-space-16);
+  border-block-start: 1px solid var(--pp-role-outline);
+}
+
+.s09-alternate-photo h3 {
+  margin: 0;
+  font-size: var(--pp-font-size-small);
+  line-height: var(--pp-line-height-small);
+  font-weight: var(--pp-font-weight-semibold);
+}
+
+.pp-dish-editor .s09-alternate-photo .s09-photo {
+  margin-bottom: 0;
+}
+
 .pp-serving-calibration {
   min-width: 0;
   margin: var(--pp-space-16, 16px) 0;

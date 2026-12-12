@@ -23,6 +23,13 @@ const noSamples = (html: string) => {
   );
 };
 
+it('leaves missing order evidence unavailable and offers no placeholder for approval', () => {
+  const html = renderToStaticMarkup(<Report {...common} />);
+  expect(html).toContain('Verified order outcomes are unavailable');
+  expect(html).toContain('No suggestion available');
+  expect(html).not.toMatch(/Evidence checked|Edit wording|>Approve<|>Dismiss</);
+});
+
 describe('authored dashboard pages with live inputs', () => {
   it('plots one verified opening under its own UTC batch across midnight', () => {
     const absent = { value: null, status: 'MISSING' };
@@ -87,15 +94,23 @@ describe('authored dashboard pages with live inputs', () => {
     expect(html).toContain('/actual-soup.png');
     expect(html).toContain('Price not recorded');
     expect(html).toContain('Menu sessions');
+    expect(html).not.toContain('aria-haspopup="dialog"');
     expect(html.match(/class="kpi"/g)).toHaveLength(5);
-    expect(html).toContain('Unavailable');
+    expect(html).toContain('N/A');
     expect(html).not.toContain('0 planned');
     noSamples(html);
   });
 
-  it.each([0, 12.75])(
-    'uses the existing cards for validated totals, average %s and explicit prior periods',
-    (average) => {
+  it.each([
+    { average: 0, expectedAverage: '0' },
+    { average: 0.001, expectedAverage: '&lt;0.01' },
+    { average: 0.0049, expectedAverage: '&lt;0.01' },
+    { average: 12.75, expectedAverage: '12.75' },
+    { average: 54.992, expectedAverage: '54.99' },
+    { average: 15.529411764705882, expectedAverage: '15.53' },
+  ])(
+    'uses the existing cards for validated totals, average $average and explicit prior periods',
+    ({ average, expectedAverage }) => {
       const missing = { value: null, status: 'MISSING' as const };
       const current = {
         menu_sessions: { value: 20, status: 'NORMAL' as const },
@@ -133,12 +148,12 @@ describe('authored dashboard pages with live inputs', () => {
       expect(cards[0]).toContain('<div class="v num">20</div>');
       expect(cards[0]).toContain('Previous period: 15');
       expect(cards[1]).toContain('<div class="v num">42</div>');
-      expect(cards[2]).toContain(`<div class="v num">${average}<small>s</small></div>`);
+      expect(cards[2]).toContain(`<div class="v num">${expectedAverage}<small>s</small></div>`);
       expect(cards[2]).toContain('Previous period: Not enough visits yet');
-      expect(cards[3]).toContain('Unavailable');
-      expect(cards[4]).toContain('Unavailable');
-      expect(html).toContain('2026-11-15');
-      expect(html).toContain('2026-11-17');
+      expect(cards[3]).toContain('N/A');
+      expect(cards[4]).toContain('N/A');
+      expect(html).not.toContain('Current period:');
+      expect(html).not.toContain('Today’s visits and dish opens update');
       expect(html).not.toContain('last week');
       expect(html).not.toContain('did this week');
       noSamples(html);

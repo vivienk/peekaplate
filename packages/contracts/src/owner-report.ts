@@ -2,6 +2,44 @@ import { z } from 'zod';
 
 // ADR 0015 (D1): suppress behavioral cells below ten eligible sessions.
 export const PRIVACY_FLOOR_SESSIONS = 10;
+export const OWNER_REPORT_RANGE_VERSION = 'owner.utc-range.v1';
+export const OWNER_REPORT_LIFETIME_VERSION = 'owner.lifetime.v1';
+export const OWNER_REPORT_MAX_RANGE_DAYS = 180;
+
+const UTC_DAY_MS = 86_400_000;
+const MAX_RANGE_MS = OWNER_REPORT_MAX_RANGE_DAYS * UTC_DAY_MS;
+const utcMidnight = z.iso
+  .datetime()
+  .refine((value) => /T00:00(?::00(?:\.0+)?)?Z$/.test(value), {
+    message: 'Report range dates must be UTC midnights',
+  })
+  .transform((value) => new Date(value).toISOString());
+export const OwnerReportLifetimeStartSchema = utcMidnight;
+export type OwnerReportLifetimeRequest = { start_time?: string };
+
+export const OwnerReportRangeRequestSchema = z
+  .strictObject({ start_time: utcMidnight, end_time: utcMidnight })
+  .refine(
+    ({ start_time, end_time }) => {
+      const duration = Date.parse(end_time) - Date.parse(start_time);
+      return duration > 0 && duration <= MAX_RANGE_MS;
+    },
+    { message: 'Report range must be positive and within the maximum number of days' },
+  );
+export type OwnerReportRangeRequest = z.infer<typeof OwnerReportRangeRequestSchema>;
+
+/** The Overview's completed-week presets. Both end before the current UTC day. */
+export function ownerCompletedUtcWeek(
+  preset: 'last-week' | 'last-7',
+  now: Date,
+): OwnerReportRangeRequest {
+  const end = new Date(Math.floor(now.getTime() / UTC_DAY_MS) * UTC_DAY_MS);
+  if (preset === 'last-week') end.setUTCDate(end.getUTCDate() - end.getUTCDay());
+  return {
+    start_time: new Date(end.getTime() - 7 * UTC_DAY_MS).toISOString(),
+    end_time: end.toISOString(),
+  };
+}
 
 const MetricStatusSchema = z.enum([
   'NORMAL',
@@ -23,6 +61,12 @@ const valueMatchesStatus = (data: MetricValue) => {
 };
 const VALUE_MESSAGE = 'Value must be null unless status is NORMAL, and exactly 0 for VALID_ZERO';
 const shows = (status: string) => status === 'NORMAL' || status === 'VALID_ZERO';
+
+export function visibleOwnerReportCount(cell: MetricValue): number | null {
+  return shows(cell.status) && cell.value !== null && Number.isSafeInteger(cell.value)
+    ? cell.value
+    : null;
+}
 
 const metric = (value: z.ZodNumber) =>
   z
@@ -64,32 +108,39 @@ const summaryCount = (allowSmallCounts: boolean) =>
       (cell.value !== null && cell.value >= PRIVACY_FLOOR_SESSIONS),
     { message: 'A visible summary count must meet the ten-session floor' },
   );
-const summaryMetrics = (allowSmallCounts: boolean, allowSmallPortions: boolean) =>
+const summaryMetrics = (
+  allowSmallCounts: boolean,
+  allowSmallPortions: boolean,
+  includePortions: boolean,
+) =>
   z.strictObject({
     menu_sessions: summaryCount(allowSmallCounts),
     dish_opens: summaryCount(allowSmallCounts),
     avg_interaction_time_seconds: metric(averageValue()),
-    portion_previews_shown: allowSmallCounts
+    portion_previews_shown: includePortions
       ? summaryCount(allowSmallPortions)
       : unavailableSummaryMetric,
     verified_orders: unavailableSummaryMetric,
   });
-function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false) {
+function summarySchema(
+  allowSmallCounts: boolean,
+  allowSmallPortions = false,
+  maxBuckets = 2,
+  includePortions = allowSmallCounts,
+) {
+  const buckets = z
+    .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
+    .min(1)
+    .max(maxBuckets);
   return z
     .strictObject({
       periods: z.strictObject({ current: summaryWindow, baseline: summaryWindow }),
-      current: summaryMetrics(allowSmallCounts, allowSmallPortions),
-      baseline: summaryMetrics(allowSmallCounts, allowSmallPortions),
+      current: summaryMetrics(allowSmallCounts, allowSmallPortions, includePortions),
+      baseline: summaryMetrics(allowSmallCounts, allowSmallPortions, includePortions),
       daily_opens: z
         .strictObject({
-          current: z
-            .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
-            .min(1)
-            .max(2),
-          baseline: z
-            .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
-            .min(1)
-            .max(2),
+          current: buckets,
+          baseline: buckets,
         })
         .optional(),
     })
@@ -100,7 +151,7 @@ function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false) {
         let cursor = Date.parse(summary.periods[period].start_time);
         const end = Date.parse(summary.periods[period].end_time);
         for (const bucket of buckets) {
-          const nextMidnight = Math.floor(cursor / 86400000) * 86400000 + 86400000;
+          const nextMidnight = Math.floor(cursor / UTC_DAY_MS) * UTC_DAY_MS + UTC_DAY_MS;
           if (
             Date.parse(bucket.start_time) !== cursor ||
             Date.parse(bucket.end_time) !== Math.min(nextMidnight, end) ||
@@ -134,6 +185,7 @@ function summarySchema(allowSmallCounts: boolean, allowSmallPortions = false) {
     });
 }
 export const OwnerReportSummarySchema = summarySchema(false);
+export const OwnerReportRangeSummarySchema = summarySchema(true, true, OWNER_REPORT_MAX_RANGE_DAYS);
 export const ProductionBatchSummarySchema = summarySchema(true);
 export const ProductionDaySummarySchema = summarySchema(true, true);
 export const OWNER_PRODUCTION_BATCH_VERSION = 'production.batch.v1';
@@ -204,7 +256,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       schema_version: z.literal('owner_report.v1'),
       venue_id: z.uuid(),
       source: z.enum(['synthetic', 'production']),
-      summary: ProductionDaySummarySchema.optional(),
+      summary: z.union([ProductionDaySummarySchema, OwnerReportRangeSummarySchema]).optional(),
       report_metadata: z.strictObject({
         calculation_version: z.string(),
         generated_at: z.iso.datetime(),
@@ -322,12 +374,14 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
     .superRefine((report, ctx) => {
       const metadata = report.report_metadata;
       const day = isProductionDay(report);
+      const lifetime = metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
+      const range = lifetime || metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
       const today = day && metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION;
       const batch =
         day ||
         (report.source === 'production' &&
           metadata.calculation_version === OWNER_PRODUCTION_BATCH_VERSION);
-      const minimumSessions = day ? 1 : PRIVACY_FLOOR_SESSIONS;
+      const minimumSessions = day || range ? 1 : PRIVACY_FLOOR_SESSIONS;
       for (const [index, dish] of report.dishes.entries()) {
         const path = ['dishes', index] as const;
         const sessions = dish.metrics.active_sessions;
@@ -338,7 +392,7 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
             message: 'Normal active sessions must be positive and meet the report minimum',
           });
         }
-        if (!day && sessions.status === 'VALID_ZERO') {
+        if (!day && !range && sessions.status === 'VALID_ZERO') {
           ctx.addIssue({
             code: 'custom',
             path: [...path, 'metrics', 'active_sessions', 'status'],
@@ -390,8 +444,19 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
         });
       }
       if (
+        range &&
+        (metadata.freshness.is_stale !== null || metadata.freshness.last_event_ingested_at !== null)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['report_metadata', 'freshness'],
+          message: 'Range report freshness requires separate evidence',
+        });
+      }
+      if (
         metadata.report_status !== 'EMPTY' &&
         metadata.freshness.last_event_ingested_at === null &&
+        !range &&
         (report.source !== 'production' || metadata.freshness.is_stale !== null)
       ) {
         ctx.addIssue({
@@ -402,15 +467,21 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       }
       const summary = report.summary;
       if (!summary) {
-        if (day)
+        if (day || range)
           ctx.addIssue({
             code: 'custom',
             path: ['summary'],
-            message: 'San Francisco day reports require a summary',
+            message: 'Calendar and range reports require a summary',
           });
         return;
       }
-      if (!batch && !OwnerReportSummarySchema.safeParse(summary).success)
+      if (range && !OwnerReportRangeSummarySchema.safeParse(summary).success)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['summary'],
+          message: 'Range totals and buckets must meet the range disclosure rules',
+        });
+      if (!batch && !range && !OwnerReportSummarySchema.safeParse(summary).success)
         ctx.addIssue({
           code: 'custom',
           path: ['summary'],
@@ -436,20 +507,37 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
           end <= ownerReportMidnight(new Date(start), 1).getTime() &&
           at(baseline.start_time) === ownerReportMidnight(new Date(start), -1).getTime() &&
           at(metadata.generated_at) === end &&
-          summary.current.avg_interaction_time_seconds.status === 'MISSING' &&
+          (summary.current.avg_interaction_time_seconds.status === 'MISSING' ||
+            (today && end > start && at(window.start_time) === start)) &&
           (today || summary.current.portion_previews_shown.status === 'MISSING') &&
           !summary.daily_opens
-        : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
+        : lifetime
+          ? end > start &&
+            at(baseline.start_time) === start &&
+            Object.values(summary.baseline).every((cell) => cell.status === 'MISSING')
+          : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
       const dishPeriod = day && !today ? baseline : current;
       const dishStart = at(window.start_time);
-      const validDishStart = today
-        ? dishStart >= start && dishStart <= end
-        : at(dishPeriod.start_time) === dishStart;
+      const validDishStart =
+        today || range
+          ? dishStart >= start && dishStart <= end
+          : at(dishPeriod.start_time) === dishStart;
+      const validRange =
+        !range ||
+        (start % UTC_DAY_MS === 0 &&
+          at(metadata.generated_at) === end &&
+          (lifetime
+            ? summary.daily_opens === undefined
+            : end - start <= MAX_RANGE_MS && summary.daily_opens !== undefined) &&
+          (dishStart === start ||
+            (summary.current.portion_previews_shown.status === 'MISSING' &&
+              summary.baseline.portion_previews_shown.status === 'MISSING')));
       if (
         !validDishStart ||
         at(dishPeriod.end_time) !== at(window.end_time) ||
         at(baseline.end_time) !== start ||
-        !validInterval
+        !validInterval ||
+        !validRange
       )
         ctx.addIssue({
           code: 'custom',
@@ -498,7 +586,10 @@ export type InternalOwnerDishReport = z.infer<typeof InternalOwnerDishReportSche
 // cohort counts can never be sent to an owner.
 export function toOwnerReport(internal: unknown): OwnerDishReport {
   const report = InternalOwnerDishReportSchema.parse(internal);
-  const day = isProductionDay(report);
+  const singleSession =
+    isProductionDay(report) ||
+    report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION ||
+    report.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
   return OwnerDishReportSchema.parse({
     ...report,
     dishes: report.dishes.map((dish) => {
@@ -520,7 +611,7 @@ export function toOwnerReport(internal: unknown): OwnerDishReport {
         metrics: Object.fromEntries(
           Object.entries(dish.metrics).map(([name, { value, status }]) => [
             name,
-            !day &&
+            !singleSession &&
             (hideTimingRelatedMetrics || hideSmallOpenedCohort) &&
             timingRelatedMetrics.has(name)
               ? { value: null, status: 'SUPPRESSED' }

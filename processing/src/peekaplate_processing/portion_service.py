@@ -19,6 +19,7 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
     async def upload(dish_id: UUID, revision_id: UUID, request: Request):
         if not authorized(request):
             return reply({'error': 'unauthorized'}, 401)
+        compose = request.headers.get('x-portion-composition') == '1'
         raw_width = request.headers.get('x-serving-width-mm')
         if raw_width is not None and (not raw_width.isascii() or not raw_width.isdigit() or len(raw_width) > 4 or not 30 <= int(raw_width) <= 1000):
             return reply({'error': 'invalid_serving_width'}, 422)
@@ -35,7 +36,7 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
         try:
             body = bytearray()
             async for chunk in request.stream():
-                if len(body) + len(chunk) > MAX_SOURCE_BYTES:
+                if len(body) + len(chunk) > (32_100_000 if compose else MAX_SOURCE_BYTES):
                     return reply({'error': 'request_too_large'}, 413)
                 body.extend(chunk)
             if not body:
@@ -48,11 +49,33 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
                 with tempfile.TemporaryDirectory(prefix='portion-upload-', dir=scratch_root) as temporary:
                     workdir = Path(temporary)
                     source = workdir / 'photo'
-                    source.write_bytes(body)
+                    options = {}
+                    source_bytes = body
+                    if compose:
+                        payload = json.loads(body)
+                        source_bytes = base64.b64decode(payload['source'], validate=True)
+                        if not source_bytes or len(source_bytes) > MAX_SOURCE_BYTES:
+                            raise ValueError('Invalid source')
+                        from peekaplate_processing.angle_normalization import configured_provider, CachedAngleProvider
+                        options = {'normalize_angle': True}
+                        if payload.get('use_original_angle') is True:
+                            if payload.get('reference'):
+                                raise ValueError('Conflicting angle references')
+                            options['use_original_angle'] = True
+                        elif not payload.get('reference'):
+                            options['angle_provider'] = CachedAngleProvider(configured_provider(), root / 'angle-cache')
+                        if payload.get('reference'):
+                            reference_bytes = base64.b64decode(payload['reference'], validate=True)
+                            if not reference_bytes or len(reference_bytes) > MAX_SOURCE_BYTES:
+                                raise ValueError('Invalid reference')
+                            reference = workdir / 'reference'
+                            reference.write_bytes(reference_bytes)
+                            options.update(reference_path=reference, reference_photo_id=payload['reference_photo_id'])
+                    source.write_bytes(source_bytes)
                     output_root = (root if retain_artifacts else workdir) / 'portions'
                     directory, record = processor(input_path=source, dish_id=dish_id,
                         revision_id=revision_id, output_root=output_root,
-                        capture_evidence='Private local photo upload; review required', serving_width_mm=serving_width, plate_calibration=plate)
+                        capture_evidence='Private local photo upload; review required', serving_width_mm=serving_width, plate_calibration=plate, **options)
                     # Delivery is bounded by the 180KB portion contract. Never expose disk paths.
                     layers = {}
                     if record['portion']:

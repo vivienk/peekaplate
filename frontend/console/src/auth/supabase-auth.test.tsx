@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { connectOwnerAuth, readOwnerAuthConfig } from './supabase-auth';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { connectOwnerAuth, readOwnerAuthConfig, VERIFIED_TOKEN_REUSE_MS } from './supabase-auth';
 
 const origin = 'http://127.0.0.1:5174';
 const environment = {
@@ -80,11 +80,72 @@ describe('actor-bound owner tokens', () => {
   it('does not expose a token if the provider cannot verify the user', async () => {
     const { runtime } = fixture([
       { body: session },
+      { status: 401, body: { code: 'bad_jwt', message: 'synthetic denial' } },
+    ]);
+    expect(
+      await runtime.service.signIn({ email: user.email, password: 'synthetic-password' }),
+    ).not.toEqual({ kind: 'signed_in' });
+    expect(await runtime.accessTokenFor(user.id)).toBeNull();
+  });
+});
+
+describe('reusing a token the provider just confirmed', () => {
+  afterEach(() => vi.useRealTimers());
+  const userChecks = (calls: Array<{ url: string }>) =>
+    calls.filter((call) => new URL(call.url).pathname === '/auth/v1/user').length;
+
+  it('reuses the token confirmed at sign-in without asking the provider again', async () => {
+    const { runtime, calls } = fixture([{ body: session }, { body: user }, { body: user }]);
+    await runtime.service.signIn({ email: user.email, password: 'synthetic-password' });
+    expect(userChecks(calls)).toBe(1);
+    expect(await runtime.accessTokenFor(user.id)).toBe(session.access_token);
+    expect(await runtime.accessTokenFor(user.id)).toBe(session.access_token);
+    expect(await runtime.signedInOwner()).not.toBeNull();
+    expect(userChecks(calls)).toBe(1);
+  });
+
+  it('never reuses it for another owner or after sign-out', async () => {
+    const { runtime } = fixture([{ body: session }, { body: user }, { body: {} }]);
+    await runtime.service.signIn({ email: user.email, password: 'synthetic-password' });
+    expect(await runtime.accessTokenFor('22222222-2222-4222-8222-222222222222')).toBeNull();
+    await runtime.signOut();
+    expect(await runtime.accessTokenFor(user.id)).toBeNull();
+  });
+
+  it('asks the provider again once the reuse window has passed, and honours a denial', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { runtime, calls } = fixture([
+      { body: session },
       { body: user },
       { status: 401, body: { code: 'bad_jwt', message: 'synthetic denial' } },
     ]);
     await runtime.service.signIn({ email: user.email, password: 'synthetic-password' });
+    vi.setSystemTime(Date.now() + VERIFIED_TOKEN_REUSE_MS - 1_000);
+    expect(await runtime.accessTokenFor(user.id)).toBe(session.access_token);
+    vi.setSystemTime(Date.now() + 2_000);
     expect(await runtime.accessTokenFor(user.id)).toBeNull();
+    expect(userChecks(calls)).toBe(2);
+  });
+
+  it('shares revalidation between the workspace and overlapping API requests', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { runtime, calls } = fixture([
+      { body: session },
+      { body: user },
+      { body: user },
+      { body: user },
+      { body: user },
+    ]);
+    await runtime.service.signIn({ email: user.email, password: 'synthetic-password' });
+    vi.setSystemTime(Date.now() + VERIFIED_TOKEN_REUSE_MS + 1_000);
+    const [owner, first, second] = await Promise.all([
+      runtime.signedInOwner(),
+      runtime.accessTokenFor(user.id),
+      runtime.accessTokenFor(user.id),
+    ]);
+    expect(owner?.id).toBe(user.id);
+    expect([first, second]).toEqual([session.access_token, session.access_token]);
+    expect(userChecks(calls)).toBe(2);
   });
 });
 

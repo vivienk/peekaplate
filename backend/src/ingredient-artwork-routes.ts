@@ -1,12 +1,26 @@
 import { createHash } from 'node:crypto';
-import { ArtworkCommandSchema, ArtworkLabelSchema, VenueScopeSchema } from '@peekaplate/contracts';
+import {
+  ArtworkCommandSchema,
+  ArtworkLabelSchema,
+  GenerateArtworkSchema,
+  VenueScopeSchema,
+} from '@peekaplate/contracts';
 import type { Context, Hono } from 'hono';
 import type { Client } from 'pg';
+import { z } from 'zod';
 import { AuthenticationError, AuthUnavailableError } from './auth';
 import type { Bindings } from './index';
 import { IngestionError } from './ingestion/repository';
-import { artworkKey, readArtwork, reviewArtwork } from './ingredient-artwork';
+import {
+  artworkKey,
+  readArtwork,
+  rejectArtworkCandidate,
+  reviewArtwork,
+} from './ingredient-artwork';
+import { generateNextCandidate, listCandidates } from './ingredient-artwork-generation';
 import { listPendingArtwork } from './ingredient-artwork-placeholders';
+
+const candidateIdSchema = z.uuid();
 
 export const resolveArtworkBucket = (env?: Bindings) =>
   env?.INGREDIENT_ARTWORK_BUCKET ?? env?.INGESTION_REPORTS_BUCKET;
@@ -49,8 +63,47 @@ export function registerArtworkRoutes(app: Hono<{ Bindings: Bindings }>, service
     );
     return c.json({ pending });
   });
-  app.post('/venues/:venueId/ingredient-icons/review', async (c) => {
+  app.get('/venues/:venueId/ingredient-icons/candidates', async (c) => {
     const { actor, venue } = await staff(c);
+    return c.json({
+      candidates: await services.database(c.env, (client) =>
+        listCandidates(client, actor, venue, c.env),
+      ),
+    });
+  });
+  app.get('/venues/:venueId/ingredient-icons/candidates/:id', async (c) => {
+    const { actor, venue } = await staff(c);
+    const id = candidateIdSchema.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ error: 'invalid_request' }, 400);
+    const candidates = await services.database(c.env, (client) =>
+      listCandidates(client, actor, venue, c.env, id.data),
+    );
+    if (!candidates[0]) return c.json({ error: 'not_found' }, 404);
+    return c.json(candidates[0]);
+  });
+  app.post('/venues/:venueId/ingredient-icons/generate', async (c) => {
+    const { actor, venue } = await staff(c);
+    const input = GenerateArtworkSchema.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: 'invalid_request' }, 400);
+    const processed = await services.database(c.env, (client) =>
+      generateNextCandidate(client, actor, venue, input.data.jobId, c.env),
+    );
+    return c.json({ processed });
+  });
+  app.post('/venues/:venueId/ingredient-icons/candidates/:id/reject', async (c) => {
+    const { actor, venue } = await staff(c);
+    const id = candidateIdSchema.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ error: 'invalid_request' }, 400);
+    await services.database(c.env, (client) =>
+      rejectArtworkCandidate(client, actor, venue, id.data),
+    );
+    return c.json({ ok: true });
+  });
+  const review = async (c: Context<{ Bindings: Bindings }>) => {
+    const { actor, venue } = await staff(c);
+    const id = c.req.param('id');
+    if (id !== undefined && !candidateIdSchema.safeParse(id).success)
+      return c.json({ error: 'invalid_request' }, 400);
     if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('Content-Type') ?? ''))
       return c.json({ error: 'unsupported_media_type' }, 415);
     let raw: unknown;
@@ -61,13 +114,24 @@ export function registerArtworkRoutes(app: Hono<{ Bindings: Bindings }>, service
     }
     const input = ArtworkCommandSchema.safeParse(raw);
     if (!input.success) return c.json({ error: 'invalid_request' }, 400);
+    if (id !== undefined && (input.data.status !== 'approved' || input.data.commandId !== id))
+      return c.json({ error: 'invalid_request' }, 400);
     const bucket = resolveArtworkBucket(c.env);
     if (input.data.status === 'approved' && !bucket) throw new AuthUnavailableError();
     const state = await services.database(c.env, (client) =>
-      reviewArtwork(client, actor, venue, input.data, bucket ?? { put: async () => undefined }),
+      reviewArtwork(
+        client,
+        actor,
+        venue,
+        input.data,
+        bucket ?? { put: async () => undefined },
+        id !== undefined,
+      ),
     );
     return c.json({ state });
-  });
+  };
+  app.post('/venues/:venueId/ingredient-icons/review', review);
+  app.post('/venues/:venueId/ingredient-icons/candidates/:id/approve', review);
   app.get('/public/venues/:venueId/ingredient-icons', async (c) => {
     const venue = scope(c);
     const raw = c.req.queries('label') ?? [];

@@ -97,3 +97,68 @@ it('retains PR25 bounded motion limits and rejects unsafe rotations', () => {
     adapt({ ...portion, motion: { ...motion, max_pitch_degrees: -1 } }).portion,
   ).toBeUndefined();
 });
+
+it('accepts an approved angle without requiring legacy 2.5D layers', () => {
+  const source = structuredClone(demoBundle);
+  const sourceDish = source.categories[0]?.dishes[0];
+  if (!sourceDish?.complete) throw new Error('Expected complete fixture');
+  const angle = {
+    schema_version: 1 as const,
+    dish_id: dish.dish_id,
+    dish_revision_id: dish.dish_revision_id,
+    source_photo_sha256: 'a'.repeat(64),
+    owner_approval_id: '55555555-5555-4555-8555-555555555555',
+    url: 'https://assets.example.test/approved-angle.webp',
+    sha256: 'b'.repeat(64),
+    size_bytes: 4096,
+    mime_type: 'image/webp' as const,
+    width: 1093,
+    height: 506,
+    angle: 'three_quarter' as const,
+    geometry_is_estimated: true as const,
+  };
+  Object.assign(sourceDish, { portion: undefined, portion_angle: angle });
+  const result = toMenu(source, 'fixture', FIXTURE_PUBLICATION_REVISION_ID);
+  if (result.status !== 'ready') throw new Error('Fixture unavailable');
+  const displayed = result.menu.categories[0]?.dishes[0];
+  if (displayed?.kind !== 'complete') throw new Error('Dish incomplete');
+  expect(displayed.portion).toBeUndefined();
+  expect(displayed.angledPortion).toEqual(angle);
+  const wrong = structuredClone(source);
+  Object.assign(wrong.categories[0]?.dishes[0] ?? {}, {
+    portion_angle: { ...angle, dish_revision_id: '99999999-9999-4999-8999-999999999999' },
+  });
+  const invalid = toMenu(wrong, 'fixture', FIXTURE_PUBLICATION_REVISION_ID);
+  if (invalid.status !== 'ready') throw new Error('Fixture unavailable');
+  const invalidDish = invalid.menu.categories[0]?.dishes[0];
+  expect(invalidDish?.kind === 'complete' ? invalidDish.angledPortion : null).toBeUndefined();
+});
+
+it('accepts an approved GLB without requiring legacy cutout or angled view', () => {
+  const source = structuredClone(demoBundle);
+  const glb = {
+    schema_version: 1 as const,
+    dish_id: dish.dish_id,
+    dish_revision_id: dish.dish_revision_id,
+    source_photo_sha256: 'a'.repeat(64),
+    owner_approval_id: '55555555-5555-4555-8555-555555555555',
+    provider: 'tripo' as const,
+    url: 'https://assets.example.test/approved-model.glb',
+    sha256: 'b'.repeat(64),
+    size_bytes: 120000,
+    mime_type: 'model/gltf-binary' as const,
+    geometry_is_estimated: true as const,
+  };
+  Object.assign(source.categories[0]?.dishes[0] ?? {}, {
+    portion: undefined,
+    portion_angle: undefined,
+    portion_model: glb,
+  });
+  const result = toMenu(source, 'fixture', FIXTURE_PUBLICATION_REVISION_ID);
+  if (result.status !== 'ready') throw new Error('Fixture unavailable');
+  const displayed = result.menu.categories[0]?.dishes[0];
+  if (displayed?.kind !== 'complete') throw new Error('Dish incomplete');
+  expect(displayed.portion).toBeUndefined();
+  expect(displayed.angledPortion).toBeUndefined();
+  expect(displayed.portionModel).toEqual(glb);
+});
