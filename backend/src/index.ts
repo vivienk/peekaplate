@@ -65,7 +65,7 @@ import {
   type OwnerReportLifetimeRequest,
   type OwnerReportRangeRequest,
 } from '@peekaplate/contracts/owner-report';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { Client } from 'pg';
@@ -1611,7 +1611,8 @@ export function createApp(services: Dependencies = dependencies) {
       maxAge: 86400,
     }),
   );
-  app.get('/api/v1/venues/:venueId/analytics/dishes', async (c) => {
+  // Share membership, source, range validation and period checks with the displayed report.
+  const ownerReportResponse = async (c: Context<{ Bindings: Bindings }>, csvExport: boolean) => {
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer /.test(authorization)) {
       return c.json({ error: 'unauthorized' }, 401);
@@ -1638,6 +1639,7 @@ export function createApp(services: Dependencies = dependencies) {
     const rangeEnabled = env.OWNER_REPORT_DATE_RANGES_ENABLED === 'true';
     const history = params.getAll('history');
     if (history.length) {
+      if (csvExport) return c.json({ error: 'invalid_request' }, 400);
       if (history.length !== 1 || history[0] !== 'all' || requested.kind !== 'default')
         return c.json({ error: 'invalid_request' }, 400);
       const secret = env.OWNER_AI_REPORT_REFERENCE_SECRET;
@@ -1698,6 +1700,22 @@ export function createApp(services: Dependencies = dependencies) {
         throw new AuthUnavailableError();
       }
     }
+    if (csvExport) {
+      const typedReport = report as ExportableOwnerReport;
+      const csv = serializeOwnerReportCsv(typedReport);
+      const filename = buildOwnerReportExportFilename(
+        typedReport.venue_id,
+        typedReport.report_metadata.generated_at,
+      );
+      return new Response(csv, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${filename}"`,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
     c.header('Cache-Control', 'no-store');
     if (rangeEnabled)
       c.header(OWNER_REPORT_RANGE_LIMIT_HEADER, String(OWNER_REPORT_MAX_RANGE_DAYS));
@@ -1753,7 +1771,8 @@ export function createApp(services: Dependencies = dependencies) {
       }
     }
     return c.json(responseReport);
-  });
+  };
+  app.get('/api/v1/venues/:venueId/analytics/dishes', (c) => ownerReportResponse(c, false));
   app.use(
     '/api/v1/venues/:venueId/analytics/dishes/export',
     cors({
@@ -1763,48 +1782,7 @@ export function createApp(services: Dependencies = dependencies) {
       maxAge: 86400,
     }),
   );
-  app.get('/api/v1/venues/:venueId/analytics/dishes/export', async (c) => {
-    const authorization = c.req.header('Authorization');
-    if (!authorization || !/^Bearer /.test(authorization)) {
-      return c.json({ error: 'unauthorized' }, 401);
-    }
-    const actorId = await services.verify(authorization, c.env ?? {});
-    const scope = VenueScopeSchema.safeParse(c.req.param());
-    if (!scope.success) return c.json({ error: 'invalid_request' }, 400);
-    const env = c.env ?? {};
-    const source = ownerReportRequestSource(c.req.url, env);
-    if (!source) {
-      return c.json({ error: 'service_unavailable' }, 503);
-    }
-    if (
-      source === 'synthetic' &&
-      !configuredSyntheticReportVenues(env).includes(scope.data.venueId.toLowerCase())
-    ) {
-      return c.json({ error: 'service_unavailable' }, 503);
-    }
-    if (!services.readOwnerReport) throw new AuthUnavailableError();
-    const report = await services.readOwnerReport(
-      actorId,
-      scope.data.venueId.toLowerCase(),
-      services.now?.() ?? new Date(),
-      env,
-      source,
-    );
-    const typedReport = report as ExportableOwnerReport;
-    const csv = serializeOwnerReportCsv(typedReport);
-    const filename = buildOwnerReportExportFilename(
-      typedReport.venue_id,
-      typedReport.report_metadata.generated_at,
-    );
-    return new Response(csv, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="${filename}"`,
-        'Cache-Control': 'no-store',
-      },
-    });
-  });
+  app.get('/api/v1/venues/:venueId/analytics/dishes/export', (c) => ownerReportResponse(c, true));
   app.post('/observations', async (c) => {
     const authorization = c.req.header('Authorization');
     if (!authorization || !/^Bearer \S+$/i.test(authorization)) {

@@ -107,9 +107,15 @@ export async function fetchOwnerReport({
   if (response.status === 403) return { kind: 'denied' };
   if (response.status === 503) return { kind: 'unavailable' };
   if (!response.ok) return { kind: 'error' };
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    return { kind: 'error' };
+  }
   let body: unknown;
   try {
-    body = await response.json();
+    body = JSON.parse(text);
   } catch {
     return { kind: 'invalid' };
   }
@@ -136,5 +142,57 @@ export async function fetchOwnerReport({
     ...(reference && reference.length <= 2048 && /^[\x21-\x7e]+$/.test(reference)
       ? { reference }
       : {}),
+  };
+}
+
+export type ReportExport =
+  | { kind: 'ready'; csv: Blob; filename: string }
+  | Exclude<ReportState, { kind: 'ready' } | { kind: 'loading' }>;
+
+// Dish Performance CSV: the existing owner-only export endpoint, read with the owner's token (never a
+// token in a link). The filename follows the server's owner-report-<venue>-<date>.csv pattern.
+export async function fetchOwnerReportCsv({
+  apiBase,
+  venueId,
+  accessToken,
+  fetch: doFetch = fetch,
+  range,
+  signal,
+  now = new Date(),
+}: ReportRequest & { now?: Date }): Promise<ReportExport> {
+  if (!accessToken) return { kind: 'signed_out' };
+  if (!UUID.test(venueId)) return { kind: 'invalid' };
+  const url = reportUrl(apiBase, venueId, range).replace(
+    '/analytics/dishes?',
+    '/analytics/dishes/export?',
+  );
+  let response: Response;
+  try {
+    response = await doFetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'text/csv' },
+      cache: 'no-store',
+      credentials: 'omit',
+      ...(signal ? { signal } : {}),
+    });
+  } catch {
+    return { kind: 'error' };
+  }
+  if (response.status === 401) return { kind: 'signed_out' };
+  if (response.status === 403) return { kind: 'denied' };
+  if (response.status === 503) return { kind: 'unavailable' };
+  if (!response.ok || !(response.headers.get('Content-Type') ?? '').startsWith('text/csv'))
+    return { kind: 'error' };
+  let csv: Blob;
+  try {
+    csv = await response.blob();
+  } catch {
+    return { kind: 'error' };
+  }
+  const venue = venueId.toLowerCase().replace(/[^a-z0-9-]/g, '');
+  return {
+    kind: 'ready',
+    csv,
+    filename: `owner-report-${venue}-${now.toISOString().slice(0, 10)}.csv`,
   };
 }

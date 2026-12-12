@@ -6664,3 +6664,7 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+### 2026-12-11 — PR #285 review regression (resolved)
+
+The range test reproduced an export ignoring invalid dates. The export now uses the same reader and validation as the report. A dropped response body and a hidden CSV retry warning were reproduced in report-refresh.test.ts and owner-auth-provider.spec.ts. The focused suites pass after separating read errors from invalid JSON and separating the two status messages.

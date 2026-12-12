@@ -101,6 +101,52 @@ export function reportSourceFromEnv(
   return { mode: 'live', apiBase, venueId, getAccessToken };
 }
 
+// What the page shows once a report request settles. An automatic refresh of an already shown
+// report that hits a network error or 503 keeps that report (and the AI panel that uses it) on
+// screen and flags the failed refresh. The owner's own Refresh shows the new outcome, and sign-out,
+// denied access or an invalid report always replace the report straight away.
+export type ReportLoad = {
+  state: ReportState;
+  refreshing: boolean;
+  /** True while the 60-second automatic refresh (not the owner's Refresh button) is running. */
+  background: boolean;
+  refreshFailed: boolean;
+  daily: boolean;
+  rangeMaxDays?: number | undefined;
+};
+export function settleReport<T extends ReportLoad>(
+  current: T,
+  next: ReportState,
+  endTime?: string,
+): T {
+  if (
+    current.background &&
+    current.state.kind === 'ready' &&
+    (next.kind === 'error' || next.kind === 'unavailable')
+  )
+    return { ...current, refreshing: false, background: false, refreshFailed: true };
+  // Remember the validated report mode during a transient failure, while clearing its data.
+  return {
+    ...current,
+    state: next,
+    refreshing: false,
+    background: false,
+    refreshFailed: false,
+    rangeMaxDays:
+      next.kind === 'ready'
+        ? next.rangeMaxDays
+        : next.kind === 'signed_out' || next.kind === 'denied'
+          ? undefined
+          : current.rangeMaxDays,
+    daily:
+      next.kind === 'ready'
+        ? isOwnerProductionCalendarVersion(next.report.report_metadata.calculation_version) ||
+          (endTime !== undefined &&
+            Date.parse(next.report.report_metadata.date_window.end_time) < Date.parse(endTime))
+        : current.daily && (next.kind === 'error' || next.kind === 'unavailable'),
+  };
+}
+
 // Loads the report for one restaurant. Changing restaurant clears the old report at once, and an
 // answer for a previous restaurant or attempt is dropped, so one restaurant's numbers never show
 // under another.
@@ -108,6 +154,8 @@ export function useOwnerReport(source: ReportSource | null): {
   state: ReportState;
   rangeMaxDays: number | undefined;
   refreshing: boolean;
+  /** The last automatic refresh hit a network error or 503, so the previous report is still shown. */
+  refreshFailed: boolean;
   retry: () => void;
   reload: () => void;
 } {
@@ -121,10 +169,12 @@ export function useOwnerReport(source: ReportSource | null): {
     request: { apiBase, venueId, getAccessToken, startTime, endTime },
     state: { kind: 'loading' } as ReportState,
     refreshing: false,
+    background: false,
+    refreshFailed: false,
     daily: false,
     rangeMaxDays: undefined as number | undefined,
   }));
-  const { request, state, refreshing, daily, rangeMaxDays } = load;
+  const { request, state, refreshing, refreshFailed, daily, rangeMaxDays } = load;
   const differentScope =
     request.apiBase !== apiBase ||
     request.venueId !== venueId ||
@@ -135,6 +185,8 @@ export function useOwnerReport(source: ReportSource | null): {
       request: { apiBase, venueId, getAccessToken, startTime, endTime },
       state: { kind: 'loading' },
       refreshing: false,
+      background: false,
+      refreshFailed: false,
       daily: false,
       rangeMaxDays: differentScope ? undefined : rangeMaxDays,
     });
@@ -160,30 +212,8 @@ export function useOwnerReport(source: ReportSource | null): {
         next = { kind: 'error' };
       }
       if (signal.aborted) return;
-      // Remember the validated report mode during a transient failure, while clearing its data.
       setLoad((current) =>
-        current.request === request
-          ? {
-              request,
-              state: next,
-              refreshing: false,
-              rangeMaxDays:
-                next.kind === 'ready'
-                  ? next.rangeMaxDays
-                  : next.kind === 'signed_out' || next.kind === 'denied'
-                    ? undefined
-                    : current.rangeMaxDays,
-              daily:
-                next.kind === 'ready'
-                  ? isOwnerProductionCalendarVersion(
-                      next.report.report_metadata.calculation_version,
-                    ) ||
-                    (endTime !== undefined &&
-                      Date.parse(next.report.report_metadata.date_window.end_time) <
-                        Date.parse(endTime))
-                  : current.daily && (next.kind === 'error' || next.kind === 'unavailable'),
-            }
-          : current,
+        current.request === request ? settleReport(current, next, endTime) : current,
       );
     })();
     return () => controller.abort();
@@ -203,7 +233,7 @@ export function useOwnerReport(source: ReportSource | null): {
           !current.daily
         )
           return current;
-        return { ...current, request: { ...current.request }, refreshing: true };
+        return { ...current, request: { ...current.request }, refreshing: true, background: true };
       });
     }, 60_000);
     return () => window.clearInterval(timer);
@@ -221,6 +251,8 @@ export function useOwnerReport(source: ReportSource | null): {
         request: current.refreshing ? request : { ...request },
         ...(discard && { state: { kind: 'loading' } }),
         refreshing: true,
+        background: false,
+        refreshFailed: false,
       };
     });
   }
@@ -228,6 +260,7 @@ export function useOwnerReport(source: ReportSource | null): {
     state: source?.mode === 'saved' ? { kind: 'ready', report: SAVED_REPORT } : state,
     rangeMaxDays,
     refreshing,
+    refreshFailed: source?.mode === 'live' && refreshFailed,
     retry: () => refresh(false),
     reload: () => refresh(true),
   };
