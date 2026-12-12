@@ -196,6 +196,13 @@ submission marker; if it blocks before reaching the gateway, reconcile that mark
 without deleting the durable gateway receipt. Do not mint a new photo/revision just
 to bypass the duplicate-charge guard.
 
+Check both layers before attempting a recovery. If the processor reports a local
+`submitting` marker, first match the original request ID and source hash against
+the gateway receipt. An in-flight, absent or mismatched receipt is a stop
+condition. A scoped gateway setting cannot clear a processor marker. If there is
+no supported processor reconciliation path for that marker, leave it in place
+and escalate. The gateway tests alone do not establish end-to-end recovery.
+
 This is an operator recovery facility, not automatic retries or an owner-facing
 unlimited retry button. If the original error was discarded, approval must acknowledge
 that an earlier charge cannot be ruled out. A second failed recovery stays locked.
