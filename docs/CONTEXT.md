@@ -813,7 +813,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/portion-angle-provider.ts",
         "backend/src/portion-angle-provider.test.ts",
         "backend/src/portion-angle-provider.workerd-harness.ts",
-        "migrations/20261201010000_private_photo_preview_drafts.sql"
+        "migrations/20261201010000_private_photo_preview_drafts.sql",
+        "backend/src/ingredient-artwork-transport.test.ts",
+        "backend/src/ingredient-artwork.workerd-harness.ts",
+        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -827,7 +830,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "26219b8f4a30295cb266a7b4b07a3a4c3cb9f9ff2fa762ba0fba152407191c02"
     },
     {
       "id": "database",
@@ -880,7 +883,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-report-summary.integration.ts",
         "migrations/20261121100000_first_owner_venue.sql",
         "migrations/20261121110000_observation_portion_opening.sql",
-        "migrations/20261121120000_observation_production_source.sql"
+        "migrations/20261121120000_observation_production_source.sql",
+        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -891,7 +895,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "60943c742ba0690cb07f2af2e24fddf21c1746664188020c5f163a7d29189b2d"
+      "sourceFingerprint": "bb2ce0f909022ed843068e982a1ce98a7d4f1f4bce9ec57483d211586c32d8d0"
     },
     {
       "id": "measurement",
@@ -1209,7 +1213,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "8ab4b07b962f515220bb1c56654a985eebe58aa89ee472d02fd3369c51d05267"
+      "sourceFingerprint": "e4f9c46d8c592dfd64c5be280e404158e547d48414f1c1a08ea6877d63165f03"
     },
     {
       "id": "assets",
@@ -1244,33 +1248,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "console"
-      ],
-      "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
-      "files": [
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Verify the production owner flow and keep approval/publication explicit."
-    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1389,6 +1366,34 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Luna artwork and validation hops use Worker-supported manual redirect handling. Native workerd regression reproduces pre-network failure with redirect:error and verifies exact-byte storage plus rejection of provider and validator redirects.",
+      "files": [
+        "backend/src/ingredient-artwork-luna.ts",
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/ingredient-artwork-transport.test.ts",
+        "backend/src/ingredient-artwork.workerd-harness.ts"
+      ],
+      "next": "Deploy reviewed transport fix and reconcile failed reservations before a controlled live attempt. No retries, budgets, recipe facts or publication rules changed."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend",
+        "database"
+      ],
+      "summary": "Explicit operator recovery appends immutable attempt timestamps to the existing generation row. Source, rolling-day and global budgets count these attempts, including failed or uncertain outcomes. This accounting change does not enable automatic retries or bypass artwork version checks.",
+      "files": [
+        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql",
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts"
+      ],
+      "next": "Apply the forward migration before the updated budget queries. Operator recovery remains scoped to the authorized venue and published labels."
     }
   ]
 }
