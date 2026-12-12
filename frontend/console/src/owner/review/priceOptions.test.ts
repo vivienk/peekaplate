@@ -8,7 +8,7 @@ import type { DishDraft } from '../../owner-menu/api';
 import { dishFromReviewItem, reviewCorrection } from '../../owner-menu/dishForm';
 import { JOB, reviewSession } from '../../owner-menu/fixtures.test-helpers';
 import { draftToReviewDish } from './fromDishDraft';
-import { priceLabel } from './reviewDishes';
+import { dishStatus, priceLabel } from './reviewDishes';
 
 const session = reviewSession();
 const extractionId = session.extractionResult.extraction_id;
@@ -87,6 +87,18 @@ describe('S7-VIS-05 extracted prices through review, edit and reload', () => {
     // Printed options are shown as printed, never as "Not found".
     expect(sesameRow!.priceText).toBe(OPTIONS);
     expect(priceLabel(sesameRow!)).toBe(OPTIONS);
+  });
+
+  it('asks the owner to choose a price without accepting the printed options as one amount', () => {
+    const row = draftToReviewDish(sesameDraft, extractionId, sesame);
+    expect(
+      dishStatus({
+        ...row,
+        servingCount: 1,
+        ingredients: { status: 'proposed', items: ['rice'] },
+        photoId: 'photo',
+      }),
+    ).toEqual({ ready: false, label: 'Choose a price', tone: 'warning' });
   });
 
   it('keeps the printed options for an extracted draft without a matching review item', () => {

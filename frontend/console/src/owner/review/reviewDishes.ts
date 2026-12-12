@@ -139,6 +139,9 @@ export function dishStatus(dish: ReviewDish): DishStatus {
   if (missing.length > 1) {
     return { ready: false, label: `${missing.length} fields missing`, tone: 'error' };
   }
+  if (first === 'price' && !priceValid(dish.priceAmount) && dish.priceText?.trim()) {
+    return { ready: false, label: 'Choose a price', tone: 'warning' };
+  }
   // A missing price is shown in red; one other missing detail in yellow.
   return {
     ready: false,
