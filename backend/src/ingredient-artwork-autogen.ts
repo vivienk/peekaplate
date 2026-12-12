@@ -6,6 +6,7 @@ import type { Bindings } from './index';
 import {
   approveNextPublishedCandidate,
   generateNextCandidate,
+  safeErrorCode,
 } from './ingredient-artwork-generation';
 import { publishedIngredientLabels } from './owner-prepare';
 
@@ -99,8 +100,15 @@ export async function generateArtworkCandidates({
             result.approved++;
         }
       }
-    } catch {
-      console.error(JSON.stringify({ event: 'ingredient_artwork_autogen_venue_error' }));
+    } catch (error) {
+      // Fixed codes only: a message can carry a connection string or provider text.
+      console.error(
+        JSON.stringify({
+          event: 'ingredient_artwork_autogen_venue_error',
+          venueId: venue,
+          reason: safeErrorCode(error),
+        }),
+      );
     }
     // Rotate even exhausted venues; a capped or invalid venue must not starve later work.
     await client.query('BEGIN');

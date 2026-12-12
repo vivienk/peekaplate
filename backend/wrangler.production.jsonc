@@ -85,30 +85,54 @@
       }
     }
   ],
+  // Names only; values are set with `wrangler secret put` through approved operator channels.
   "secrets": {
     "required": [
       "AUTH_ISSUER",
       "MENU_TOKEN_SIGNING_JWK",
       "EXTRACTION_SERVICE_SECRET",
-      "EXTRACTION_SOURCE_SIGNING_SECRET"
+      "EXTRACTION_SOURCE_SIGNING_SECRET",
+      "PORTION_SERVICE_SECRET",
+      "OWNER_AI_OPENAI_API_KEY",
+      "OWNER_AI_OPENAI_PROJECT_ID",
+      "OWNER_AI_REPORT_REFERENCE_SECRET",
+      "POSTHOG_OWNER_REPORT_READ_KEY"
     ]
   },
-  // Add only the verified production Hyperdrive binding before enabling the owner workflow.
+  // Matches the live dashboard settings (Workers Logs on, 100% sampling, invocation logs).
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    }
+  },
+  // In an operator copy, supply the verified production binding before a dry run.
+  // Never use the staging database ID (ADR 0012).
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "SET_VERIFIED_PRODUCTION_HYPERDRIVE_ID"
+    }
+  ],
   "vars": {
     "APP_ENV": "production",
     "INGREDIENT_ARTWORK_ENABLED": "true",
     "INGREDIENT_ARTWORK_AUTOGEN": "true",
-    "OWNER_WORKFLOW_ENABLED": "false",
-    "OWNER_PRODUCTION_REPORTS_ENABLED": "false",
+    "INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE": "{\"venueId\":\"992c6efb-6774-4e9f-9390-8e82f260da1c\",\"labels\":[\"flour tortilla\"]}",
+    "OWNER_WORKFLOW_ENABLED": "true",
+    "OWNER_PRODUCTION_REPORTS_ENABLED": "true",
     "OWNER_PRODUCTION_REPORT_WINDOW": "sf-day",
-    "OWNER_REPORT_DISPLAY_ACTIONS_ENABLED": "false",
-    "PRODUCTION_OBSERVATION_PROVENANCE_ENABLED": "false",
+    "OWNER_REPORT_DISPLAY_ACTIONS_ENABLED": "true",
+    "PRODUCTION_OBSERVATION_PROVENANCE_ENABLED": "true",
     "POSTHOG_PROJECT_ID": "675372",
     "MENU_TOKEN_ISSUER": "https://api.peekaplate.app/",
     "DINER_PUBLIC_ORIGIN": "https://diner.peekaplate.app",
     "EXTRACTION_SERVICE_URL": "https://extraction.peekaplate.app/",
     "EXTRACTION_TIMEOUT_MS": "720000",
-    "OWNER_AI_RESPONSES_ENABLED": "false",
+    "PORTION_SERVICE_URL": "https://portions.peekaplate.app/",
+    "OWNER_AI_RESPONSES_ENABLED": "true",
     "OWNER_AI_DISH_ASSISTANCE_ENABLED": "false"
   }
 }
