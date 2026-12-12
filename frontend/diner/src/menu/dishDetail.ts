@@ -1,4 +1,6 @@
+import sadIcon from '../assets/icons/ui/sad-01.svg';
 import { saveHeartMarkup, toastAreaMarkup } from '../save/screens';
+import { createDishImageScope, dishPhoto } from './dishImage';
 import { allergenIcon, dietaryIcon, ingredientIcon } from './icons';
 import { navButtonMarkup } from './navButton';
 import { bindPortionPreview } from './portionPreview';
@@ -63,6 +65,37 @@ function ingredientTiles(dish: CompleteDish): string {
     .join('');
 }
 
+export function renderDishOpenFailed(
+  container: HTMLElement,
+  dishName: string,
+  onBack: () => void,
+  onRetry: () => void,
+  backLabel = 'Back to menu',
+  notice: string | null = null,
+): void {
+  // Figma DishDetail_OpenFailed: back button and the dish name, no heart; a 150px sad picture, the
+  // message 32px below it, then a full-width Try again button 24px below the message.
+  container.innerHTML = `
+    <div class="pp-detail pp-detail--failed">
+      <header class="pp-detail__topbar">
+        ${navButtonMarkup('back', 'pp-detail__back', backLabel)}
+        <h1 class="pp-detail__title" tabindex="-1">${escapeHtml(dishName)}</h1>
+      </header>
+      ${notice ? `<p class="pp-notice">${escapeHtml(notice)}</p>` : ''}
+      <div class="pp-open-failed" role="alert">
+        <img class="pp-open-failed__image" src="${escapeHtml(sadIcon)}" alt="" aria-hidden="true" width="150" height="150" />
+        <p class="pp-open-failed__text">Something went wrong! Please try again</p>
+        <button class="pp-btn pp-btn--primary pp-open-failed__retry" type="button">Try again</button>
+      </div>
+    </div>
+  `;
+  container.querySelector<HTMLButtonElement>('.pp-detail__back')?.addEventListener('click', onBack);
+  container
+    .querySelector<HTMLButtonElement>('.pp-open-failed__retry')
+    ?.addEventListener('click', onRetry);
+  container.querySelector<HTMLElement>('.pp-detail__title')?.focus();
+}
+
 export function renderDishDetail(
   container: HTMLElement,
   dish: CompleteDish,
@@ -75,7 +108,7 @@ export function renderDishDetail(
   fromCompare = false,
   onPortionShown?: () => void,
 ): () => void {
-  const image = dish.images?.detail ?? dish.images?.card;
+  const image = dishPhoto(dish, 'detail');
   const imageMarkup = image
     ? `<img class="pp-detail__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" />`
     : `<div class="pp-detail__image pp-detail__image--missing" aria-hidden="true"></div>`;
@@ -175,26 +208,14 @@ export function renderDishDetail(
   }
   container.querySelector<HTMLElement>('.pp-detail__title')?.focus();
 
-  const detailImg = container.querySelector<HTMLImageElement>('img.pp-detail__image');
-  if (detailImg) {
-    let triedCard = false;
-    const handleFailure = () => {
-      const cardFallback = dish.images?.card;
-      if (!triedCard && cardFallback && detailImg.getAttribute('src') !== cardFallback.url) {
-        triedCard = true;
-        detailImg.src = cardFallback.url;
-        detailImg.alt = cardFallback.alt;
-        return;
-      }
-      const missing = document.createElement('div');
-      missing.className = 'pp-detail__image pp-detail__image--missing';
-      missing.setAttribute('aria-hidden', 'true');
-      detailImg.replaceWith(missing);
-    };
-    detailImg.addEventListener('error', handleFailure);
-    if (detailImg.complete && detailImg.naturalWidth === 0) {
-      handleFailure();
-    }
-  }
-  return bindPortionPreview(container, dish, onPortionShown);
+  const images = createDishImageScope();
+  images.mount(container.querySelector('.pp-detail__image'), dish, {
+    surface: 'detail',
+    missingClass: 'pp-detail__image--missing',
+  });
+  const stopPortion = bindPortionPreview(container, dish, onPortionShown);
+  return () => {
+    stopPortion();
+    images.stop();
+  };
 }

@@ -2,7 +2,7 @@
   "source_pr": 147,
   "source_commit": "d8e186b450845f5f6035eb32ab1858d9c7a7a3ce",
   "preview_only": true,
-  "pipeline_sha256": "7874dcfe2fc0b54e29a10d29bf235976aa6efcc857cc55abcb38fa7bc5324ef6",
+  "pipeline_sha256": "37f606f48cdad8e40e262968dde2af6366e1a8183fb66e15fdbb5f40e8db8903",
   "background": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"640\"></svg>",
   "entries": [
     {
@@ -158,19 +158,23 @@
   ],
   "ingestions": [
     {
-      "asset_id": "portion_128dda3cf28e520d0421bab2855c07e6",
+      "asset_id": "portion_765d61ed2fb1a734ba7c779baf0a38f1",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v5-35-degree",
         "dish_id": "a1000000-0000-4000-8000-000000000001",
         "revision_id": "a2000000-0000-4000-8000-000000000001",
         "source_sha256": "a8bd1c4efcbfc5a8a67e6a9fcf51ee8b2a79178a36fb5c8fca19fc974d598be0",
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -180,19 +184,23 @@
       }
     },
     {
-      "asset_id": "portion_040a75fdc9f771f85608089edbb51718",
+      "asset_id": "portion_e4a05feed26ef3887d3876e91cc7fccc",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v5-35-degree",
         "dish_id": "a1000000-0000-4000-8000-000000000002",
         "revision_id": "a2000000-0000-4000-8000-000000000002",
         "source_sha256": "4b4c7a19f71519f6f926962b12843c4c9c03c032673f341c264e69f07db9933c",
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -202,19 +210,23 @@
       }
     },
     {
-      "asset_id": "portion_4856426930ae063176894afeb43130bf",
+      "asset_id": "portion_6200ee6984c9becc794ea188e8df551b",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v5-35-degree",
         "dish_id": "a1000000-0000-4000-8000-000000000003",
         "revision_id": "a2000000-0000-4000-8000-000000000003",
         "source_sha256": "dce9b6acd8f5692528f2501117d922042a2df4a2e6443209d9a82811ba98f51f",
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -224,19 +236,23 @@
       }
     },
     {
-      "asset_id": "portion_dea1e1d3656098c382dcb18d864a3984",
+      "asset_id": "portion_f7486dc9e47a6a2807631731e8f51518",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v5-35-degree",
         "dish_id": "a1000000-0000-4000-8000-000000000004",
         "revision_id": "a2000000-0000-4000-8000-000000000004",
         "source_sha256": "91cdc1681dfe59e76576c8d5c83ff039ea3bba28449e7d4f51404d8f54b0f0dd",
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -246,19 +262,23 @@
       }
     },
     {
-      "asset_id": "portion_7b405f6db2dcba5c2ad51f21120698b4",
+      "asset_id": "portion_9906bf214b1a0d35197b49638fb34c44",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v5-35-degree",
         "dish_id": "a1000000-0000-4000-8000-000000000005",
         "revision_id": "a2000000-0000-4000-8000-000000000005",
         "source_sha256": "a4112fbb1c3df979472df424d34e9ac3f131c8754a123643ba109b46969d0c7e",
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"
@@ -268,19 +288,23 @@
       }
     },
     {
-      "asset_id": "portion_9ed354079f4ac980c93c5c72bb60a91c",
+      "asset_id": "portion_94f31806eceb62fa696f5ae9e4936587",
       "provenance": {
-        "recipe": "photo-to-portion-v3",
+        "recipe": "photo-to-portion-v5-35-degree",
         "dish_id": "a1000000-0000-4000-8000-000000000006",
         "revision_id": "a2000000-0000-4000-8000-000000000006",
         "source_sha256": "3e83d63a4588793b9844b8de927da537db51387f1b2031379164997187b9770a",
         "mask_sha256": null,
         "budget_bytes": 180000,
         "capture_evidence": "PR147 Figma design sample; source commit d8e186b450845f5f6035eb32ab1858d9c7a7a3ce; preview only, not restaurant approval.",
+        "composition": null,
+        "normalization_failed": false,
         "serving_width_mm": null,
         "plate_calibration": null,
         "segmentation": null,
-        "segmentation_failed": false
+        "segmentation_failed": false,
+        "relief": null,
+        "depth_failed": false
       },
       "review": {
         "status": "needs_review"

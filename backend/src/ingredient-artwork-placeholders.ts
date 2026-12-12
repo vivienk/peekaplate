@@ -18,6 +18,7 @@ export const MAX_PLACEHOLDER_LABELS = 500;
  */
 export function placeholderLabels(
   drafts: ReadonlyArray<{ ingredients?: readonly unknown[] | null | undefined }>,
+  limit = MAX_PLACEHOLDER_LABELS,
 ): string[] {
   const labels = new Set<string>();
   for (const draft of drafts) {
@@ -26,7 +27,7 @@ export function placeholderLabels(
       const label = artworkLabel(name);
       if (!ArtworkLabelSchema.safeParse(label).success) continue;
       labels.add(label);
-      if (labels.size >= MAX_PLACEHOLDER_LABELS) return [...labels];
+      if (labels.size >= limit) return [...labels];
     }
   }
   return [...labels];
@@ -48,6 +49,58 @@ export async function recordArtworkPlaceholders(
     [params.tenantId, params.jobId, [...params.labels]],
   );
   return result.rowCount ?? 0;
+}
+
+/**
+ * Records an owner-typed dish's labels and queues its venue for automatic icon generation, in the
+ * caller's transaction (tenant already set). It runs under a savepoint: if the artwork tables are
+ * not migrated yet, the dish save still succeeds and nothing is recorded.
+ */
+export async function noteDraftArtwork(
+  client: DatabaseClient,
+  params: { tenantId: string; draftId: string; ingredients: readonly unknown[] },
+): Promise<void> {
+  const labels = placeholderLabels([{ ingredients: params.ingredients }]);
+  if (labels.length === 0) return;
+  await underSavepoint(client, async () => {
+    await client.query(
+      `INSERT INTO app_private.ingredient_artwork_placeholder (tenant_id, label, first_draft_id)
+       SELECT $1, label, $2 FROM unnest($3::text[]) AS label
+       ON CONFLICT (tenant_id, label) DO NOTHING;`,
+      [params.tenantId, params.draftId, labels],
+    );
+    await queueVenue(client, params.tenantId);
+  });
+}
+
+/** Queues a venue whose scan recorded labels; same savepoint rule as noteDraftArtwork. */
+export async function queueArtworkGeneration(
+  client: DatabaseClient,
+  tenantId: string,
+  labelCount: number,
+): Promise<void> {
+  if (labelCount === 0) return;
+  await underSavepoint(client, () => queueVenue(client, tenantId));
+}
+
+async function queueVenue(client: DatabaseClient, tenantId: string) {
+  await client.query(
+    `INSERT INTO app_private.ingredient_artwork_queue (tenant_id) VALUES ($1)
+     ON CONFLICT (tenant_id) DO UPDATE SET requested_at = now();`,
+    [tenantId],
+  );
+}
+
+async function underSavepoint(client: DatabaseClient, work: () => Promise<void>) {
+  await client.query('SAVEPOINT ingredient_artwork_note');
+  try {
+    await work();
+    await client.query('RELEASE SAVEPOINT ingredient_artwork_note');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT ingredient_artwork_note');
+    await client.query('RELEASE SAVEPOINT ingredient_artwork_note');
+    console.error(JSON.stringify({ event: 'ingredient_artwork_note_skipped' }));
+  }
 }
 
 export type PendingArtwork = { label: string; firstSeenAt: string };

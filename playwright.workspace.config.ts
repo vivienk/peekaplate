@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const port = process.env.PEEKAPLATE_WORKSPACE_PORT ?? '5174';
+
 // Real SDK and UI, synthetic provider/API HTTP only. No real accounts or restaurant grants.
 export default defineConfig({
   testDir: './tests/e2e',
@@ -11,8 +13,8 @@ export default defineConfig({
   use: { trace: 'retain-on-failure' },
   projects: [{ name: 'workspace-chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: 'pnpm --filter @peekaplate/console dev',
-    url: 'http://127.0.0.1:5174',
+    command: `pnpm --filter @peekaplate/console exec vite --host 127.0.0.1 --port ${port} --strictPort`,
+    url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
     env: {
       VITE_OWNER_AUTH_ENABLED: 'true',

@@ -1,15 +1,19 @@
 import {
   canonicalJson,
   type PlateCalibration,
+  type PublicAngledPortionV1,
   type PublicMenuAllergenCode,
   type PublicMenuContentBundle,
   PublicMenuContentBundleSchema,
+  type PublicMenuDietaryCode,
   type PublicMenuDish,
   type PublicPortion,
+  type PublicPortionModelV1,
   sha256,
   verifyPublicMenuContentBytes,
 } from '@peekaplate/contracts';
 import { matchesApprovedOwnerPortion, type PreparedApprovedPortion } from './approved-portions';
+import { matchesReviewedVisuals, type PreparedReviewedVisuals } from './approved-visuals';
 import { derivedUuid } from './ids';
 import { normalizePrice } from './price';
 import {
@@ -33,9 +37,11 @@ export type ApprovedDishSource = {
   ingredients: unknown;
   reviewState: 'none' | 'corrected' | 'incomplete' | 'rejected';
   approvedAllergens?: PublicMenuAllergenCode[] | null;
+  approvedDietary?: PublicMenuDietaryCode[];
   approvedCategory?: string | null;
   /** The owner-selected photo snapshotted onto this approved revision (approved facts). */
   approvedPhotoId?: string | null;
+  approvedAlternatePhoto?: { photoId: string; sha256: string };
 };
 
 /**
@@ -58,6 +64,8 @@ export type ProduceOptions = {
   ownerPhotos?: ReadonlyMap<string, OwnerApprovedPhoto>;
   /** Exact validated private approval, bound to the selected photo and canonical revision. */
   ownerPortions?: ReadonlyMap<string, PreparedApprovedPortion>;
+  /** Host-verified, explicitly approved visual pair, tied to selected owner photo. */
+  ownerVisuals?: ReadonlyMap<string, PreparedReviewedVisuals>;
   /**
    * What a dish without any photo becomes: an identity-only placeholder (operator default) or a
    * complete text-only dish with images: null (the agreed owner fallback).
@@ -122,6 +130,8 @@ type AssetManifestEntry = {
   asset_id?: string;
   owner_photo_id?: string;
   portion?: PublicPortion;
+  portion_angle?: PublicAngledPortionV1;
+  portion_model?: PublicPortionModelV1;
   card: { url: string; sha256: string; width: number; height: number };
   detail: { url: string; sha256: string; width: number; height: number };
 };
@@ -323,6 +333,35 @@ async function buildDish(
       'A portion requires a reviewed T0 asset or exact approved owner cutout',
     );
   }
+  const preparedVisuals = options.ownerVisuals?.get(source.dishId);
+  const wrongAngle = preparedVisuals?.angle
+    ? preparedVisuals.angle.dish_id !== source.dishId ||
+      preparedVisuals.angle.dish_revision_id !== source.dishRevisionId ||
+      (preparedVisuals.angle.geometry_is_estimated === false &&
+        (preparedVisuals.angle.captured_photo_id !== source.approvedAlternatePhoto?.photoId ||
+          preparedVisuals.angle.sha256 !== source.approvedAlternatePhoto.sha256))
+    : false;
+  const wrongModel = preparedVisuals?.model
+    ? preparedVisuals.model.dish_id !== source.dishId ||
+      preparedVisuals.model.dish_revision_id !== source.dishRevisionId
+    : false;
+  if (
+    preparedVisuals &&
+    (!ownerPhoto ||
+      !matchesReviewedVisuals(
+        preparedVisuals,
+        request.venue_id,
+        ownerPhoto.photoId,
+        ownerPhoto.sha256,
+      ) ||
+      wrongAngle ||
+      wrongModel)
+  ) {
+    throw new BundleProducerError(
+      'asset_revision_mismatch',
+      'Enhanced visuals require a verified, currently approved owner photo and hosted bytes',
+    );
+  }
   const textOnly = !asset && !ownerPhoto && options.missingPhoto === 'text_only';
   if (requested.image_alt === null && !textOnly) gaps.push('alt_missing');
   if (!asset && !ownerPhoto && !textOnly) gaps.push('asset_missing');
@@ -415,6 +454,8 @@ async function buildDish(
       ...identity,
       owner_photo_id: ownerPhoto.photoId,
       ...(requested.portion ? { portion: requested.portion } : {}),
+      ...(preparedVisuals?.angle ? { portion_angle: preparedVisuals.angle } : {}),
+      ...(preparedVisuals?.model ? { portion_model: preparedVisuals.model } : {}),
       card: variant,
       detail: variant,
     };
@@ -435,12 +476,14 @@ async function buildDish(
       complete: true,
       ...(source.servingCount != null ? { serving_count: source.servingCount } : {}),
       ...(requested.portion ? { portion: requested.portion } : {}),
+      ...(preparedVisuals?.angle ? { portion_angle: preparedVisuals.angle } : {}),
+      ...(preparedVisuals?.model ? { portion_model: preparedVisuals.model } : {}),
       name: source.name.trim(),
       description,
       price: { amount: price.amount, currency },
       ingredients,
       allergens: effectiveAllergens,
-      dietary: requested.dietary,
+      dietary: source.approvedDietary ?? requested.dietary,
       images,
     },
     gaps,

@@ -3,6 +3,7 @@
 // details" and a text-style "Replace" at its foot; Dietary & Allergen Info) that each show the two
 // dishes side by side with a divider, so every row lines up. "Back to Menu" leaves Compare. The screen itself sends nothing: the caller fires dish_compared
 // when a valid comparison is displayed.
+import { createDishImageScope, dishPhoto } from '../menu/dishImage';
 import { allergenIcon, dietaryIcon } from '../menu/icons';
 import { navButtonMarkup } from '../menu/navButton';
 import { formatPrice } from '../menu/price';
@@ -55,9 +56,9 @@ function escapeHtml(value: string): string {
 
 function headerCell(view: CompareSideView): string {
   const { dish, side } = view;
-  const image = dish.images?.card;
+  const image = dishPhoto(dish, 'card');
   const imageMarkup = image
-    ? `<img class="pp-compare__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" />`
+    ? `<img class="pp-compare__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" loading="lazy" />`
     : `<span class="pp-compare__image pp-card__image--missing" aria-hidden="true"></span>`;
   return `
     <div class="pp-compare__cell pp-compare__dish" data-side="${side}" data-dish-id="${escapeHtml(dish.dishId)}">
@@ -132,18 +133,17 @@ function actionsCell(view: CompareSideView): string {
   `;
 }
 
-// Renders the result for a displayable comparison and returns true, or returns false without
-// touching the container when compareView() says the comparison cannot be shown.
+// Returns cleanup when a comparison can be shown. An invalid comparison leaves the DOM alone.
 export function renderCompareResult(
   container: HTMLElement,
   options: CompareResultOptions,
-): boolean {
+): (() => void) | null {
   const { menu, comparison, onViewDetails, onReplace, onBackToMenu, focus } = options;
   const view = compareView(menu, comparison);
-  if (!view) return false;
+  if (!view) return null;
 
   container.innerHTML = `
-    <div class="pp-compare" data-dish-count="${view.length}">
+    <div class="pp-compare">
       <header class="pp-detail__topbar pp-compare__topbar">
         ${navButtonMarkup('back', 'pp-detail__back pp-compare__close', 'Close compare')}
         <h1 class="pp-detail__title" tabindex="-1">Compare</h1>
@@ -189,7 +189,12 @@ export function renderCompareResult(
       onBackToMenu();
     }
   });
+  const images = createDishImageScope();
   for (const sideView of view) {
+    const image = container.querySelector<HTMLElement>(
+      `.pp-compare__dish[data-side="${sideView.side}"] .pp-compare__image`,
+    );
+    images.mount(image, sideView.dish);
     const actions = container.querySelector<HTMLElement>(
       `.pp-compare__actions[data-side="${sideView.side}"]`,
     );
@@ -207,5 +212,5 @@ export function renderCompareResult(
       )
     : container.querySelector<HTMLElement>('.pp-compare .pp-detail__title');
   target?.focus();
-  return true;
+  return images.stop;
 }

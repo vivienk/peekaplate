@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { type ExtractionSource, readExtractionCapability } from './extraction-capability';
+import { type AngleEnv, angleRoute } from './portion-angle-provider';
+
+export { PortionAngleGenerator } from './portion-angle-provider';
 
 type Stub = { fetch(request: Request): Promise<Response> };
 export type ExtractionHostEnv = {
@@ -9,6 +12,8 @@ export type ExtractionHostEnv = {
   EXTRACTION_PRODUCTION_ENABLED?: string;
   EXTRACTION_PRODUCTION_PORTION_ONLY?: string;
   EXTRACTION_SERVICE_SECRET?: string;
+  PORTION_ANGLE_SERVICE_URL?: string;
+  PORTION_ANGLE_SERVICE_TOKEN?: string;
   EXTRACTION_SOURCE_SIGNING_SECRET?: string;
   EXTRACTION_SOURCE_ORIGIN: string;
   EXTRACTOR: { getByName(name: string): Stub };
@@ -20,7 +25,8 @@ export type ExtractionHostEnv = {
       options: { onlyIf: { etagDoesNotMatch: string }; httpMetadata: { contentType: string } },
     ): Promise<unknown | null>;
   };
-} & Partial<Record<(typeof pipelineVariables)[number], string>>;
+} & AngleEnv &
+  Partial<Record<(typeof pipelineVariables)[number], string>>;
 
 const pipelineVariables = [
   'OCR_SPACE_API_KEY',
@@ -33,6 +39,7 @@ const pipelineVariables = [
   'GEMINI_API_URL',
   'GEMINI_MODEL',
   'OPENROUTER_API_KEY',
+  'INGREDIENT_OPENROUTER_API_KEY',
   'NARA_ROUTER_KEY',
   'NARA_ROUTER_URL',
   'NARA_ROUTER_MODEL',
@@ -63,6 +70,12 @@ export class ExtractionContainer extends DurableObject<ExtractionHostEnv> {
       EXTRACTION_SOURCE_ORIGIN: env.EXTRACTION_SOURCE_ORIGIN,
       EXTRACTION_ENVIRONMENT: env.APP_ENV,
       PORTION_REVIEW_ROOT: '/tmp/peekaplate-portions',
+      ...(env.PORTION_ANGLE_SERVICE_URL && env.PORTION_ANGLE_SERVICE_TOKEN
+        ? {
+            PORTION_ANGLE_SERVICE_URL: env.PORTION_ANGLE_SERVICE_URL,
+            PORTION_ANGLE_SERVICE_TOKEN: env.PORTION_ANGLE_SERVICE_TOKEN,
+          }
+        : {}),
       U2NET_HOME: '/app/models',
       ...Object.fromEntries(
         productionPortionOnly(env)
@@ -85,7 +98,9 @@ export class ExtractionContainer extends DurableObject<ExtractionHostEnv> {
         image,
         instance: 'standard-1',
         env: this.envVars,
-        enableInternet: !productionPortionOnly(this.env),
+        enableInternet:
+          !productionPortionOnly(this.env) ||
+          Boolean(this.env.PORTION_ANGLE_SERVICE_URL && this.env.PORTION_ANGLE_SERVICE_TOKEN),
       });
     }
     await container.setInactivityTimeout(60_000);
@@ -488,6 +503,9 @@ export default {
       return json('not_configured', 503);
     const containerName =
       environment === 'production' ? 'production-extractor' : 'staging-extractor';
+    if (new URL(request.url).pathname === '/v1/portion-angles' && !portionOnly) {
+      return angleRoute(request, env);
+    }
     const supplied = new TextEncoder().encode(request.headers.get('authorization') ?? '');
     const expected = new TextEncoder().encode(`Bearer ${secret}`);
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
@@ -497,14 +515,18 @@ export default {
     if (url.search) return json('invalid_request', 400);
     try {
       if (portionPath.test(url.pathname) && request.method === 'POST') {
-        const signal = AbortSignal.timeout(220_000);
+        const composition = request.headers.get('x-portion-composition') === '1';
+        const limit = composition ? 32_100_000 : maxPortionSourceBytes;
+        const signal = AbortSignal.timeout(composition ? 320_000 : 220_000);
         if (
-          !/^application\/octet-stream(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')
+          !(
+            composition ? /^application\/json(?:\s*;|$)/i : /^application\/octet-stream(?:\s*;|$)/i
+          ).test(request.headers.get('content-type') ?? '')
         )
           return json('unsupported_media_type', 415);
-        if (Number(request.headers.get('content-length')) > maxPortionSourceBytes)
+        if (Number(request.headers.get('content-length')) > limit)
           return json('request_too_large', 413);
-        const photo = await readPortionBytes(request.body, maxPortionSourceBytes, signal);
+        const photo = await readPortionBytes(request.body, limit, signal);
         if (!photo) return json('request_too_large', 413);
         if (!photo.byteLength) return json('empty_photo', 400);
         const headers = new Headers(request.headers);
@@ -525,6 +547,72 @@ export default {
         if (url.pathname === '/health' && request.method === 'GET')
           return await env.EXTRACTOR.getByName(containerName).fetch(request);
         return json('not_found', 404);
+      }
+      if (url.pathname === '/v1/ingredient-icons/validate' && request.method === 'POST') {
+        if (!/^image\/png(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? ''))
+          return json('unsupported_media_type', 415);
+        const signal = AbortSignal.timeout(30_000);
+        const body = await readPortionBytes(request.body, 1_000_000, signal);
+        if (!body) return json('invalid_request', 413);
+        if (!body.byteLength) return json('invalid_request', 400);
+        const response = await env.EXTRACTOR.getByName(containerName).fetch(
+          new Request(url, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'image/png' },
+            body,
+            signal,
+            redirect: 'manual',
+          }),
+        );
+        const bytes = await readPortionBytes(response.body, 1024, signal);
+        if (response.status === 400) return json('ingredient_candidate_invalid', 400);
+        if (!response.ok || !bytes) return json('ingredient_validation_unavailable', 502);
+        const result: unknown = await new Response(bytes).json().catch(() => null);
+        if (
+          !record(result) ||
+          typeof result.sha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(result.sha256)
+        )
+          return json('ingredient_validation_unavailable', 502);
+        return Response.json(
+          { sha256: result.sha256 },
+          { headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      if (url.pathname === '/v1/ingredient-icons/generate' && request.method === 'POST') {
+        // Main API owns authenticated tenant/job reservations and image spend limits.
+        // This service-authenticated bridge forwards once, with bounded input/output.
+        const signal = AbortSignal.timeout(180_000);
+        const body = await readPortionBytes(request.body, 1024, signal);
+        if (!body) return json('invalid_request', 413);
+        const response = await env.EXTRACTOR.getByName(containerName).fetch(
+          new Request(url, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+            body,
+            signal,
+            redirect: 'manual',
+          }),
+        );
+        const bytes = await readPortionBytes(response.body, 1_400_000, signal);
+        if (response.status === 502 && bytes && bytes.byteLength <= 1024) {
+          const error = await new Response(bytes).json<{ error?: string }>().catch(() => null);
+          if (error?.error === 'ingredient_generation_unavailable')
+            return Response.json(
+              { error: error.error },
+              {
+                status: 502,
+                headers: {
+                  'X-Peekaplate-Artwork-Failure': 'reported',
+                  'Cache-Control': 'no-store',
+                },
+              },
+            );
+        }
+        if (!response.ok || !bytes) return json('ingredient_generation_unavailable', 502);
+        return new Response(bytes, {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        });
       }
       if (!signingSecret) return json('not_configured', 503);
       const source = sourcePath.exec(url.pathname);

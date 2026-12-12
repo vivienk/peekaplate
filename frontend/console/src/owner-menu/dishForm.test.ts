@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allergenFromLabel,
   allergenOutcome,
+  allergensFromIngredients,
   approvalIssues,
   approveCommand,
   approveSavedReviewCommand,
+  type DishForm,
   dishFromManualDraft,
   dishFromReviewItem,
   emptyManualDish,
+  ingredientsFromDescription,
   invalidateChangedCalibration,
+  keepSuggestionMarkers,
   manualSaveCommand,
+  pruneStaleAllergens,
   reviewCorrection,
+  unsupportedAllergenMessage,
+  unsupportedAllergenNotes,
 } from './dishForm';
 import { EXTRACTION_ID, reviewSession } from './fixtures.test-helpers';
 import { calibrationPhotoId, confirmedCalibration } from './portionCalibration.test-helpers';
@@ -19,6 +27,36 @@ const firstItem = () => {
   if (!item) throw new Error('fixture has no candidates');
   return item;
 };
+
+it('binds the optional captured photo to the original in both draft save paths', () => {
+  const sourcePhotoId = '00000000-0000-4000-8000-000000000011';
+  const photoId = '00000000-0000-4000-8000-000000000012';
+  const alternatePhoto = { photoId, sourcePhotoId };
+  const commandId = '00000000-0000-4000-8000-000000000013';
+  const manual = { ...emptyManualDish(), photoId: sourcePhotoId, alternatePhoto };
+  const fields = manualSaveCommand(manual, 1, commandId).fields;
+  expect(fields).toMatchObject({ photoId: sourcePhotoId, alternatePhoto });
+  expect(
+    dishFromManualDraft({ manual_fields: fields } as Parameters<typeof dishFromManualDraft>[0]),
+  ).toMatchObject({ photoId: sourcePhotoId, alternatePhoto });
+  expect(
+    manualSaveCommand({ ...manual, alternatePhoto: null }, 2, commandId).fields.alternatePhoto,
+  ).toBeNull();
+
+  const item = firstItem();
+  item.effective.photo_id = sourcePhotoId;
+  const extracted = dishFromReviewItem(EXTRACTION_ID, item);
+  expect(reviewCorrection(item, { ...extracted, alternatePhoto })).toMatchObject({
+    alternate_photo: alternatePhoto,
+  });
+  item.effective.alternate_photo = alternatePhoto;
+  const reopened = dishFromReviewItem(EXTRACTION_ID, item);
+  expect(reopened).toMatchObject({ photoId: sourcePhotoId, alternatePhoto });
+  expect(reviewCorrection(item, reopened)?.alternate_photo).toBeUndefined();
+  expect(reviewCorrection(item, { ...reopened, alternatePhoto: null })).toMatchObject({
+    alternate_photo: null,
+  });
+});
 
 describe('dishFromReviewItem', () => {
   it('defaults an unread currency to the USD pilot policy without claiming OCR evidence', () => {
@@ -67,9 +105,276 @@ describe('dishFromReviewItem', () => {
     expect(form.ingredients).toEqual({ status: 'proposed', items: ['Carrot', 'Leek'] });
     expect(form.allergens).toEqual({ status: 'unknown', items: [] });
   });
+
+  it('adds the description ingredients the scan missed, as proposals for review', () => {
+    const item = firstItem();
+    const form = dishFromReviewItem(EXTRACTION_ID, {
+      ...item,
+      effective: {
+        ...item.effective,
+        description: 'Roasted carrot, leek and potato with fresh thyme.',
+        ingredients: ['Carrot'],
+      },
+    });
+    expect(form.ingredients).toEqual({
+      status: 'proposed',
+      // "Roasted carrot" repeats the scanned Carrot, so it is not added again.
+      items: ['Carrot', 'leek', 'potato', 'fresh thyme'],
+    });
+    expect(form.aiIng).toEqual(['leek', 'potato', 'fresh thyme']);
+    expect(form.allergens).toEqual({ status: 'unknown', items: [] });
+  });
+
+  it('fills unknown ingredients from the description, and stops once the owner edited them', () => {
+    const item = firstItem();
+    const described = {
+      ...item,
+      effective: { ...item.effective, description: 'Basil pesto with cherry tomatoes' },
+    };
+    expect(dishFromReviewItem(EXTRACTION_ID, described).ingredients).toEqual({
+      status: 'proposed',
+      items: ['Basil pesto', 'cherry tomatoes'],
+    });
+    const edited = {
+      ...described,
+      review: { ...described.review, editedFields: ['ingredients' as const] },
+      effective: { ...described.effective, ingredients: ['Basil pesto'] },
+    };
+    const form = dishFromReviewItem(EXTRACTION_ID, edited);
+    expect(form.ingredients.items).toEqual(['Basil pesto']);
+    expect(form.aiIng).toBeUndefined();
+  });
+});
+
+describe('allergensFromIngredients', () => {
+  const codes = (items: string[]) => allergensFromIngredients(items).map((f) => f.allergen);
+
+  it('finds each supported allergen an ingredient names, with the first ingredient naming it', () => {
+    expect(
+      allergensFromIngredients(['Cheddar cheese', 'Butter', 'Shrimp', 'Soy sauce', 'Sesame seeds']),
+    ).toEqual([
+      { allergen: 'milk', ingredient: 'Cheddar cheese' },
+      { allergen: 'crustacean shellfish', ingredient: 'Shrimp' },
+      { allergen: 'soy', ingredient: 'Soy sauce' },
+      { allergen: 'sesame', ingredient: 'Sesame seeds' },
+    ]);
+    expect(
+      codes(['Poached eggs', 'Mayo', 'Salmon', 'Toasted almonds', 'Peanuts', 'Sourdough bread']),
+    ).toEqual(['egg', 'fish', 'nuts', 'peanut', 'wheat']);
+  });
+
+  it('matches plant milks, butters and flours by their real source only', () => {
+    expect(codes(['Coconut milk', 'Oat milk', 'Rice flour', 'Corn flour'])).toEqual([]);
+    expect(codes(['Almond milk'])).toEqual(['nuts']);
+    expect(codes(['Soy milk'])).toEqual(['soy']);
+    expect(codes(['Peanut butter'])).toEqual(['peanut']);
+  });
+
+  it('does not match words that only contain an allergen name', () => {
+    expect(
+      codes(['Eggplant', 'Coconut', 'Nutmeg', 'Butternut squash', 'Codium', 'Crabapple']),
+    ).toEqual([]);
+  });
+
+  it('leaves generic shellfish and gluten unmapped and finds nothing in an empty list', () => {
+    expect(codes(['Shellfish', 'Gluten'])).toEqual([]);
+    expect(codes([])).toEqual([]);
+  });
+});
+
+describe('allergensFromIngredients: review counterexamples (Sai, #299)', () => {
+  const codes = (items: string[]) => allergensFromIngredients(items).map((f) => f.allergen);
+
+  it('does not suggest an allergen the ingredient name rules out', () => {
+    expect(codes(['barley flour'])).toEqual([]);
+    expect(codes(['coconut-milk'])).toEqual([]);
+    expect(codes(['wheat-free flour'])).toEqual([]);
+    expect(codes(['egg-free mayo'])).toEqual([]);
+    expect(codes(['Egg and dairy free mayo'])).toEqual([]);
+    expect(codes(['Milk or egg free glaze'])).toEqual([]);
+    expect(codes(['Egg and tree nuts free mayo'])).toEqual([]);
+    expect(codes(['Egg or crustacean shellfish free glaze'])).toEqual([]);
+    expect(codes(['Gluten and dairy free bread'])).toEqual([]);
+    expect(codes(['Mayo without egg or dairy'])).toEqual([]);
+    expect(codes(['Gluten and dairy free wheat starch'])).toEqual(['wheat']);
+    expect(codes(['Egg and dairy free tahini'])).toEqual(['sesame']);
+    expect(codes(['Constructor-free tahini'])).toEqual(['sesame']);
+    expect(codes(['Gluten free bread', 'Dairy-free cheese', 'No nuts', 'Vegan mayo'])).toEqual([]);
+    expect(codes(['Rice_flour', 'Oat / milk'])).toEqual([]);
+  });
+
+  it('still suggests the allergens a qualifier does not rule out', () => {
+    expect(codes(['Egg-free brioche'])).toEqual(['wheat']);
+    expect(codes(['Spelt flour'])).toEqual(['wheat']);
+    expect(codes(['Free-range eggs'])).toEqual(['egg']);
+    expect(codes(['Gluten-free wheat starch'])).toEqual(['wheat']);
+    expect(codes(['Lactose-free milk'])).toEqual(['milk']);
+    expect(codes(['Plant-based cheddar cheese'])).toEqual([]);
+  });
+
+  it('suggests each supported allergen when its own name is the ingredient', () => {
+    for (const code of [
+      'milk',
+      'egg',
+      'fish',
+      'crustacean shellfish',
+      'nuts',
+      'peanut',
+      'wheat',
+      'soy',
+      'sesame',
+    ])
+      expect(codes([code])).toEqual([code]);
+  });
+});
+
+describe('pruneStaleAllergens', () => {
+  it('drops a word-match suggestion once every ingredient that suggested it is gone', () => {
+    expect(
+      pruneStaleAllergens(
+        {
+          alg: ['crustacean shellfish', 'milk', 'egg'],
+          aiAlg: ['crustacean shellfish', 'milk', 'egg'],
+          sources: { 'crustacean shellfish': ['Shrimp'], milk: ['Butter', 'Cheese'] },
+        },
+        ['cheese', 'Rice'],
+      ),
+    ).toEqual({ alg: ['milk', 'egg'], aiAlg: ['milk', 'egg'], sources: { milk: ['cheese'] } });
+  });
+
+  it('keeps allergens the owner typed or already reviewed', () => {
+    expect(
+      pruneStaleAllergens({ alg: ['milk'], aiAlg: [], sources: { milk: ['Butter'] } }, []),
+    ).toEqual({ alg: ['milk'], aiAlg: [], sources: {} });
+  });
+});
+
+describe('keepSuggestionMarkers', () => {
+  const draft = (allergens: DishForm['allergens']) =>
+    dishFromManualDraft({
+      manual_fields: manualSaveCommand(
+        { ...emptyManualDish(), name: 'Fictional prawn bowl', allergens },
+        1,
+        '00000000-0000-4000-8000-000000000021',
+      ).fields,
+    } as Parameters<typeof dishFromManualDraft>[0]);
+
+  it('reopens a saved proposed allergen tagged and still needing review', () => {
+    const restored = draft({ status: 'proposed', items: ['crustacean shellfish', 'milk'] });
+    expect(restored).toMatchObject({ aiAlg: ['crustacean shellfish', 'milk'], aiUsed: true });
+    const previous = {
+      ...emptyManualDish(),
+      allergens: {
+        status: 'proposed' as const,
+        items: ['crustacean shellfish' as const, 'milk' as const],
+      },
+      aiAlg: ['crustacean shellfish'],
+      allergenSources: { 'crustacean shellfish': ['Shrimp'] },
+      aiUsed: true,
+    };
+    // Only the item that was a suggestion keeps its marker; the owner-typed one stays reviewed.
+    expect(keepSuggestionMarkers(previous, restored)).toMatchObject({
+      allergens: { status: 'proposed', items: ['crustacean shellfish', 'milk'] },
+      aiAlg: ['crustacean shellfish'],
+      allergenSources: { 'crustacean shellfish': ['Shrimp'] },
+      aiUsed: true,
+    });
+  });
+
+  it('keeps no marker once the saved list is confirmed', () => {
+    const restored = draft({ status: 'confirmed', items: ['milk'] });
+    expect(
+      keepSuggestionMarkers({ ...emptyManualDish(), aiAlg: ['milk'], aiUsed: true }, restored)
+        .aiAlg,
+    ).toEqual([]);
+  });
+});
+
+describe('gluten and shellfish', () => {
+  it('stay unmapped but tell the owner what to add instead', () => {
+    expect(allergenFromLabel('Gluten')).toBeNull();
+    expect(allergenFromLabel('Shellfish')).toBeNull();
+    expect(unsupportedAllergenMessage(' Gluten ')).toMatch(/If the dish contains wheat, add wheat/);
+    expect(unsupportedAllergenMessage('shellfish')).toMatch(/add crustacean shellfish/);
+    expect(unsupportedAllergenMessage('Celery')).toBe(
+      '“Celery” isn’t a supported allergen. Use milk, egg, fish, crustacean shellfish, nuts, peanut, wheat, soy or sesame.',
+    );
+  });
+
+  it('notes ingredients that point to an allergen without a supported code', () => {
+    expect(unsupportedAllergenNotes(['Pearl barley', 'Mussels'])).toEqual([
+      '“Pearl barley” may contain gluten that isn’t wheat. Only wheat is a supported allergen; add it if the dish has wheat.',
+      '“Mussels” may be shellfish that isn’t a crustacean. Only crustacean shellfish (shrimp, crab, lobster) is supported.',
+    ]);
+    expect(unsupportedAllergenNotes(['Shrimp', 'Rice', 'Oats'])).toEqual([]);
+    expect(
+      unsupportedAllergenNotes([
+        'Gluten-free wheat starch',
+        'Shellfish-free seasoning',
+        'Crustacean shellfish',
+      ]),
+    ).toEqual([]);
+    expect(allergensFromIngredients(['Mussels', 'Barley']).map((f) => f.allergen)).toEqual([]);
+  });
+});
+
+describe('ingredientsFromDescription', () => {
+  it('splits on commas and joining words and drops leading filler', () => {
+    expect(
+      ingredientsFromDescription(
+        'Grilled chicken, basil pesto and cherry tomatoes with parmesan. Served on sourdough.',
+      ),
+    ).toEqual(['Grilled chicken', 'basil pesto', 'cherry tomatoes', 'parmesan', 'sourdough']);
+    expect(
+      ingredientsFromDescription('Sourdough loaf served with whipped butter and sea salt'),
+    ).toEqual(['Sourdough loaf', 'whipped butter', 'sea salt']);
+  });
+
+  it('skips negations, choices, prices and sentence-like parts', () => {
+    expect(
+      ingredientsFromDescription(
+        'Noodles with spring onions. No peanuts, optional chili oil, add egg +$2, rice or fries. A family recipe loved by everyone since 1990.',
+      ),
+    ).toEqual(['Noodles', 'spring onions']);
+  });
+
+  it('does not turn scoped negations, choices or standalone descriptions into ingredients', () => {
+    for (const description of [
+      'Contains no peanuts, almonds, or sesame.',
+      'Rice with optional peanuts and almonds.',
+      'Rice with sauce (without milk and eggs).',
+      'Optional toppings: peanuts and almonds',
+      'Can be made without:\npeanuts and almonds',
+      'Perfect for sharing.',
+    ]) {
+      expect(ingredientsFromDescription(description)).toEqual([]);
+    }
+  });
+
+  it('never repeats an ingredient already listed, in any case or as part of a phrase', () => {
+    expect(
+      ingredientsFromDescription('Smashed avocado on sourdough, Lime', ['avocado', 'lime']),
+    ).toEqual(['sourdough']);
+    expect(ingredientsFromDescription('Tofu, tofu, TOFU')).toEqual(['Tofu']);
+    expect(ingredientsFromDescription('Ingredients:\nTofu and lime')).toEqual(['Tofu', 'lime']);
+    expect(ingredientsFromDescription('')).toEqual([]);
+  });
 });
 
 describe('reviewCorrection', () => {
+  it('records rejection of every description proposal even when scanned items remain unchanged', () => {
+    const item = firstItem();
+    const described = {
+      ...item,
+      effective: { ...item.effective, description: 'Rice with almonds', ingredients: ['Rice'] },
+    };
+    const form = dishFromReviewItem(EXTRACTION_ID, described);
+    expect(form.aiIng).toEqual(['almonds']);
+    form.ingredients = { status: 'confirmed', items: ['Rice'] };
+    form.aiIng = [];
+    expect(reviewCorrection(described, form)?.ingredients).toEqual(['Rice']);
+  });
+
   it('saves proposed facts without leaking editor AI display markers into the command', () => {
     const form = {
       ...emptyManualDish(),
@@ -113,6 +418,20 @@ describe('reviewCorrection', () => {
     expect(reloaded.allergens).toEqual(form.allergens);
     expect(reloaded.photoId).toBe(form.photoId);
   });
+  it('saves owner-chosen dietary codes and explicitly clears them after reload', () => {
+    const original = firstItem();
+    const form = dishFromReviewItem(EXTRACTION_ID, original);
+    expect(form).not.toHaveProperty('dietary');
+    form.dietary = ['vegan', 'gluten-free'];
+    expect(reviewCorrection(original, form)).toEqual({ dietary: ['vegan', 'gluten-free'] });
+    const saved = { ...original, effective: { ...original.effective, dietary: form.dietary } };
+    const reloaded = dishFromReviewItem(EXTRACTION_ID, saved);
+    expect(reloaded.dietary).toEqual(['vegan', 'gluten-free']);
+    expect(reviewCorrection(saved, reloaded)).toBeNull();
+    reloaded.dietary = [];
+    expect(reviewCorrection(saved, reloaded)).toEqual({ dietary: [] });
+  });
+
   it('sends only the fields the owner changed', () => {
     const item = firstItem();
     const form = dishFromReviewItem(EXTRACTION_ID, item);
@@ -201,6 +520,10 @@ describe('manual dishes', () => {
       ingredients: { status: 'confirmed', items: ['Carrot'] },
       allergens: { status: 'confirmed', items: ['milk'] },
     });
+    const commandId = crypto.randomUUID();
+    const edited = { ...form, name: 'Updated soup' };
+    expect(manualSaveCommand(edited, 2, commandId).fields).not.toHaveProperty('dietary');
+    expect(manualSaveCommand({ ...edited, dietary: [] }, 2, commandId).fields.dietary).toEqual([]);
   });
 });
 
@@ -364,5 +687,32 @@ describe('optional photo-bound plate size from Screen 9', () => {
     );
     expect(command.fields).not.toHaveProperty('portionCalibration');
     expect(command.fields.servingSize).toBe(size);
+  });
+});
+
+describe('allergenFromLabel', () => {
+  it('maps typed names and the Figma icon names to the supported codes', () => {
+    expect(allergenFromLabel('Gluten')).toBeNull();
+    expect(allergenFromLabel(' wheat ')).toBe('wheat');
+    expect(allergenFromLabel('Soya')).toBe('soy');
+    expect(allergenFromLabel('Peanuts')).toBe('peanut');
+    expect(allergenFromLabel('Crustacean')).toBe('crustacean shellfish');
+    expect(allergenFromLabel('Tree  nuts')).toBe('nuts');
+    expect(allergenFromLabel('Dairy')).toBe('milk');
+    expect(allergenFromLabel('Eggs')).toBe('egg');
+  });
+
+  it('has no code for allergens outside the supported list', () => {
+    for (const name of [
+      'Celery',
+      'Mustard',
+      'Lupins',
+      'Shellfish',
+      'Sulphites',
+      'constructor',
+      '__proto__',
+      '',
+    ])
+      expect(allergenFromLabel(name)).toBeNull();
   });
 });

@@ -260,6 +260,12 @@ def create_app(settings=None, *, source_reader=None, runner=run_extraction):
             retain_artifacts=False,
         )
 
+    from .ingredient_icon_service import register_ingredient_routes
+    register_ingredient_routes(app, authorized=lambda request: hmac.compare_digest(
+        request.headers.get("authorization", "").encode("utf-8"),
+        ("Bearer " + settings.secret).encode("ascii"),
+    ), reply=reply)
+
     @app.get("/health")
     def health():
         return reply({"status": "ok", "service": "menu-extraction", "environment": settings.environment})

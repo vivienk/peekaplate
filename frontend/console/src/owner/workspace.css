@@ -53,22 +53,48 @@
   font-size: var(--pp-font-size-small);
   line-height: var(--pp-line-height-small);
 }
-/* Preserve the authored mobile stack; desktop panels stay available during central scrolling. */
-@media (min-width: 1200px) {
+/* PR172 places the live AI beside the report above the tablet breakpoint. */
+@media (min-width: 901px) {
   .owner-workspace .owner-shell {
+    flex-wrap: nowrap;
     height: 100dvh;
     min-height: 0;
     overflow: hidden;
   }
   .owner-workspace .owner-sidebar,
-  .owner-workspace .owner-main,
-  .owner-workspace .owner-ai {
+  .owner-workspace .owner-main {
     height: 100%;
     min-height: 0;
     overflow-y: auto;
     box-sizing: border-box;
   }
+  .owner-workspace .owner-ai {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
   .owner-workspace .owner-topbar {
+    flex-shrink: 0;
+  }
+  .owner-workspace .owner-sidebar {
+    flex-basis: 260px;
+  }
+  .owner-workspace .owner-main {
+    flex: 1 1 0;
+  }
+  .owner-workspace .owner-ai {
+    flex: 0 0 360px;
+    border-top: 0;
+    border-left: 1px solid var(--pp-role-outline-variant);
+    overflow: hidden;
+  }
+  .owner-workspace .owner-ai__body {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .owner-workspace .owner-ai__head,
+  .owner-workspace .owner-ai__composer {
     flex-shrink: 0;
   }
 }
@@ -77,11 +103,117 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--pp-space-16);
 }
-.owner-workspace .card,
 .owner-workspace .note {
   padding: var(--pp-space-16);
   border: 1px solid var(--pp-role-outline);
   border-radius: var(--pp-radius-12);
+}
+
+/* Match the PR172 reference shell without importing its synthetic application. */
+.owner-workspace .owner-sidebar {
+  background: color-mix(in srgb, var(--pp-color-white) 48%, transparent);
+  gap: 22px;
+  padding-top: 22px;
+}
+.owner-workspace .owner-brand {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  column-gap: var(--pp-space-12);
+  row-gap: 0;
+  padding: 0 var(--pp-space-8);
+}
+.owner-workspace .owner-brand__row {
+  display: contents;
+}
+.owner-workspace .owner-brand__row img {
+  grid-row: 1 / 3;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--pp-radius-12);
+}
+.owner-workspace .owner-brand__name {
+  color: var(--pp-role-on-surface);
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: var(--pp-font-weight-semibold);
+}
+.owner-workspace .owner-brand__sub {
+  grid-column: 2;
+  font-size: 13px;
+  line-height: 18px;
+}
+.owner-workspace .owner-identity {
+  margin: 0 var(--pp-space-4);
+  padding: var(--pp-space-12) 14px;
+  box-shadow: none;
+}
+.owner-workspace .owner-nav-label {
+  padding: var(--pp-space-6) 14px;
+  margin-bottom: -22px;
+  font-weight: var(--pp-font-weight-regular);
+}
+.owner-workspace .owner-nav__item {
+  text-align: left;
+  gap: var(--pp-space-8);
+}
+.owner-workspace .owner-nav__item[aria-current="page"]::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--pp-radius-full);
+  background: var(--pp-color-orange-500);
+}
+.owner-workspace .owner-chip {
+  background: var(--pp-color-orange-50);
+}
+.owner-workspace .owner-content {
+  padding-top: 0;
+}
+.owner-workspace .owner-ai {
+  background: var(--pp-role-surface-container);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.owner-workspace .owner-ai__title h2 {
+  font-size: 14px;
+}
+.owner-workspace .owner-ai__icon {
+  background: transparent;
+  color: var(--pp-color-orange-700);
+}
+.owner-workspace .owner-ai .owner-chip {
+  background: color-mix(in srgb, var(--pp-color-black) 6%, transparent);
+  font-size: 11.5px;
+  padding: 3px 11px;
+  overflow-wrap: anywhere;
+}
+.owner-workspace .owner-ai__input {
+  font-size: 12.5px;
+  min-height: 36px;
+  background: var(--pp-color-white);
+}
+.owner-workspace .owner-ai__send {
+  width: 32px;
+  height: 32px;
+}
+.owner-workspace .owner-ai__composer {
+  padding: var(--pp-space-12) var(--pp-space-16);
+}
+/* Period/freshness facts remain visible, without two oversized alert cards. */
+.owner-workspace .owner-overview > .pagehead {
+  margin-bottom: 0;
+}
+.owner-workspace .owner-overview > .note {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.owner-workspace .owner-overview .kpi .v {
+  overflow-wrap: anywhere;
 }
 .owner-workspace .scrollx {
   overflow-x: auto;
@@ -102,4 +234,88 @@
 }
 .owner-workspace .eyebrow {
   font-size: var(--pp-font-size-small);
+}
+
+@media (min-width: 901px) and (max-width: 1200px) {
+  .owner-workspace .owner-sidebar {
+    flex-basis: 76px;
+    padding-inline: var(--pp-space-12);
+  }
+  .owner-workspace .owner-ai {
+    flex-basis: 320px;
+  }
+  .owner-workspace .owner-brand {
+    display: flex;
+    justify-content: center;
+    padding: 0;
+  }
+  .owner-workspace .owner-brand__name,
+  .owner-workspace .owner-brand__sub,
+  .owner-workspace .owner-identity,
+  .owner-workspace .owner-nav-label,
+  .owner-workspace .owner-nav-hint,
+  .owner-workspace .owner-nav__text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .owner-workspace .owner-nav__item {
+    position: relative;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .owner-workspace .owner-nav__item > img,
+  .owner-workspace .owner-nav__item[aria-current="page"]::after {
+    position: absolute;
+    right: 3px;
+  }
+}
+
+@media (max-width: 900px) {
+  .owner-workspace .owner-shell {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+  .owner-workspace .owner-sidebar {
+    flex: none;
+    border-right: 0;
+  }
+  .owner-workspace .owner-ask-ai {
+    flex: none;
+  }
+  .owner-workspace .scrim {
+    position: fixed;
+    inset: 0;
+    background: color-mix(in srgb, var(--pp-color-gray-900) 35%, transparent);
+    z-index: 40;
+  }
+  .owner-workspace .drawer-p {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(480px, 100vw);
+    display: flex;
+    flex-direction: column;
+    background: var(--pp-role-surface);
+    z-index: 41;
+  }
+  .owner-workspace .owner-ai-drawer__close {
+    padding: var(--pp-space-8) var(--pp-space-16) 0;
+    text-align: right;
+  }
+  .owner-workspace .drawer-p > .owner-ai {
+    flex: 1 1 0;
+    min-height: 0;
+    border: 0;
+  }
+  .owner-workspace .drawer-p .owner-ai__body {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .owner-workspace .drawer-p .owner-ai__head,
+  .owner-workspace .drawer-p .owner-ai__composer {
+    flex-shrink: 0;
+  }
 }

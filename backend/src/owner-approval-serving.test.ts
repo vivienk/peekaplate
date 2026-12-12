@@ -8,9 +8,10 @@ import {
 } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
+import { loadApprovedDishSources } from './bundle-producer/repository';
 import { type DishEvent, replayDish } from './dish-command';
 import { approveDishDraftAtomic } from './index';
-import { saveOwnerDishDraft } from './owner-menu';
+import { saveOwnerDishDraft, verifyOwnerDish } from './owner-menu';
 import { saveCandidateReviewCommand } from './review-command';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -39,7 +40,16 @@ const plate: PlateCalibration = {
   boundary: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
   confirmed: true,
 };
-type ServingEvidence = { legacySize: string; count?: number | null; calibrated?: boolean };
+type ServingEvidence = {
+  legacySize: string;
+  count?: number | null;
+  calibrated?: boolean;
+  primaryStatus?: 'verified' | 'not_verified' | 'rejected';
+  alternateStatus?: 'verified' | 'not_verified' | 'rejected';
+};
+const alternatePhotoId = id(8);
+const alternatePhotoHash = 'b'.repeat(64);
+const alternatePhoto = { photoId: alternatePhotoId, sourcePhotoId: photoId };
 
 // Exercise the real approval, revision creation and replay functions. Only PostgreSQL I/O is
 // replaced, so the same freshness checks and facts passed to event/projection writes execute.
@@ -95,12 +105,14 @@ function database(origin: 'manual' | 'extracted', evidence: ServingEvidence) {
       return { rows: [] };
     if (sql.includes('FROM app_private.staff_membership'))
       return { rows: [{ permission: 'owner' }] };
-    if (sql.startsWith('SELECT request_hash, result')) {
+    if (/^SELECT request_hash,\s*result/.test(sql)) {
       const receipt = commands.get(params[2] as string);
       return { rows: receipt ? [receipt] : [] };
     }
     if (sql.startsWith('SELECT job_id FROM app_private.dish_drafts'))
       return { rows: [{ job_id: draft.job_id }] };
+    if (sql.startsWith('SELECT published_dish_id, price_amount::text')) return { rows: [] };
+    if (sql.startsWith('SELECT d.published_dish_id, c.review_status')) return { rows: [] };
     if (sql.includes('FROM app_private.menu_ingestion_jobs'))
       return {
         rows: [
@@ -130,6 +142,26 @@ function database(origin: 'manual' | 'extracted', evidence: ServingEvidence) {
         ],
       };
     if (sql.includes('FROM app_private.dish_draft_photo')) {
+      if (sql.includes('id = ANY')) {
+        expect(params.slice(0, 2)).toEqual([venue, draftId]);
+        const rows = (params[2] as string[]).flatMap((id) => {
+          if (![photoId, alternatePhotoId].includes(id)) return [];
+          const source_hash = id === photoId ? plate.source_sha256 : alternatePhotoHash;
+          const storage_key = `menu-assets/${venue}/${id}/${source_hash}`;
+          const verification_status =
+            (id === photoId ? evidence.primaryStatus : evidence.alternateStatus) ?? 'verified';
+          return [
+            {
+              id,
+              source_hash,
+              storage_key,
+              promoted_storage_key: verification_status === 'verified' ? storage_key : null,
+              verification_status,
+            },
+          ];
+        });
+        return { rowCount: rows.length, rows };
+      }
       const selected = sql.includes('JOIN app_private.dish_drafts') ? params[1] : params[2];
       const rows = [photoId, id(8)].includes(selected as string)
         ? [
@@ -141,7 +173,28 @@ function database(origin: 'manual' | 'extracted', evidence: ServingEvidence) {
         : [];
       return { rowCount: rows.length, rows };
     }
+    if (sql.startsWith('SELECT dish_id, revision_id, name, description, approved_facts')) {
+      const revision = events[0]?.payload as {
+        dishId: string;
+        revisionId: string;
+        name: string;
+        description: string;
+      };
+      return {
+        rows: [
+          {
+            dish_id: revision.dishId,
+            revision_id: revision.revisionId,
+            name: revision.name,
+            description: revision.description,
+            approved_facts: approvedFacts,
+          },
+        ],
+      };
+    }
     if (sql.includes('FROM app_private.dish_current')) return { rows: [] };
+    if (sql.startsWith('SELECT coalesce(max(version),0)+1 AS version'))
+      return { rows: [{ version: 1 }] };
     if (sql.startsWith('INSERT INTO app_private.es_event')) {
       if (!sql.includes("'dish.revision.created'")) return { rows: [] };
       events.push({
@@ -186,6 +239,10 @@ function database(origin: 'manual' | 'extracted', evidence: ServingEvidence) {
       draft.verification_status = 'not_verified';
       return { rows: [] };
     }
+    if (sql.startsWith('UPDATE app_private.dish_drafts SET verification_status=$1')) {
+      draft.verification_status = params[0] as string;
+      return { rows: [structuredClone(draft)] };
+    }
     if (sql.startsWith('UPDATE app_private.dish_drafts')) {
       draft.review_status = 'accepted';
       return { rows: [{ ...draft, published_dish_id: params[1] }] };
@@ -213,6 +270,114 @@ function database(origin: 'manual' | 'extracted', evidence: ServingEvidence) {
     facts: () => approvedFacts,
   };
 }
+
+describe.each(['manual', 'extracted'] as const)('%s alternate captured photo', (origin) => {
+  async function saveSelection(db: ReturnType<typeof database>, selection: typeof alternatePhoto) {
+    if (origin === 'manual') {
+      return saveOwnerDishDraft(db.client, actor, venue, draftId, {
+        commandId: id(10),
+        expectedVersion: 1,
+        fields: { ...db.draft.manual_fields!, alternatePhoto: selection },
+      });
+    }
+    return saveCandidateReviewCommand(db.client, actor, venue, extractionId, candidateId, {
+      commandId: id(10),
+      expectedVersion: 1,
+      action: 'correct',
+      corrected: { alternate_photo: selection },
+    });
+  }
+
+  it('binds the alternate approved hash through the canonical revision and replay', async () => {
+    const db = database(origin, { legacySize: '2', calibrated: true });
+    await saveSelection(db, alternatePhoto);
+    const approved = await db.approve(false);
+    const facts = {
+      photoId,
+      alternatePhoto: { photoId: alternatePhotoId, sha256: alternatePhotoHash },
+    };
+    expect(approved.publishedRevision.facts).toMatchObject(facts);
+    expect(db.facts()).toMatchObject(facts);
+    expect(replayDish(db.events)?.facts).toMatchObject(facts);
+    const dishId = approved.publishedRevision.dishId;
+    const sources = await loadApprovedDishSources(db.client, venue, [dishId]);
+    expect(sources.get(dishId)).toMatchObject({
+      approvedPhotoId: photoId,
+      approvedAlternatePhoto: facts.alternatePhoto,
+    });
+  });
+
+  it('clears an inherited alternate when switching the primary photo', async () => {
+    const db = database(origin, { legacySize: '2', calibrated: true });
+    await saveSelection(db, alternatePhoto);
+    if (origin === 'manual') {
+      const fields = { ...db.draft.manual_fields!, photoId: alternatePhotoId };
+      delete fields.alternatePhoto;
+      delete fields.portionCalibration;
+      await saveOwnerDishDraft(db.client, actor, venue, draftId, {
+        commandId: id(11),
+        expectedVersion: 2,
+        fields,
+      });
+    } else {
+      await saveCandidateReviewCommand(db.client, actor, venue, extractionId, candidateId, {
+        commandId: id(11),
+        expectedVersion: 2,
+        action: 'correct',
+        corrected: { photo_id: alternatePhotoId },
+      });
+    }
+    const approved = await db.approve(false);
+    expect(approved.publishedRevision.facts?.photoId).toBe(alternatePhotoId);
+    expect(approved.publishedRevision.facts).not.toHaveProperty('alternatePhoto');
+  });
+
+  it('rejects a stale source selection at canonical approval', async () => {
+    const db = database(origin, { legacySize: '2', calibrated: true });
+    const stale = { ...alternatePhoto, sourcePhotoId: id(99) };
+    if (origin === 'manual') Object.assign(db.draft.manual_fields!, { alternatePhoto: stale });
+    else Object.assign(db.corrected, { alternate_photo: stale });
+    await expect(db.approve()).rejects.toMatchObject({ code: 'alternate_photo_mismatch' });
+    expect(db.events).toHaveLength(0);
+  });
+
+  it('rejects an alternate that has not been verified and promoted', async () => {
+    const db = database(origin, {
+      legacySize: '2',
+      calibrated: true,
+      alternateStatus: 'not_verified',
+    });
+    await expect(saveSelection(db, alternatePhoto)).rejects.toMatchObject({
+      code: 'alternate_photo_mismatch',
+    });
+  });
+
+  it('rechecks photo approval when a saved alternate has since been rejected', async () => {
+    const evidence: ServingEvidence = { legacySize: '2', calibrated: true };
+    const db = database(origin, evidence);
+    await saveSelection(db, alternatePhoto);
+    evidence.alternateStatus = 'rejected';
+    await expect(db.approve(false)).rejects.toMatchObject({ code: 'alternate_photo_mismatch' });
+    expect(db.events).toHaveLength(0);
+  });
+
+  it('saves the alternate before primary promotion and verifies the dish only afterward', async () => {
+    const evidence: ServingEvidence = {
+      legacySize: '2',
+      calibrated: true,
+      primaryStatus: 'not_verified',
+    };
+    const db = database(origin, evidence);
+    await saveSelection(db, alternatePhoto);
+    const verify = () =>
+      verifyOwnerDish(db.client, actor, venue, draftId, id(12), true, db.draft.draft_version);
+    await expect(verify()).rejects.toMatchObject({ code: 'alternate_photo_mismatch' });
+    evidence.primaryStatus = 'verified';
+    await expect(verify()).resolves.toMatchObject({ draft: { verification_status: 'verified' } });
+    const approved = await db.approve();
+    expect(approved.publishedRevision.facts?.alternatePhoto?.photoId).toBe(alternatePhotoId);
+  });
+});
 
 describe.each(['manual', 'extracted'] as const)(
   '%s legacy serving count at explicit approval',

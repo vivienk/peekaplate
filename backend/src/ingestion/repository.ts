@@ -1,5 +1,9 @@
 import type { StructuredDishDraft } from '@peekaplate/contracts';
-import { placeholderLabels, recordArtworkPlaceholders } from '../ingredient-artwork-placeholders';
+import {
+  placeholderLabels,
+  queueArtworkGeneration,
+  recordArtworkPlaceholders,
+} from '../ingredient-artwork-placeholders';
 
 export type DatabaseClient = {
   query<R = Record<string, unknown>>(
@@ -428,6 +432,8 @@ export async function persistExtractedDrafts(
       jobId: params.jobId,
       labels: placeholderLabels(params.drafts),
     });
+    // New labels wake the scheduled icon generator; the owner still approves every icon.
+    await queueArtworkGeneration(client, params.tenantId, placeholderCount);
 
     // 5. Finalize job status and release lease
     const completionResult = await client.query(
@@ -599,7 +605,7 @@ export async function listDishDrafts(
     await client.query("SELECT set_config('app.tenant_id', $1, true);", [params.tenantId]);
     const result = await client.query<DishDraftRow>(
       `SELECT * FROM app_private.dish_drafts
-       WHERE tenant_id = $1
+       WHERE tenant_id = $1 AND NOT preview_only
          AND ($2::text IS NULL OR review_status = $2)
          AND ($3::uuid IS NULL OR job_id = $3)
        ORDER BY created_at DESC, draft_index ASC;`,

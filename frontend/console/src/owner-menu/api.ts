@@ -26,6 +26,7 @@ import {
   PreparedMenusSchema,
   type PublishMenu,
   PublishMenuSchema,
+  parsePortionFailureReason,
   RestaurantProfileResponseSchema,
   RestaurantSetupSchema,
   type ReviewCandidateCommand,
@@ -41,6 +42,8 @@ import {
   type VerifyDishDraft,
   VerifyDishDraftSchema,
 } from '@peekaplate/contracts';
+import { PublicPortionSchema } from '@peekaplate/contracts/portion';
+import type { PortionSurface } from '@peekaplate/ui/portion-surface';
 import { PRODUCTION_OWNER_API_ORIGIN, readWorkspaceApiBase } from '../owner/api-origin';
 
 export type SourceType = 'pdf' | 'photo';
@@ -141,6 +144,9 @@ export type OwnerMenuClientOptions = {
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
 export const MAX_FILE_BYTES = 12_000_000;
+// Covers the server's 320s portion-processing deadline (30s container start + 180s segmentation
+// + delivery) plus a client-side margin so the browser does not abort mid-flight.
+export const PORTION_TIMEOUT_MS = 340_000;
 
 export function newCommandId(): string {
   return crypto.randomUUID();
@@ -237,6 +243,32 @@ const group = (body: unknown): UploadGroup => {
   return value;
 };
 
+function portionReview(body: unknown, draftId: string, photoId: string) {
+  const record = field(body, 'portionReview') as Record<string, unknown>;
+  if (
+    (record?.status !== 'needs_review' && record?.status !== 'failed') ||
+    record.dish_id !== draftId ||
+    record.draft_revision_id !== photoId
+  )
+    throw new Error('portion review identity');
+  if (
+    record.status === 'needs_review' &&
+    (typeof record.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(record.reviewToken))
+  )
+    throw new Error('portion review token');
+  return {
+    status: record.status,
+    ...(record.status === 'failed'
+      ? { failureReason: parsePortionFailureReason(record.failureReason) }
+      : {}),
+    approved: record.approved === true,
+    hasRelief:
+      PublicPortionSchema.safeParse(record.portion).data?.layers.some((layer) => !!layer.relief) ===
+      true,
+    reviewToken: typeof record.reviewToken === 'string' ? record.reviewToken : undefined,
+  };
+}
+
 export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
   const base = readWorkspaceApiBase(options.baseUrl);
   if (!base) throw new OwnerMenuApiError(0, 'invalid_api_origin');
@@ -253,15 +285,16 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       headers?: Record<string, string>;
       upload?: boolean;
       blob?: boolean;
+      timeoutMs?: number;
     },
     parse: (body: unknown) => T,
   ): Promise<T> {
     const token = await options.getToken();
     if (options.signal?.aborted) throw new OwnerMenuApiError(0, 'aborted');
     if (!token) throw new OwnerMenuApiError(401, 'unauthorized');
-    const limit = init.upload
-      ? (options.uploadTimeoutMs ?? 120_000)
-      : (options.timeoutMs ?? 30_000);
+    const limit =
+      init.timeoutMs ??
+      (init.upload ? (options.uploadTimeoutMs ?? 120_000) : (options.timeoutMs ?? 30_000));
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -482,7 +515,7 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         (body) => {
           if (
             !(body instanceof Blob) ||
-            !['image/png', 'image/jpeg'].includes(body.type) ||
+            !['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(body.type) ||
             !body.size ||
             body.size > MAX_FILE_BYTES
           )
@@ -533,55 +566,122 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       );
     },
     // Generated 2.5D artifacts remain private and needs-review; these methods never publish.
-    async generateDraftPortion(venueId: string, draftId: string, photoId: string) {
+    async generateDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      useOriginalAngle = false,
+    ) {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${useOriginalAngle ? '?angle=original' : '?reference=generated'}`,
         ),
-        { method: 'POST', upload: true },
-        (body) => {
-          const record = field(body, 'portionReview') as Record<string, unknown>;
-          if (
-            !record ||
-            !['needs_review', 'failed'].includes(String(record.status)) ||
-            record.dish_id !== draftId ||
-            record.draft_revision_id !== photoId
-          )
-            throw new Error('portion review identity');
-          return {
-            status: record.status as 'needs_review' | 'failed',
-            approved: record.approved === true,
-          };
-        },
+        { method: 'POST', timeoutMs: PORTION_TIMEOUT_MS },
+        (body) => portionReview(body, draftId, photoId),
       );
     },
-    async approveDraftPortion(venueId: string, draftId: string, photoId: string) {
+    async readDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      automaticReference = false,
+    ) {
+      try {
+        return await request(
+          venuePath(
+            venueId,
+            `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${automaticReference ? '?reference=generated' : ''}`,
+          ),
+          { method: 'GET' },
+          (body) => portionReview(body, draftId, photoId),
+        );
+      } catch (error) {
+        if (
+          error instanceof OwnerMenuApiError &&
+          error.status === 404 &&
+          error.code === 'not_found'
+        )
+          return null;
+        throw error;
+      }
+    },
+    async approveDraftPortion(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+      surfaceReviewToken?: string,
+    ) {
       return request(
         venuePath(
           venueId,
           `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/approve`,
         ),
-        { method: 'POST' },
+        {
+          method: 'POST',
+          body: JSON.stringify({ expectedPortionSha256: reviewToken, surfaceReviewToken }),
+          headers: { 'Content-Type': 'application/json' },
+        },
         (body) => {
           if (field(body, 'approved') !== true) throw new Error('portion approval');
           return true;
         },
       );
     },
-    async readDraftPortionImage(venueId: string, draftId: string, photoId: string): Promise<Blob> {
+    async readDraftPortionSurface(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+      automaticReference = false,
+    ): Promise<PortionSurface> {
       return request(
         venuePath(
           venueId,
-          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image`,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}&surface=1`,
+        ),
+        { method: 'GET' },
+        (body) => {
+          const value = body as PortionSurface;
+          const portion = PublicPortionSchema.parse(value?.portion);
+          if (
+            value.reviewToken !== reviewToken ||
+            portion.dish_id !== draftId ||
+            portion.dish_revision_id !== photoId ||
+            !Array.isArray(value.layers) ||
+            value.layers.length !== portion.layers.length ||
+            value.layers.some(
+              (uri) =>
+                typeof uri !== 'string' ||
+                uri.length > 250000 ||
+                !/^data:image\/(?:svg\+xml|webp);base64,/.test(uri),
+            )
+          )
+            throw new Error('Invalid review surface');
+          return { portion, layers: value.layers, reviewToken };
+        },
+      );
+    },
+    async readDraftPortionImage(
+      venueId: string,
+      draftId: string,
+      photoId: string,
+      reviewToken: string,
+      automaticReference = false,
+    ): Promise<Blob> {
+      return request(
+        venuePath(
+          venueId,
+          `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}`,
         ),
         { method: 'GET', blob: true },
         (body) => {
           if (
             !(body instanceof Blob) ||
             body.size === 0 ||
-            body.size > 180_000 ||
-            body.type !== 'image/webp'
+            body.size > 260_000 ||
+            !['image/webp', 'image/svg+xml'].includes(body.type)
           )
             throw new Error('portion image');
           return body;
@@ -823,6 +923,7 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       draftId: string,
       photo: Blob,
       idempotencyKey: string,
+      previewOnly = false,
     ): Promise<DraftPhoto> {
       if (!['image/jpeg', 'image/png'].includes(photo.type))
         throw new OwnerMenuApiError(0, 'unsupported_media_type');
@@ -830,7 +931,10 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       if (photo.size === 0) throw new OwnerMenuApiError(0, 'invalid_request');
       if (!IDEMPOTENCY_KEY.test(idempotencyKey)) throw new OwnerMenuApiError(0, 'invalid_request');
       return request(
-        venuePath(venueId, `/drafts/${encodeURIComponent(draftId)}/photos`),
+        venuePath(
+          venueId,
+          `/drafts/${encodeURIComponent(draftId)}/photos${previewOnly ? '?purpose=preview' : ''}`,
+        ),
         {
           method: 'POST',
           upload: true,

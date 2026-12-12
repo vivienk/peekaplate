@@ -116,7 +116,9 @@ export function App({ ownerAnalysis }: { ownerAnalysis?: OwnerAnalysisConnection
   const [ed, setEd] = useState<EditState>({ step: 'list' });
   const [chatOpen, setChatOpen] = useState(false);
   const [threads, setThreads] = useState<Record<string, Message[]>>({ general: [], report: [] });
+  const [submittedSuggestions, setSubmittedSuggestions] = useState<Record<string, string[]>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busyKeyRef = useRef<string | null>(null);
   const [ctx, setCtx] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const idn = useRef(1);
@@ -140,12 +142,15 @@ export function App({ ownerAnalysis }: { ownerAnalysis?: OwnerAnalysisConnection
   };
   const setAct = (id: string, v: ActionState) => setActs((a) => ({ ...a, [id]: v }));
   const ask = (q: string, isKey?: boolean, tk = 'general') => {
+    if (busyKeyRef.current === tk) return;
     const key = isKey ? q : route(q) || 'cant';
     const text = isKey ? (QUESTIONS[q] ?? q) : q;
+    if (!text.trim()) return;
     setThreads((t) => ({
       ...t,
       [tk]: [...(t[tk] || []), { role: 'user', id: `u${idn.current++}`, text }],
     }));
+    busyKeyRef.current = tk;
     setBusyKey(tk);
     setTimeout(() => {
       const k = sim.scn === 'empty' ? 'empty' : key;
@@ -155,8 +160,16 @@ export function App({ ownerAnalysis }: { ownerAnalysis?: OwnerAnalysisConnection
           ...t,
           [tk]: [...(t[tk] || []), { role: 'ai', id: `a${idn.current++}`, ans: answer }],
         }));
-      setBusyKey(null);
+      if (busyKeyRef.current === tk) busyKeyRef.current = null;
+      setBusyKey((current) => (current === tk ? null : current));
     }, 800);
+  };
+  const markSuggestionSubmitted = (tk: string, key: string) => {
+    setSubmittedSuggestions((prev) => {
+      const existing = prev[tk] || [];
+      if (existing.includes(key)) return prev;
+      return { ...prev, [tk]: [...existing, key] };
+    });
   };
   const askInsight = (id: string) => {
     setCtx(id);
@@ -177,6 +190,8 @@ export function App({ ownerAnalysis }: { ownerAnalysis?: OwnerAnalysisConnection
   const chatFor = (tk: string): Chat => ({
     msgs: threads[tk] || [],
     busy: busyKey === tk,
+    submittedSuggestions: new Set(submittedSuggestions[tk] || []),
+    onSuggestionSubmitted: (key) => markSuggestionSubmitted(tk, key),
     ask: (q, isKey) => {
       if (tk === 'report' && isKey && q.startsWith('ins:')) askInsight(q.slice(4));
       else ask(q, isKey, tk);
@@ -201,7 +216,7 @@ export function App({ ownerAnalysis }: { ownerAnalysis?: OwnerAnalysisConnection
     if (!m) return;
     setEd({
       step: 'form',
-      draft: { ...m, ing: [...m.ing], alg: [...m.alg] },
+      draft: { ...m, ing: [...m.ing], alg: [...m.alg], diet: [...m.diet] },
       origId: id,
       from: from || null,
     });
@@ -337,6 +352,9 @@ export function App({ ownerAnalysis }: { ownerAnalysis?: OwnerAnalysisConnection
     setMenu(initialMenu());
     setEd({ step: 'list' });
     setThreads({ general: [], report: [] });
+    setSubmittedSuggestions({});
+    busyKeyRef.current = null;
+    setBusyKey(null);
     setCtx(null);
     setSim({ scn: 'A' });
     setPage('welcome');
