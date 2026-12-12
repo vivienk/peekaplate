@@ -56,7 +56,7 @@ export function DishFormView({
   onReloadPortion,
 }: {
   ed: Extract<EditState, { step: 'form' | 'review' }>;
-  setEd: (e: EditState) => void;
+  setEd: (e: EditState, pendingAllergenCodes?: readonly string[]) => void;
   orig: MenuItem | null;
   cancel: () => void;
   toReview: () => void;
@@ -130,7 +130,19 @@ export function DishFormView({
   const [suggestionError, setSuggestionError] = useState('');
   const [algNote, setAlgNote] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
-  const set = (p: Partial<MenuItem>) => setEd({ ...ed, draft: { ...dr, ...p } });
+  const set = (p: Partial<MenuItem>) => {
+    const draft = { ...dr, ...p };
+    const { ingText, algText } = pendingText.current;
+    const pendingCodes = (detectAllergens?.([ingText, algText]) ?? [])
+      .map(({ allergen }) => allergen)
+      .filter(
+        (code) =>
+          draft.aiAlg.includes(code) &&
+          (draft.algFrom?.[code] || pendingAllergens.current.has(code)),
+      );
+    for (const code of pendingCodes) pendingAllergens.current.add(code);
+    setEd({ ...ed, draft }, pendingCodes);
+  };
   // Any AI suggestion needs a fresh review.
   const setAi = (p: Partial<MenuItem>) => set({ ...p, aiUsed: true, aiReviewed: false });
   const check = (d: MenuItem) => {
@@ -305,14 +317,14 @@ export function DishFormView({
   const addIng = () => {
     const item = ingText.trim();
     const found = newAllergens([item]);
-    const proposal = proposeAllergens(found, [item]);
-    // A suggestion shown before Add must survive the edit and follow its saved ingredient.
-    const pending = sourcesOf([item], [...pendingAllergens.current]);
-    for (const code of Object.keys(pending)) {
-      const sources = proposal.algFrom ?? dr.algFrom ?? {};
-      proposal.algFrom = { ...sources, [code]: [...new Set([...(sources[code] ?? []), item])] };
-    }
-    const added = addTo('ing', ingText, () => setIngText(''), setIngError, ingText, proposal);
+    const added = addTo(
+      'ing',
+      ingText,
+      () => setIngText(''),
+      setIngError,
+      ingText,
+      proposeAllergens(found, [item]),
+    );
     if (added)
       setAlgNote(
         [

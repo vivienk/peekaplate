@@ -6693,3 +6693,7 @@ fish in “Salmon with vegan mayo”; the new browser case reproduced shellfish
 remaining after unsubmitted Shrimp was replaced with Rice. Scope qualifiers
 to phrases while preserving joined exclusions, and invalidate pending-source
 proposals on edits while retaining other support and reviewed declarations.
+
+### 2026-12-11 — PR #312 review regression (resolved)
+
+The workspace Chromium regression reproduced pending proposals disappearing on Add and on editing an unrelated ingredient or description. The editor now follows saved and pending support separately. The focused owner-workspace.spec.ts cases cover Add, removal, other edits and review before save.

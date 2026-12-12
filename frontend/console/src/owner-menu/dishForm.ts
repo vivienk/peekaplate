@@ -337,21 +337,23 @@ export function allergensFromIngredients(
 /**
  * Drops word-match allergen suggestions whose source ingredients are all gone (Sai, #299 review).
  * Only unreviewed suggestions with a recorded source are dropped; allergens the owner typed, AI
- * suggestions and reviewed allergens stay.
+ * suggestions and reviewed allergens stay. Pending text supports proposals without becoming a
+ * saved source.
  */
 export function pruneStaleAllergens(
   allergens: { alg: string[]; aiAlg: string[]; sources: Readonly<Record<string, string[]>> },
   ingredients: readonly string[],
+  pendingAllergenCodes: readonly string[] = [],
 ): { alg: string[]; aiAlg: string[]; sources: Record<string, string[]> } {
   const sources: Record<string, string[]> = {};
   const stale = new Set<string>();
-  for (const code of Object.keys(allergens.sources)) {
+  for (const code of new Set([...Object.keys(allergens.sources), ...pendingAllergenCodes])) {
     if (!allergens.aiAlg.includes(code)) continue;
     const left = ingredients.filter((item) =>
       allergensFromIngredients([item]).some((match) => match.allergen === code),
     );
     if (left.length) sources[code] = left;
-    else stale.add(code);
+    else if (!pendingAllergenCodes.includes(code)) stale.add(code);
   }
   return {
     alg: allergens.alg.filter((code) => !stale.has(code)),
