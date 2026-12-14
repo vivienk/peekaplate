@@ -6664,3 +6664,9 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+## 2026-12-15 auth-flow suite: deep-link test flakes under parallel load (LT-09)
+
+- Observed: `pnpm exec playwright test -c playwright.auth.config.ts` (default and `--workers=4`) failed `production deep links resume after sign-in and keep orientation through browser history` once per full run (visibility timeout / `page.goto: net::ERR_ABORTED`), 19–20 of 21 passing.
+- Not caused by LT-09: the same test failed the same way on a branch without the LT-09 change. With `--workers=2` and `--repeat-each=2` it passed every time.
+- Cause: not confirmed; likely the long multi-reload test competing with parallel workers for the single Vite dev server. No timeout or test was changed for it.

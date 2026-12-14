@@ -55,11 +55,17 @@ const apiBase = production === productionApi ? configuredApi : null;
 const aiEnabled = import.meta.env.VITE_OWNER_AI_ENABLED === 'true';
 const dishAssistanceEnabled = import.meta.env.VITE_OWNER_AI_DISH_ASSISTANCE_ENABLED === 'true';
 
+const SIGN_IN_TITLE = 'PeekaPlate · Owner sign in';
+
 function returnToSignIn() {
   if (!ownerPageForPath(window.location.pathname)) return;
   window.history.replaceState(window.history.state, '', OWNER_AUTH_PATH);
-  document.title = 'PeekaPlate · Owner sign in';
+  document.title = SIGN_IN_TITLE;
 }
+
+// owner-auth.html serves every owner page with the static sign-in title. A workspace URL is only
+// "sign in" once the form renders, so until then it reads as loading (LT-09).
+if (runtime && ownerPageForPath(window.location.pathname)) document.title = 'PeekaPlate · Loading';
 
 function LiveOwnerAuth({ auth }: { auth: OwnerAuthRuntime }) {
   const [owner, setOwner] = useState<SignedInOwner | null>(null);
@@ -293,10 +299,25 @@ function LiveOwnerAuth({ auth }: { auth: OwnerAuthRuntime }) {
       </Suspense>
     );
 
+  return <SignInForm auth={auth} message={message} onSignedIn={signedIn} />;
+}
+
+function SignInForm({
+  auth,
+  message,
+  onSignedIn,
+}: {
+  auth: OwnerAuthRuntime;
+  message: string;
+  onSignedIn: () => Promise<void>;
+}) {
+  useEffect(() => {
+    document.title = SIGN_IN_TITLE;
+  }, []);
   return (
     <>
       {message && <p role="alert">{message}</p>}
-      <OwnerAuth service={auth.service} onSignedIn={signedIn} onAccountCreated={signedIn} />
+      <OwnerAuth service={auth.service} onSignedIn={onSignedIn} onAccountCreated={onSignedIn} />
     </>
   );
 }
