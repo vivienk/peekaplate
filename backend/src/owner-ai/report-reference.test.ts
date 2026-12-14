@@ -545,7 +545,8 @@ it('binds the full retained history and keeps the ordinary date range capped', a
 
 it('answers the past-week dish-report prompt from the signed range and states what is available', async () => {
   const s = setup('production');
-  const signedAt = new Date('2026-11-30T05:58:00.000Z');
+  // Monday morning in San Francisco so last-week (Sun–Sat) and last-7 are distinct ranges.
+  const signedAt = new Date('2026-11-30T16:58:00.000Z');
   s.advance(signedAt.getTime() - start);
   s.env.OWNER_REPORT_DATE_RANGES_ENABLED = 'true';
   const current = ownerCompletedUtcWeek('last-week', signedAt);

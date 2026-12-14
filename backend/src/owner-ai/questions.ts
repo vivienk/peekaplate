@@ -10,6 +10,7 @@ import {
   type OwnerDishReport,
   ownerCompletedUtcWeek,
   ownerReportMidnight,
+  ownerReportTodayUtc,
   visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 
@@ -128,8 +129,7 @@ function useMatchingHistoricalWindow(
     return parts;
 
   const period = match[1];
-  const end = new Date(now);
-  end.setUTCHours(0, 0, 0, 0);
+  const end = ownerReportTodayUtc(now);
   const expected =
     period === 'yesterday'
       ? {
@@ -149,8 +149,7 @@ function useMatchingHistoricalWindow(
 
 function recordedWeeklyLeaders(report: OwnerDishReport, now: Date): Answer['points'] {
   const metadata = report.report_metadata;
-  const weekStart = new Date(now);
-  weekStart.setUTCHours(0, 0, 0, 0);
+  const weekStart = ownerReportTodayUtc(now);
   weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
   const { start_time, end_time } = metadata.date_window;
   if (

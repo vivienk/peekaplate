@@ -28,12 +28,12 @@ export const OwnerReportRangeRequestSchema = z
   );
 export type OwnerReportRangeRequest = z.infer<typeof OwnerReportRangeRequestSchema>;
 
-/** The Overview's completed-week presets. Both end before the current UTC day. */
+/** The Overview's completed-week presets. Both end before the current San Francisco day. */
 export function ownerCompletedUtcWeek(
   preset: 'last-week' | 'last-7',
   now: Date,
 ): OwnerReportRangeRequest {
-  const end = new Date(Math.floor(now.getTime() / UTC_DAY_MS) * UTC_DAY_MS);
+  const end = ownerReportTodayUtc(now);
   if (preset === 'last-week') end.setUTCDate(end.getUTCDate() - end.getUTCDay());
   return {
     start_time: new Date(end.getTime() - 7 * UTC_DAY_MS).toISOString(),
@@ -218,6 +218,14 @@ export function ownerReportMidnight(time: Date, dayOffset = 0): Date {
     dayFormat.formatToParts(candidate).find((part) => part.type === 'hour')?.value,
   );
   return new Date(candidate.getTime() - localHour * 3_600_000);
+}
+
+/** The restaurant's current San Francisco calendar day at 00:00:00.000Z for UTC-midnight range contracts. */
+export function ownerReportTodayUtc(time: Date): Date {
+  const parts = Object.fromEntries(
+    dayFormat.formatToParts(time).map((part) => [part.type, part.value]),
+  );
+  return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
 }
 export type OwnerReportSummary = z.infer<typeof OwnerReportSummarySchema>;
 

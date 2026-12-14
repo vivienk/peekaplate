@@ -3,6 +3,7 @@ import {
   type OwnerReportRangeRequest,
   OwnerReportRangeRequestSchema,
   ownerCompletedUtcWeek,
+  ownerReportTodayUtc,
 } from './owner-report';
 
 const dayMs = 86_400_000;
@@ -62,8 +63,7 @@ export function resolveOwnerQuestionPeriod(question: string, now: Date): OwnerQu
   if (!iso && !relative && !prefix && !prefixLeader) return null;
   if (!Number.isFinite(now.getTime())) return { kind: 'invalid' };
 
-  const today = new Date(now);
-  today.setUTCHours(0, 0, 0, 0);
+  const today = ownerReportTodayUtc(now);
   const tomorrow = shift(today, 1);
   const subject = text.slice(0, iso?.index ?? relative?.index ?? text.length).trimEnd();
   if (!subject || unfinishedPeriod.test(subject)) return { kind: 'invalid' };

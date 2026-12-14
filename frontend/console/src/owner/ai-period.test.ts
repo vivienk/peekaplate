@@ -112,4 +112,28 @@ describe('reporting period timezone consistency', () => {
     expect(periods.analysis).toContain('12:00:25');
     expect(periods.analysis).toContain('PST');
   });
+
+  it('matches clipped today ranges using the San Francisco business day across UTC midnight', async () => {
+    const { matchesQuestionRange } = await import('./OwnerWorkspace');
+    const report = {
+      summary: {
+        periods: {
+          current: {
+            start_time: '2026-11-30T00:00:00.000Z',
+            end_time: '2026-11-30T23:55:00.000Z',
+          },
+        },
+      },
+    } as Parameters<typeof matchesQuestionRange>[0];
+    const sfTodayRange = {
+      start_time: '2026-11-30T00:00:00.000Z',
+      end_time: '2026-12-01T00:00:00.000Z',
+    };
+    // 2026-12-01T00:01:00Z is still 2026-11-30 16:01 PST in San Francisco.
+    expect(matchesQuestionRange(report, sfTodayRange, new Date('2026-12-01T00:01:00Z'))).toBe(true);
+    // Once San Francisco rolls to 2026-12-01 at 08:00Z, 2026-11-30 is complete and cannot be clipped.
+    expect(matchesQuestionRange(report, sfTodayRange, new Date('2026-12-01T08:00:00Z'))).toBe(
+      false,
+    );
+  });
 });

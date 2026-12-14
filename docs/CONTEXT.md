@@ -13,7 +13,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "contracts",
       "status": "foundation",
-      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. Private portion failures use allowlisted stage codes with a generic legacy fallback. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
+      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. Private portion failures use allowlisted stage codes with a generic legacy fallback. Production San Francisco day reports permit positive single-session metrics under ADR 0019; ownerReportTodayUtc aligns Owner AI question periods and Overview presets on the San Francisco calendar day. Legacy scopes keep original privacy rules, missing denominators stay unavailable, and internal cohort counts stay private. Food and portion evidence remain revision-bound; serving size parses integer people counts with optional photo-bound calibration. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are signed with each foreground; model provenance binds approved composition and reference.",
       "paths": [
         "packages/contracts/src/index.ts",
         "packages/contracts/src/index.test.ts",
@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "0fbde8d9a472a6f7aa927243be16d6154385aa483ff076667dc00f1f172a43c1"
+      "sourceFingerprint": "cb9882ec4d4a16d79efdc17122359e65e3f3eba68ca623217cdb3d0211c33b1e"
     },
     {
       "id": "tokens",
@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "182ce759c9432c16c737443ba451a2b583cd9c099b40159db14fe3acc0348cce"
     },
     {
       "id": "backend",
@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "472760b3b4da56c41b4bd723b606f2fadebf7d03d4764bc33a0e4b5b851b2bf4"
     },
     {
       "id": "database",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "contracts",
+        "console",
+        "backend"
+      ],
+      "summary": "LT-02: Add shared ownerReportTodayUtc in owner-report contracts and use it across resolveOwnerQuestionPeriod, ownerCompletedUtcWeek, Overview date-range presets, OwnerWorkspace matchesQuestionRange, and Owner AI backend period checks so Owner AI and Overview agree on today in America/Los_Angeles.",
+      "files": [
+        "packages/contracts/src/owner-report.ts",
+        "packages/contracts/src/owner-question-period.ts",
+        "frontend/console/src/owner-dashboard/date-range.ts",
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "backend/src/owner-ai/questions.ts"
+      ],
+      "next": "Review LT-02 PR against develop and verify CI checks; production remains unchanged until merge and promotion."
     }
   ]
 }

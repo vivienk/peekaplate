@@ -81,15 +81,52 @@ describe('owner question period', () => {
     });
   });
 
-  it('uses UTC and preserves the remainder of a chart question', () => {
+  it('uses the San Francisco calendar day across UTC midnight and preserves chart intent', () => {
+    // 2026-12-01T00:01:00Z is 2026-11-30 16:01 PST in San Francisco.
     const nearUtcMidnight = new Date('2026-12-01T00:01:00Z');
     expect(resolveOwnerQuestionPeriod('Chart visits by dish TODAY?', nearUtcMidnight)).toEqual({
       kind: 'range',
       question: 'Chart visits by dish',
       range: {
-        start_time: '2026-12-01T00:00:00.000Z',
-        end_time: '2026-12-02T00:00:00.000Z',
+        start_time: '2026-11-30T00:00:00.000Z',
+        end_time: '2026-12-01T00:00:00.000Z',
       },
+    });
+    expect(
+      resolveOwnerQuestionPeriod('How many dish opens on 2026-12-01?', nearUtcMidnight),
+    ).toEqual({ kind: 'invalid' });
+    expect(resolveOwnerQuestionPeriod('How many dish opens past week?', nearUtcMidnight)).toEqual(
+      resolveOwnerQuestionPeriod('How many dish opens in the past 7 days?', nearUtcMidnight),
+    );
+
+    // Rolls over at San Francisco midnight (08:00Z in PST, 07:00Z in PDT).
+    expect(
+      resolveOwnerQuestionPeriod('How many dish opens today?', new Date('2026-12-01T07:59:00Z')),
+    ).toEqual({
+      kind: 'range',
+      question: 'How many dish opens',
+      range: { start_time: midnight('2026-11-30'), end_time: midnight('2026-12-01') },
+    });
+    expect(
+      resolveOwnerQuestionPeriod('How many dish opens today?', new Date('2026-12-01T08:00:00Z')),
+    ).toEqual({
+      kind: 'range',
+      question: 'How many dish opens',
+      range: { start_time: midnight('2026-12-01'), end_time: midnight('2026-12-02') },
+    });
+    expect(
+      resolveOwnerQuestionPeriod('How many dish opens today?', new Date('2026-07-02T06:59:00Z')),
+    ).toEqual({
+      kind: 'range',
+      question: 'How many dish opens',
+      range: { start_time: midnight('2026-07-01'), end_time: midnight('2026-07-02') },
+    });
+    expect(
+      resolveOwnerQuestionPeriod('How many dish opens today?', new Date('2026-07-02T07:00:00Z')),
+    ).toEqual({
+      kind: 'range',
+      question: 'How many dish opens',
+      range: { start_time: midnight('2026-07-02'), end_time: midnight('2026-07-03') },
     });
   });
 });

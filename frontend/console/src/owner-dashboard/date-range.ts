@@ -2,7 +2,7 @@
 // is a list of calendar days, and `toUtcWindow` turns it into a half-open window (start included,
 // end excluded) for the report request. "Last N days" ends yesterday, as complete days only.
 
-import { ownerCompletedUtcWeek } from '@peekaplate/contracts/owner-report';
+import { ownerCompletedUtcWeek, ownerReportTodayUtc } from '@peekaplate/contracts/owner-report';
 
 export const DATE_PRESETS = [
   { id: 'today', label: 'Today' },
@@ -28,12 +28,10 @@ const DAY = 86_400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const dayOf = (date: Date) => date.toISOString().slice(0, 10);
-const midnight = (date: Date) =>
-  new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * DAY);
 
 export function presetRange(preset: DatePreset, now: Date): DateRange {
-  const today = midnight(now);
+  const today = ownerReportTodayUtc(now);
   const sunday = addDays(today, -today.getUTCDay());
   const firstOfMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
   const span = (start: Date, end: Date): DateRange => ({
@@ -75,7 +73,7 @@ export function customRange(start: string, end: string, now: Date): DateRange | 
   const to = new Date(`${end}T00:00:00Z`);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return null;
   if (dayOf(from) !== start || dayOf(to) !== end) return null;
-  if (from > to || to > midnight(now)) return null;
+  if (from > to || to > ownerReportTodayUtc(now)) return null;
   return { preset: 'custom', start, end };
 }
 

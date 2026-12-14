@@ -17,6 +17,7 @@ import {
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   type OwnerReportRangeRequest,
+  ownerReportTodayUtc,
   visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 import {
@@ -1571,20 +1572,22 @@ type ReportQuestionOptions = {
   onAccessFailure: (kind: 'signed_out' | 'denied') => void;
 };
 
-const questionDayMs = 86_400_000;
-
 function mentionsDashboardReport(question: string) {
   return /\b(?:in|for|during|on|from|using) (?:this|the (?:selected|displayed|current)) (?:report|dashboard|filter|window|period)[.!?]*$/i.test(
     question,
   );
 }
 
-function matchesQuestionRange(report: OwnerDishReport, range: OwnerReportRangeRequest, now: Date) {
+export function matchesQuestionRange(
+  report: OwnerDishReport,
+  range: OwnerReportRangeRequest,
+  now: Date,
+) {
   const current = report.summary?.periods.current;
   if (!current) return false;
   const expectedEnd = Date.parse(range.end_time);
   const actualEnd = Date.parse(current.end_time);
-  const today = Math.floor(now.getTime() / questionDayMs) * questionDayMs;
+  const today = ownerReportTodayUtc(now).getTime();
   return (
     Date.parse(current.start_time) === Date.parse(range.start_time) &&
     actualEnd <= expectedEnd &&

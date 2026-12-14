@@ -45,6 +45,22 @@ describe('Overview date presets (UTC days)', () => {
       end_time: '2026-11-25T00:00:00.000Z',
     });
   });
+
+  it('anchors today and custom future-date checks to the San Francisco calendar day', () => {
+    const afterUtcMidnight = new Date('2026-12-01T00:01:00Z');
+    const sfMidnight = new Date('2026-12-01T08:00:00Z');
+    expect(presetRange('today', afterUtcMidnight)).toEqual({
+      preset: 'today',
+      start: '2026-11-30',
+      end: '2026-11-30',
+    });
+    expect(customRange('2026-11-30', '2026-12-01', afterUtcMidnight)).toBeNull();
+    expect(presetRange('today', sfMidnight)).toEqual({
+      preset: 'today',
+      start: '2026-12-01',
+      end: '2026-12-01',
+    });
+  });
 });
 
 describe('Custom date range', () => {
