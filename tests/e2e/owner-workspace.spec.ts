@@ -3606,6 +3606,7 @@ test('the live owner AI panel anchors its composer, scrolls long responses, and 
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
 
   // Submitting a new question while scrolled up brings the new question and answer back into view.
+  state.delayAnalysis = false;
   await askReportQuestion(panel, chartQuestion);
   await expect(body).toHaveAttribute('data-ai-state', 'result');
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(40);
