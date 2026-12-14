@@ -2113,6 +2113,28 @@ function reportFollowUps(result: OwnerReportQuestionResult, report: OwnerDishRep
   ];
 }
 
+export function nextConversationScrollTop({
+  isNewTurn,
+  followedScrollTop,
+  scrollTop,
+  scrollHeight,
+  clientHeight,
+}: {
+  isNewTurn: boolean;
+  followedScrollTop: number | null;
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}): number | null {
+  const bottom = Math.max(0, scrollHeight - clientHeight);
+  if (!isNewTurn) {
+    if (followedScrollTop === null) return null;
+    // The user can move before the browser delivers its asynchronous scroll event.
+    if (scrollTop < Math.min(followedScrollTop, bottom) - 1) return null;
+  }
+  return bottom;
+}
+
 function LiveAiPanel({
   restaurantName,
   report,
@@ -2133,6 +2155,7 @@ function LiveAiPanel({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const followedScrollTop = useRef<number | null>(0);
+  const lastTurnId = useRef<number | null>(null);
   const {
     question,
     turns,
@@ -2191,12 +2214,23 @@ function LiveAiPanel({
   }, [question]);
   useLayoutEffect(() => {
     const thread = conversation.current;
-    const previous = followedScrollTop.current;
-    if (!thread || !latest || previous === null) return;
-    const bottom = Math.max(0, thread.scrollHeight - thread.clientHeight);
-    // The user can move before the browser delivers its asynchronous scroll event.
-    if (thread.scrollTop < Math.min(previous, bottom) - 1) return;
-    thread.scrollTop = bottom;
+    if (!latest) {
+      lastTurnId.current = null;
+      followedScrollTop.current = 0;
+      return;
+    }
+    const isNewTurn = latest.id !== lastTurnId.current;
+    lastTurnId.current = latest.id;
+    if (!thread) return;
+    const target = nextConversationScrollTop({
+      isNewTurn,
+      followedScrollTop: followedScrollTop.current,
+      scrollTop: thread.scrollTop,
+      scrollHeight: thread.scrollHeight,
+      clientHeight: thread.clientHeight,
+    });
+    if (target === null) return;
+    thread.scrollTop = target;
     followedScrollTop.current = thread.scrollTop;
   }, [latest, referenceExpired]);
 

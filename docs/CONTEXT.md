@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "e0698cfcf702491827dcd42959a690afa4964406b16d30947718feb0c65a8fd0"
     },
     {
       "id": "backend",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "console"
+      ],
+      "summary": "LT-07: Re-engage live AI conversation auto-scroll when a new question turn is submitted after scrolling up (preserving manual scroll-up while waiting on the same turn), and clear stale Undo keyboard focus when transitioning from Dish removed to Dish restored in MenuReview so restored notices fade out after NOTICE_VISIBLE_MS.",
+      "files": [
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "frontend/console/src/owner/owner-workspace-live.test.tsx",
+        "frontend/console/src/owner/review/MenuReview.tsx",
+        "frontend/console/src/owner/review/MenuReview.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts",
+        "tests/e2e/menu-review.spec.ts"
+      ],
+      "next": "Review LT-07 PR against develop and verify CI browser and unit lanes; production remains unchanged until merge and promotion."
     }
   ]
 }
