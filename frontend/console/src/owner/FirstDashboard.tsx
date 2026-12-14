@@ -2,7 +2,7 @@
 // S6-FE-14 onboarding. Shown until publication is confirmed: setup progress, the next action, the
 // three setup steps, verified-vs-published status and an honest empty state. It never shows
 // metrics. The sidebar stays locked and the AI panel stays off (no API calls) until publication.
-import { OWNER_REPORT_TIME_ZONE } from '@peekaplate/contracts';
+import { OWNER_REPORT_TIME_ZONE } from '@peekaplate/contracts/owner-report';
 import { Button } from '../ui';
 import { Icon, type IconName } from './icons';
 import { type OwnerPage, OwnerShell } from './OwnerShell';
