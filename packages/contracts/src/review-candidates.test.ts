@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ReviewCandidateResultSchema } from './index';
+import {
+  isVisionTranscribedWarning,
+  ReviewCandidateResultSchema,
+  VISION_REVIEW_WARNING_PREFIX,
+} from './index';
 
 const fixture = JSON.parse(
   readFileSync(
@@ -273,5 +277,26 @@ describe('RES-01.1 review candidate contract', () => {
   it('retains a failed extraction as an explicit empty result', () => {
     const input = { ...fixture, status: 'failed', candidates: [] };
     expect(ReviewCandidateResultSchema.parse(input).errors).toEqual(fixture.errors);
+  });
+
+  it('keeps the vision review warning prefix synchronized with Python processing', () => {
+    const pythonSource = readFileSync(
+      new URL(
+        '../../../processing/src/peekaplate_processing/_vision_projection.py',
+        import.meta.url,
+      ),
+      'utf8',
+    );
+    expect(pythonSource).toContain(VISION_REVIEW_WARNING_PREFIX);
+    expect(
+      isVisionTranscribedWarning(
+        `${VISION_REVIEW_WARNING_PREFIX} name, price, description and ingredients are unverified.`,
+      ),
+    ).toBe(true);
+    expect(
+      isVisionTranscribedWarning(
+        'Page-level evidence; dish/price association needs human verification.',
+      ),
+    ).toBe(false);
   });
 });

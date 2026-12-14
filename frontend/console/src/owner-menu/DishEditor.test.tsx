@@ -660,4 +660,42 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       }),
     );
   });
+
+  it('labels vision-model transcriptions honestly instead of claiming printed menu OCR', () => {
+    const session = reviewSession();
+    const ocrItem = session.items[0]!;
+    const ocrHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, ocrItem),
+    });
+    expect(ocrHtml).toContain('Printed on the menu: 8.50 / 12.50 CAD');
+    expect(ocrHtml).not.toContain('Read from the menu photo by AI');
+    expect(ocrHtml).not.toContain('Transcribed from the menu photo by AI without OCR');
+
+    const visionItem = structuredClone(ocrItem);
+    visionItem.candidate.original.review_warnings = [
+      'Transcribed by a vision model without OCR: name, price, description and ingredients are unverified, and boxes are approximate model proposals.',
+    ];
+    const visionHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, visionItem),
+    });
+    expect(visionHtml).not.toContain('Printed on the menu');
+    expect(visionHtml).toContain('Read from the menu photo by AI (unverified): 8.50 / 12.50 CAD');
+    expect(visionHtml).toContain(
+      'Transcribed from the menu photo by AI without OCR. Check the name, price, description and ingredients against your original menu before approving.',
+    );
+
+    const visionNoPrice = structuredClone(visionItem);
+    visionNoPrice.effective.price_text = null;
+    const visionNoPriceHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, visionNoPrice),
+    });
+    expect(visionNoPriceHtml).not.toContain('Printed on the menu');
+    expect(visionNoPriceHtml).not.toContain('Read from the menu photo by AI (unverified):');
+    expect(visionNoPriceHtml).toContain(
+      'Transcribed from the menu photo by AI without OCR. Check the name, price, description and ingredients against your original menu before approving.',
+    );
+  });
 });

@@ -90,9 +90,23 @@ describe('dishFromReviewItem', () => {
       allergens: { status: 'unknown', items: [] },
     });
     expect(form.source?.priceText).toBe('8.50 / 12.50 CAD');
+    expect(form.source?.readByAi).toBeUndefined();
     expect(form.source?.uncertainFields).toEqual(
       expect.arrayContaining(['price_amount', 'ingredients', 'description']),
     );
+  });
+
+  it('marks vision-model transcribed drafts with readByAi while leaving OCR drafts unmarked', () => {
+    const ocr = dishFromReviewItem(EXTRACTION_ID, firstItem());
+    expect(ocr.source?.readByAi).toBeUndefined();
+
+    const visionItem = firstItem();
+    visionItem.candidate.original.review_warnings = [
+      'Transcribed by a vision model without OCR: name, price, description and ingredients are unverified, and boxes are approximate model proposals.',
+    ];
+    const vision = dishFromReviewItem(EXTRACTION_ID, visionItem);
+    expect(vision.source?.readByAi).toBe(true);
+    expect(vision.source?.priceText).toBe('8.50 / 12.50 CAD');
   });
 
   it('marks OCR ingredients as proposed, never confirmed, and never adds allergens', () => {

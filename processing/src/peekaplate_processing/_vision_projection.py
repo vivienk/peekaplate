@@ -35,8 +35,10 @@ MAX_V4_INGREDIENTS = 100
 MAX_V4_INGREDIENT_CHARS = 256
 
 
+# Prefix synchronized with VISION_REVIEW_WARNING_PREFIX in packages/contracts/src/review-candidates.ts.
+VISION_REVIEW_WARNING_PREFIX = "Transcribed by a vision model without OCR:"
 VISION_REVIEW_WARNING = (
-    "Transcribed by a vision model without OCR: name, price, description and ingredients are "
+    f"{VISION_REVIEW_WARNING_PREFIX} name, price, description and ingredients are "
     "unverified, and boxes are approximate model proposals."
 )
 

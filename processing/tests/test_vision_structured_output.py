@@ -5,6 +5,8 @@ The outbound schema must stay byte-identical to V4Batch.model_json_schema().
 """
 import asyncio
 import json
+from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +18,7 @@ from peekaplate_processing.model_providers import GOOGLE_AI_STUDIO_HOST
 from peekaplate_processing.vision_extraction import (
     V4Batch,
     V4_RESPONSE_FORMAT_NAME,
+    VISION_REVIEW_WARNING,
     extract_vision_v4,
     vision_response_format,
 )
@@ -147,6 +150,22 @@ class VisionStructuredOutputTests(unittest.TestCase):
         with patch.object(V4Batch, "model_json_schema", return_value={"type": "array"}):
             with self.assertRaises(ValueError):
                 vision_response_format(GOOGLE_BASE_URL, V4Batch.model_json_schema())
+
+    def test_vision_review_warning_prefix_matches_typescript_contract(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        contract = (repo_root / "packages" / "contracts" / "src" / "review-candidates.ts").read_text(
+            encoding="utf-8"
+        )
+        match = re.search(
+            r"export const VISION_REVIEW_WARNING_PREFIX\s*=\s*'([^']+)'",
+            contract,
+        )
+        self.assertIsNotNone(match, "VISION_REVIEW_WARNING_PREFIX must be defined in review-candidates.ts")
+        assert match is not None
+        self.assertTrue(
+            VISION_REVIEW_WARNING.startswith(match.group(1)),
+            f"VISION_REVIEW_WARNING ({VISION_REVIEW_WARNING!r}) must start with TypeScript prefix ({match.group(1)!r})",
+        )
 
 
 if __name__ == "__main__":
