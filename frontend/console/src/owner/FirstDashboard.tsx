@@ -2,6 +2,7 @@
 // S6-FE-14 onboarding. Shown until publication is confirmed: setup progress, the next action, the
 // three setup steps, verified-vs-published status and an honest empty state. It never shows
 // metrics. The sidebar stays locked and the AI panel stays off (no API calls) until publication.
+import { OWNER_REPORT_TIME_ZONE } from '@peekaplate/contracts';
 import { Button } from '../ui';
 import { Icon, type IconName } from './icons';
 import { type OwnerPage, OwnerShell } from './OwnerShell';
@@ -34,17 +35,17 @@ function StatusLabel({ text, tone }: { text: string; tone: Tone }) {
   );
 }
 
+// Reports use San Francisco days, so the chip shows that day, not the viewer's own (LT-15).
 const DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
   year: 'numeric',
+  timeZone: OWNER_REPORT_TIME_ZONE,
 });
 
-/** YYYY-MM-DD in the owner's local time zone (toISOString would give the UTC day). */
-const localDate = (date: Date) =>
-  [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((n) => String(n).padStart(2, '0'))
-    .join('-');
+/** YYYY-MM-DD in the owner report time zone; en-CA formats dates as YYYY-MM-DD. */
+const REPORT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: OWNER_REPORT_TIME_ZONE });
+const localDate = (date: Date) => REPORT_DAY.format(date);
 
 export interface FirstDashboardProps {
   setup: OwnerSetup;
