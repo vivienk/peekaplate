@@ -157,10 +157,12 @@ class VisionStructuredOutputTests(unittest.TestCase):
             encoding="utf-8"
         )
         match = re.search(
-            r"export const VISION_REVIEW_WARNING_PREFIX\s*=\s*'([^']+)'",
+            r"export const VISION_TRANSCRIPTION_WARNING_PREFIX\s*=\s*'([^']+)'",
             contract,
         )
-        self.assertIsNotNone(match, "VISION_REVIEW_WARNING_PREFIX must be defined in review-candidates.ts")
+        self.assertIsNotNone(
+            match, "VISION_TRANSCRIPTION_WARNING_PREFIX must be defined in review-candidates.ts"
+        )
         assert match is not None
         self.assertTrue(
             VISION_REVIEW_WARNING.startswith(match.group(1)),

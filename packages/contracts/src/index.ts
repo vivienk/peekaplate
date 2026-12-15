@@ -43,7 +43,7 @@ export {
   type ReviewCandidateResult,
   ReviewCandidateResultSchema,
   ReviewCandidateSchema,
-  VISION_REVIEW_WARNING_PREFIX,
+  VISION_TRANSCRIPTION_WARNING_PREFIX,
 } from './review-candidates';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);

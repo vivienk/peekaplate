@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "4802eb3c1f01d2828d08b1017db2e2cdb18191fff9c52474ab3b83d9afaa1a1c"
+      "sourceFingerprint": "9e0d3a038ed155a3c22af9b51d323df01fde07eeccb24f44e32998619071490d"
     },
     {
       "id": "tokens",
@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "3b6db8fb3905bc616ce7d72199a571051cf35fd5d3a6706739e8c6473999618c"
+      "sourceFingerprint": "651c2f0f050aedf6aedf3c804716d317d54b34db7f9db8a9cd4c9555334fa38a"
     },
     {
       "id": "backend",
@@ -1209,7 +1209,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "4934d5654d4b3b9c00f64b4f82334477a89c300e782b55ecc06ea29e6c1e2564"
+      "sourceFingerprint": "81fb22bd2a9a913ee9833e523d13373d912db65278869bd5a07c47c178ac5af8"
     },
     {
       "id": "assets",
@@ -1383,11 +1383,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "processing"
       ],
-      "summary": "LT-01: Export synchronized VISION_REVIEW_WARNING_PREFIX and isVisionTranscribedWarning in contracts, detect vision-transcribed drafts via readByAi in dishForm, and display an honest AI-transcription price label and verification note in DishEditor while preserving OCR Printed on the menu behavior.",
+      "summary": "LT-01 (#346): Export synchronized VISION_TRANSCRIPTION_WARNING_PREFIX and isVisionTranscribedWarning in contracts, detect vision-transcribed drafts via readByAi in dishForm, and display 'Read by AI from your menu photo' plus a verification note in DishEditor while preserving OCR Printed on the menu behavior.",
       "files": [
         "packages/contracts/src/review-candidates.ts",
         "packages/contracts/src/index.ts",
-        "processing/src/peekaplate_processing/_vision_projection.py",
         "processing/tests/test_vision_structured_output.py",
         "frontend/console/src/owner-menu/dishForm.ts",
         "frontend/console/src/owner-menu/DishEditor.tsx"

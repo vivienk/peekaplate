@@ -289,15 +289,15 @@ export function DishEditor({
             {value.source?.priceText && (
               <p>
                 {value.source.readByAi
-                  ? 'Read from the menu photo by AI (unverified): '
+                  ? 'Read by AI from your menu photo: '
                   : 'Printed on the menu: '}
                 {value.source.priceText}
               </p>
             )}
             {value.source?.readByAi && (
               <p role="status">
-                Transcribed from the menu photo by AI without OCR. Check the name, price,
-                description and ingredients against your original menu before approving.
+                Check the name, price, description and ingredients against your menu before
+                approving.
               </p>
             )}
             {value.source?.currencyDefaulted && (

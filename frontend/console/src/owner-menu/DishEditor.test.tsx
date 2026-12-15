@@ -669,8 +669,10 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       value: dishFromReviewItem(EXTRACTION_ID, ocrItem),
     });
     expect(ocrHtml).toContain('Printed on the menu: 8.50 / 12.50 CAD');
-    expect(ocrHtml).not.toContain('Read from the menu photo by AI');
-    expect(ocrHtml).not.toContain('Transcribed from the menu photo by AI without OCR');
+    expect(ocrHtml).not.toContain('Read by AI from your menu photo');
+    expect(ocrHtml).not.toContain(
+      'Check the name, price, description and ingredients against your menu before approving.',
+    );
 
     const visionItem = structuredClone(ocrItem);
     visionItem.candidate.original.review_warnings = [
@@ -681,9 +683,9 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       value: dishFromReviewItem(EXTRACTION_ID, visionItem),
     });
     expect(visionHtml).not.toContain('Printed on the menu');
-    expect(visionHtml).toContain('Read from the menu photo by AI (unverified): 8.50 / 12.50 CAD');
+    expect(visionHtml).toContain('Read by AI from your menu photo: 8.50 / 12.50 CAD');
     expect(visionHtml).toContain(
-      'Transcribed from the menu photo by AI without OCR. Check the name, price, description and ingredients against your original menu before approving.',
+      'Check the name, price, description and ingredients against your menu before approving.',
     );
 
     const visionNoPrice = structuredClone(visionItem);
@@ -693,9 +695,9 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       value: dishFromReviewItem(EXTRACTION_ID, visionNoPrice),
     });
     expect(visionNoPriceHtml).not.toContain('Printed on the menu');
-    expect(visionNoPriceHtml).not.toContain('Read from the menu photo by AI (unverified):');
+    expect(visionNoPriceHtml).not.toContain('Read by AI from your menu photo:');
     expect(visionNoPriceHtml).toContain(
-      'Transcribed from the menu photo by AI without OCR. Check the name, price, description and ingredients against your original menu before approving.',
+      'Check the name, price, description and ingredients against your menu before approving.',
     );
   });
 });

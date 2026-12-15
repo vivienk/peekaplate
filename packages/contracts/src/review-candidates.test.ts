@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isVisionTranscribedWarning,
   ReviewCandidateResultSchema,
-  VISION_REVIEW_WARNING_PREFIX,
+  VISION_TRANSCRIPTION_WARNING_PREFIX,
 } from './index';
 
 const fixture = JSON.parse(
@@ -287,10 +287,10 @@ describe('RES-01.1 review candidate contract', () => {
       ),
       'utf8',
     );
-    expect(pythonSource).toContain(VISION_REVIEW_WARNING_PREFIX);
+    expect(pythonSource).toContain(VISION_TRANSCRIPTION_WARNING_PREFIX);
     expect(
       isVisionTranscribedWarning(
-        `${VISION_REVIEW_WARNING_PREFIX} name, price, description and ingredients are unverified.`,
+        `${VISION_TRANSCRIPTION_WARNING_PREFIX} without OCR: name, price, description and ingredients are unverified.`,
       ),
     ).toBe(true);
     expect(
