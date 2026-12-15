@@ -112,4 +112,42 @@ describe('reporting period timezone consistency', () => {
     expect(periods.analysis).toContain('12:00:25');
     expect(periods.analysis).toContain('PST');
   });
+
+  it('resolves "today" to the default production report URL without UTC start_time/end_time and matches Overview period', async () => {
+    const { resolveOwnerQuestionPeriod } = await import(
+      '@peekaplate/contracts/owner-question-period'
+    );
+    const { isOwnerProductionCalendarVersion, OWNER_PRODUCTION_TODAY_VERSION } = await import(
+      '@peekaplate/contracts/owner-report'
+    );
+    const { reportUrl } = await import('../owner-dashboard/report-api');
+    const { PRODUCTION_OWNER_API_ORIGIN } = await import('./api-origin');
+    const { periodPair } = await import('./OwnerWorkspace');
+
+    const now = new Date('2026-12-13T22:58:29Z');
+    const period = resolveOwnerQuestionPeriod('How many dish openings today?', now);
+    expect(period).toEqual({ kind: 'today', question: 'How many dish openings' });
+
+    const range = period?.kind === 'range' ? period.range : undefined;
+    const url = new URL(
+      reportUrl(PRODUCTION_OWNER_API_ORIGIN, '00000000-0000-4000-8000-000000000001', range, false),
+    );
+    expect(url.searchParams.get('start_time')).toBeNull();
+    expect(url.searchParams.get('end_time')).toBeNull();
+    expect(url.searchParams.get('history')).toBeNull();
+    expect(url.searchParams.get('source')).toBe('production');
+
+    expect(isOwnerProductionCalendarVersion(OWNER_PRODUCTION_TODAY_VERSION)).toBe(true);
+    const sfTodayWindow = {
+      start_time: '2026-12-13T08:00:00.000Z',
+      end_time: '2026-12-13T22:55:00.000Z',
+    };
+    const rendered = periodPair(
+      sfTodayWindow,
+      { start: sfTodayWindow.start_time, end: sfTodayWindow.end_time },
+      isOwnerProductionCalendarVersion(OWNER_PRODUCTION_TODAY_VERSION),
+    );
+    expect(rendered.analysis).toBe(rendered.report);
+    expect(rendered.analysis).toContain('PST');
+  });
 });

@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "0fbde8d9a472a6f7aa927243be16d6154385aa483ff076667dc00f1f172a43c1"
+      "sourceFingerprint": "58004a982431cd57eefcc05864eba09d2a7a468e4ef586f2578cc3b2a3156ff0"
     },
     {
       "id": "tokens",
@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "79384689e750bff7aa64d4498f5e863745c3d9fd97466a020c1064ab4a1ed20f"
     },
     {
       "id": "backend",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "contracts",
+        "console"
+      ],
+      "summary": "LT-02 (#347): Return kind: 'today' from resolveOwnerQuestionPeriod for exact 'today' questions while keeping other periods unchanged; handle kind: 'today' in OwnerWorkspace via the default fetchOwnerReport (no range, lifetime: false) requiring OWNER_PRODUCTION_TODAY_VERSION so Owner AI and Overview share the San Francisco day.",
+      "files": [
+        "packages/contracts/src/owner-question-period.ts",
+        "packages/contracts/src/owner-question-period.test.ts",
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "frontend/console/src/owner/ai-period.test.ts"
+      ],
+      "next": "Review LT-02 PR #341 against develop and verify CI checks; production remains unchanged until merge and promotion."
     }
   ]
 }

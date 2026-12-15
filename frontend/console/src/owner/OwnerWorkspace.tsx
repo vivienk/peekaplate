@@ -1766,7 +1766,7 @@ function useOwnerReportQuestion({
           apiBase: base,
           venueId,
           accessToken,
-          range: period?.range,
+          range: period?.kind === 'range' ? period.range : undefined,
           lifetime:
             period === null &&
             !/\b(?:previous|prior|preceding|last|baseline) (?:reports?|(?:report )?(?:windows?|periods?))\b/i.test(
@@ -1784,7 +1784,11 @@ function useOwnerReportQuestion({
           failTurn(period ? { kind: 'period-error' } : { kind: 'error' });
           return;
         }
-        if (period && !matchesQuestionRange(read.report, period.range, now)) {
+        if (
+          period?.kind === 'today'
+            ? read.report.report_metadata.calculation_version !== OWNER_PRODUCTION_TODAY_VERSION
+            : period?.kind === 'range' && !matchesQuestionRange(read.report, period.range, now)
+        ) {
           failTurn({ kind: 'period-error' });
           return;
         }

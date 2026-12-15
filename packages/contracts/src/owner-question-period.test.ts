@@ -5,8 +5,19 @@ const now = new Date('2026-11-30T16:15:00.000Z');
 const midnight = (day: string) => `${day}T00:00:00.000Z`;
 
 describe('owner question period', () => {
+  it('returns kind: today for today without building a UTC range', () => {
+    expect(resolveOwnerQuestionPeriod('How many dish opens today?', now)).toEqual({
+      kind: 'today',
+      question: 'How many dish opens',
+    });
+    const nearUtcMidnight = new Date('2026-12-01T00:01:00Z');
+    expect(resolveOwnerQuestionPeriod('Chart visits by dish TODAY?', nearUtcMidnight)).toEqual({
+      kind: 'today',
+      question: 'Chart visits by dish',
+    });
+  });
+
   it.each([
-    ['today?', '2026-11-30', '2026-12-01'],
     ['yesterday?', '2026-11-29', '2026-11-30'],
     ['this week?', '2026-11-29', '2026-12-01'],
     ['last calendar week?', '2026-11-22', '2026-11-29'],
@@ -81,14 +92,14 @@ describe('owner question period', () => {
     });
   });
 
-  it('uses UTC and preserves the remainder of a chart question', () => {
+  it('uses UTC for non-today relative ranges across UTC midnight', () => {
     const nearUtcMidnight = new Date('2026-12-01T00:01:00Z');
-    expect(resolveOwnerQuestionPeriod('Chart visits by dish TODAY?', nearUtcMidnight)).toEqual({
+    expect(resolveOwnerQuestionPeriod('Chart visits by dish yesterday?', nearUtcMidnight)).toEqual({
       kind: 'range',
       question: 'Chart visits by dish',
       range: {
-        start_time: '2026-12-01T00:00:00.000Z',
-        end_time: '2026-12-02T00:00:00.000Z',
+        start_time: '2026-11-30T00:00:00.000Z',
+        end_time: '2026-12-01T00:00:00.000Z',
       },
     });
   });
