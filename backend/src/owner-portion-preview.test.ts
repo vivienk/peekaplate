@@ -540,10 +540,19 @@ describe('private portion service transport', () => {
         { headers: { Authorization: 'Bearer staff-token' } },
         base.env,
       );
+    expect(PENDING_PORTION_TTL_MS).toBe(360_000);
     await expect((await read()).json()).resolves.toMatchObject({
       portionReview: { status: 'processing' },
     });
-    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS);
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS - 1);
+    await expect((await read()).json()).resolves.toMatchObject({
+      portionReview: { status: 'processing' },
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    await expect((await read()).json()).resolves.toMatchObject({
+      portionReview: { status: 'failed', failureReason: 'processing_interrupted' },
+    });
+    await vi.advanceTimersByTimeAsync(1);
     await expect((await read()).json()).resolves.toMatchObject({
       portionReview: { status: 'failed', failureReason: 'processing_interrupted' },
     });

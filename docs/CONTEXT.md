@@ -526,7 +526,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "980ba122388bda075b7c240ca3479872a6695080436f5df0b932bbc7bbb8c34f"
+      "sourceFingerprint": "2bd78903f1b6837d9d5fffeba97089659cb33432d01c40872be689fa3217c856"
     },
     {
       "id": "backend",
@@ -832,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "9d75940fc8134d0db915a4cd5416263f80bfd548ca136264dde89ce62fc4410e"
+      "sourceFingerprint": "6b688b8d417cc7393ddf1c74f3be9ebfe8f4372e408adb82fb6866602c272806"
     },
     {
       "id": "database",
@@ -999,7 +999,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "24903f1e4e968e938698c30e1bc54c54a9078bb50827750a484951b3bcb2cdd3"
+      "sourceFingerprint": "aa0398bbaff65302e86183d324faf9668db17193f7e41fce79e25f41ed24640d"
     },
     {
       "id": "agents",
@@ -1257,20 +1257,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Browser tests cover read-only retry after metadata failure or a stale surface token, preserving unsaved fields and rendering verified test layers. Save-conflict copy preserves the open editor.",
-      "files": [
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Review and test the separate branch before merge; production remains unchanged."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "console"
-      ],
       "summary": "PR326 refreshes the live insight table and action cards, shows saved 2.5D menu thumbnails with original-photo fallback, and keeps a compact Overview evidence period and freshness label. Report cells preserve suppression and unknown outcomes.",
       "files": [
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
@@ -1405,6 +1391,33 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/wrangler.production.jsonc"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-12-13",
+      "modules": [
+        "backend",
+        "console",
+        "delivery"
+      ],
+      "summary": "PR #339 Phases 1–2. ING-1 passed pnpm verify test:db with PostgreSQL and simulated storage. A missing candidate becomes ineligible for fallback, a temporary read failure retries next run, and a later valid label proceeds. The dishForm.test.ts suite covers phrase-level allergen suggestions, original ingredient evidence, free-of wording, comma-separated exclusions and repeated terms. After the review fixes for chained modifiers, consecutive exclusions and trailing qualifiers, pnpm exec vitest run frontend/console/src/owner-menu/dishForm.test.ts passed all 129 tests locally. selectApprovedPortionSource preserves approved v2/v1 across transient v3/v2 states; angle gateway marks only non-408 4xx as refused and locks redirects, 408 and 5xx; unsupportedAllergenNotes strips only matched explicit-exclusion phrases while preserving repeated positive occurrences; production template replaces hardcoded Luna fallback venue UUID with SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE validated for canonical lowercase UUIDs and documented in docs/production-release.md; PENDING_PORTION_TTL_MS raised to 360_000.",
+      "files": [
+        "backend/src/owner-prepare.ts",
+        "backend/src/owner-prepare.test.ts",
+        "backend/src/owner-prepare.integration.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts",
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts",
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/owner-portion-preview.test.ts",
+        "docs/production-angle-provider.md",
+        "docs/production-release.md",
+        "frontend/console/src/owner-menu/dishForm.ts",
+        "frontend/console/src/owner-menu/dishForm.test.ts",
+        "backend/wrangler.production.jsonc",
+        "scripts/check-production-config.mjs",
+        "scripts/check-production-config.test.mjs"
+      ],
+      "next": "Confirm live dashboard flags and production Luna fallback scope in operator checkout before release."
     }
   ]
 }

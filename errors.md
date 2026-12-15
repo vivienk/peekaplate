@@ -6690,3 +6690,42 @@ on either terminal write. The gateway now waits for the complete response,
 rejects unchanged input and checks image structure. The preview uses one
 conditional record for its claim and terminal state. Regression cases are in
 portion-angle-provider.test.ts and owner-portion-preview.test.ts.
+
+### 2026-12-13 — PR #339 Phase 1 bugfix bundle
+
+- `backend/src/owner-prepare.ts`: A v3 `record.json` in `processing` or failed with a transient processor error (`processor_busy`, `processing_timeout`, `processing_interrupted`, `service_unavailable`) shadowed an approved v2 portion. `selectApprovedPortionSource` now ignores non-superseding v3 records while still blocking legacy v2 republication on `needs_review` or content failures.
+- `backend/src/portion-angle-provider.ts`: All non-2xx responses set `outcomeKnown = true`, allowing retries after ambiguous `408` and `5xx` responses. Only `400 <= status < 500` excluding `408` now mark receipts `refused`; `408` and `5xx` stay `failed`/locked (409 `angle_attempt_unavailable`), with `response.body?.cancel()` on both paths.
+- `frontend/console/src/owner-menu/dishForm.ts`: `unsupportedAllergenNotes` stripped the entire `EXPLICIT_FREE` match, dropping earlier joined ingredients (e.g., "Mussels and gluten-free pasta"). It now strips only `excludedTerms(name)`.
+- `backend/wrangler.production.jsonc` & `scripts/check-production-config.mjs`: Removed hardcoded venue UUID from `INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` in favor of the `SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE` operator placeholder and enforced template/release validation.
+- `backend/src/owner-portion-preview.ts`: Raised `PENDING_PORTION_TTL_MS` from `330_000` to `360_000`.
+
+### 2026-12-14 — PR #339 Phase 1.1 review findings
+
+- `frontend/console/src/owner-menu/dishForm.ts`: Removing each `excludedTerms(name)` token globally across the normalized string suppressed independent positive allergen occurrences (e.g., "Shellfish with shellfish-free sauce", "Gluten-free pasta with gluten", "Barley with barley-free dressing"). Replaced with `stripExplicitExclusions`, which strips only the matched exclusion phrase while preserving non-joinable leading terms in `-free` lists.
+- `scripts/check-production-config.mjs` & `docs/production-release.md`: `UUID_RE` used `/i` while runtime venue matching uses strict string equality, allowing uppercase UUIDs to pass release preflight and silently fail to match at runtime. Restricted `UUID_RE` to canonical lowercase hex and documented both `SET_VERIFIED_PRODUCTION_HYPERDRIVE_ID` and `SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE` in `docs/production-release.md`.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-14T11:27:23.428Z","exitCode":1}
+```
+
+### 2026-12-14 — PR #339 Phase 1.2
+
+Whole-ingredient exclusions hid independent positive terms. The suffix matcher consumed words before “free of”, and comma lists produced misleading notes. `frontend/console/src/owner-menu/dishForm.ts` now scopes suggestions to phrases, distinguishes “free of” and handles joined exclusions. `frontend/console/src/owner-menu/dishForm.test.ts` covers the three groups and original evidence. All 100 tests passed locally.
+
+```json
+{"kind":"resolution","references":{"check":"lint","timestamp":"2026-12-14T11:27:23.428Z","exitCode":1},"status":"resolved","cause":"Biome rejected the layout of the non-transient failure table in backend/src/owner-prepare.test.ts.","fix":"Formatted the test table without changing assertions.","regression":"pnpm verify lint passed on 886 files. The focused Vitest run including backend/src/owner-prepare.test.ts passed 198 tests."}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-14T15:20:06.179Z","exitCode":1}
+```
+
+### 2026-12-14 — PR #339 Phase 2
+
+The PostgreSQL queue test now attempts both primary and Luna generation after candidate failure. Neither path called the mock provider again. Storage was simulated.
+
+```json
+{"kind":"resolution","references":{"check":"context:check","timestamp":"2026-12-14T15:20:06.179Z","exitCode":1},"status":"resolved","cause":"Strengthening backend/src/ingredient-artwork-generation.integration.ts changed the backend fingerprint.","fix":"Ran pnpm context:refresh and reviewed the handoff.","regression":"pnpm context:check and pnpm check passed. pnpm verify test:db passed 252 integration tests here and 255 in the isolated #335/#336 combination."}
+```

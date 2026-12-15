@@ -120,7 +120,8 @@
     "APP_ENV": "production",
     "INGREDIENT_ARTWORK_ENABLED": "true",
     "INGREDIENT_ARTWORK_AUTOGEN": "true",
-    "INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE": "{\"venueId\":\"992c6efb-6774-4e9f-9390-8e82f260da1c\",\"labels\":[\"flour tortilla\"]}",
+    // In an operator copy, supply the verified production scope JSON (or empty string to disable).
+    "INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE": "SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE",
     "OWNER_WORKFLOW_ENABLED": "true",
     "OWNER_PRODUCTION_REPORTS_ENABLED": "true",
     "OWNER_PRODUCTION_REPORT_WINDOW": "sf-day",

@@ -95,6 +95,16 @@ for (const [name, file, change, expected] of [
     (c) => (c.vars.PORTION_ANGLE_SERVICE_TOKEN = 'synthetic'),
     'secret names must not appear in vars',
   ],
+  [
+    'hardcoded luna fallback venue UUID in template',
+    'backend/wrangler.production.jsonc',
+    (c) =>
+      (c.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = JSON.stringify({
+        venueId: '11111111-1111-4111-8111-111111111111',
+        labels: ['flour tortilla'],
+      })),
+    'INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE',
+  ],
 ])
   test(`fails when ${name}`, () => {
     const problems = checkProductionConfigs(edited(file, change));
@@ -102,16 +112,66 @@ for (const [name, file, change, expected] of [
     assert.match(problems[0], new RegExp(`^${file.replaceAll('.', '\\.')}: .*${expected}`));
   });
 
-test('release preflight requires a resolved production-only Hyperdrive ID', () => {
+test('release preflight requires resolved production-only Hyperdrive ID and Luna fallback scope', () => {
   const path = 'backend/wrangler.production.jsonc';
-  assert.match(checkProductionConfigs(real, true).join(' '), /HYPERDRIVE/);
+  const templateReleaseProblems = checkProductionConfigs(real, true).join(' ');
+  assert.match(templateReleaseProblems, /HYPERDRIVE/);
+  assert.match(templateReleaseProblems, /INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE/);
   assert.deepEqual(
     checkProductionConfigs(
       edited(path, (c) => {
         c.hyperdrive[0].id = 'a'.repeat(32);
+        c.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = '';
       }),
       true,
     ),
     [],
   );
+  assert.deepEqual(
+    checkProductionConfigs(
+      edited(path, (c) => {
+        c.hyperdrive[0].id = 'a'.repeat(32);
+        c.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = JSON.stringify({
+          venueId: '11111111-1111-4111-8111-111111111111',
+          labels: ['flour tortilla'],
+        });
+      }),
+      true,
+    ),
+    [],
+  );
+  for (const badScope of [
+    '{invalid-json',
+    JSON.stringify({ venueId: 'not-a-uuid', labels: ['flour tortilla'] }),
+    JSON.stringify({
+      venueId: '11111111-1111-4111-8111-11111111111A',
+      labels: ['flour tortilla'],
+    }),
+    JSON.stringify({
+      venueId: '11111111-1111-4111-8111-1111111111aB',
+      labels: ['flour tortilla'],
+    }),
+    JSON.stringify({ venueId: '*', labels: ['flour tortilla'] }),
+    JSON.stringify({ venueId: '11111111-1111-4111-8111-111111111111', labels: ['*'] }),
+    JSON.stringify({
+      venueId: '11111111-1111-4111-8111-111111111111',
+      labels: ['a', 'b', 'c'],
+    }),
+    JSON.stringify({
+      venueId: '11111111-1111-4111-8111-111111111111',
+      labels: ['flour tortilla'],
+      extra: true,
+    }),
+  ]) {
+    assert.match(
+      checkProductionConfigs(
+        edited(path, (c) => {
+          c.hyperdrive[0].id = 'a'.repeat(32);
+          c.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = badScope;
+        }),
+        true,
+      ).join(' '),
+      /INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE/,
+    );
+  }
 });
