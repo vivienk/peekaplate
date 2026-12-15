@@ -286,7 +286,20 @@ export function DishEditor({
         error={error || fieldError}
         sourceNote={
           <>
-            {value.source?.priceText && <p>Printed on the menu: {value.source.priceText}</p>}
+            {value.source?.priceText && (
+              <p>
+                {value.source.readByAi
+                  ? 'Read by AI from your menu photo: '
+                  : 'Printed on the menu: '}
+                {value.source.priceText}
+              </p>
+            )}
+            {value.source?.readByAi && (
+              <p role="status">
+                Check the name, price, description and ingredients against your menu before
+                approving.
+              </p>
+            )}
             {value.source?.currencyDefaulted && (
               <p role="status">
                 Currency was not read from the menu. Prices use the USD pilot default.

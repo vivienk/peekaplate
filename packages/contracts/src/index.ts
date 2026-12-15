@@ -38,10 +38,12 @@ export {
 export * from './owner-menu';
 
 export {
+  isVisionTranscribedWarning,
   type ReviewCandidate,
   type ReviewCandidateResult,
   ReviewCandidateResultSchema,
   ReviewCandidateSchema,
+  VISION_TRANSCRIPTION_WARNING_PREFIX,
 } from './review-candidates';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
