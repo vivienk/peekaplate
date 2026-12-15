@@ -113,27 +113,41 @@ describe('reporting period timezone consistency', () => {
     expect(periods.analysis).toContain('PST');
   });
 
-  it('matches clipped today ranges using the San Francisco business day across UTC midnight', async () => {
-    const { matchesQuestionRange } = await import('./OwnerWorkspace');
-    const report = {
-      summary: {
-        periods: {
-          current: {
-            start_time: '2026-11-30T00:00:00.000Z',
-            end_time: '2026-11-30T23:55:00.000Z',
-          },
-        },
-      },
-    } as Parameters<typeof matchesQuestionRange>[0];
-    const sfTodayRange = {
-      start_time: '2026-11-30T00:00:00.000Z',
-      end_time: '2026-12-01T00:00:00.000Z',
-    };
-    // 2026-12-01T00:01:00Z is still 2026-11-30 16:01 PST in San Francisco.
-    expect(matchesQuestionRange(report, sfTodayRange, new Date('2026-12-01T00:01:00Z'))).toBe(true);
-    // Once San Francisco rolls to 2026-12-01 at 08:00Z, 2026-11-30 is complete and cannot be clipped.
-    expect(matchesQuestionRange(report, sfTodayRange, new Date('2026-12-01T08:00:00Z'))).toBe(
-      false,
+  it('resolves "today" to the default production report URL without UTC start_time/end_time and matches Overview period', async () => {
+    const { resolveOwnerQuestionPeriod } = await import(
+      '@peekaplate/contracts/owner-question-period'
     );
+    const { isOwnerProductionCalendarVersion, OWNER_PRODUCTION_TODAY_VERSION } = await import(
+      '@peekaplate/contracts/owner-report'
+    );
+    const { reportUrl } = await import('../owner-dashboard/report-api');
+    const { PRODUCTION_OWNER_API_ORIGIN } = await import('./api-origin');
+    const { periodPair } = await import('./OwnerWorkspace');
+
+    const now = new Date('2026-12-13T22:58:29Z');
+    const period = resolveOwnerQuestionPeriod('How many dish openings today?', now);
+    expect(period).toEqual({ kind: 'today', question: 'How many dish openings' });
+
+    const range = period?.kind === 'range' ? period.range : undefined;
+    const url = new URL(
+      reportUrl(PRODUCTION_OWNER_API_ORIGIN, '00000000-0000-4000-8000-000000000001', range, false),
+    );
+    expect(url.searchParams.get('start_time')).toBeNull();
+    expect(url.searchParams.get('end_time')).toBeNull();
+    expect(url.searchParams.get('history')).toBeNull();
+    expect(url.searchParams.get('source')).toBe('production');
+
+    expect(isOwnerProductionCalendarVersion(OWNER_PRODUCTION_TODAY_VERSION)).toBe(true);
+    const sfTodayWindow = {
+      start_time: '2026-12-13T08:00:00.000Z',
+      end_time: '2026-12-13T22:55:00.000Z',
+    };
+    const rendered = periodPair(
+      sfTodayWindow,
+      { start: sfTodayWindow.start_time, end: sfTodayWindow.end_time },
+      isOwnerProductionCalendarVersion(OWNER_PRODUCTION_TODAY_VERSION),
+    );
+    expect(rendered.analysis).toBe(rendered.report);
+    expect(rendered.analysis).toContain('PST');
   });
 });

@@ -3,7 +3,6 @@ import {
   type OwnerReportRangeRequest,
   OwnerReportRangeRequestSchema,
   ownerCompletedUtcWeek,
-  ownerReportTodayUtc,
 } from './owner-report';
 
 const dayMs = 86_400_000;
@@ -37,6 +36,7 @@ const leadingWeeklyLeader = /(?:^| )this week (?:best|(?:most )?popular) (?:dish
 
 type OwnerQuestionPeriod =
   | { kind: 'range'; range: OwnerReportRangeRequest; question: string }
+  | { kind: 'today'; question: string }
   | { kind: 'invalid' }
   | null;
 
@@ -63,7 +63,8 @@ export function resolveOwnerQuestionPeriod(question: string, now: Date): OwnerQu
   if (!iso && !relative && !prefix && !prefixLeader) return null;
   if (!Number.isFinite(now.getTime())) return { kind: 'invalid' };
 
-  const today = ownerReportTodayUtc(now);
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
   const tomorrow = shift(today, 1);
   const subject = text.slice(0, iso?.index ?? relative?.index ?? text.length).trimEnd();
   if (!subject || unfinishedPeriod.test(subject)) return { kind: 'invalid' };
@@ -83,6 +84,7 @@ export function resolveOwnerQuestionPeriod(question: string, now: Date): OwnerQu
     )
       .toLowerCase()
       .replace(' calendar ', ' ');
+    if (period === 'today') return { kind: 'today', question: scopedQuestion };
     // The existing weekly summary and popularity interpreters need the weekly intent.
     if (prefix || prefixLeader) scopedQuestion = question.replace(/ calendar week\b/i, ' week');
     if (period === 'this week' && weeklyLeader.test(subject))
