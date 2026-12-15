@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs and shows the last failure reason. Continue saves all edits; reopen to approve the photo-bound preview.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant and S13 verifies its diner link, QR code and diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs and shows the last failure reason. Continue saves all edits; pending review shows a different-photo hint instead of Generate.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8634a946c39e3e2199fffa5f2166e88a01767bfb5012ff2314adf6a4052736c2"
+      "sourceFingerprint": "b0f1c65e8d6f863dfc04406245ed6e494c033a2b06812ed2ec97ae1e336743e9"
     },
     {
       "id": "backend",
@@ -1264,6 +1264,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
+      "summary": "LT-06 hides the Generate 2.5D preview button when a dish already has an unapproved preview pending review, showing a different-photo hint instead.",
+      "files": [
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "frontend/console/src/owner-menu/DishEditor.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Verify PR #365 CI checks and mergeability."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "console"
+      ],
       "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
       "files": [
         "frontend/console/src/owner-dashboard/DishFormView.tsx",
@@ -1388,19 +1401,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/chat.test.tsx"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
-    },
-    {
-      "date": "2026-11-29",
-      "modules": [
-        "console"
-      ],
-      "summary": "Menu > Your dishes colours the Status and 2.5D Preview pills by meaning using token colours: in review yellow, approved green, error red, unknown neutral. Labels, size and layout are unchanged.",
-      "files": [
-        "frontend/console/src/owner-menu/pillTone.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-dashboard/menu-presentation.css"
-      ],
-      "next": "When the Menu table reads per-dish 2.5D state, pass it to portionTone instead of the review_in_dish placeholder."
     }
   ]
 }

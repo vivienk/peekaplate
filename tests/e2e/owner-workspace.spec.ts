@@ -6092,7 +6092,10 @@ test('generates 2.5D with proposed allergens and saves reviewed facts only on Co
   expect(saved()).toBeUndefined();
   await review.check();
   await expect(suggestedShellfish).not.toContainText('Suggested');
-  await generate.click();
+  await expect(generate).toHaveCount(0);
+  const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+  await expect(card.getByText('To get a different angle, upload a different photo.')).toBeVisible();
+  await card.screenshot({ path: test.info().outputPath('lt-06-preview-card.png') });
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Prawn Bowl' }),
   ).toBeVisible();
