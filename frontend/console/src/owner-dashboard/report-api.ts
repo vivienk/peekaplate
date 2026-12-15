@@ -4,12 +4,16 @@
 // Imports only the owner-report contract, so the rest of the contracts package (including its
 // analytics export schemas) stays out of the dashboard bundle.
 import {
+  isOwnerRangeVersion,
   OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_MAX_RANGE_DAYS,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   OwnerDishReportSchema,
   type OwnerReportRangeRequest,
+  ownerReportMidnight,
 } from '@peekaplate/contracts/owner-report';
 import { PRODUCTION_OWNER_API_ORIGIN } from '../owner/api-origin';
 
@@ -55,6 +59,7 @@ export function reportUrl(
   if (range) {
     query.set('start_time', range.start_time);
     query.set('end_time', range.end_time);
+    if (range.time_zone) query.set('time_zone', range.time_zone);
   }
   if (lifetime) query.set('history', 'all');
   return `${base}/api/v1/venues/${encodeURIComponent(venueId)}/analytics/dishes?${query}`;
@@ -67,16 +72,29 @@ function matchesRange(
 ) {
   const isLifetime = report.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
   if (lifetime || isLifetime) return lifetime === isLifetime && !range;
-  const isRange = report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+  const version = report.report_metadata.calculation_version;
+  const isRange = isOwnerRangeVersion(version);
   if (!range) return !isRange;
+  const expectedVersion =
+    range.time_zone === OWNER_REPORT_TIME_ZONE
+      ? OWNER_REPORT_PACIFIC_RANGE_VERSION
+      : OWNER_REPORT_RANGE_VERSION;
   const current = report.summary?.periods.current;
-  if (!isRange || !current || Date.parse(current.start_time) !== Date.parse(range.start_time)) {
+  if (
+    version !== expectedVersion ||
+    !current ||
+    Date.parse(current.start_time) !== Date.parse(range.start_time)
+  ) {
     return false;
   }
   const requestedEnd = Date.parse(range.end_time);
   const end = Date.parse(current.end_time);
-  // The server can clip the final selected UTC day at the settled evidence cutoff.
-  return end <= requestedEnd && end >= requestedEnd - 86_400_000;
+  // The server can clip the final selected day at the settled evidence cutoff (up to 25h on DST fall-back).
+  const minEnd =
+    range.time_zone === OWNER_REPORT_TIME_ZONE
+      ? ownerReportMidnight(new Date(requestedEnd), -1).getTime()
+      : requestedEnd - 86_400_000;
+  return end <= requestedEnd && end >= minEnd;
 }
 
 export async function fetchOwnerReport({

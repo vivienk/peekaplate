@@ -31,7 +31,7 @@ import {
   WK_PREVIEWS,
   WK_TIME,
 } from './data';
-import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
+import { type DateRange, presetRange, toReportRange, type UtcWindow } from './date-range';
 import { DateRangeFilter } from './date-range-filter';
 import { formatOwnerReportCell, formatOwnerReportSeconds } from './report-format';
 import {
@@ -76,6 +76,7 @@ export interface LiveDashboardInput {
   summaryDay?: boolean;
   summaryToday?: boolean;
   summaryRange?: boolean;
+  summaryPacificRange?: boolean;
   rangeStatus?: string | undefined;
 }
 
@@ -104,6 +105,11 @@ const overviewWindow = (period: { start_time: string; end_time: string }) =>
   `${period.start_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')} – ${period.end_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')}`;
 const utcDay = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric',
+});
+const pacificDay = new Intl.DateTimeFormat('en-US', {
+  timeZone: OWNER_REPORT_TIME_ZONE,
   month: 'short',
   day: 'numeric',
 });
@@ -224,7 +230,7 @@ export function Overview({
   openDish: (id: string) => void;
   openInsight?: (id: string) => void;
   live?: LiveDashboardInput & { menu: readonly LiveMenuRow[] };
-  /** Called with the applied range as a half-open UTC window, for the report request. */
+  /** Called with the applied range as a half-open report window, for the report request. */
   onDateRangeChange?: (window: UtcWindow, range: DateRange) => void;
   onDateRangeReset?: () => void;
   liveRange?: DateRange | null;
@@ -235,9 +241,11 @@ export function Overview({
   const empty = !!live || sim.scn === 'empty';
   const daily = live?.summary?.daily_opens;
   const dailyLabels = daily?.current.map((bucket) =>
-    live?.summaryRange
-      ? utcDay.format(new Date(bucket.start_time))
-      : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
+    live?.summaryPacificRange
+      ? pacificDay.format(new Date(bucket.start_time))
+      : live?.summaryRange
+        ? utcDay.format(new Date(bucket.start_time))
+        : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
   );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
     bucket.opens.value ?? (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
@@ -275,7 +283,7 @@ export function Overview({
               maxDays={rangeMaxDays}
               onApply={(range) => {
                 if (!live) setDateRange(range);
-                onDateRangeChange?.(toUtcWindow(range), range);
+                onDateRangeChange?.(toReportRange(range), range);
               }}
             />
           )}
@@ -417,13 +425,19 @@ export function Overview({
             {...(live && {
               sub: live.summaryBatch
                 ? 'Completed five-minute UTC batches. Unavailable measurements are gaps.'
-                : 'UTC days clipped to each reporting period. Unavailable measurements are gaps, not zero.',
+                : live.summaryPacificRange
+                  ? 'San Francisco days clipped to each reporting period. Unavailable measurements are gaps, not zero.'
+                  : 'UTC days clipped to each reporting period. Unavailable measurements are gaps, not zero.',
             })}
             head={
               live?.summaryBatch
                 ? ['UTC batch', 'Dish opens']
                 : live
-                  ? ['UTC bucket', 'Current period', 'Previous period']
+                  ? [
+                      live.summaryPacificRange ? 'San Francisco day' : 'UTC bucket',
+                      'Current period',
+                      'Previous period',
+                    ]
                   : ['Day', 'This week', 'Last week']
             }
             rows={
@@ -449,7 +463,9 @@ export function Overview({
                   batches
                     ? 'Dish opens for the previous and latest completed UTC batches'
                     : live
-                      ? 'Dish opens by clipped UTC day, current period compared with previous period'
+                      ? live.summaryPacificRange
+                        ? 'Dish opens by clipped San Francisco day, current period compared with previous period'
+                        : 'Dish opens by clipped UTC day, current period compared with previous period'
                       : 'Dish opens by day, this week compared with last week'
                 }
                 series={

@@ -10,13 +10,19 @@ import {
 } from '@peekaplate/contracts/owner-analysis';
 import { resolveOwnerQuestionPeriod } from '@peekaplate/contracts/owner-question-period';
 import {
+  isOwnerPacificDisplayVersion,
   isOwnerProductionCalendarVersion,
+  isOwnerRangeVersion,
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_LIFETIME_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   type OwnerReportRangeRequest,
+  ownerPacificTodayRange,
+  ownerReportCalendarDay,
+  ownerReportMidnight,
   visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 import {
@@ -46,7 +52,7 @@ import {
   syncTextareaHeight,
 } from '../owner-dashboard/chat-state';
 import { Btn } from '../owner-dashboard/controls';
-import { type DateRange, toUtcWindow, type UtcWindow } from '../owner-dashboard/date-range';
+import { type DateRange, toReportRange, type UtcWindow } from '../owner-dashboard/date-range';
 import { DateRangeFilter } from '../owner-dashboard/date-range-filter';
 import { Actions, type LiveMenuRow, Overview, type Page, Report } from '../owner-dashboard/pages';
 import { fetchOwnerReport, type ReportState } from '../owner-dashboard/report-api';
@@ -861,7 +867,7 @@ function LiveDashboardReport({
       <DateRangeFilter
         value={range}
         maxDays={rangeMaxDays}
-        onApply={(range) => onDateRangeChange(toUtcWindow(range), range)}
+        onApply={(range) => onDateRangeChange(toReportRange(range), range)}
         onClear={onDateRangeReset}
       />
     ) : undefined;
@@ -892,6 +898,8 @@ function LiveDashboardReport({
   );
   const version = report?.report_metadata.calculation_version;
   const summaryDay = isOwnerProductionCalendarVersion(version);
+  const summaryPacific = isOwnerPacificDisplayVersion(version);
+  const summaryRanged = isOwnerRangeVersion(version);
   const live = {
     restaurantName,
     reportContent,
@@ -922,12 +930,14 @@ function LiveDashboardReport({
     summaryBatch: report?.report_metadata.calculation_version === 'production.batch.v1',
     summaryDay,
     summaryToday: version === OWNER_PRODUCTION_TODAY_VERSION,
-    summaryRange: version === OWNER_REPORT_RANGE_VERSION,
+    summaryRange: summaryRanged,
+    summaryPacificRange: version === OWNER_REPORT_PACIFIC_RANGE_VERSION,
     rangeStatus: range && state.kind !== 'ready' ? OWNER_REPORT_STATE_TEXT[state.kind] : undefined,
     period: report
       ? reportPeriod(
           report.summary?.periods.current ?? report.report_metadata.date_window,
-          summaryDay,
+          summaryPacific,
+          summaryRanged,
         )
       : undefined,
   };
@@ -1031,27 +1041,39 @@ const PERIOD_FORMAT = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
   timeZone: 'UTC',
 });
+const PACIFIC_PERIOD_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: OWNER_REPORT_TIME_ZONE,
+});
 function reportTimePeriod(window: Period, pacific: boolean): string {
   const zone = pacific ? OWNER_REPORT_TIME_ZONE : 'UTC';
   return `${formatOwnerReportTime(window.start_time, zone)} – ${formatOwnerReportTime(window.end_time, zone)}`;
 }
 
 // Report windows are end-exclusive, so the last day shown is the millisecond before the end.
-function reportPeriod(
+export function reportPeriod(
   window: { start_time: string; end_time: string },
   pacific = false,
   ranged = false,
 ): string {
-  const partialDay =
-    ranged &&
-    [window.start_time, window.end_time].some((time) => Date.parse(time) % 86_400_000 !== 0);
-  if (pacific || partialDay) return reportTimePeriod(window, pacific);
+  const isPacificMidnight = (time: string) => {
+    const ms = Date.parse(time);
+    return Number.isFinite(ms) && ms === ownerReportMidnight(new Date(ms)).getTime();
+  };
+  const partialDay = ranged
+    ? pacific
+      ? ![window.start_time, window.end_time].every(isPacificMidnight)
+      : [window.start_time, window.end_time].some((time) => Date.parse(time) % 86_400_000 !== 0)
+    : false;
+  if ((pacific && !ranged) || partialDay) return reportTimePeriod(window, pacific);
   const start = new Date(window.start_time);
-  if (Date.parse(window.end_time) - start.getTime() === 300_000) {
+  if (!pacific && Date.parse(window.end_time) - start.getTime() === 300_000) {
     return `${formatOwnerReportTime(window.start_time)} – ${formatOwnerReportTime(window.end_time)}`;
   }
   const end = new Date(Math.max(start.getTime(), new Date(window.end_time).getTime() - 1));
-  return PERIOD_FORMAT.formatRange(start, end);
+  return (pacific ? PACIFIC_PERIOD_FORMAT : PERIOD_FORMAT).formatRange(start, end);
 }
 const EXACT_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -1229,7 +1251,7 @@ function reportAnswerEvidence(
   if (result.status === 'abstained') return { kind: 'unverified' };
   const metadata = report.report_metadata;
   const dishWindow = metadata.date_window;
-  const pacific = isOwnerProductionCalendarVersion(metadata.calculation_version);
+  const pacific = isOwnerPacificDisplayVersion(metadata.calculation_version);
   if (result.status === 'reported') {
     if (!samePeriod(dishWindow, result.timeWindow)) {
       return { kind: 'mismatch', periods: periodPair(dishWindow, result.timeWindow, pacific) };
@@ -1292,8 +1314,7 @@ function reportAnswerEvidence(
       metadata.report_status === 'ERROR' ||
       metadata.report_status === 'STALE' ||
       metadata.freshness.is_stale === true ||
-      (result.status === 'reported_trend' &&
-        metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION)
+      (result.status === 'reported_trend' && !isOwnerRangeVersion(metadata.calculation_version))
     )
       return { kind: 'unverified' };
     const actual = result.status === 'reported_period' ? result.metrics : result.days;
@@ -1333,7 +1354,7 @@ function reportAnswerEvidence(
   }
   if (result.status === 'reported_week') {
     if (
-      metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
+      !isOwnerRangeVersion(metadata.calculation_version) ||
       metadata.report_status === 'ERROR' ||
       metadata.report_status === 'STALE' ||
       metadata.freshness.is_stale === true ||
@@ -1403,9 +1424,11 @@ function ReportAnswer({
 function RecordedWeekAnswer({
   answer,
   unknownFreshness,
+  pacific = false,
 }: {
   answer: Extract<OwnerReportQuestionResult, { status: 'reported_week' }>;
   unknownFreshness: boolean;
+  pacific?: boolean;
 }) {
   const totals = [
     ...(answer.menu_sessions === null
@@ -1436,7 +1459,7 @@ function RecordedWeekAnswer({
                 Dish visits period:{' '}
                 {reportTimePeriod(
                   { start_time: answer.dishWindow.start, end_time: answer.dishWindow.end },
-                  false,
+                  pacific,
                 )}
               </p>
             )}
@@ -1451,18 +1474,20 @@ function RecordedWeekAnswer({
 
 function RecordedPeriodAnswer({
   answer,
+  pacific = false,
 }: {
   answer: Extract<OwnerReportQuestionResult, { status: 'reported_period' | 'reported_trend' }>;
+  pacific?: boolean;
 }) {
   if (answer.status === 'reported_trend') {
     const days = answer.days.map(({ start_time, opens }) => ({
-      date: start_time.slice(0, 10),
+      date: pacific ? ownerReportCalendarDay(new Date(start_time)) : start_time.slice(0, 10),
       opens,
       value: visibleOwnerReportCount(opens),
     }));
     return (
       <>
-        <h3>Dish openings by UTC day</h3>
+        <h3>{pacific ? 'Dish openings by San Francisco day' : 'Dish openings by UTC day'}</h3>
         <LineChart
           labels={days.map(({ date }) => date.slice(5))}
           series={[
@@ -1480,7 +1505,7 @@ function RecordedPeriodAnswer({
           <ul className="owner-ai__values">
             {days.map(({ date, opens }) => (
               <li key={date}>
-                <span>{date} UTC</span>
+                <span>{pacific ? `${date} PT` : `${date} UTC`}</span>
                 <strong>{formatOwnerReportCell(opens, 'count')}</strong>
               </li>
             ))}
@@ -1579,17 +1604,94 @@ function mentionsDashboardReport(question: string) {
   );
 }
 
-function matchesQuestionRange(report: OwnerDishReport, range: OwnerReportRangeRequest, now: Date) {
+export function matchesQuestionRange(
+  report: OwnerDishReport,
+  range: OwnerReportRangeRequest,
+  now: Date,
+) {
+  const pacific = range.time_zone === OWNER_REPORT_TIME_ZONE;
+  const expectedVersion = pacific ? OWNER_REPORT_PACIFIC_RANGE_VERSION : OWNER_REPORT_RANGE_VERSION;
   const current = report.summary?.periods.current;
-  if (!current) return false;
+  if (!current || report.report_metadata.calculation_version !== expectedVersion) return false;
   const expectedEnd = Date.parse(range.end_time);
   const actualEnd = Date.parse(current.end_time);
-  const today = Math.floor(now.getTime() / questionDayMs) * questionDayMs;
+  const today = pacific
+    ? ownerReportMidnight(now).getTime()
+    : Math.floor(now.getTime() / questionDayMs) * questionDayMs;
   return (
     Date.parse(current.start_time) === Date.parse(range.start_time) &&
     actualEnd <= expectedEnd &&
     (expectedEnd > today || actualEnd === expectedEnd)
   );
+}
+
+export async function fetchQuestionReportForPeriod({
+  period,
+  text,
+  now,
+  canSelectDates,
+  currentReport,
+  readReport,
+  isAborted,
+}: {
+  period: Exclude<ReturnType<typeof resolveOwnerQuestionPeriod>, { kind: 'invalid' }>;
+  text: string;
+  now: Date;
+  canSelectDates: boolean;
+  currentReport: OwnerDishReport | null;
+  readReport: (
+    requestedRange: OwnerReportRangeRequest | undefined,
+    lifetime: boolean,
+  ) => Promise<ReportState>;
+  isAborted?: () => boolean;
+}): Promise<
+  | { kind: 'ready'; report: OwnerDishReport; reference: string }
+  | { kind: 'access'; accessKind: 'signed_out' | 'denied' }
+  | { kind: 'failed'; reply: Extract<Reply, { kind: 'error' | 'period-error' }> }
+> {
+  const lifetime =
+    period === null &&
+    !/\b(?:previous|prior|preceding|last|baseline) (?:reports?|(?:report )?(?:windows?|periods?))\b/i.test(
+      text,
+    );
+  const todayRange = period?.kind === 'today' ? ownerPacificTodayRange(now) : undefined;
+  const preferRangeForToday =
+    period?.kind === 'today' &&
+    canSelectDates &&
+    currentReport?.report_metadata.calculation_version !== OWNER_PRODUCTION_TODAY_VERSION;
+  const initialRange =
+    period?.kind === 'range' ? period.range : preferRangeForToday ? todayRange : undefined;
+  let read = await readReport(initialRange, lifetime);
+  if (isAborted?.()) throw new DOMException('Aborted', 'AbortError');
+  if (
+    period?.kind === 'today' &&
+    !initialRange &&
+    read.kind === 'ready' &&
+    read.report.report_metadata.calculation_version !== OWNER_PRODUCTION_TODAY_VERSION &&
+    read.rangeMaxDays !== undefined &&
+    todayRange
+  ) {
+    read = await readReport(todayRange, false);
+    if (isAborted?.()) throw new DOMException('Aborted', 'AbortError');
+  }
+  if (read.kind === 'signed_out' || read.kind === 'denied') {
+    return { kind: 'access', accessKind: read.kind };
+  }
+  if (read.kind !== 'ready' || !read.reference) {
+    return { kind: 'failed', reply: period ? { kind: 'period-error' } : { kind: 'error' } };
+  }
+  const validToday =
+    period?.kind === 'today' &&
+    (read.report.report_metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION ||
+      (todayRange !== undefined && matchesQuestionRange(read.report, todayRange, now)));
+  if (
+    period?.kind === 'today'
+      ? !validToday
+      : period?.kind === 'range' && !matchesQuestionRange(read.report, period.range, now)
+  ) {
+    return { kind: 'failed', reply: { kind: 'period-error' } };
+  }
+  return { kind: 'ready', report: read.report, reference: read.reference };
 }
 
 // The workspace owns the conversation so its state survives routes that replace the shell.
@@ -1762,36 +1864,36 @@ function useOwnerReportQuestion({
         if (!base) throw new Error('Invalid owner report origin');
         const accessToken = await getAccessToken();
         controller.signal.throwIfAborted();
-        const read = await fetchOwnerReport({
-          apiBase: base,
-          venueId,
-          accessToken,
-          range: period?.range,
-          lifetime:
-            period === null &&
-            !/\b(?:previous|prior|preceding|last|baseline) (?:reports?|(?:report )?(?:windows?|periods?))\b/i.test(
-              text,
-            ),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+        const resolved = await fetchQuestionReportForPeriod({
+          period,
+          text,
+          now,
+          canSelectDates,
+          currentReport: report,
+          isAborted: () => controller.signal.aborted,
+          readReport: (requestedRange, lifetime) =>
+            fetchOwnerReport({
+              apiBase: base,
+              venueId,
+              accessToken,
+              range: requestedRange,
+              lifetime,
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+            }),
         });
-        controller.signal.throwIfAborted();
-        if (read.kind === 'signed_out' || read.kind === 'denied') {
+        if (resolved.kind === 'access') {
           settleTurn(turn, null);
-          onAccessFailure(read.kind);
+          onAccessFailure(resolved.accessKind);
           return;
         }
-        if (read.kind !== 'ready' || !read.reference) {
-          failTurn(period ? { kind: 'period-error' } : { kind: 'error' });
-          return;
-        }
-        if (period && !matchesQuestionRange(read.report, period.range, now)) {
-          failTurn({ kind: 'period-error' });
+        if (resolved.kind === 'failed') {
+          failTurn(resolved.reply);
           return;
         }
         prompt = period?.question ?? text;
-        selectedReport = read.report;
-        selectedReference = read.reference;
-        selectedSuggestion = deriveReportReviewSuggestion(read.report);
+        selectedReport = resolved.report;
+        selectedReference = resolved.reference;
+        selectedSuggestion = deriveReportReviewSuggestion(resolved.report);
       }
       if (!selectedReport || !selectedReference) throw new Error('Missing signed report');
       if (isReportReviewQuestion(prompt)) {
@@ -1864,11 +1966,10 @@ function OwnerReportChatTurn({
   const result = reply?.kind === 'result' ? reply.result : undefined;
   const answerReport =
     reply.kind === 'result' || reply.kind === 'review' ? reply.answerReport : undefined;
-  const answerPacific = isOwnerProductionCalendarVersion(
+  const answerPacific = isOwnerPacificDisplayVersion(
     answerReport?.report_metadata.calculation_version,
   );
-  const answerRanged =
-    answerReport?.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+  const answerRanged = isOwnerRangeVersion(answerReport?.report_metadata.calculation_version);
   const answerDishWindow = answerReport?.report_metadata.date_window;
   const answerSummaryWindow = answerReport?.summary?.periods.current;
   const evidence = result && answerReport ? reportAnswerEvidence(result, answerReport) : undefined;
@@ -1918,7 +2019,7 @@ function OwnerReportChatTurn({
       {reply?.kind === 'period-error' && (
         <p className="owner-ai__error" role="alert">
           {reply.invalid
-            ? 'Use a past or current UTC date or a range up to 180 days.'
+            ? 'Use a past or current Pacific date or a range up to 180 days.'
             : 'The report for the requested dates was unavailable. Try again or ask for a shorter range.'}
         </p>
       )}
@@ -1987,7 +2088,7 @@ function OwnerReportChatTurn({
             <>
               {result.status === 'reported_period' || result.status === 'reported_trend' ? (
                 <>
-                  <RecordedPeriodAnswer answer={result} />
+                  <RecordedPeriodAnswer answer={result} pacific={answerPacific} />
                   {answerReport?.report_metadata.freshness.is_stale === null && (
                     <p>Report freshness hasn’t been verified.</p>
                   )}
@@ -1998,6 +2099,7 @@ function OwnerReportChatTurn({
                 <RecordedWeekAnswer
                   answer={result}
                   unknownFreshness={answerReport?.report_metadata.freshness.is_stale === null}
+                  pacific={answerPacific}
                 />
               ) : result.status === 'answered' ||
                 result.status === 'reported' ||
@@ -2041,13 +2143,16 @@ function OwnerReportChatTurn({
   );
 }
 
-function answerDateClause(result: OwnerReportQuestionResult, report: OwnerDishReport) {
+export function answerDateClause(result: OwnerReportQuestionResult, report: OwnerDishReport) {
   const period =
     report.summary?.periods[result.overview?.period === 'baseline' ? 'baseline' : 'current'];
-  if (report.report_metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION || !period)
-    return undefined;
-  const start = period.start_time.slice(0, 10);
-  const end = new Date(Date.parse(period.end_time) - 1).toISOString().slice(0, 10);
+  const version = report.report_metadata.calculation_version;
+  if (!isOwnerRangeVersion(version) || !period) return undefined;
+  const pacific = version === OWNER_REPORT_PACIFIC_RANGE_VERSION;
+  const dayLabel = (ms: number) =>
+    pacific ? ownerReportCalendarDay(new Date(ms)) : new Date(ms).toISOString().slice(0, 10);
+  const start = dayLabel(Date.parse(period.start_time));
+  const end = dayLabel(Date.parse(period.end_time) - 1);
   return start === end ? `on ${start}` : `from ${start} through ${end}`;
 }
 
@@ -2076,8 +2181,14 @@ function contextualReportQuestion(question: string, lastTurn: ReportTurn | undef
     return undefined;
   const period =
     answerReport.summary?.periods[result.overview?.period === 'baseline' ? 'baseline' : 'current'];
-  // "That" keeps a completed UTC window. A still-changing cutoff needs an explicit new question.
-  if (!period || Date.parse(period.end_time) % 86_400_000 !== 0) return undefined;
+  // "That" keeps a completed calendar window. A still-changing cutoff needs an explicit new question.
+  const endMs = period ? Date.parse(period.end_time) : Number.NaN;
+  const completed =
+    Number.isFinite(endMs) &&
+    (answerReport.report_metadata.calculation_version === OWNER_REPORT_PACIFIC_RANGE_VERSION
+      ? endMs === ownerReportMidnight(new Date(endMs)).getTime()
+      : endMs % 86_400_000 === 0);
+  if (!period || !completed) return undefined;
   const dates = answerDateClause(result, answerReport);
   if (!dates) return undefined;
   if (wantsSummary) return `Give me an analysis report ${dates}`;
@@ -2153,10 +2264,10 @@ function LiveAiPanel({
     dishWindow &&
     summaryWindow &&
     !samePeriod(summaryWindow, { start: dishWindow.start_time, end: dishWindow.end_time });
-  const timeZoneIsPacific = isOwnerProductionCalendarVersion(
+  const timeZoneIsPacific = isOwnerPacificDisplayVersion(
     report?.report_metadata.calculation_version,
   );
-  const ranged = report?.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+  const ranged = isOwnerRangeVersion(report?.report_metadata.calculation_version);
   const latest = turns.at(-1);
   const reply = latest?.reply;
   const independent = latest?.independent && reply?.kind !== 'guidance';
@@ -2219,11 +2330,10 @@ function LiveAiPanel({
                   start_time: chatAnswer.result.timeWindow.start,
                   end_time: chatAnswer.result.timeWindow.end,
                 },
-                isOwnerProductionCalendarVersion(
+                isOwnerPacificDisplayVersion(
                   chatAnswer.answerReport.report_metadata.calculation_version,
                 ),
-                chatAnswer.answerReport.report_metadata.calculation_version ===
-                  OWNER_REPORT_RANGE_VERSION,
+                isOwnerRangeVersion(chatAnswer.answerReport.report_metadata.calculation_version),
               )}
             </span>
           ) : (

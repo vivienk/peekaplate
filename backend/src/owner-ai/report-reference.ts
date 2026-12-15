@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '@peekaplate/contracts';
 import {
   isOwnerProductionCalendarVersion,
+  isOwnerRangeVersion,
   OWNER_PRODUCTION_BATCH_VERSION,
   OWNER_REPORT_LIFETIME_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   OwnerReportLifetimeStartSchema,
   type OwnerReportRangeRequest,
@@ -61,10 +64,15 @@ export async function mintOwnerReportReference(
 ): Promise<string> {
   const anchor = now.getTime();
   const metadata = report.report_metadata;
-  const rangeReport = metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+  const expectedRangeVersion =
+    range?.time_zone === OWNER_REPORT_TIME_ZONE
+      ? OWNER_REPORT_PACIFIC_RANGE_VERSION
+      : OWNER_REPORT_RANGE_VERSION;
+  const rangeReport = isOwnerRangeVersion(metadata.calculation_version);
   const lifetimeReport = metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
   if (
     rangeReport !== (range !== undefined) ||
+    (rangeReport && metadata.calculation_version !== expectedRangeVersion) ||
     lifetimeReport !== lifetime ||
     ((rangeReport || lifetime) && displayActions)
   ) {

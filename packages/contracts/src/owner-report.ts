@@ -3,14 +3,109 @@ import { z } from 'zod';
 // ADR 0015 (D1): suppress behavioral cells below ten eligible sessions.
 export const PRIVACY_FLOOR_SESSIONS = 10;
 export const OWNER_REPORT_RANGE_VERSION = 'owner.utc-range.v1';
+export const OWNER_REPORT_PACIFIC_RANGE_VERSION = 'owner.sf-range.v1';
 export const OWNER_REPORT_LIFETIME_VERSION = 'owner.lifetime.v1';
 export const OWNER_REPORT_MAX_RANGE_DAYS = 180;
+export const OWNER_REPORT_TIME_ZONE = 'America/Los_Angeles';
 
 const UTC_DAY_MS = 86_400_000;
 const MAX_RANGE_MS = OWNER_REPORT_MAX_RANGE_DAYS * UTC_DAY_MS;
+const UTC_MIDNIGHT_PATTERN = /T00:00(?::00(?:\.0+)?)?Z$/;
+const ISO_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+const dayFormat = new Intl.DateTimeFormat('en-US', {
+  timeZone: OWNER_REPORT_TIME_ZONE,
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  hourCycle: 'h23',
+});
+
+function ownerReportDateParts(time: Date) {
+  const parts = Object.fromEntries(
+    dayFormat.formatToParts(time).map((part) => [part.type, part.value]),
+  );
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+  };
+}
+
+function pacificMidnightFromYmd(year: number, month: number, day: number, dayOffset = 0): Date {
+  // 08:00 UTC is midnight or 01:00 Pacific, before either DST transition.
+  const candidate = new Date(Date.UTC(year, month - 1, day + dayOffset, 8));
+  const { hour } = ownerReportDateParts(candidate);
+  return new Date(candidate.getTime() - hour * 3_600_000);
+}
+
+/** Exact UTC instant for 00:00 in America/Los_Angeles on the Pacific calendar day of `time` + `dayOffset`. */
+export function ownerReportMidnight(time: Date, dayOffset = 0): Date {
+  const { year, month, day } = ownerReportDateParts(time);
+  return pacificMidnightFromYmd(year, month, day, dayOffset);
+}
+
+/** Pacific calendar day (`YYYY-MM-DD` in America/Los_Angeles) for `time`. */
+export function ownerReportCalendarDay(time: Date): string {
+  const { year, month, day } = ownerReportDateParts(time);
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Parses an explicit `YYYY-MM-DD` Pacific calendar day to its midnight UTC instant. */
+export function ownerReportDayMidnight(isoDay: string, dayOffset = 0): Date | null {
+  const match = ISO_DAY_PATTERN.exec(isoDay);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utcCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    !Number.isFinite(utcCheck.getTime()) ||
+    utcCheck.getUTCFullYear() !== year ||
+    utcCheck.getUTCMonth() !== month - 1 ||
+    utcCheck.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return pacificMidnightFromYmd(year, month, day, dayOffset);
+}
+
+/** Exact number of Pacific calendar days between two Pacific midnights, accounting for 23h/25h DST days. */
+export function ownerReportPacificDayCount(start: Date, end: Date): number | null {
+  if (
+    !Number.isFinite(start.getTime()) ||
+    !Number.isFinite(end.getTime()) ||
+    start.getTime() !== ownerReportMidnight(start).getTime() ||
+    end.getTime() !== ownerReportMidnight(end).getTime() ||
+    end.getTime() <= start.getTime()
+  ) {
+    return null;
+  }
+  const days = Math.round(
+    (Date.parse(ownerReportCalendarDay(end)) - Date.parse(ownerReportCalendarDay(start))) /
+      UTC_DAY_MS,
+  );
+  return days > 0 ? days : null;
+}
+
+/** Sunday 00:00 in America/Los_Angeles for the Pacific week containing `time` + `weekOffset`. */
+export function ownerReportWeekStart(time: Date, weekOffset = 0): Date {
+  const { year, month, day } = ownerReportDateParts(time);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return pacificMidnightFromYmd(year, month, day, -weekday + weekOffset * 7);
+}
+
+/** First day of the Pacific month at 00:00 in America/Los_Angeles for `time` + `monthOffset`. */
+export function ownerReportMonthStart(time: Date, monthOffset = 0): Date {
+  const { year, month } = ownerReportDateParts(time);
+  return pacificMidnightFromYmd(year, month + monthOffset, 1, 0);
+}
+
 const utcMidnight = z.iso
   .datetime()
-  .refine((value) => /T00:00(?::00(?:\.0+)?)?Z$/.test(value), {
+  .refine((value) => UTC_MIDNIGHT_PATTERN.test(value), {
     message: 'Report range dates must be UTC midnights',
   })
   .transform((value) => new Date(value).toISOString());
@@ -18,14 +113,56 @@ export const OwnerReportLifetimeStartSchema = utcMidnight;
 export type OwnerReportLifetimeRequest = { start_time?: string };
 
 export const OwnerReportRangeRequestSchema = z
-  .strictObject({ start_time: utcMidnight, end_time: utcMidnight })
-  .refine(
-    ({ start_time, end_time }) => {
-      const duration = Date.parse(end_time) - Date.parse(start_time);
-      return duration > 0 && duration <= MAX_RANGE_MS;
-    },
-    { message: 'Report range must be positive and within the maximum number of days' },
-  );
+  .strictObject({
+    start_time: z.iso.datetime(),
+    end_time: z.iso.datetime(),
+    time_zone: z.literal(OWNER_REPORT_TIME_ZONE).optional(),
+  })
+  .superRefine(({ start_time, end_time, time_zone }, ctx) => {
+    const startMs = Date.parse(start_time);
+    const endMs = Date.parse(end_time);
+    if (time_zone === OWNER_REPORT_TIME_ZONE) {
+      const start = new Date(startMs);
+      const end = new Date(endMs);
+      if (
+        startMs !== ownerReportMidnight(start).getTime() ||
+        endMs !== ownerReportMidnight(end).getTime()
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Pacific report range dates must be America/Los_Angeles midnights',
+        });
+        return;
+      }
+      const days = ownerReportPacificDayCount(start, end);
+      if (!days || days < 1 || days > OWNER_REPORT_MAX_RANGE_DAYS) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Report range must be positive and within the maximum number of days',
+        });
+      }
+      return;
+    }
+    if (!UTC_MIDNIGHT_PATTERN.test(start_time) || !UTC_MIDNIGHT_PATTERN.test(end_time)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Report range dates must be UTC midnights',
+      });
+      return;
+    }
+    const duration = endMs - startMs;
+    if (!(duration > 0 && duration <= MAX_RANGE_MS)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Report range must be positive and within the maximum number of days',
+      });
+    }
+  })
+  .transform(({ start_time, end_time, time_zone }) => ({
+    start_time: new Date(start_time).toISOString(),
+    end_time: new Date(end_time).toISOString(),
+    ...(time_zone ? { time_zone } : {}),
+  }));
 export type OwnerReportRangeRequest = z.infer<typeof OwnerReportRangeRequestSchema>;
 
 /** The Overview's completed-week presets. Both end before the current UTC day. */
@@ -38,6 +175,29 @@ export function ownerCompletedUtcWeek(
   return {
     start_time: new Date(end.getTime() - 7 * UTC_DAY_MS).toISOString(),
     end_time: end.toISOString(),
+  };
+}
+
+/** The Overview's completed-week presets in America/Los_Angeles. Both end before the current Pacific day. */
+export function ownerCompletedPacificWeek(
+  preset: 'last-week' | 'last-7',
+  now: Date,
+): OwnerReportRangeRequest {
+  const end = preset === 'last-week' ? ownerReportWeekStart(now, 0) : ownerReportMidnight(now, 0);
+  const start = ownerReportMidnight(end, -7);
+  return {
+    start_time: start.toISOString(),
+    end_time: end.toISOString(),
+    time_zone: OWNER_REPORT_TIME_ZONE,
+  };
+}
+
+/** The full Pacific calendar-day range request for today in America/Los_Angeles. */
+export function ownerPacificTodayRange(now: Date): OwnerReportRangeRequest {
+  return {
+    start_time: ownerReportMidnight(now, 0).toISOString(),
+    end_time: ownerReportMidnight(now, 1).toISOString(),
+    time_zone: OWNER_REPORT_TIME_ZONE,
   };
 }
 
@@ -127,6 +287,7 @@ function summarySchema(
   allowSmallPortions = false,
   maxBuckets = 2,
   includePortions = allowSmallCounts,
+  pacificBuckets = false,
 ) {
   const buckets = z
     .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
@@ -151,7 +312,9 @@ function summarySchema(
         let cursor = Date.parse(summary.periods[period].start_time);
         const end = Date.parse(summary.periods[period].end_time);
         for (const bucket of buckets) {
-          const nextMidnight = Math.floor(cursor / UTC_DAY_MS) * UTC_DAY_MS + UTC_DAY_MS;
+          const nextMidnight = pacificBuckets
+            ? ownerReportMidnight(new Date(cursor), 1).getTime()
+            : Math.floor(cursor / UTC_DAY_MS) * UTC_DAY_MS + UTC_DAY_MS;
           if (
             Date.parse(bucket.start_time) !== cursor ||
             Date.parse(bucket.end_time) !== Math.min(nextMidnight, end) ||
@@ -160,7 +323,9 @@ function summarySchema(
             ctx.addIssue({
               code: 'custom',
               path: ['daily_opens', period],
-              message: 'Daily buckets must cover clipped UTC days in the report period',
+              message: pacificBuckets
+                ? 'Daily buckets must cover clipped Pacific days in the report period'
+                : 'Daily buckets must cover clipped UTC days in the report period',
             });
           cursor = Date.parse(bucket.end_time);
         }
@@ -186,6 +351,13 @@ function summarySchema(
 }
 export const OwnerReportSummarySchema = summarySchema(false);
 export const OwnerReportRangeSummarySchema = summarySchema(true, true, OWNER_REPORT_MAX_RANGE_DAYS);
+export const OwnerReportPacificRangeSummarySchema = summarySchema(
+  true,
+  true,
+  OWNER_REPORT_MAX_RANGE_DAYS,
+  true,
+  true,
+);
 export const ProductionBatchSummarySchema = summarySchema(true);
 export const ProductionDaySummarySchema = summarySchema(true, true);
 export const OWNER_PRODUCTION_BATCH_VERSION = 'production.batch.v1';
@@ -195,29 +367,21 @@ export const OWNER_PRODUCTION_TODAY_VERSION = 'production.sf-today.v1';
 export function isOwnerProductionCalendarVersion(version?: string): boolean {
   return version === OWNER_PRODUCTION_DAY_VERSION || version === OWNER_PRODUCTION_TODAY_VERSION;
 }
-export const OWNER_REPORT_TIME_ZONE = 'America/Los_Angeles';
 
-const dayFormat = new Intl.DateTimeFormat('en-US', {
-  timeZone: OWNER_REPORT_TIME_ZONE,
-  year: 'numeric',
-  month: 'numeric',
-  day: 'numeric',
-  hour: 'numeric',
-  hourCycle: 'h23',
-});
+export function isOwnerRangeVersion(version?: string): boolean {
+  return version === OWNER_REPORT_RANGE_VERSION || version === OWNER_REPORT_PACIFIC_RANGE_VERSION;
+}
 
-export function ownerReportMidnight(time: Date, dayOffset = 0): Date {
-  const parts = Object.fromEntries(
-    dayFormat.formatToParts(time).map((part) => [part.type, part.value]),
+export function isOwnerPacificDisplayVersion(version?: string): boolean {
+  return (
+    isOwnerProductionCalendarVersion(version) || version === OWNER_REPORT_PACIFIC_RANGE_VERSION
   );
-  // 08:00 UTC is midnight or 01:00 Pacific, before either DST transition.
-  const candidate = new Date(
-    Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + dayOffset, 8),
-  );
-  const localHour = Number(
-    dayFormat.formatToParts(candidate).find((part) => part.type === 'hour')?.value,
-  );
-  return new Date(candidate.getTime() - localHour * 3_600_000);
+}
+
+export function ownerReportDisplayTimeZone(
+  version?: string,
+): typeof OWNER_REPORT_TIME_ZONE | 'UTC' {
+  return isOwnerPacificDisplayVersion(version) ? OWNER_REPORT_TIME_ZONE : 'UTC';
 }
 export type OwnerReportSummary = z.infer<typeof OwnerReportSummarySchema>;
 
@@ -256,7 +420,13 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       schema_version: z.literal('owner_report.v1'),
       venue_id: z.uuid(),
       source: z.enum(['synthetic', 'production']),
-      summary: z.union([ProductionDaySummarySchema, OwnerReportRangeSummarySchema]).optional(),
+      summary: z
+        .union([
+          ProductionDaySummarySchema,
+          OwnerReportRangeSummarySchema,
+          OwnerReportPacificRangeSummarySchema,
+        ])
+        .optional(),
       report_metadata: z.strictObject({
         calculation_version: z.string(),
         generated_at: z.iso.datetime(),
@@ -375,7 +545,9 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       const metadata = report.report_metadata;
       const day = isProductionDay(report);
       const lifetime = metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
-      const range = lifetime || metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+      const utcRange = metadata.calculation_version === OWNER_REPORT_RANGE_VERSION;
+      const pacificRange = metadata.calculation_version === OWNER_REPORT_PACIFIC_RANGE_VERSION;
+      const range = lifetime || utcRange || pacificRange;
       const today = day && metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION;
       const batch =
         day ||
@@ -475,7 +647,13 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
           });
         return;
       }
-      if (range && !OwnerReportRangeSummarySchema.safeParse(summary).success)
+      if (pacificRange && !OwnerReportPacificRangeSummarySchema.safeParse(summary).success)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['summary'],
+          message: 'Pacific range totals and buckets must meet the range disclosure rules',
+        });
+      if ((lifetime || utcRange) && !OwnerReportRangeSummarySchema.safeParse(summary).success)
         ctx.addIssue({
           code: 'custom',
           path: ['summary'],
@@ -499,6 +677,20 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
       const window = report.report_metadata.date_window;
       const start = at(current.start_time);
       const end = at(current.end_time);
+      const validPacificInterval = () => {
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false;
+        const startMidnight = ownerReportMidnight(new Date(start)).getTime();
+        if (start !== startMidnight) return false;
+        const endMidnight = ownerReportMidnight(new Date(end)).getTime();
+        if (end === endMidnight) {
+          const days = ownerReportPacificDayCount(new Date(start), new Date(end));
+          return (
+            days !== null &&
+            at(baseline.start_time) === ownerReportMidnight(new Date(start), -days).getTime()
+          );
+        }
+        return end - start === at(baseline.end_time) - at(baseline.start_time);
+      };
       const validInterval = day
         ? Number.isFinite(start) &&
           Number.isFinite(end) &&
@@ -515,20 +707,35 @@ function reportSchema<Rate extends z.ZodType<MetricValue>, Average extends z.Zod
           ? end > start &&
             at(baseline.start_time) === start &&
             Object.values(summary.baseline).every((cell) => cell.status === 'MISSING')
-          : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
+          : pacificRange
+            ? validPacificInterval()
+            : end > start && end - start === at(baseline.end_time) - at(baseline.start_time);
       const dishPeriod = day && !today ? baseline : current;
       const dishStart = at(window.start_time);
       const validDishStart =
         today || range
           ? dishStart >= start && dishStart <= end
           : at(dishPeriod.start_time) === dishStart;
+      const pacificRangeDays = pacificRange
+        ? ownerReportPacificDayCount(
+            new Date(start),
+            end === ownerReportMidnight(new Date(end)).getTime()
+              ? new Date(end)
+              : ownerReportMidnight(new Date(end), 1),
+          )
+        : null;
       const validRange =
         !range ||
-        (start % UTC_DAY_MS === 0 &&
-          at(metadata.generated_at) === end &&
+        (at(metadata.generated_at) === end &&
           (lifetime
-            ? summary.daily_opens === undefined
-            : end - start <= MAX_RANGE_MS && summary.daily_opens !== undefined) &&
+            ? start % UTC_DAY_MS === 0 && summary.daily_opens === undefined
+            : pacificRange
+              ? pacificRangeDays !== null &&
+                pacificRangeDays <= OWNER_REPORT_MAX_RANGE_DAYS &&
+                summary.daily_opens !== undefined
+              : start % UTC_DAY_MS === 0 &&
+                end - start <= MAX_RANGE_MS &&
+                summary.daily_opens !== undefined) &&
           (dishStart === start ||
             (summary.current.portion_previews_shown.status === 'MISSING' &&
               summary.baseline.portion_previews_shown.status === 'MISSING')));
@@ -588,7 +795,7 @@ export function toOwnerReport(internal: unknown): OwnerDishReport {
   const report = InternalOwnerDishReportSchema.parse(internal);
   const singleSession =
     isProductionDay(report) ||
-    report.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION ||
+    isOwnerRangeVersion(report.report_metadata.calculation_version) ||
     report.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION;
   return OwnerDishReportSchema.parse({
     ...report,

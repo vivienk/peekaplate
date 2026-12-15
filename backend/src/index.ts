@@ -60,7 +60,9 @@ import {
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_MAX_RANGE_DAYS,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   OwnerDishReportSchema,
   type OwnerReportLifetimeRequest,
   type OwnerReportRangeRequest,
@@ -1687,10 +1689,14 @@ export function createApp(services: Dependencies = dependencies) {
       const parsed = OwnerDishReportSchema.parse(report);
       const { calculation_version: version } = parsed.report_metadata;
       const window = parsed.summary?.periods.current;
+      const expectedVersion =
+        resolved.timeZone === OWNER_REPORT_TIME_ZONE
+          ? OWNER_REPORT_PACIFIC_RANGE_VERSION
+          : OWNER_REPORT_RANGE_VERSION;
       if (
         parsed.venue_id !== venueId ||
         parsed.source !== source ||
-        version !== OWNER_REPORT_RANGE_VERSION ||
+        version !== expectedVersion ||
         !window ||
         window.start_time !== resolved.start.toISOString() ||
         window.end_time !== resolved.end.toISOString()

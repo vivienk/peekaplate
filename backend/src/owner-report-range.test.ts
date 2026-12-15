@@ -1,6 +1,8 @@
 import {
   OWNER_REPORT_MAX_RANGE_DAYS,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   type OwnerReportRangeRequest,
 } from '@peekaplate/contracts/owner-report';
 import { describe, expect, it, vi } from 'vitest';
@@ -145,5 +147,79 @@ describe('explicit owner date ranges', () => {
     expect(
       resolveOwnerReportRange(ongoing, new Date('2026-11-30T00:01:00.000Z'))?.end.toISOString(),
     ).toBe(ongoing.end_time);
+  });
+
+  it('serves and resolves Pacific ranges with time_zone=America/Los_Angeles across DST and Pacific midnight', async () => {
+    const pacificCurrent = {
+      start_time: '2026-11-01T07:00:00.000Z',
+      end_time: '2026-11-02T08:00:00.000Z',
+      time_zone: OWNER_REPORT_TIME_ZONE,
+    } as const;
+    const pacificWindow = {
+      start_time: pacificCurrent.start_time,
+      end_time: pacificCurrent.end_time,
+    };
+    const pacificBaseline = {
+      start_time: '2026-10-31T07:00:00.000Z',
+      end_time: pacificCurrent.start_time,
+    };
+    const pacificReport = {
+      ...report,
+      report_metadata: {
+        ...report.report_metadata,
+        calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
+        generated_at: pacificCurrent.end_time,
+        date_window: { ...pacificWindow, duration_hours: 25 },
+      },
+      summary: {
+        periods: { current: pacificWindow, baseline: pacificBaseline },
+        current: metrics,
+        baseline: metrics,
+        daily_opens: {
+          current: [{ ...pacificWindow, opens: { status: 'NOT_MEASURABLE', value: null } }],
+          baseline: [{ ...pacificBaseline, opens: { status: 'NOT_MEASURABLE', value: null } }],
+        },
+      },
+    };
+    const { get, readOwnerReport } = harness(pacificReport);
+    const response = await get(new URLSearchParams(pacificCurrent).toString());
+    expect(response.status).toBe(200);
+    expect(readOwnerReport).toHaveBeenCalledWith(
+      actor,
+      venue,
+      now,
+      enabled,
+      'synthetic',
+      pacificCurrent,
+    );
+
+    // Rejects an owner.utc-range.v1 response when time_zone=America/Los_Angeles was requested.
+    const mismatched = harness(report);
+    expect((await mismatched.get(new URLSearchParams(pacificCurrent).toString())).status).toBe(503);
+
+    // Pacific ongoing day clips at settled cutoff and respects Pacific midnight (08:00Z in PST).
+    const pacificOngoing: OwnerReportRangeRequest = {
+      start_time: '2026-11-30T08:00:00.000Z',
+      end_time: '2026-12-01T08:00:00.000Z',
+      time_zone: OWNER_REPORT_TIME_ZONE,
+    };
+    // At 2026-12-01T00:01:00Z (16:01 PST Nov 30), Nov 30 is still ongoing in Pacific.
+    expect(
+      resolveOwnerReportRange(
+        pacificOngoing,
+        new Date('2026-12-01T00:01:00.000Z'),
+      )?.end.toISOString(),
+    ).toBe('2026-12-01T00:00:00.000Z');
+    // At 2026-12-01T08:00:30Z (00:00:30 PST Dec 1), the midnight cutoff has not settled yet.
+    expect(
+      resolveOwnerReportRange(pacificOngoing, new Date('2026-12-01T08:00:30.000Z')),
+    ).toBeNull();
+    // At 2026-12-01T08:01:00Z (00:01:00 PST Dec 1), Nov 30 has settled.
+    expect(
+      resolveOwnerReportRange(
+        pacificOngoing,
+        new Date('2026-12-01T08:01:00.000Z'),
+      )?.end.toISOString(),
+    ).toBe(pacificOngoing.end_time);
   });
 });

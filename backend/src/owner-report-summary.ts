@@ -1,4 +1,6 @@
 import {
+  OWNER_REPORT_TIME_ZONE,
+  OwnerReportPacificRangeSummarySchema,
   OwnerReportRangeSummarySchema,
   type OwnerReportSummary,
   OwnerReportSummarySchema,
@@ -19,18 +21,19 @@ const baselineStartExpression = '$2::timestamptz - ($3::timestamptz-$2::timestam
 const utcBaselineStartExpression =
   "(($2::timestamptz AT TIME ZONE 'UTC') - ($3::timestamptz-$2::timestamptz)) AT TIME ZONE 'UTC'";
 const baselineInterval = `UNION ALL SELECT 'baseline', ${baselineStartExpression}, $2::timestamptz`;
-const dailyBuckets = `, daily AS (
-  SELECT p.period,GREATEST(day AT TIME ZONE 'UTC',p.starts) AS starts,
-    LEAST((day+interval '1 day') AT TIME ZONE 'UTC',p.ends) AS ends,
+const dailyBucketsFor = (zone: typeof OWNER_REPORT_TIME_ZONE | 'UTC') => `, daily AS (
+  SELECT p.period,GREATEST(day AT TIME ZONE '${zone}',p.starts) AS starts,
+    LEAST((day+interval '1 day') AT TIME ZONE '${zone}',p.ends) AS ends,
     COUNT(o.opening_id) AS opens,COUNT(DISTINCT o.session_id) AS sessions
   FROM periods p CROSS JOIN LATERAL generate_series(
-    date_trunc('day',p.starts AT TIME ZONE 'UTC'),
-    date_trunc('day',(p.ends-interval '1 microsecond') AT TIME ZONE 'UTC'),interval '1 day') day
+    date_trunc('day',p.starts AT TIME ZONE '${zone}'),
+    date_trunc('day',(p.ends-interval '1 microsecond') AT TIME ZONE '${zone}'),interval '1 day') day
   LEFT JOIN openings o ON o.period=p.period
-    AND o.opened_at>=GREATEST(day AT TIME ZONE 'UTC',p.starts)
-    AND o.opened_at<LEAST((day+interval '1 day') AT TIME ZONE 'UTC',p.ends)
+    AND o.opened_at>=GREATEST(day AT TIME ZONE '${zone}',p.starts)
+    AND o.opened_at<LEAST((day+interval '1 day') AT TIME ZONE '${zone}',p.ends)
   GROUP BY p.period,p.starts,p.ends,day
 )`;
+const dailyBuckets = dailyBucketsFor('UTC');
 const dailyColumn = `(SELECT jsonb_agg(jsonb_build_object('start_time',starts,'end_time',ends,'opens',opens,'sessions',sessions) ORDER BY starts)
     FROM daily WHERE period=p.period) AS daily_buckets,`;
 // The same authorized read-only snapshot and canonical traffic class as the dish report.
@@ -180,33 +183,47 @@ export async function readOwnerReportSummary(
   rangeDishCutover?: Date,
   includeCurrentDayTiming = false,
   lifetime = false,
+  rangeTimeZone?: typeof OWNER_REPORT_TIME_ZONE,
+  rangeBaselineStart?: Date,
 ): Promise<OwnerReportSummary> {
   const start = new Date(now.getTime() - durationMs);
   const baselineStart = lifetime
     ? start
-    : (dayBaselineStart ?? new Date(start.getTime() - durationMs));
-  const scopedQuery = liveEvidence
+    : (dayBaselineStart ?? rangeBaselineStart ?? new Date(start.getTime() - durationMs));
+  const baseScopedQuery = liveEvidence
     ? productionQuery
     : trafficClass === 'test'
       ? query.replace('app_private.owner_observation_v1', 'app_private.owner_test_observation_v1')
       : query;
+  const scopedQuery =
+    rangeTimeZone === OWNER_REPORT_TIME_ZONE
+      ? baseScopedQuery.replace(dailyBuckets, dailyBucketsFor(OWNER_REPORT_TIME_ZONE))
+      : baseScopedQuery;
+  const parameters: unknown[] = [
+    venueId,
+    start,
+    now,
+    ...(liveEvidence ? liveEvidenceParameters(liveEvidence) : []),
+  ];
+  const explicitBaseline =
+    dayBaselineStart && !settledBaseline ? dayBaselineStart : rangeBaselineStart;
+  const baselineParam = explicitBaseline
+    ? `$${parameters.push(explicitBaseline)}::timestamptz`
+    : undefined;
   const result = await client.query(
     lifetime
       ? scopedQuery.replace(baselineInterval, '').replace(dailyBuckets, '').replace(dailyColumn, '')
-      : dateRange
-        ? scopedQuery.replace(baselineStartExpression, utcBaselineStartExpression)
-        : settledBaseline
-          ? productionQuery.replace(baselineInterval, '')
-          : dayBaselineStart
-            ? productionQuery.replace(baselineStartExpression, '$7::timestamptz')
+      : settledBaseline
+        ? productionQuery.replace(baselineInterval, '')
+        : baselineParam
+          ? (dayBaselineStart ? productionQuery : scopedQuery).replace(
+              baselineStartExpression,
+              baselineParam,
+            )
+          : dateRange
+            ? scopedQuery.replace(baselineStartExpression, utcBaselineStartExpression)
             : scopedQuery,
-    [
-      venueId,
-      start,
-      now,
-      ...(liveEvidence ? liveEvidenceParameters(liveEvidence) : []),
-      ...(dayBaselineStart && !settledBaseline ? [dayBaselineStart] : []),
-    ],
+    parameters,
   );
   const currentRow = result.rows.find((row) => row.period === 'current');
   const baselineRow = result.rows.find((row) => row.period === 'baseline');
@@ -241,13 +258,16 @@ export async function readOwnerReportSummary(
     }));
   const currentDaily = includeUtcBuckets ? daily(currentRow, current) : undefined;
   const baselineDaily = includeUtcBuckets ? daily(baselineRow, baseline) : undefined;
-  const schema = dateRange
-    ? OwnerReportRangeSummarySchema
-    : dayBaselineStart
-      ? ProductionDaySummarySchema
-      : productionBatch
-        ? ProductionBatchSummarySchema
-        : OwnerReportSummarySchema;
+  const schema =
+    rangeTimeZone === OWNER_REPORT_TIME_ZONE
+      ? OwnerReportPacificRangeSummarySchema
+      : dateRange
+        ? OwnerReportRangeSummarySchema
+        : dayBaselineStart
+          ? ProductionDaySummarySchema
+          : productionBatch
+            ? ProductionBatchSummarySchema
+            : OwnerReportSummarySchema;
   return schema.parse({
     periods: {
       current: { start_time: start.toISOString(), end_time: now.toISOString() },

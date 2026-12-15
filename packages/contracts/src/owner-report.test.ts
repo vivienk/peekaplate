@@ -4,7 +4,14 @@ import {
   InternalOwnerDishReportSchema,
   MAX_AVERAGE_ACTIVE_SECONDS,
   OWNER_PRODUCTION_DAY_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   OwnerDishReportSchema,
+  ownerCompletedPacificWeek,
+  ownerReportCalendarDay,
+  ownerReportDayMidnight,
+  ownerReportMidnight,
+  ownerReportPacificDayCount,
   PRIVACY_FLOOR_SESSIONS,
   toOwnerReport,
 } from './owner-report';
@@ -499,6 +506,75 @@ describe('per-metric cohort floor (internal report)', () => {
         },
       });
       expect(OwnerDishReportSchema.safeParse(reportWithOrderMetrics).success).toBe(false);
+    });
+  });
+
+  describe('Pacific calendar-day range contracts (LT-02)', () => {
+    it('computes 23h, 24h, and 25h Pacific midnights and calendar day counts across DST', () => {
+      const spring = ownerReportDayMidnight('2026-03-08')!;
+      const springNext = ownerReportDayMidnight('2026-03-09')!;
+      expect((springNext.getTime() - spring.getTime()) / 3_600_000).toBe(23);
+      expect(ownerReportPacificDayCount(spring, springNext)).toBe(1);
+
+      const standard = ownerReportDayMidnight('2026-11-30')!;
+      const standardNext = ownerReportDayMidnight('2026-12-01')!;
+      expect((standardNext.getTime() - standard.getTime()) / 3_600_000).toBe(24);
+      expect(ownerReportPacificDayCount(standard, standardNext)).toBe(1);
+
+      const fall = ownerReportDayMidnight('2026-11-01')!;
+      const fallNext = ownerReportDayMidnight('2026-11-02')!;
+      expect((fallNext.getTime() - fall.getTime()) / 3_600_000).toBe(25);
+      expect(ownerReportPacificDayCount(fall, fallNext)).toBe(1);
+      expect(ownerReportCalendarDay(new Date('2026-12-01T07:59:59Z'))).toBe('2026-11-30');
+      expect(ownerReportCalendarDay(new Date('2026-12-01T08:00:00Z'))).toBe('2026-12-01');
+      expect(ownerReportMidnight(new Date('2026-07-02T06:59:59Z')).toISOString()).toBe(
+        '2026-07-01T07:00:00.000Z',
+      );
+      expect(ownerCompletedPacificWeek('last-7', new Date('2026-12-01T00:01:00Z'))).toEqual({
+        start_time: '2026-11-23T08:00:00.000Z',
+        end_time: '2026-11-30T08:00:00.000Z',
+        time_zone: OWNER_REPORT_TIME_ZONE,
+      });
+    });
+
+    it('accepts owner.sf-range.v1 reports spanning a 25-hour fall-back day with a 24-hour baseline', () => {
+      const current = {
+        start_time: '2026-11-01T07:00:00.000Z',
+        end_time: '2026-11-02T08:00:00.000Z',
+      };
+      const baseline = {
+        start_time: '2026-10-31T07:00:00.000Z',
+        end_time: '2026-11-01T07:00:00.000Z',
+      };
+      const missing = metric(null, 'MISSING');
+      const counts = {
+        menu_sessions: metric(12),
+        dish_opens: metric(8),
+        avg_interaction_time_seconds: missing,
+        portion_previews_shown: missing,
+        verified_orders: missing,
+      };
+      const pacificReport = report({
+        metadata: {
+          calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
+          generated_at: current.end_time,
+          date_window: { ...current, duration_hours: 25 },
+          freshness: { last_event_ingested_at: null, is_stale: null },
+        },
+        extra: {
+          source: 'production',
+          summary: {
+            periods: { current, baseline },
+            current: counts,
+            baseline: counts,
+            daily_opens: {
+              current: [{ ...current, opens: metric(8) }],
+              baseline: [{ ...baseline, opens: metric(8) }],
+            },
+          },
+        },
+      });
+      expect(OwnerDishReportSchema.safeParse(pacificReport).success).toBe(true);
     });
   });
 });

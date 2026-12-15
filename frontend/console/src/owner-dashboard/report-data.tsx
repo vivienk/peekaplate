@@ -3,12 +3,14 @@
 // report API (#107). Without the API settings (static previews) it shows a saved copy of a report
 // from Uneeza's synthetic P0 v2 data, labelled as such.
 import {
+  isOwnerPacificDisplayVersion,
   isOwnerProductionCalendarVersion,
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   OwnerDishReportSchema,
   type OwnerReportRangeRequest,
+  ownerReportDisplayTimeZone,
 } from '@peekaplate/contracts/owner-report';
 import { type ReactNode, useEffect, useState } from 'react';
 import { type LiveMenuRow, LivePerf } from './pages';
@@ -117,8 +119,9 @@ export function useOwnerReport(source: ReportSource | null): {
   const getAccessToken = live?.getAccessToken;
   const startTime = live?.range?.start_time;
   const endTime = live?.range?.end_time;
+  const timeZone = live?.range?.time_zone;
   const [load, setLoad] = useState(() => ({
-    request: { apiBase, venueId, getAccessToken, startTime, endTime },
+    request: { apiBase, venueId, getAccessToken, startTime, endTime, timeZone },
     state: { kind: 'loading' } as ReportState,
     refreshing: false,
     daily: false,
@@ -129,10 +132,15 @@ export function useOwnerReport(source: ReportSource | null): {
     request.apiBase !== apiBase ||
     request.venueId !== venueId ||
     request.getAccessToken !== getAccessToken;
-  if (differentScope || request.startTime !== startTime || request.endTime !== endTime) {
+  if (
+    differentScope ||
+    request.startTime !== startTime ||
+    request.endTime !== endTime ||
+    request.timeZone !== timeZone
+  ) {
     // Reset during render so the previous source's values cannot reach the next commit.
     setLoad({
-      request: { apiBase, venueId, getAccessToken, startTime, endTime },
+      request: { apiBase, venueId, getAccessToken, startTime, endTime, timeZone },
       state: { kind: 'loading' },
       refreshing: false,
       daily: false,
@@ -140,7 +148,7 @@ export function useOwnerReport(source: ReportSource | null): {
     });
   }
   useEffect(() => {
-    const { apiBase, venueId, getAccessToken, startTime, endTime } = request;
+    const { apiBase, venueId, getAccessToken, startTime, endTime, timeZone } = request;
     if (!apiBase || !venueId || !getAccessToken) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -154,7 +162,14 @@ export function useOwnerReport(source: ReportSource | null): {
           venueId,
           accessToken,
           signal,
-          range: startTime && endTime ? { start_time: startTime, end_time: endTime } : undefined,
+          range:
+            startTime && endTime
+              ? {
+                  start_time: startTime,
+                  end_time: endTime,
+                  ...(timeZone ? { time_zone: timeZone } : {}),
+                }
+              : undefined,
         });
       } catch {
         next = { kind: 'error' };
@@ -287,9 +302,7 @@ export function ReportView({
     );
   if (presentation === 'performance') {
     const metadata = state.kind === 'ready' ? state.report.report_metadata : undefined;
-    const zone = isOwnerProductionCalendarVersion(metadata?.calculation_version)
-      ? OWNER_REPORT_TIME_ZONE
-      : 'UTC';
+    const zone = ownerReportDisplayTimeZone(metadata?.calculation_version);
     return (
       <div className="performance-page stack">
         <div className="pagehead">
@@ -376,7 +389,7 @@ function ReportTable({
 }) {
   const m = r.report_metadata;
   const reportDay = isOwnerProductionCalendarVersion(m.calculation_version);
-  const zone = reportDay ? OWNER_REPORT_TIME_ZONE : 'UTC';
+  const zone = isOwnerPacificDisplayVersion(m.calculation_version) ? OWNER_REPORT_TIME_ZONE : 'UTC';
   if (presentation === 'insight')
     return (
       <>

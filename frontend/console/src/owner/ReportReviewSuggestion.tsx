@@ -1,6 +1,6 @@
 import type { CreateOwnerInsightActionRequest } from '@peekaplate/contracts';
 import {
-  isOwnerProductionCalendarVersion,
+  isOwnerPacificDisplayVersion,
   OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   visibleOwnerReportCount,
@@ -47,16 +47,13 @@ export function deriveReportReviewSuggestion(report: OwnerDishReport): ReviewSug
     ...(visits === null ? [] : [`${counts.format(visits)} recorded restaurant visits.`]),
     ...(opens === null ? [] : [`${counts.format(opens)} recorded dish opens.`]),
   ];
+  const pacificDisplay = isOwnerPacificDisplayVersion(metadata.calculation_version);
   const time = new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
     timeStyle: 'short',
-    timeZone: isOwnerProductionCalendarVersion(metadata.calculation_version)
-      ? OWNER_REPORT_TIME_ZONE
-      : 'UTC',
+    timeZone: pacificDisplay ? OWNER_REPORT_TIME_ZONE : 'UTC',
   });
-  const zone = isOwnerProductionCalendarVersion(metadata.calculation_version)
-    ? 'Pacific time'
-    : 'UTC';
+  const zone = pacificDisplay ? 'Pacific time' : 'UTC';
   const formatPeriod = (window: typeof summary.periods.current) =>
     `${time.format(new Date(window.start_time))} – ${time.format(new Date(window.end_time))} ${zone}`;
   let period = `${isBaseline ? 'Previous restaurant activity period' : 'Restaurant activity period'}: ${formatPeriod(window)}.`;

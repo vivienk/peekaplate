@@ -13,7 +13,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "contracts",
       "status": "foundation",
-      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. Private portion failures use allowlisted stage codes with a generic legacy fallback. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
+      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. The production San Francisco day report permits positive single-session metrics under ADR 0019. Owner report ranges support explicit America/Los_Angeles Pacific calendar-day windows (owner.sf-range.v1) with DST-aware 23/24/25h midnight helpers alongside backwards-compatible owner.utc-range.v1 windows, and Owner AI question-period resolution defaults to Pacific boundaries. Legacy scopes retain original privacy rules; missing denominators stay unavailable and internal cohorts private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; optional photo-bound calibration provides physical dimensions. Owner dietary facts allow two distinct public codes and explicit clears. Compositions bind hashes, optional bounded relative-depth grids, and model provenance.",
       "paths": [
         "packages/contracts/src/index.ts",
         "packages/contracts/src/index.test.ts",
@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "0fbde8d9a472a6f7aa927243be16d6154385aa483ff076667dc00f1f172a43c1"
+      "sourceFingerprint": "a3b35c441ac6984d5d4e630cc83114dda11812fa1dd28816e14efbe49fe6f9e0"
     },
     {
       "id": "tokens",
@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "df0574c483173268a78a47b9b15acbc8a434cc1904e9eddac952bcd7aac6af46"
     },
     {
       "id": "backend",
@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "c5487c9d1c899f2da24069d801eac72ab5bfc1891375a86b35a09b4fab758228"
     },
     {
       "id": "database",
@@ -992,7 +992,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "58f063e4f8f4a8d4d9cbe8b44a2585edd380348b057d3747f8219248d40d5a94"
+      "sourceFingerprint": "997c1d8a279806f0ac87c17cd5688e29361a9b84a3d3222aed8dfd3ab94947dc"
     },
     {
       "id": "agents",
@@ -1308,20 +1308,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "Owner preview request failures distinguish loading, generation uncertainty and stale references. Browser tests cover read-only retry after metadata failure or a stale surface token, preserving unsaved fields and rendering verified test layers. Save-conflict copy preserves the open editor.",
-      "files": [
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-menu/jobs.ts",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Review and test the separate branch before merge; production remains unchanged."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "console"
-      ],
       "summary": "PR326 refreshes the live insight table and action cards, shows saved 2.5D menu thumbnails with original-photo fallback, and keeps a compact Overview evidence period and freshness label. Report cells preserve suppression and unknown outcomes.",
       "files": [
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
@@ -1389,6 +1375,28 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-16",
+      "modules": [
+        "contracts",
+        "console",
+        "backend"
+      ],
+      "summary": "LT-02 complete timezone consistency: evolved OwnerReportRangeRequestSchema and OwnerDishReportSchema to support Pacific calendar-day ranges (owner.sf-range.v1, time_zone=America/Los_Angeles) across 23h/24h/25h DST days while retaining owner.utc-range.v1 backwards compatibility. Aligned DateRangeFilter presets/custom ranges and resolveOwnerQuestionPeriod relative/ISO periods to America/Los_Angeles, updated backend SQL daily buckets and DST-aware baselines, and added staging/local Today fallback via owner.sf-range.v1 when OWNER_REPORT_DATE_RANGES_ENABLED=true.",
+      "files": [
+        "packages/contracts/src/owner-report.ts",
+        "packages/contracts/src/owner-question-period.ts",
+        "frontend/console/src/owner-dashboard/date-range.ts",
+        "frontend/console/src/owner-dashboard/report-api.ts",
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "backend/src/owner-report-range.ts",
+        "backend/src/owner-report-summary.ts",
+        "backend/src/owner-report.ts",
+        "backend/src/owner-ai/questions.ts",
+        "docs/production-release.md"
+      ],
+      "next": "Review and merge the LT-02 timezone consistency PR targeting develop; staging/local Today AI requires OWNER_REPORT_DATE_RANGES_ENABLED=true until ranges are enabled by default."
     }
   ]
 }

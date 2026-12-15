@@ -1,5 +1,7 @@
 import {
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   OwnerDishReportSchema,
 } from '@peekaplate/contracts/owner-report';
 import type { Client } from 'pg';
@@ -357,5 +359,56 @@ describe('owner report summary', () => {
     const small = structuredClone(report);
     small.summary!.current.menu_sessions = { value: 1, status: 'NORMAL' };
     expect(OwnerDishReportSchema.safeParse(small).success).toBe(false);
+  });
+
+  it('builds owner.sf-range.v1 with Pacific daily buckets and a 24h baseline for a 25h DST day', async () => {
+    const start = new Date('2026-11-01T07:00:00.000Z');
+    const end = new Date('2026-11-02T08:00:00.000Z');
+    const asOf = new Date('2026-11-03T12:00:00.000Z');
+    const expectedBaselineStart = '2026-10-31T07:00:00.000Z';
+    const query = vi.fn(async (sql: string, _parameters?: unknown[]) => ({
+      rows: sql.includes('staff_membership')
+        ? [{ permission: 'owner' }]
+        : sql.includes('owner_summary.v1')
+          ? [
+              row('current', {
+                daily_buckets: [
+                  {
+                    start_time: start.toISOString(),
+                    end_time: end.toISOString(),
+                    opens: 9,
+                    sessions: 5,
+                  },
+                ],
+              }),
+              row('baseline', {
+                daily_buckets: [
+                  {
+                    start_time: expectedBaselineStart,
+                    end_time: start.toISOString(),
+                    opens: 6,
+                    sessions: 4,
+                  },
+                ],
+              }),
+            ]
+          : [],
+    }));
+    const report = OwnerDishReportSchema.parse(
+      await readOwnerReport({ query } as unknown as Client, 'actor', venue, asOf, 'synthetic', {
+        trafficClass: 'test',
+        dateRange: { start, end, asOf, timeZone: OWNER_REPORT_TIME_ZONE },
+      }),
+    );
+    expect(report.report_metadata.calculation_version).toBe(OWNER_REPORT_PACIFIC_RANGE_VERSION);
+    expect(report.summary?.periods).toEqual({
+      current: { start_time: start.toISOString(), end_time: end.toISOString() },
+      baseline: { start_time: expectedBaselineStart, end_time: start.toISOString() },
+    });
+    const [summarySql, summaryParams] = query.mock.calls.find(([sql]) =>
+      sql.includes('owner_summary.v1'),
+    )!;
+    expect(summarySql).toContain("AT TIME ZONE 'America/Los_Angeles'");
+    expect((summaryParams ?? []).at(-1)).toEqual(new Date(expectedBaselineStart));
   });
 });
