@@ -162,6 +162,21 @@ test.describe('Owner Dashboard AI Chat UI', () => {
     await expect(panel.locator('.ans')).toHaveCount(4);
     const scrollAfterAnswer = await msgs.evaluate((el) => el.scrollTop);
     expect(scrollAfterAnswer).toBeLessThan(40);
+
+    // Asking a new question while scrolled up brings the new turn and its answer back into view.
+    await input.fill('Which dishes have high saves?');
+    await input.press('Enter');
+    await expect(panel.locator('.ans')).toHaveCount(5);
+    const scrollAfterNewQuestion = await msgs.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollTop: el.scrollTop,
+    }));
+    expect(
+      scrollAfterNewQuestion.scrollHeight -
+        scrollAfterNewQuestion.scrollTop -
+        scrollAfterNewQuestion.clientHeight,
+    ).toBeLessThanOrEqual(48);
   });
 
   test('mobile drawer keeps chat input visible and removes submitted suggestions', async ({
