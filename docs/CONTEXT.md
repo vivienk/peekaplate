@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "91b9d33010d11565f7bbfd82e41c27ff7d4b098d4fdc0d81c5dfda9369a6fc77"
+      "sourceFingerprint": "1d15af924585e86efd1865550d8731f2335928d290ec26fa1bd2842fed8ed9ef"
     },
     {
       "id": "backend",
@@ -1381,13 +1381,14 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "LT-07: Re-engage live AI conversation auto-scroll when a new question turn is submitted after scrolling up (preserving manual scroll-up while waiting on the same turn), and clear stale Undo keyboard focus when transitioning from Dish removed to Dish restored in MenuReview so restored notices fade out after NOTICE_VISIBLE_MS.",
+      "summary": "LT-07 (#358): Re-engage live AI conversation auto-scroll when a new question turn is submitted after scrolling up (preserving manual scroll-up while waiting on the same turn), and sync Undo keyboard focus via undoRef in MenuReview when noticeKey changes so Dish restored notices fade out after NOTICE_VISIBLE_MS.",
       "files": [
         "frontend/console/src/owner/OwnerWorkspace.tsx",
         "frontend/console/src/owner/owner-workspace-live.test.tsx",
         "frontend/console/src/owner/review/MenuReview.tsx",
         "frontend/console/src/owner/review/MenuReview.test.tsx",
         "tests/e2e/owner-workspace.spec.ts",
+        "tests/e2e/owner-chat.spec.ts",
         "tests/e2e/menu-review.spec.ts"
       ],
       "next": "Review LT-07 PR against develop and verify CI browser and unit lanes; production remains unchanged until merge and promotion."

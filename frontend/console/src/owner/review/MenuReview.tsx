@@ -182,7 +182,7 @@ export function ReviewDishes({
   dismissRef.current = onDismissNotice;
   useEffect(() => {
     setFade(null);
-    setKeyboardFocused(false);
+    setKeyboardFocused(undoRef.current?.matches(':focus-visible') ?? false);
   }, [noticeKey]);
   useEffect(() => {
     if (
