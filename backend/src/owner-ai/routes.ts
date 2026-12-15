@@ -6,8 +6,11 @@ import {
   OwnerReportQuestionRequestSchema,
 } from '@peekaplate/contracts/owner-analysis';
 import {
+  isOwnerRangeVersion,
   OWNER_REPORT_LIFETIME_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   OwnerDishReportSchema,
   type OwnerReportLifetimeRequest,
@@ -190,9 +193,14 @@ export function registerOwnerAnalysisRoutes(
       return c.json({ error: 'service_unavailable' }, 503);
     }
     const snapshot = ownerReportSnapshot(report.data);
+    const expectedRangeVersion =
+      range?.time_zone === OWNER_REPORT_TIME_ZONE
+        ? OWNER_REPORT_PACIFIC_RANGE_VERSION
+        : OWNER_REPORT_RANGE_VERSION;
     if (
-      (report.data.report_metadata.calculation_version === OWNER_REPORT_RANGE_VERSION) !==
-        (range !== undefined) ||
+      (range !== undefined
+        ? report.data.report_metadata.calculation_version !== expectedRangeVersion
+        : isOwnerRangeVersion(report.data.report_metadata.calculation_version)) ||
       (report.data.report_metadata.calculation_version === OWNER_REPORT_LIFETIME_VERSION) !==
         (lifetime !== undefined) ||
       (reference && snapshot !== reference.snapshot)

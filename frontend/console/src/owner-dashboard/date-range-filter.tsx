@@ -2,6 +2,7 @@
 // and dates, then a panel with presets on the left, Start/End date fields on the right, and Cancel
 // and Apply. Nothing changes until Apply; Cancel, Escape and clicking outside keep the old range.
 // Built from existing parts: the dashboard Btn, the design-system TextField and the chevron icon.
+import { ownerReportCalendarDay } from '@peekaplate/contracts/owner-report';
 import { useEffect, useId, useRef, useState } from 'react';
 import { TextField } from '../foundations/TextField';
 import chevron from './assets/icons/angle-small-down.svg';
@@ -37,7 +38,7 @@ export function DateRangeFilter({
   const [end, setEnd] = useState(value?.end ?? '');
   const boxRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const today = now.toISOString().slice(0, 10);
+  const today = ownerReportCalendarDay(now);
   const draft = customRange(start, end, now);
   const error =
     preset === 'latest'
@@ -177,8 +178,8 @@ export function DateRangeFilter({
             <p className="drf__note" role={error ? 'alert' : undefined}>
               {error ??
                 (onClear
-                  ? 'Dates are in UTC. Today shows settled activity so far.'
-                  : 'Dates are in UTC. Each day runs from midnight to midnight.')}
+                  ? 'Dates are in Pacific time (San Francisco). Today shows settled activity so far.'
+                  : 'Dates are in Pacific time (San Francisco). Each day runs from midnight to midnight.')}
             </p>
             <div className="drf__foot">
               <Btn kind="text" size="md" type="button" onClick={() => close()}>

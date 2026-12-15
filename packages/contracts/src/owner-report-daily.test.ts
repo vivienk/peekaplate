@@ -1,9 +1,12 @@
 import { expect, it } from 'vitest';
 import {
   OWNER_REPORT_MAX_RANGE_DAYS,
+  OWNER_REPORT_TIME_ZONE,
+  OwnerReportPacificRangeSummarySchema,
   OwnerReportRangeRequestSchema,
   OwnerReportRangeSummarySchema,
   OwnerReportSummarySchema,
+  ownerReportDayMidnight,
 } from './owner-report';
 
 const missing = { value: null, status: 'MISSING' };
@@ -91,4 +94,76 @@ it('normalizes UTC midnights and rejects invalid or oversized date ranges', () =
   ]) {
     expect(OwnerReportRangeRequestSchema.safeParse(range).success).toBe(false);
   }
+});
+
+it('validates Pacific calendar-day ranges across 23h/24h/25h DST days and rejects UTC midnights', () => {
+  const springForward = {
+    start_time: '2026-03-08T08:00:00Z',
+    end_time: '2026-03-09T07:00:00Z',
+    time_zone: OWNER_REPORT_TIME_ZONE,
+  };
+  expect(OwnerReportRangeRequestSchema.parse(springForward)).toEqual({
+    start_time: '2026-03-08T08:00:00.000Z',
+    end_time: '2026-03-09T07:00:00.000Z',
+    time_zone: OWNER_REPORT_TIME_ZONE,
+  });
+
+  const fallBack = {
+    start_time: '2026-11-01T07:00:00.000Z',
+    end_time: '2026-11-02T08:00:00.000Z',
+    time_zone: OWNER_REPORT_TIME_ZONE,
+  };
+  expect(OwnerReportRangeRequestSchema.parse(fallBack)).toEqual(fallBack);
+
+  // 180 Pacific days spanning fall-back (180*24h + 1h) is accepted; 181 is rejected.
+  const maxStart = ownerReportDayMidnight('2026-06-01')!;
+  const maxEnd = ownerReportDayMidnight('2026-06-01', OWNER_REPORT_MAX_RANGE_DAYS)!;
+  const overEnd = ownerReportDayMidnight('2026-06-01', OWNER_REPORT_MAX_RANGE_DAYS + 1)!;
+  expect(
+    OwnerReportRangeRequestSchema.safeParse({
+      start_time: maxStart.toISOString(),
+      end_time: maxEnd.toISOString(),
+      time_zone: OWNER_REPORT_TIME_ZONE,
+    }).success,
+  ).toBe(true);
+  expect(
+    OwnerReportRangeRequestSchema.safeParse({
+      start_time: maxStart.toISOString(),
+      end_time: overEnd.toISOString(),
+      time_zone: OWNER_REPORT_TIME_ZONE,
+    }).success,
+  ).toBe(false);
+
+  // Rejects UTC midnights and arbitrary time zones when Pacific range is requested.
+  for (const bad of [
+    {
+      start_time: '2026-11-30T00:00:00.000Z',
+      end_time: '2026-12-01T00:00:00.000Z',
+      time_zone: OWNER_REPORT_TIME_ZONE,
+    },
+    {
+      start_time: '2026-11-30T08:00:00.000Z',
+      end_time: '2026-12-01T08:00:00.000Z',
+      time_zone: 'Asia/Kolkata',
+    },
+  ]) {
+    expect(OwnerReportRangeRequestSchema.safeParse(bad).success).toBe(false);
+  }
+});
+
+it('validates Pacific daily buckets across 23h and 25h DST transitions', () => {
+  const springSummary = {
+    periods: {
+      current: { start_time: '2026-03-08T08:00:00Z', end_time: '2026-03-09T07:00:00Z' },
+      baseline: { start_time: '2026-03-07T08:00:00Z', end_time: '2026-03-08T08:00:00Z' },
+    },
+    current: structuredClone(metrics),
+    baseline: structuredClone(metrics),
+    daily_opens: {
+      current: [bucket('2026-03-08T08:00:00Z', '2026-03-09T07:00:00Z')],
+      baseline: [bucket('2026-03-07T08:00:00Z', '2026-03-08T08:00:00Z')],
+    },
+  };
+  expect(OwnerReportPacificRangeSummarySchema.safeParse(springSummary).success).toBe(true);
+  expect(OwnerReportRangeSummarySchema.safeParse(springSummary).success).toBe(false);
 });

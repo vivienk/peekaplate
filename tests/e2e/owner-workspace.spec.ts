@@ -8,7 +8,8 @@ import type { DishDraft, MenuJob } from '../../frontend/console/src/owner-menu/a
 import { JOB, reviewSession } from '../../frontend/console/src/owner-menu/fixtures.test-helpers';
 import { CreateOwnerInsightActionRequestSchema } from '../../packages/contracts/src/owner-actions';
 import {
-  OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   OwnerDishReportSchema,
 } from '../../packages/contracts/src/owner-report';
 
@@ -3297,10 +3298,10 @@ test('weekly dish visits show the separately signed period and reject a count fo
   const dashboardCount = topDish.metrics.active_sessions.value!;
   const weeklyCount = dashboardCount + 1;
   const current = {
-    start_time: '2026-10-25T00:00:00.000Z',
+    start_time: '2026-10-25T07:00:00.000Z',
     end_time: '2026-10-25T12:00:00.000Z',
   };
-  const baseline = { start_time: '2026-10-24T12:00:00.000Z', end_time: current.start_time };
+  const baseline = { start_time: '2026-10-25T02:00:00.000Z', end_time: current.start_time };
   const weeklyReference = 'signed-current-week-visits';
   const missing = { value: null, status: 'MISSING' } as const;
   const metrics = {
@@ -3315,9 +3316,9 @@ test('weekly dish visits show the separately signed period and reject a count fo
     venue_id: venue.venueId,
     report_metadata: {
       ...UNEEZA_REPORT.report_metadata,
-      calculation_version: OWNER_REPORT_RANGE_VERSION,
+      calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
       generated_at: current.end_time,
-      date_window: { ...current, duration_hours: 12 },
+      date_window: { ...current, duration_hours: 5 },
       freshness: { is_stale: null, last_event_ingested_at: null },
     },
     dishes: UNEEZA_REPORT.dishes.map((dish) =>
@@ -3344,7 +3345,8 @@ test('weekly dish visits show the separately signed period and reject a count fo
     if (route.request().method() !== 'GET' || !url.searchParams.has('start_time'))
       return route.fallback();
     expect(url.searchParams.get('start_time')).toBe(current.start_time);
-    expect(url.searchParams.get('end_time')).toBe('2026-10-26T00:00:00.000Z');
+    expect(url.searchParams.get('end_time')).toBe('2026-10-26T07:00:00.000Z');
+    expect(url.searchParams.get('time_zone')).toBe(OWNER_REPORT_TIME_ZONE);
     weeklyReads += 1;
     return route.fulfill({
       json: weeklyReport,
@@ -3367,7 +3369,7 @@ test('weekly dish visits show the separately signed period and reject a count fo
   await expect(panel.getByRole('listitem')).toContainText(String(weeklyCount));
   await expect(panel.getByText(/This may cover only part of this week/)).toBeVisible();
   await expect(
-    panel.getByText(/Answer period:.*Oct 25, 12:00 AM UTC.*Oct 25, 12:00 PM UTC/),
+    panel.getByText(/Answer period:.*Oct 25, 12:00 AM PDT.*Oct 25, 5:00 AM PDT/),
   ).toBeVisible();
   await expect(panel.getByText(/Dish Performance period: Oct 19.*20/)).toBeVisible();
   expect(weeklyReads).toBe(1);
@@ -4868,9 +4870,9 @@ for (const withDishVisits of [false, true]) {
     page,
   }) => {
     await fixture(context, true);
-    const isoDay = (day: number) => new Date(Date.UTC(2026, 9, day)).toISOString();
+    const isoDay = (day: number) => `2026-10-${String(day).padStart(2, '0')}T07:00:00.000Z`;
     const current = { start_time: isoDay(18), end_time: isoDay(25) };
-    const dishStart = withDishVisits ? '2026-10-21T12:00:00.000Z' : current.start_time;
+    const dishStart = withDishVisits ? '2026-10-21T19:00:00.000Z' : current.start_time;
     const bowl = UNEEZA_REPORT.dishes[0]!;
     const dish = {
       ...bowl,
@@ -4909,6 +4911,7 @@ for (const withDishVisits of [false, true]) {
       if (!url.searchParams.has('start_time')) return route.fulfill({ headers, json: report });
       expect(url.searchParams.get('start_time')).toBe(current.start_time);
       expect(url.searchParams.get('end_time')).toBe(current.end_time);
+      expect(url.searchParams.get('time_zone')).toBe(OWNER_REPORT_TIME_ZONE);
       weeklyReads += 1;
       return route.fulfill({
         headers: {
@@ -4920,7 +4923,7 @@ for (const withDishVisits of [false, true]) {
           dishes: withDishVisits ? [dish] : [],
           report_metadata: {
             ...report.report_metadata,
-            calculation_version: OWNER_REPORT_RANGE_VERSION,
+            calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
             generated_at: current.end_time,
             date_window: {
               start_time: dishStart,
@@ -5005,7 +5008,7 @@ for (const withDishVisits of [false, true]) {
     if (withDishVisits) {
       await expect(panel.getByRole('heading', { name: 'Recorded dish visits' })).toBeVisible();
       await expect(panel.getByRole('listitem').filter({ hasText: bowl.name })).toContainText('3');
-      await expect(panel.getByText(/Dish visits period: Oct 21, 12:00 PM UTC/)).toBeVisible();
+      await expect(panel.getByText(/Dish visits period: Oct 21, 12:00 PM PDT/)).toBeVisible();
       await expect(panel.getByRole('button', { name: /Open Dish Performance/ })).toHaveCount(0);
     } else {
       await expect(
@@ -5023,12 +5026,12 @@ for (const withDishVisits of [false, true]) {
     if (withDishVisits) {
       await askReportQuestion(panel, dishQuestion);
       await expect(panel.getByRole('heading', { name: 'Visits', exact: true })).toBeVisible();
-      await expect(panel.getByText(/Dish activity period: Oct 21, 12:00 PM UTC/)).toBeVisible();
+      await expect(panel.getByText(/Dish activity period: Oct 21, 12:00 PM PDT/)).toBeVisible();
     }
   });
 }
 
-test('analytics screens share the confirmed UTC range and drop a delayed superseded report', async ({
+test('analytics screens share the confirmed Pacific range and drop a delayed superseded report', async ({
   context,
   page,
 }) => {
@@ -5120,7 +5123,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     };
     await route.fulfill({ status: 201, headers, json: { schemaVersion: 1, action: savedAction } });
   });
-  const date = (day: number) => `2026-10-${day}T00:00:00.000Z`;
+  const date = (day: number) => `2026-10-${day}T07:00:00.000Z`;
   const window = (first: number, last: number) => ({
     start_time: date(first),
     end_time: date(last),
@@ -5203,7 +5206,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
           ],
           report_metadata: {
             ...report.report_metadata,
-            calculation_version: OWNER_REPORT_RANGE_VERSION,
+            calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
             generated_at: date(last),
             date_window: { ...window(first, last), duration_hours: days * 24 },
             freshness: { last_event_ingested_at: null, is_stale: null },
@@ -5573,7 +5576,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
       await followUpComposer.press('Enter');
     }
     await expect(
-      latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by UTC day' }),
+      latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by San Francisco day' }),
     ).toBeVisible();
     await expect(latestChatTurn(panel).getByText(/One day has a measurable count/)).toBeVisible();
     await expect(
@@ -5592,7 +5595,7 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     const dailyValue = (date: string) =>
       latestChatTurn(panel)
         .getByRole('listitem')
-        .filter({ hasText: date + ' UTC' })
+        .filter({ hasText: date + ' PT' })
         .locator('strong');
     await expect(dailyValue('2026-10-18')).toHaveText('7');
     await expect(dailyValue('2026-10-19')).toHaveText('N/A');
@@ -5605,7 +5608,9 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
       ),
     ).toBeVisible();
     await expect(latestChatTurn(panel).getByRole('img')).toHaveCount(0);
-    await expect(panel.getByRole('heading', { name: 'Dish openings by UTC day' })).toHaveCount(2);
+    await expect(
+      panel.getByRole('heading', { name: 'Dish openings by San Francisco day' }),
+    ).toHaveCount(2);
     const chatPeriod = panel.getByText(/^Chat period:/);
     const priorPeriod = await chatPeriod.innerText();
     await nav.getByRole('button', { name: 'Overview', exact: true }).click();
