@@ -132,6 +132,53 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     await reviewArtwork(db, actor, venue, candidate!.approval!, bucket);
     expect((await readArtwork(db, venue, ['coconut']))[0]?.status).toBe('approved');
   });
+  it('isolates missing and transient candidates while approving the next published label', async () => {
+    const labels = new Set(['chickpea', 'coconut', 'lentil']);
+    const { venue, job } = await seed([...labels]);
+    const provider = vi.fn();
+    for (const label of labels) {
+      provider.mockResolvedValueOnce(Response.json({ ...asset, label }));
+      expect(await generateNextCandidate(db, actor, venue, job, env, provider)).toBe(true);
+    }
+    const rows = await admin.query<{ id: string; label: string }>(
+      `SELECT id,label FROM app_private.ingredient_artwork_generation
+       WHERE tenant_id=$1 ORDER BY created_at,id`,
+      [venue],
+    );
+    expect(rows.rows).toHaveLength(3);
+    const [missing, transient, valid] = rows.rows;
+    const key = (id: string) => `private-ingredient-candidates/${venue}/${id}.json`;
+    expect(objects.delete(key(missing!.id))).toBe(true);
+    const get = vi.fn(async (path: string) => {
+      if (path === key(transient!.id)) throw new Error('temporary read failure');
+      return bucket.get(path);
+    });
+    const outage = { ...env, INGREDIENT_ARTWORK_BUCKET: { ...bucket, get } } as unknown as Bindings;
+    expect(await approveNextPublishedCandidate(db, venue, labels, outage)).toBe(true);
+    expect(get.mock.calls.filter(([path]) => path === key(transient!.id))).toHaveLength(1);
+    const states = await admin.query(
+      `SELECT id,status,fallback_eligible FROM app_private.ingredient_artwork_generation
+       WHERE tenant_id=$1 ORDER BY created_at,id`,
+      [venue],
+    );
+    expect(states.rows[0]).toMatchObject({
+      id: missing!.id,
+      status: 'failed',
+      fallback_eligible: false,
+    });
+    expect(states.rows[1]).toMatchObject({ id: transient!.id, status: 'needs_review' });
+    // Exercise both scheduler paths while the transient candidate is still pending.
+    expect(await generateNextCandidate(db, null, venue, null, env, provider)).toBe(false);
+    expect(await generateNextCandidate(db, null, venue, null, lunaEnv, provider, labels)).toBe(
+      false,
+    );
+    expect(provider).toHaveBeenCalledTimes(3);
+    expect(await readArtwork(db, venue, [...labels])).toMatchObject([{ label: valid!.label }]);
+    expect(await approveNextPublishedCandidate(db, venue, labels, env)).toBe(true);
+    expect(await readArtwork(db, venue, [transient!.label])).toHaveLength(1);
+    expect(await approveNextPublishedCandidate(db, venue, labels, env)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(3);
+  });
   it('concurrent requests claim one label only once', async () => {
     const { venue, job } = await seed();
     const claims = await Promise.all([

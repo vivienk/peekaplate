@@ -6664,6 +6664,156 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-08T18:12:27.235Z","exitCode":1}
+```
+
+```json
+{"kind":"resolution","references":{"check":"test","timestamp":"2026-12-08T18:12:27.235Z","exitCode":1},"status":"resolved","cause":"scripts/generate-fixture-portions.test.mjs pins the SHA-256 of portion_ingestion.py; adding the allowlisted angle failure reason changed the pipeline source, so the PR147 fixture export was stale.","fix":"Regenerated frontend/diner/src/menu/fixture-assets/portion-fixtures.json with node scripts/generate-fixture-portions.mjs; only pipeline_sha256 changed, every ready portion identity and byte is unchanged.","regression":"node scripts/generate-fixture-portions.mjs --check and the full pnpm verify test pass."}
+```
+
+### 2026-12-11 — PR #339 review regressions (resolved)
+
+Concurrent preview calls started two processors, and cleanup unlocked uncertain
+receipts. The conditional R2 claim, stale-owner guard and outcome-specific expiry
+pass the owner-portion-preview and portion-angle-provider regressions. The workerd
+fixture now persists its marker. The production preflight test rejected the
+original shared database template and covers unresolved and staging bindings.
+
+### 2026-12-11 — Review follow-up on interrupted image requests
+
+A dropped HTTP 200 response body permitted a second submission. Echoed and
+truncated images were cached. A replacement preview could also be overwritten
+on either terminal write. The gateway now waits for the complete response,
+rejects unchanged input and checks image structure. The preview uses one
+conditional record for its claim and terminal state. Regression cases are in
+portion-angle-provider.test.ts and owner-portion-preview.test.ts.
+
+## 2026-12-01 — same-photo angle retry locked
+
+A live same-photo retry returned HTTP 409 from the angle gateway. Non-ready receipts
+were intentionally protected against repeat spend, but there was no bounded operator
+recovery path and provider causes were discarded. The original provider failure is
+unknown; a failed receipt alone does not prove a rejected photo or exhausted credit.
+Three new regressions failed before the change: exact-scope recovery, recovery daily
+budget enforcement and retained safe provider diagnostics. The fix preserves original
+receipts and atomically reserves at most one explicitly authorized child attempt.
+Tests cover concurrent calls, restart, scope removal, original expiry, conflicts,
+in-flight/ready sources, failed recovery lockout, and real workerd SQL/R2 replay.
+
+Validation setup: the initial context summary exceeded the 1000-character limit; shortened without changing scope. The first OCR dry run attempted an unrelated container rebuild and lacked Docker on PATH; use a Worker-only bundle and preserve the live pinned container image for this gateway-only release.
+
+Production deployment observation: the first gateway-only API upload preserved
+settings bindings but omitted `resources.script_runtime.containers`, which is not
+returned by the settings endpoint. OCR container startup reported `Extraction image
+is unavailable`. Restored the prior version immediately, then redeployed the same
+reviewed module with the exact runtime container name/class/digest from the prior
+version. Verified binding equality and container-image equality after deployment.
+Recovery remained disabled throughout this correction; no receipt was reset.
+
+The authorized live recovery then returned HTTP 429 before a provider call because
+the 20-attempt daily cap was exhausted. The temporary scope was removed. The user
+had explicitly approved one additional recovery up to $0.10; a separate exact-key
+over-cap scope now permits only that one child while ordinary requests stay capped
+and usage still increments. The over-cap regression failed before this correction.
+
+### 2026-12-11 — Operator recovery while R2 cleanup is pending (resolved)
+
+The combined gateway could reserve a replacement for an expired failed receipt
+while R2 deletion was still pending. The age of the original is now checked in
+the reservation transaction. The paused-delete regression in
+portion-angle-provider.test.ts verifies zero reservations and zero provider calls.
+
+### 2026-12-13 — PR #339 Phase 1 bugfix bundle
+
+- `backend/src/owner-prepare.ts`: A v3 `record.json` in `processing` or failed with a transient processor error (`processor_busy`, `processing_timeout`, `processing_interrupted`, `service_unavailable`) shadowed an approved v2 portion. `selectApprovedPortionSource` now ignores non-superseding v3 records while still blocking legacy v2 republication on `needs_review` or content failures.
+- `backend/src/portion-angle-provider.ts`: All non-2xx responses set `outcomeKnown = true`, allowing retries after ambiguous `408` and `5xx` responses. Only `400 <= status < 500` excluding `408` now mark receipts `refused`; `408` and `5xx` stay `failed`/locked (409 `angle_attempt_unavailable`), with `response.body?.cancel()` on both paths.
+- `frontend/console/src/owner-menu/dishForm.ts`: `unsupportedAllergenNotes` stripped the entire `EXPLICIT_FREE` match, dropping earlier joined ingredients (e.g., "Mussels and gluten-free pasta"). It now strips only `excludedTerms(name)`.
+- `backend/wrangler.production.jsonc` & `scripts/check-production-config.mjs`: Removed hardcoded venue UUID from `INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE` in favor of the `SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE` operator placeholder and enforced template/release validation.
+- `backend/src/owner-portion-preview.ts`: Raised `PENDING_PORTION_TTL_MS` from `330_000` to `360_000`.
+
+### 2026-12-14 — PR #339 Phase 1.1 review findings
+
+- `frontend/console/src/owner-menu/dishForm.ts`: Removing each `excludedTerms(name)` token globally across the normalized string suppressed independent positive allergen occurrences (e.g., "Shellfish with shellfish-free sauce", "Gluten-free pasta with gluten", "Barley with barley-free dressing"). Replaced with `stripExplicitExclusions`, which strips only the matched exclusion phrase while preserving non-joinable leading terms in `-free` lists.
+- `scripts/check-production-config.mjs` & `docs/production-release.md`: `UUID_RE` used `/i` while runtime venue matching uses strict string equality, allowing uppercase UUIDs to pass release preflight and silently fail to match at runtime. Restricted `UUID_RE` to canonical lowercase hex and documented both `SET_VERIFIED_PRODUCTION_HYPERDRIVE_ID` and `SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE` in `docs/production-release.md`.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-14T11:27:23.428Z","exitCode":1}
+```
+
+### 2026-12-14 — PR #339 Phase 1.2
+
+Whole-ingredient exclusions hid independent positive terms. The suffix matcher consumed words before “free of”, and comma lists produced misleading notes. `frontend/console/src/owner-menu/dishForm.ts` now scopes suggestions to phrases, distinguishes “free of” and handles joined exclusions. `frontend/console/src/owner-menu/dishForm.test.ts` covers the three groups and original evidence. All 100 tests passed locally.
+
+```json
+{"kind":"resolution","references":{"check":"lint","timestamp":"2026-12-14T11:27:23.428Z","exitCode":1},"status":"resolved","cause":"Biome rejected the layout of the non-transient failure table in backend/src/owner-prepare.test.ts.","fix":"Formatted the test table without changing assertions.","regression":"pnpm verify lint passed on 886 files. The focused Vitest run including backend/src/owner-prepare.test.ts passed 198 tests."}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-12-14T15:20:06.179Z","exitCode":1}
+```
+
+### 2026-12-14 — PR #339 Phase 2
+
+The PostgreSQL queue test now attempts both primary and Luna generation after candidate failure. Neither path called the mock provider again. Storage was simulated.
+
+```json
+{"kind":"resolution","references":{"check":"context:check","timestamp":"2026-12-14T15:20:06.179Z","exitCode":1},"status":"resolved","cause":"Strengthening backend/src/ingredient-artwork-generation.integration.ts changed the backend fingerprint.","fix":"Ran pnpm context:refresh and reviewed the handoff.","regression":"pnpm context:check and pnpm check passed. pnpm verify test:db passed 252 integration tests here and 255 in the isolated #335/#336 combination."}
+```
+
+### 2026-12-15 — #337 and #339 retry-policy integration
+
+The branches classified provider HTTP 503 differently. The merged gateway
+retains safe failure diagnostics and locks redirects, HTTP 408 and 5xx for
+ordinary retries. Exact-scope operator recovery still reserves at most one
+child. Provider unit and workerd tests cover both paths and the daily cap.
+Both branches added handoffs, exceeding the ten-entry limit on merge.
+Consolidated the two related handoffs and verified context:check.
+
+### 2026-12-15 — Production continuity and allergen ownership
+
+Release verification rejected the existing production database binding and could lose the deployed ingredient fallback scope. The release preflight now accepts only an exact, explicit match for that shared binding and requires the approved Luna scope. The production configuration tests cover missing, mismatched and matching inputs. The allergen fixes recorded above and their tests are consolidated in #312 to keep one matcher.
+
+November 30 Suggest input regression: the focused workspace browser test failed
+before the fix because Suggest allergens inspected only added ingredient chips.
+It now checks the current description and unsubmitted ingredient/allergen text.
+The regression asserts proposed tags, unchanged inputs, no duplicate tags,
+source invalidation, and explicit no-allergen-free messaging. Local setup also
+required Node 24.16.0; the host default 24.14.0 failed the engine check.
+The existing description-provenance assertion also needed the newly tracked
+raw description alongside its ingredient chip; its stale-removal assertion is
+retained.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:47:39.717Z","exitCode":1}
+```
+The context check rejected a console summary over its 1,000-character limit;
+the summary was shortened before refreshing its fingerprint.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:48:01.202Z","exitCode":1}
+```
+
+November 30 PR312 review regressions: the new matcher test reproduced missing
+fish in “Salmon with vegan mayo”; the new browser case reproduced shellfish
+remaining after unsubmitted Shrimp was replaced with Rice. Scope qualifiers
+to phrases while preserving joined exclusions, and invalidate pending-source
+proposals on edits while retaining other support and reviewed declarations.
+
+### 2026-12-11 — PR #312 review regression (resolved)
+
+The workspace Chromium regression reproduced pending proposals disappearing on Add and on editing an unrelated ingredient or description. The editor now follows saved and pending support separately. The focused owner-workspace.spec.ts cases cover Add, removal, other edits and review before save.
+
+### 2026-12-15 — One matcher for ingredient and description proposals
+
+The #312 matcher failed 40 cases when exercised with the #339 exclusions. The latter alone lost positive matches in separate description phrases. Keep both sets of examples in dishForm.test.ts and handle sentence punctuation, serving phrases, repeated ingredients and joined exclusions in one matcher. The 130 focused cases passed after reconciliation.
+
 ## 2026-12-01 ingredient artwork Worker transport
 
 The native workerd regression in ingredient-artwork-transport.test.ts reproduced
