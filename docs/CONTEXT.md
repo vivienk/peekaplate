@@ -836,7 +836,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "c4419616a6a8efa840ae848f41c63de237693926fc1b664a4d2dbe0d066a96e8"
     },
     {
       "id": "database",
@@ -1004,7 +1004,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "e4744064c79ae7419535941764c3b31ffa2844017ebbad565e3d7a1e56320918"
+      "sourceFingerprint": "92fe2ae385ca6f8d89e1691dad5fa8349e88f0d55cfec137eafa9b3ab012f38c"
     },
     {
       "id": "agents",
@@ -1222,7 +1222,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "26ce91d8495a39c19d7dcae90725ff4b18d21255043e2de2d3aa90c9a9206bd6"
+      "sourceFingerprint": "a8365aa13e28bbe93ef3c2bc88137d815f82cf7a66258084760a9949ed5209ae"
     },
     {
       "id": "assets",
@@ -1257,21 +1257,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-12-15",
-      "modules": [
-        "backend"
-      ],
-      "summary": "A single conditional record holds an active preview or its result. Completion cannot overwrite a new claim. The gateway rejects echoed or incomplete images. Redirects, HTTP 408 and 5xx, and interrupted transfers remain locked for owners. An exact operator scope can recover a failed original younger than seven days with a single child and a separately scoped over-cap allowance. The age check still applies during cleanup. A mapped child can only replay a ready result. Known refusals use ordinary owner retry limits.",
-      "files": [
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/portion-angle-provider.ts",
-        "backend/src/portion-angle-provider.test.ts",
-        "backend/wrangler.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
-    },
     {
       "date": "2026-12-15",
       "modules": [
@@ -1401,6 +1386,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/chat.test.tsx"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "processing",
+        "delivery"
+      ],
+      "summary": "LT-16: documented Python test commands add --extra cutout, matching CI, so the portion depth tests (OpenCV) run. Past-run records (qa02 EVIDENCE, provider-call-budget) are unchanged.",
+      "files": [
+        "README.md",
+        "processing/README.md",
+        "docs/menu-ingestion-infrastructure.md"
+      ],
+      "next": "The CI uv sync line still omits cutout while its run line adds it; aligning CI is a separate change."
     }
   ]
 }
