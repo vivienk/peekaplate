@@ -338,6 +338,34 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       expect(result.summary?.current.dish_opens.value).toBe(19);
     });
 
+    it('reads a dated report with more than 16 publications that had traffic (LT-14)', async () => {
+      const venue = await createVenue('Republished menu fixture');
+      const visitedAt = '2034-06-01T12:00:00.000Z';
+      await visit(venue, visitedAt);
+      const publications = [venue];
+      for (let index = 1; index <= 16; index++) {
+        const publication = await createVenue(`Republished menu ${index}`, false, venue);
+        await visit(publication, visitedAt);
+        publications.push(publication);
+      }
+      const end = new Date('2034-06-02T00:00:00.000Z');
+      const result = OwnerDishReportSchema.parse(
+        await readOwnerReport(runtime, venue.actorId, venue.venueId, end, 'production', {
+          includeSummary: true,
+          dateRange: { start: new Date('2034-06-01T00:00:00.000Z'), end, asOf: end },
+          productionDishLiveStart: new Date('2034-06-01T00:00:00.000Z'),
+          productionPublications: {
+            origin: 'https://api.peekaplate.app',
+            storage: env.INGESTION_REPORTS_BUCKET,
+          },
+        }),
+      );
+      expect(result.summary?.current.menu_sessions.value).toBe(17);
+      expect(result.summary?.current.dish_opens.value).toBe(17);
+      const reported = new Set(result.dishes.map((dish) => dish.dish_id));
+      for (const publication of publications) expect(reported).toContain(publication.dishId);
+    });
+
     it('counts only approved 2.5D renders and deduplicates comparison pairs within a start', async () => {
       const venue = await createVenue('Display action fixture');
       const anchor = { id: venue.dishId, revision: venue.dishRevisionId, has_portion: true };

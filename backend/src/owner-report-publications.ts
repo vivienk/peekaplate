@@ -4,7 +4,7 @@ import { AuthUnavailableError } from './auth';
 import { type PreparedStorage, verifyPublishedSnapshot } from './owner-prepare';
 import { PRODUCTION_REPORT_FILTER } from './owner-report-evidence';
 
-const MAX_PUBLICATIONS = 16;
+const BUNDLE_READ_BATCH = 4;
 
 export type ReportPublication = {
   publicationId: string;
@@ -19,18 +19,16 @@ export async function readReportPublications(
   venueId: string,
   now: Date,
   earliest: Date,
-  lifetime = false,
 ): Promise<ReportPublication[]> {
   const wanted = await client.query<{ publicationId: string }>(
     `SELECT DISTINCT obs.authorized_publication_id AS "publicationId"
      FROM app_private.owner_observation_v1 obs
      WHERE obs.tenant_id=$1 AND obs.occurred_at >= $2 AND obs.occurred_at < $3
      ${PRODUCTION_REPORT_FILTER}
-     ORDER BY "publicationId" ${lifetime ? '' : `LIMIT ${MAX_PUBLICATIONS + 1}`}`,
+     ORDER BY "publicationId"`,
     [venueId, earliest, now],
   );
   if (wanted.rows.length === 0) return [];
-  if (!lifetime && wanted.rows.length > MAX_PUBLICATIONS) throw new AuthUnavailableError();
 
   const ids = new Set(wanted.rows.map((row) => row.publicationId));
   const published = await client.query<{
@@ -86,10 +84,9 @@ export async function readReportPublications(
     };
   }
   const approved: ReportPublication[] = [];
-  // Keep several immutable bundle reads in flight without flooding storage on long histories.
-  const batchSize = lifetime ? 4 : 1;
-  for (let i = 0; i < published.rows.length; i += batchSize) {
-    const batch = published.rows.slice(i, i + batchSize);
+  // Every publication with traffic is verified; a few immutable bundle reads stay in flight at once.
+  for (let i = 0; i < published.rows.length; i += BUNDLE_READ_BATCH) {
+    const batch = published.rows.slice(i, i + BUNDLE_READ_BATCH);
     approved.push(...(await Promise.all(batch.map(verify))));
   }
   if (ids.size > 0) throw new AuthUnavailableError();
