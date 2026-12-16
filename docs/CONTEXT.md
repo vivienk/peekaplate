@@ -526,7 +526,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "980ba122388bda075b7c240ca3479872a6695080436f5df0b932bbc7bbb8c34f"
+      "sourceFingerprint": "2bd78903f1b6837d9d5fffeba97089659cb33432d01c40872be689fa3217c856"
     },
     {
       "id": "backend",
@@ -832,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "a27044ec5e9e9a532050f41c7c322329f87b3aa6bd48942de192dcf4f0baa5f8"
+      "sourceFingerprint": "ccd723707ccf3ff7f74196f15cd6ce5e40d59b3cac3518af17e0a08914a191df"
     },
     {
       "id": "database",
@@ -999,7 +999,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "24903f1e4e968e938698c30e1bc54c54a9078bb50827750a484951b3bcb2cdd3"
+      "sourceFingerprint": "aa0398bbaff65302e86183d324faf9668db17193f7e41fce79e25f41ed24640d"
     },
     {
       "id": "agents",
@@ -1333,7 +1333,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-2xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and a mapped operator recovery can only replay its ready result. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
+      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-408 4xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and a mapped operator recovery can only replay its ready result. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "processing/src/peekaplate_processing/angle_normalization.py",
@@ -1384,26 +1384,42 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "backend"
       ],
-      "summary": "A single conditional record holds the active preview or its result. Completion cannot overwrite a new claim. Broken provider transfers remain locked. Echoes and incomplete image containers are rejected. Old ambiguous receipts stay locked and existing operator recoveries only replay. Production release checks require a dedicated, resolved database binding.",
+      "summary": "A single conditional record holds an active preview or its result. Completion cannot overwrite a new claim. The gateway rejects echoed or incomplete images. Redirects, HTTP 408 and 5xx, and interrupted transfers remain locked for owners. An exact operator scope can recover a failed original younger than seven days with a single child and a separately scoped over-cap allowance. The age check still applies during cleanup. A mapped child can only replay a ready result. Known refusals use ordinary owner retry limits. Production release checks require a dedicated, resolved database binding.",
       "files": [
         "backend/src/owner-portion-preview.ts",
         "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.production.jsonc"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch before release."
-    },
-    {
-      "date": "2026-12-11",
-      "modules": [
-        "backend"
-      ],
-      "summary": "On the same gateway as #339, an exact operator scope can recover a failed original younger than seven days. Only that one child can use a separately scoped over-cap allowance. Known refusals use the ordinary owner retry limits. Interrupted transfers remain locked for owners. The age check also applies during cleanup.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
         "backend/src/portion-angle-provider.test.ts",
+        "backend/wrangler.production.jsonc",
         "docs/production-angle-provider.md"
       ],
-      "next": "Check the upstream provider authorization before any separately approved live attempt. The prior 403 remains unresolved."
+      "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
+    },
+    {
+      "date": "2026-12-13",
+      "modules": [
+        "backend",
+        "console",
+        "delivery"
+      ],
+      "summary": "PR #339 Phases 1–2. ING-1 passed pnpm verify test:db with PostgreSQL and simulated storage. A missing candidate becomes ineligible for fallback, a temporary read failure retries next run, and a later valid label proceeds. The dishForm.test.ts suite covers phrase-level allergen suggestions, original ingredient evidence, free-of wording, comma-separated exclusions and repeated terms. After the review fixes for chained modifiers, consecutive exclusions and trailing qualifiers, pnpm exec vitest run frontend/console/src/owner-menu/dishForm.test.ts passed all 129 tests locally. selectApprovedPortionSource preserves approved v2/v1 across transient v3/v2 states; angle gateway marks only non-408 4xx as refused and locks redirects, 408 and 5xx; unsupportedAllergenNotes strips only matched explicit-exclusion phrases while preserving repeated positive occurrences; production template replaces hardcoded Luna fallback venue UUID with SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE validated for canonical lowercase UUIDs and documented in docs/production-release.md; PENDING_PORTION_TTL_MS raised to 360_000.",
+      "files": [
+        "backend/src/owner-prepare.ts",
+        "backend/src/owner-prepare.test.ts",
+        "backend/src/owner-prepare.integration.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts",
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts",
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/owner-portion-preview.test.ts",
+        "docs/production-angle-provider.md",
+        "docs/production-release.md",
+        "frontend/console/src/owner-menu/dishForm.ts",
+        "frontend/console/src/owner-menu/dishForm.test.ts",
+        "backend/wrangler.production.jsonc",
+        "scripts/check-production-config.mjs",
+        "scripts/check-production-config.test.mjs"
+      ],
+      "next": "Confirm live dashboard flags and production Luna fallback scope in operator checkout before release."
     }
   ]
 }

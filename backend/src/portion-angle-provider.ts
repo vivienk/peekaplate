@@ -86,7 +86,7 @@ export const maxRetriesPerKeyPerDay = 2;
 // One global coordinator atomically reserves spend before any network call. Receipts
 // survive restarts and replays never spend. An owner retry may re-reserve a receipt only
 // when its outcome is known: status 'refused' (the request never left, the provider
-// answered non-2xx or sent an unusable image, or the cache write failed) or
+// answered a non-408 4xx or sent an unusable image, or the cache write failed) or
 // 'expired_ready' (a cached success was removed). Ambiguous receipts stay locked.
 export class PortionAngleGenerator extends DurableObject<AngleEnv> {
   constructor(ctx: DurableObjectState, env: AngleEnv) {
@@ -258,15 +258,17 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
       });
       providerStatus = response.status;
       if (!response.ok) {
-        outcomeKnown = true;
-        failureCode =
-          response.status === 402
-            ? 'provider_credits'
-            : response.status === 401 || response.status === 403
-              ? 'provider_auth'
-              : response.status === 429
-                ? 'provider_rate_limit'
-                : 'provider_rejected';
+        outcomeKnown = response.status >= 400 && response.status < 500 && response.status !== 408;
+        if (outcomeKnown) {
+          failureCode =
+            response.status === 402
+              ? 'provider_credits'
+              : response.status === 401 || response.status === 403
+                ? 'provider_auth'
+                : response.status === 429
+                  ? 'provider_rate_limit'
+                  : 'provider_rejected';
+        }
         await response.body?.cancel();
         throw new Error('Provider unavailable');
       }

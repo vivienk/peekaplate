@@ -69,9 +69,10 @@ export type PortionProgress = {
   draft_revision_id: string;
   started_at: string;
 };
-// Covers the 320s processing deadline plus R2 writes. An older marker without a
-// record means the run was cut off (for example, the browser left before it finished).
-export const PENDING_PORTION_TTL_MS = 330_000;
+// Covers the 320s processor-stage deadline plus 40s headroom for R2 source reads and
+// post-processor writes. An older marker without a terminal record means the run was
+// cut off (browser-tab durability is tracked separately).
+export const PENDING_PORTION_TTL_MS = 360_000;
 
 /** A hard failure with an allowlisted owner-facing reason and a safe stage label. */
 export class PortionProcessingError extends Error {

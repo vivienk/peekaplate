@@ -178,10 +178,10 @@ Concurrent requests see processing. A retry can replace a stale marker only if
 its ETag still matches.
 
 - A known failure is marked `refused` when the request never left the Worker,
-  the provider answered non-2xx, returned a complete but malformed payload, echoed the input, failed an image container check, or the private cache write failed.
+  the provider answered a non-408 4xx status, returned a complete but malformed payload, echoed the input, failed an image container check, or the private cache write failed.
   An owner can retry that outcome. After seven days, normal receipts marked
   `expired_ready` or `expired_refused` also allow regeneration.
-- A timeout after sending, a dropped HTTP 200 response body, a legacy failure, an in-flight attempt and an
+- Redirects and HTTP 408 and 5xx provider responses, a timeout or network error after sending, a dropped HTTP 200 response body, a legacy failure, an in-flight attempt and an
   undifferentiated `expired` receipt remain blocked with HTTP 409 even after cleanup.
   Expiry cannot prove whether the call was billed. A mapped operator recovery
   can only replay a matching ready image. It cannot reserve another attempt.

@@ -55,6 +55,49 @@ const hyperdrive = (config, stagingIds, release) => {
     'HYPERDRIVE requires a dedicated production ID'
   );
 };
+const LUNA_SCOPE_PLACEHOLDER = 'SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const LUNA_LABEL_RE = /^[\p{L} '-]+$/u;
+const normalizeLabel = (value) =>
+  value.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
+const lunaFallbackScope = (config, _stagingIds, release) => {
+  const value = config.vars?.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE;
+  if (value === undefined || value === '') return true;
+  if (!release) {
+    if (value === LUNA_SCOPE_PLACEHOLDER) return true;
+    return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE must not hardcode a venue scope in the repository template';
+  }
+  if (value === LUNA_SCOPE_PLACEHOLDER)
+    return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE requires an operator-supplied scope JSON or empty string for release';
+  if (typeof value !== 'string' || value.length > 1024)
+    return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE must be a JSON string of at most 1024 characters';
+  try {
+    const parsed = JSON.parse(value);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      Object.keys(parsed).length === 2 &&
+      typeof parsed.venueId === 'string' &&
+      UUID_RE.test(parsed.venueId) &&
+      Array.isArray(parsed.labels) &&
+      parsed.labels.length >= 1 &&
+      parsed.labels.length <= 2 &&
+      parsed.labels.every(
+        (label) =>
+          typeof label === 'string' &&
+          label.length >= 1 &&
+          label.length <= 120 &&
+          LUNA_LABEL_RE.test(label) &&
+          normalizeLabel(label) === label,
+      )
+    )
+      return true;
+  } catch {
+    // Fall through to error message.
+  }
+  return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE must be strict JSON with a canonical lowercase venueId UUID and 1-2 normalized labels';
+};
 const logs = (config) =>
   config.observability?.enabled !== false &&
   config.observability?.logs?.enabled === true &&
@@ -82,6 +125,7 @@ export const productionRules = {
     queue('INGESTION_QUEUE'),
     queue('OBSERVATION_QUEUE'),
     hyperdrive,
+    lunaFallbackScope,
     logs,
     noSecretValues,
   ],
