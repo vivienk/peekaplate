@@ -305,7 +305,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8b38adf860b96e82e3f0f1dad90fb39d5a2062fab2c46c54b66dd7183b2b4b0c"
+      "sourceFingerprint": "7d0a1687557d54e015067d34c74e928a9a3b7ac6aac179044c57b6343dad592f"
     },
     {
       "id": "console",
@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "75f0aa7d5112b6e188a2f06373cea0c78190585156a0f5a5fa21cd1c7ef82234"
     },
     {
       "id": "backend",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "diner",
+        "console"
+      ],
+      "summary": "LT-17: diner live load uses the already-static tracking import instead of an ineffective dynamic one; diner and console set chunkSizeWarningLimit 750 for the lazy AR-only three.js chunk. pnpm verify build prints neither warning.",
+      "files": [
+        "frontend/diner/src/menu/menuScreen.ts",
+        "frontend/diner/vite.config.ts",
+        "frontend/console/vite.config.ts"
+      ],
+      "next": "Run the diner e2e specs on a machine with ports 5173/5174 free."
     }
   ]
 }
