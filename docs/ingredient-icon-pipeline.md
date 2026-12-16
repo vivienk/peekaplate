@@ -195,6 +195,14 @@ preserves the existing version check, event and outbox. Previously generated
 pending artwork is eligible without a second provider call. The manual
 operator API remains available for deliberate artwork decisions.
 
+Automatic approval isolates each pending candidate. A candidate whose private object is missing,
+oversized, undecodable or for another reservation is marked `failed` (not Luna-eligible); a
+storage or conflict error skips it for that run only. Either way the scheduler logs
+`ingredient_artwork_candidate_skipped` with the venue id, the published label, the reservation id
+and a fixed reason code, then tries the next candidate (at most five per venue per run) and
+generation. A venue-level failure logs `ingredient_artwork_autogen_venue_error` with the venue id
+and a fixed reason code. Error messages, object keys and secrets are never logged.
+
 Apply `20261130120000_ingredient_artwork_candidates.sql` after #305's reservation migration.
 It extends that table and adds the queue, rather than creating a second candidate ledger.
 Rollback is forward-only to preserve evidence of paid calls.

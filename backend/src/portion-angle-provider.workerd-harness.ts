@@ -11,6 +11,9 @@ export default {
       const outgoing = new Request(input, init);
       if (outgoing.url !== 'https://openrouter.ai/api/v1/images' || outgoing.redirect !== 'manual')
         throw new Error('Unexpected outbound request');
+      // A test may ask the synthetic provider to refuse with a given HTTP status.
+      const refusal = Number(request.headers.get('x-test-provider-refusal'));
+      if (refusal) return new Response('synthetic refusal', { status: refusal });
       return Response.json({ data: [{ b64_json: image, media_type: 'image/png' }] });
     };
     return angleRoute(request, env);

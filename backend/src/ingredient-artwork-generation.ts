@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type ArtworkCandidate, ArtworkCommandSchema } from '@peekaplate/contracts';
 import type { Client } from 'pg';
+import { CommandError } from './command-error';
 import type { Bindings } from './index';
 import { IngestionError } from './ingestion/repository';
 import {
@@ -35,6 +36,17 @@ async function generationTransaction<T>(
 }
 const bucketFor = (env: Bindings) => env.INGREDIENT_ARTWORK_BUCKET ?? env.INGESTION_REPORTS_BUCKET;
 
+// Bounds the private object reads one venue may spend per scheduled run on candidates that
+// cannot be approved; the run then moves on to generation and the next venue.
+const MAX_APPROVAL_CANDIDATES_PER_RUN = 5;
+
+// Fixed codes only: never log an error message, object key, URL or secret.
+export function safeErrorCode(error: unknown): string {
+  return error instanceof IngestionError || error instanceof CommandError
+    ? error.code
+    : 'unexpected_error';
+}
+
 export async function approveNextPublishedCandidate(
   client: Client,
   venue: string,
@@ -43,21 +55,55 @@ export async function approveNextPublishedCandidate(
 ) {
   const bucket = bucketFor(env);
   if (!bucket?.get || !labels.size) return false;
-  const candidate = await withArtworkAutomationTransaction(client, venue, async () => {
-    const result = await client.query<Row>(
-      `SELECT g.id,g.label,g.expected_version,g.status
-       FROM app_private.ingredient_artwork_generation g
-       LEFT JOIN app_private.ingredient_artwork_current c ON c.tenant_id=g.tenant_id AND c.label=g.label
-       WHERE g.tenant_id=$1 AND g.status='needs_review' AND g.label=ANY($2::text[])
-       AND COALESCE(c.version, 0)=g.expected_version
-       ORDER BY g.created_at,g.id LIMIT 1`,
-      [venue, [...labels]],
-    );
-    return result.rows[0];
-  });
-  return Boolean(
-    candidate && (await approvePublishedArtwork(client, venue, candidate, labels, bucket)),
-  );
+  // One unreadable candidate must not block every later candidate and generation for the venue
+  // (ING-1): the oldest candidate is always selected first, so isolate each one.
+  const skipped: string[] = [];
+  for (let tried = 0; tried < MAX_APPROVAL_CANDIDATES_PER_RUN; tried++) {
+    const candidate = await withArtworkAutomationTransaction(client, venue, async () => {
+      const result = await client.query<Row>(
+        `SELECT g.id,g.label,g.expected_version,g.status
+         FROM app_private.ingredient_artwork_generation g
+         LEFT JOIN app_private.ingredient_artwork_current c ON c.tenant_id=g.tenant_id AND c.label=g.label
+         WHERE g.tenant_id=$1 AND g.status='needs_review' AND g.label=ANY($2::text[])
+         AND COALESCE(c.version, 0)=g.expected_version AND g.id <> ALL($3::uuid[])
+         ORDER BY g.created_at,g.id LIMIT 1`,
+        [venue, [...labels], skipped],
+      );
+      return result.rows[0];
+    });
+    if (!candidate) return false;
+    try {
+      return Boolean(await approvePublishedArtwork(client, venue, candidate, labels, bucket));
+    } catch (error) {
+      const reason = safeErrorCode(error);
+      // invalid_candidate is definite: the private object is missing, oversized, undecodable or
+      // for another reservation. Anything else (storage outage, conflict) skips this run only.
+      const markedFailed = reason === 'invalid_candidate';
+      if (markedFailed) {
+        await withArtworkAutomationTransaction(client, venue, async () => {
+          await client.query(
+            `UPDATE app_private.ingredient_artwork_generation
+             SET status='failed', fallback_eligible=false
+             WHERE tenant_id=$1 AND id=$2 AND status='needs_review'`,
+            [venue, candidate.id],
+          );
+        });
+      }
+      skipped.push(candidate.id);
+      // The label is a published ingredient name; the venue id is the tenant, not a secret.
+      console.error(
+        JSON.stringify({
+          event: 'ingredient_artwork_candidate_skipped',
+          venueId: venue,
+          label: candidate.label,
+          reservationId: candidate.id,
+          reason,
+          markedFailed,
+        }),
+      );
+    }
+  }
+  return false;
 }
 
 // These durable limits are independent of OCR's provider budget. Every attempted image counts,

@@ -255,11 +255,11 @@ export type Bindings = {
       options?: {
         customMetadata?: Record<string, string>;
         httpMetadata?: { contentType?: string };
-        onlyIf?: { etagDoesNotMatch?: string };
+        onlyIf?: { etagDoesNotMatch?: string; etagMatches?: string };
         sha256?: string;
       },
     ): Promise<unknown>;
-    get?(key: string): Promise<ReviewArtifactObject | null>;
+    get?(key: string): Promise<(ReviewArtifactObject & { etag?: string }) | null>;
     head?(key: string): Promise<{ uploaded?: Date | string } | null>;
     list?(options: {
       prefix: string;
