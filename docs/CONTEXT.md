@@ -818,7 +818,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/portion-angle-provider.workerd-harness.ts",
         "migrations/20261201010000_private_photo_preview_drafts.sql",
         "backend/src/ingredient-artwork-autogen.test.ts",
-        "docs/production-angle-provider.md"
+        "docs/production-angle-provider.md",
+        "backend/src/ingredient-artwork-transport.test.ts",
+        "backend/src/ingredient-artwork.workerd-harness.ts",
+        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -832,7 +835,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "a96fb47c7550af7f4ad44755c7f9a0ea7ace71cb96d2b27d863125d7591a49cf"
+      "sourceFingerprint": "d6787980ac811c588a60f08b5ab78fc20feea9e5aada8c4672a17a21d6f558c2"
     },
     {
       "id": "database",
@@ -885,7 +888,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-report-summary.integration.ts",
         "migrations/20261121100000_first_owner_venue.sql",
         "migrations/20261121110000_observation_portion_opening.sql",
-        "migrations/20261121120000_observation_production_source.sql"
+        "migrations/20261121120000_observation_production_source.sql",
+        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -896,7 +900,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0016-unified-menu-ingestion-orchestration.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "60943c742ba0690cb07f2af2e24fddf21c1746664188020c5f163a7d29189b2d"
+      "sourceFingerprint": "bb2ce0f909022ed843068e982a1ce98a7d4f1f4bce9ec57483d211586c32d8d0"
     },
     {
       "id": "measurement",
@@ -1217,7 +1221,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "e2f9f09cbf7a040a800c191a37267d2096e4e68e11694af35c59a88cdfd9c0f3"
+      "sourceFingerprint": "eebbb722d459e2be416d0ae681113d4b75c0295189bfc2b4fb0213e293eb4989"
     },
     {
       "id": "assets",
@@ -1252,38 +1256,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-12-01",
-      "modules": [
-        "console"
-      ],
-      "summary": "Separated private 2.5D upload/generation from dish-text saves and ingredient review. Blank new draft identities do not persist unreviewed text. Upload progress, unsaved edits, active-photo approval/export and rejected-photo guards are covered by focused tests. Hosted acceptance remains pending.",
-      "files": [
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "backend/src/owner-menu-routes.ts",
-        "backend/src/owner-menu.integration.ts",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Review the separate branch and validate hosted real-photo generation before merge/deployment."
-    },
-    {
-      "date": "2026-12-01",
-      "modules": [
-        "console",
-        "backend"
-      ],
-      "summary": "Coordinator fixes isolate private uploads from accepted dish state and menu readiness, hide unsaved preview identities, explicitly generate automatic reference previews, and clarify full-save approval flow. Save replays the same private upload after a lost response. Automatic v3 artifacts preserve published v2 originals; public delivery requires an exact approved snapshot. DB regressions cover state preservation, staging replay/readiness and legacy cache selection; browser coverage includes retry and explicit save/reopen/approve. Production unchanged.",
-      "files": [
-        "backend/src/owner-menu.ts",
-        "backend/src/owner-menu-routes.ts",
-        "backend/src/ingestion/repository.ts",
-        "migrations/20261201010000_private_photo_preview_drafts.sql",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Run final full CI and preview acceptance; merge #333 then #334 only after human approval of final commits."
-    },
     {
       "date": "2026-12-04",
       "modules": [
@@ -1426,6 +1398,34 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-menu/dishForm.test.ts"
       ],
       "next": "Check review suggestions and the saved dish after a pending phrase changes."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Luna artwork and validation hops use Worker-supported manual redirect handling. Native workerd regression reproduces pre-network failure with redirect:error and verifies exact-byte storage plus rejection of provider and validator redirects.",
+      "files": [
+        "backend/src/ingredient-artwork-luna.ts",
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/ingredient-artwork-transport.test.ts",
+        "backend/src/ingredient-artwork.workerd-harness.ts"
+      ],
+      "next": "Deploy reviewed transport fix and reconcile failed reservations before a controlled live attempt. No retries, budgets, recipe facts or publication rules changed."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend",
+        "database"
+      ],
+      "summary": "Explicit operator recovery appends immutable attempt timestamps to the existing generation row. Source, rolling-day and global budgets count these attempts, including failed or uncertain outcomes. This accounting change does not enable automatic retries or bypass artwork version checks.",
+      "files": [
+        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql",
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts"
+      ],
+      "next": "Apply the forward migration before the updated budget queries. Operator recovery remains scoped to the authorized venue and published labels."
     }
   ]
 }
