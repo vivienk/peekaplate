@@ -893,3 +893,69 @@ it('does not persist unrecognized processor diagnostics', async () => {
   expect(record).toMatchObject({ status: 'failed', failureReason: 'processing_failed' });
   expect(JSON.stringify(record)).not.toContain('PRIVATE_PROVIDER_DETAIL');
 });
+
+it('maps approve route errors to explicit 409 and 503 codes', async () => {
+  const input = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+  input.env.INGESTION_REPORTS_BUCKET = input.bucket;
+  const app = portionApp();
+  const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion/approve`;
+  const headers = { Authorization: 'Bearer staff-token', 'Content-Type': 'application/json' };
+  const validSha = 'a'.repeat(64);
+
+  const notReady = await app.request(
+    url,
+    { method: 'POST', headers, body: JSON.stringify({ expectedPortionSha256: validSha }) },
+    input.env,
+  );
+  expect(notReady.status).toBe(409);
+  await expect(notReady.json()).resolves.toEqual({ error: 'portion_not_ready' });
+
+  const payload = readyPayload();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(payload)),
+  );
+  await processOnce({ ...input, composition: {} });
+  const status = await app.request(
+    `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+    { headers: { Authorization: 'Bearer staff-token' } },
+    input.env,
+  );
+  const { portionReview } = (await status.json()) as { portionReview: { reviewToken: string } };
+
+  const stale = await app.request(
+    url,
+    { method: 'POST', headers, body: JSON.stringify({ expectedPortionSha256: 'f'.repeat(64) }) },
+    input.env,
+  );
+  expect(stale.status).toBe(409);
+  await expect(stale.json()).resolves.toEqual({ error: 'stale_portion_review' });
+
+  const surfaceRequired = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ expectedPortionSha256: portionReview.reviewToken }),
+    },
+    input.env,
+  );
+  expect(surfaceRequired.status).toBe(409);
+  await expect(surfaceRequired.json()).resolves.toEqual({ error: 'surface_review_required' });
+
+  vi.spyOn(input.bucket, 'put').mockRejectedValueOnce(new Error('r2_timeout'));
+  const unavailable = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expectedPortionSha256: portionReview.reviewToken,
+        surfaceReviewToken: portionReview.reviewToken,
+      }),
+    },
+    input.env,
+  );
+  expect(unavailable.status).toBe(503);
+  await expect(unavailable.json()).resolves.toEqual({ error: 'portion_processing_unavailable' });
+});

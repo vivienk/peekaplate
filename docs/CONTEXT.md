@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs and shows the last failure reason. Continue saves all edits; reopen to approve the photo-bound preview.",
+      "summary": "Console reuses auth, owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for 5m. Analytics shares date ranges per owner/restaurant. Chat preserves validated values, gaps and retry dates; KPIs preserve gaps. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry, requires a rendered token-bound surface, and shows recovery copy for 409 approval conflicts. Ingredient art runs in background; saved edits reopen read-only; review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link/QR and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs and shows last failure reason. Continue saves edits; reopen to approve photo-bound preview.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -518,7 +518,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/workspace-load.test.ts",
         "frontend/console/src/owner/review/priceOptions.test.ts",
         "frontend/console/src/owner-menu/pillTone.ts",
-        "frontend/console/src/owner-menu/pillTone.test.ts"
+        "frontend/console/src/owner-menu/pillTone.test.ts",
+        "frontend/console/src/owner/approve-portion-error.test.tsx"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -529,12 +530,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "8634a946c39e3e2199fffa5f2166e88a01767bfb5012ff2314adf6a4052736c2"
+      "sourceFingerprint": "377597c85beb406d1e20e009fc6ec0ee735c41de062f52d5c5788f5bdeeeab86"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. CI checks templates. Operator supplies the isolated production binding. Portion-only deployment requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys and verify layers, preserving legacy reads. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, select automatic references explicitly and persist typed failures. Approval/export require the active saved photo. One scoped recovery for an unexpired failure shares the gateway.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only via approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermarks exist. Owner AI requires checked fresh report references. CI checks templates; operator supplies isolated production binding. Portion-only deploy requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys and verify layers, preserving legacy reads. Tenant ingredient art uses current corrections and approves only verified public labels. Private previews preserve accepted state, hide unsaved staging identities, select automatic references explicitly and persist typed failures. Approval/export require active saved photo; approval maps stale/surface/not-ready errors to 409 and unexpected failures to 503. One scoped recovery for an unexpired failure shares the gateway.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -838,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "23839dc9f6f4010843f58b0653419950a3b018b7bdb68fc0356d8b80f5aaec97"
     },
     {
       "id": "database",
@@ -1390,17 +1391,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Verify the affected workflow on the reviewed branch before release."
     },
     {
-      "date": "2026-11-29",
+      "date": "2026-12-16",
       "modules": [
+        "backend",
         "console"
       ],
-      "summary": "Menu > Your dishes colours the Status and 2.5D Preview pills by meaning using token colours: in review yellow, approved green, error red, unknown neutral. Labels, size and layout are unchanged.",
+      "summary": "LT-12 (#351): Portion approval route maps stale_portion_review, surface_review_required, and portion_not_ready to 409 with explicit error codes and unexpected failures to 503 portion_processing_unavailable. OwnerMenuWorkspace maps those 409 codes to actionable recovery messages in the portion review panel while letting other errors propagate.",
       "files": [
-        "frontend/console/src/owner-menu/pillTone.ts",
+        "backend/src/owner-menu-routes.ts",
+        "backend/src/owner-portion-preview.test.ts",
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-dashboard/menu-presentation.css"
+        "frontend/console/src/owner/approve-portion-error.test.tsx"
       ],
-      "next": "When the Menu table reads per-dish 2.5D state, pass it to portionTone instead of the review_in_dish placeholder."
+      "next": "Review and merge LT-12 (#351) after CI passes."
     }
   ]
 }

@@ -467,8 +467,16 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
       );
       c.header('Cache-Control', 'no-store');
       return c.json({ approved: true, approvedAt: approval.approved_at });
-    } catch {
-      return c.json({ error: 'portion_not_ready' }, 409);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (
+        code === 'stale_portion_review' ||
+        code === 'surface_review_required' ||
+        code === 'portion_not_ready'
+      ) {
+        return c.json({ error: code }, 409);
+      }
+      return c.json({ error: 'portion_processing_unavailable' }, 503);
     }
   });
 
