@@ -108,8 +108,8 @@
       "persist": true
     }
   },
-  // In an operator copy, supply the verified production binding before a dry run.
-  // Never use the staging database ID (ADR 0012).
+  // Supply the verified production binding in a private release checkout.
+  // See docs/production-release.md for the existing production continuity check.
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
@@ -120,7 +120,7 @@
     "APP_ENV": "production",
     "INGREDIENT_ARTWORK_ENABLED": "true",
     "INGREDIENT_ARTWORK_AUTOGEN": "true",
-    // In an operator copy, supply the verified production scope JSON (or empty string to disable).
+    // Copy the current approved production scope JSON verbatim in a private release checkout.
     "INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE": "SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE",
     "OWNER_WORKFLOW_ENABLED": "true",
     "OWNER_PRODUCTION_REPORTS_ENABLED": "true",

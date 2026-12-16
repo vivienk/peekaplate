@@ -45,13 +45,27 @@ const durableObject = (name) => (config) =>
 const queue = (binding) => (config) =>
   config.queues?.producers?.some((item) => item.binding === binding) ||
   `missing queue producer ${binding}`;
-const hyperdrive = (config, stagingIds, release) => {
+const HYPERDRIVE_ID_RE = /^[a-f0-9]{32}$/;
+const hyperdrive = (config, { stagingBindings, release, sharedHyperdriveId }) => {
   const bindings = config.hyperdrive?.filter((item) => item.binding === 'HYPERDRIVE') ?? [];
   if (bindings.length !== 1) return 'expected one HYPERDRIVE binding';
   const id = bindings[0].id;
   if (!release && id === 'SET_VERIFIED_PRODUCTION_HYPERDRIVE_ID') return true;
+  if (typeof id !== 'string' || !HYPERDRIVE_ID_RE.test(id))
+    return 'HYPERDRIVE requires a resolved production ID';
+  if (release && sharedHyperdriveId !== undefined) {
+    const staging = stagingBindings.filter(({ binding }) => binding === 'HYPERDRIVE');
+    return (
+      (config.name === 'peekaplate-api-production' &&
+        config.vars?.APP_ENV === 'production' &&
+        staging.length === 1 &&
+        id === staging[0].id &&
+        id === sharedHyperdriveId) ||
+      'HYPERDRIVE shared binding approval must match the existing production API and its staging-named binding'
+    );
+  }
   return (
-    (/^[a-f0-9]{32}$/.test(id) && !stagingIds.includes(id)) ||
+    !stagingBindings.some((binding) => binding.id === id) ||
     'HYPERDRIVE requires a dedicated production ID'
   );
 };
@@ -60,15 +74,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const LUNA_LABEL_RE = /^[\p{L} '-]+$/u;
 const normalizeLabel = (value) =>
   value.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
-const lunaFallbackScope = (config, _stagingIds, release) => {
+const lunaFallbackScope = (config, { release, approvedLunaScope }) => {
   const value = config.vars?.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE;
-  if (value === undefined || value === '') return true;
   if (!release) {
     if (value === LUNA_SCOPE_PLACEHOLDER) return true;
-    return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE must not hardcode a venue scope in the repository template';
+    return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE requires the operator placeholder in the repository template';
   }
-  if (value === LUNA_SCOPE_PLACEHOLDER)
-    return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE requires an operator-supplied scope JSON or empty string for release';
+  if (!value || value === LUNA_SCOPE_PLACEHOLDER)
+    return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE requires the current production scope JSON for release';
   if (typeof value !== 'string' || value.length > 1024)
     return 'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE must be a JSON string of at most 1024 characters';
   try {
@@ -92,7 +105,10 @@ const lunaFallbackScope = (config, _stagingIds, release) => {
           normalizeLabel(label) === label,
       )
     )
-      return true;
+      return (
+        value === approvedLunaScope ||
+        'vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE must match the current scope supplied in PEEKAPLATE_APPROVED_PRODUCTION_LUNA_FALLBACK_SCOPE'
+      );
   } catch {
     // Fall through to error message.
   }
@@ -166,21 +182,21 @@ export const productionRules = {
 export function checkProductionConfigs(
   read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'),
   release = false,
+  { sharedHyperdriveId, approvedLunaScope } = {},
 ) {
-  const stagingIds = parseJsonc(read('backend/wrangler.jsonc')).env.staging.hyperdrive.map(
-    ({ id }) => id,
-  );
+  const stagingBindings = parseJsonc(read('backend/wrangler.jsonc')).env.staging.hyperdrive;
+  const context = { stagingBindings, release, sharedHyperdriveId, approvedLunaScope };
   const problems = [];
   for (const [path, rules] of Object.entries(productionRules)) {
     let config;
     try {
       config = parseJsonc(read(path));
-    } catch (error) {
-      problems.push(`${path}: cannot parse (${error.message})`);
+    } catch {
+      problems.push(`${path}: cannot read or parse config`);
       continue;
     }
     for (const rule of rules) {
-      const result = rule(config, stagingIds, release);
+      const result = rule(config, context);
       if (result !== true) problems.push(`${path}: ${result}`);
     }
   }
@@ -188,7 +204,10 @@ export function checkProductionConfigs(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const problems = checkProductionConfigs(undefined, process.argv.includes('--release'));
+  const problems = checkProductionConfigs(undefined, process.argv.includes('--release'), {
+    sharedHyperdriveId: process.env.PEEKAPLATE_APPROVED_SHARED_HYPERDRIVE_ID,
+    approvedLunaScope: process.env.PEEKAPLATE_APPROVED_PRODUCTION_LUNA_FALLBACK_SCOPE,
+  });
   for (const problem of problems) console.error(`::error title=Production config::${problem}`);
   if (problems.length) process.exit(1);
   console.log(`Production configs OK (${Object.keys(productionRules).length} files).`);

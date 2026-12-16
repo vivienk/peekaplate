@@ -526,7 +526,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "2bd78903f1b6837d9d5fffeba97089659cb33432d01c40872be689fa3217c856"
+      "sourceFingerprint": "6e6e7ce47309213f5e888dc317a3ff2841785c577a674dc9b5bbf3ed30db6e46"
     },
     {
       "id": "backend",
@@ -832,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "6b688b8d417cc7393ddf1c74f3be9ebfe8f4372e408adb82fb6866602c272806"
+      "sourceFingerprint": "518cc436d02d65fc10d231f52ad873cce407baa4994dfddbbf3184e5da49a8e5"
     },
     {
       "id": "database",
@@ -925,7 +925,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "delivery",
       "status": "foundation",
-      "summary": "The required CI gate checks the Python job and each selected database and sharded browser job; branch pushes run every lane. Reviewed main release is deployed to staging only with exact SHA checks. A manual extraction workflow deploys the paired private host/container; menu consumer is single-message/concurrency with three retries and DLQ. Existing diner connection, owner report release, protected credentials and observation settings remain. Migration, controlled menu activation and owner upload-to-draft evidence are pending. The production preparation uses separate Pages, Queues and R2 configuration during the Meta freeze. Production database provisioning, domain cutover and hosted acceptance remain pending. Production portion rollout requires the exact reviewed container, private production storage, custom domain and a paired dedicated API binding. Production reporting remains gated on verified provenance and disclosure.",
+      "summary": "CI requires the Python, database and sharded browser jobs selected for each change. The staging workflow checks an exact main commit. The manual extraction workflow deploys the private host and container. Production uses separate Pages, Queues and R2 during the Meta freeze. New deployments require a dedicated database. The production API can retain its existing binding only with explicit matching approval. Release checks pin the current Luna scope. Reporting requires verified provenance and disclosure.",
       "paths": [
         "README.md",
         "SECURITY.md",
@@ -999,7 +999,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "aa0398bbaff65302e86183d324faf9668db17193f7e41fce79e25f41ed24640d"
+      "sourceFingerprint": "c30dbb1c01a2620e38c1c2264157a88ccac317cfe5825625ba6f7bce23fc7b4e"
     },
     {
       "id": "agents",
@@ -1370,11 +1370,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "diner"
       ],
-      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; '-free' excludes only the adjacent term; the diner title is neutral.",
+      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; the diner title is neutral.",
       "files": [
         "backend/src/ingredient-artwork-autogen.ts",
         "frontend/console/src/owner/workspace-load.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
         "frontend/diner/index.html"
       ],
       "next": "Measure a cold production owner load after deploy; re-arm labels marked failed once ING-8 has a sweeper."
@@ -1393,13 +1392,13 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Verify the affected workflow on the reviewed branch before release."
     },
     {
-      "date": "2026-12-13",
+      "date": "2026-12-15",
       "modules": [
         "backend",
         "console",
         "delivery"
       ],
-      "summary": "PR #339 Phases 1–2. ING-1 passed pnpm verify test:db with PostgreSQL and simulated storage. A missing candidate becomes ineligible for fallback, a temporary read failure retries next run, and a later valid label proceeds. The dishForm.test.ts suite covers phrase-level allergen suggestions, original ingredient evidence, free-of wording, comma-separated exclusions and repeated terms. After the review fixes for chained modifiers, consecutive exclusions and trailing qualifiers, pnpm exec vitest run frontend/console/src/owner-menu/dishForm.test.ts passed all 129 tests locally. selectApprovedPortionSource preserves approved v2/v1 across transient v3/v2 states; angle gateway marks only non-408 4xx as refused and locks redirects, 408 and 5xx; unsupportedAllergenNotes strips only matched explicit-exclusion phrases while preserving repeated positive occurrences; production template replaces hardcoded Luna fallback venue UUID with SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE validated for canonical lowercase UUIDs and documented in docs/production-release.md; PENDING_PORTION_TTL_MS raised to 360_000.",
+      "summary": "PR #339 keeps approved portion versions during transient preparation, locks ambiguous provider responses and isolates bad artwork candidates. The operator must preserve the exact live Luna scope. Only the current production API can retain its existing shared Hyperdrive with an explicit matching approval. Allergen exclusions and their regression cases move together to #312.",
       "files": [
         "backend/src/owner-prepare.ts",
         "backend/src/owner-prepare.test.ts",
@@ -1411,13 +1410,11 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-portion-preview.test.ts",
         "docs/production-angle-provider.md",
         "docs/production-release.md",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts",
         "backend/wrangler.production.jsonc",
         "scripts/check-production-config.mjs",
         "scripts/check-production-config.test.mjs"
       ],
-      "next": "Confirm live dashboard flags and production Luna fallback scope in operator checkout before release."
+      "next": "Check the resolved private release copy against the active production bindings and run the release preflight. Integrate #337 on the same gateway and #312 for the full allergen matcher."
     }
   ]
 }

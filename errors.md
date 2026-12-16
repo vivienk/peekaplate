@@ -6729,3 +6729,7 @@ The PostgreSQL queue test now attempts both primary and Luna generation after ca
 ```json
 {"kind":"resolution","references":{"check":"context:check","timestamp":"2026-12-14T15:20:06.179Z","exitCode":1},"status":"resolved","cause":"Strengthening backend/src/ingredient-artwork-generation.integration.ts changed the backend fingerprint.","fix":"Ran pnpm context:refresh and reviewed the handoff.","regression":"pnpm context:check and pnpm check passed. pnpm verify test:db passed 252 integration tests here and 255 in the isolated #335/#336 combination."}
 ```
+
+### 2026-12-15 — Production continuity and allergen ownership
+
+Release verification rejected the existing production database binding and could lose the deployed ingredient fallback scope. The release preflight now accepts only an exact, explicit match for that shared binding and requires the approved Luna scope. The production configuration tests cover missing, mismatched and matching inputs. The allergen fixes recorded above and their tests are consolidated in #312 to keep one matcher.
