@@ -6773,3 +6773,7 @@ ordinary retries. Exact-scope operator recovery still reserves at most one
 child. Provider unit and workerd tests cover both paths and the daily cap.
 Both branches added handoffs, exceeding the ten-entry limit on merge.
 Consolidated the two related handoffs and verified context:check.
+
+### 2026-12-15 — Production continuity and allergen ownership
+
+Release verification rejected the existing production database binding and could lose the deployed ingredient fallback scope. The release preflight now accepts only an exact, explicit match for that shared binding and requires the approved Luna scope. The production configuration tests cover missing, mismatched and matching inputs. The allergen fixes recorded above and their tests are consolidated in #312 to keep one matcher.

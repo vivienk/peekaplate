@@ -526,7 +526,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "2bd78903f1b6837d9d5fffeba97089659cb33432d01c40872be689fa3217c856"
+      "sourceFingerprint": "6e6e7ce47309213f5e888dc317a3ff2841785c577a674dc9b5bbf3ed30db6e46"
     },
     {
       "id": "backend",
@@ -832,7 +832,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "ccd723707ccf3ff7f74196f15cd6ce5e40d59b3cac3518af17e0a08914a191df"
+      "sourceFingerprint": "a96fb47c7550af7f4ad44755c7f9a0ea7ace71cb96d2b27d863125d7591a49cf"
     },
     {
       "id": "database",
@@ -925,7 +925,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "delivery",
       "status": "foundation",
-      "summary": "The required CI gate checks the Python job and each selected database and sharded browser job; branch pushes run every lane. Reviewed main release is deployed to staging only with exact SHA checks. A manual extraction workflow deploys the paired private host/container; menu consumer is single-message/concurrency with three retries and DLQ. Existing diner connection, owner report release, protected credentials and observation settings remain. Migration, controlled menu activation and owner upload-to-draft evidence are pending. The production preparation uses separate Pages, Queues and R2 configuration during the Meta freeze. Production database provisioning, domain cutover and hosted acceptance remain pending. Production portion rollout requires the exact reviewed container, private production storage, custom domain and a paired dedicated API binding. Production reporting remains gated on verified provenance and disclosure.",
+      "summary": "CI requires the Python, database and sharded browser jobs selected for each change. The staging workflow checks an exact main commit. The manual extraction workflow deploys the private host and container. Production uses separate Pages, Queues and R2 during the Meta freeze. New deployments require a dedicated database. The production API can retain its existing binding only with explicit matching approval. Release checks pin the current Luna scope. Reporting requires verified provenance and disclosure.",
       "paths": [
         "README.md",
         "SECURITY.md",
@@ -999,7 +999,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "aa0398bbaff65302e86183d324faf9668db17193f7e41fce79e25f41ed24640d"
+      "sourceFingerprint": "c30dbb1c01a2620e38c1c2264157a88ccac317cfe5825625ba6f7bce23fc7b4e"
     },
     {
       "id": "agents",
@@ -1253,33 +1253,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-11-30",
-      "modules": [
-        "console"
-      ],
-      "summary": "PR326 refreshes the live insight table and action cards, shows saved 2.5D menu thumbnails with original-photo fallback, and keeps a compact Overview evidence period and freshness label. Report cells preserve suppression and unknown outcomes.",
-      "files": [
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
-        "frontend/console/src/owner-dashboard/report-summary.ts",
-        "frontend/console/src/owner-dashboard/report-data.tsx"
-      ],
-      "next": "Verify hosted restaurant assets and live report after deployment; local synthetic checks do not establish production acceptance."
-    },
-    {
-      "date": "2026-12-01",
-      "modules": [
-        "console"
-      ],
-      "summary": "S10 fades remove and restore notices after inactivity. Pointer hover, keyboard focus, and in-flight commands preserve Undo. Expiry and leaving review clear only the local receipt; the existing versioned remove and restore commands persist results.",
-      "files": [
-        "frontend/console/src/owner/review/MenuReview.tsx",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "tests/e2e/menu-review.spec.ts"
-      ],
-      "next": "Verify remove and restore on a disposable production draft."
-    },
-    {
       "date": "2026-12-01",
       "modules": [
         "console"
@@ -1333,7 +1306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "contracts"
       ],
-      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-408 4xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and a mapped operator recovery can only replay its ready result. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
+      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-2xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and operator recovery mappings already in the production gateway (attempt_recoveries) are read-only for replay. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
       "files": [
         "backend/src/portion-angle-provider.ts",
         "processing/src/peekaplate_processing/angle_normalization.py",
@@ -1370,38 +1343,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "diner"
       ],
-      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; '-free' excludes only the adjacent term; the diner title is neutral.",
+      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; the diner title is neutral.",
       "files": [
         "backend/src/ingredient-artwork-autogen.ts",
         "frontend/console/src/owner/workspace-load.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
         "frontend/diner/index.html"
       ],
       "next": "Measure a cold production owner load after deploy; re-arm labels marked failed once ING-8 has a sweeper."
     },
     {
-      "date": "2026-12-11",
-      "modules": [
-        "backend"
-      ],
-      "summary": "A single conditional record holds an active preview or its result. Completion cannot overwrite a new claim. The gateway rejects echoed or incomplete images. Redirects, HTTP 408 and 5xx, and interrupted transfers remain locked for owners. An exact operator scope can recover a failed original younger than seven days with a single child and a separately scoped over-cap allowance. The age check still applies during cleanup. A mapped child can only replay a ready result. Known refusals use ordinary owner retry limits. Production release checks require a dedicated, resolved database binding.",
-      "files": [
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/portion-angle-provider.ts",
-        "backend/src/portion-angle-provider.test.ts",
-        "backend/wrangler.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
-    },
-    {
-      "date": "2026-12-13",
+      "date": "2026-12-15",
       "modules": [
         "backend",
         "console",
         "delivery"
       ],
-      "summary": "PR #339 Phases 1–2. ING-1 passed pnpm verify test:db with PostgreSQL and simulated storage. A missing candidate becomes ineligible for fallback, a temporary read failure retries next run, and a later valid label proceeds. The dishForm.test.ts suite covers phrase-level allergen suggestions, original ingredient evidence, free-of wording, comma-separated exclusions and repeated terms. After the review fixes for chained modifiers, consecutive exclusions and trailing qualifiers, pnpm exec vitest run frontend/console/src/owner-menu/dishForm.test.ts passed all 129 tests locally. selectApprovedPortionSource preserves approved v2/v1 across transient v3/v2 states; angle gateway marks only non-408 4xx as refused and locks redirects, 408 and 5xx; unsupportedAllergenNotes strips only matched explicit-exclusion phrases while preserving repeated positive occurrences; production template replaces hardcoded Luna fallback venue UUID with SET_VERIFIED_PRODUCTION_LUNA_FALLBACK_SCOPE validated for canonical lowercase UUIDs and documented in docs/production-release.md; PENDING_PORTION_TTL_MS raised to 360_000.",
+      "summary": "PR #339 keeps approved portion versions during transient preparation, locks ambiguous provider responses and isolates bad artwork candidates. The operator must preserve the exact live Luna scope. Only the current production API can retain its existing shared Hyperdrive with an explicit matching approval. Allergen exclusions and their regression cases move together to #312.",
       "files": [
         "backend/src/owner-prepare.ts",
         "backend/src/owner-prepare.test.ts",
@@ -1413,13 +1370,47 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-portion-preview.test.ts",
         "docs/production-angle-provider.md",
         "docs/production-release.md",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts",
         "backend/wrangler.production.jsonc",
         "scripts/check-production-config.mjs",
         "scripts/check-production-config.test.mjs"
       ],
-      "next": "Confirm live dashboard flags and production Luna fallback scope in operator checkout before release."
+      "next": "Check the resolved private release copy against the active production bindings and run the release preflight. Integrate #337 on the same gateway and #312 for the full allergen matcher."
+    },
+    {
+      "date": "2026-12-08",
+      "modules": [
+        "backend",
+        "processing",
+        "console",
+        "contracts"
+      ],
+      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-408 4xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and a mapped operator recovery can only replay its ready result. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "processing/src/peekaplate_processing/angle_normalization.py",
+        "processing/src/peekaplate_processing/portion_service.py",
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/owner-menu-routes.ts",
+        "packages/contracts/src/portion.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-menu/jobs.ts"
+      ],
+      "next": "Deploy gateway, then processor, then API, then console; verify one known refusal and one ambiguous locked receipt separately. A run still dies 30s after its tab closes: move completion to a Queue or Durable Object."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "backend"
+      ],
+      "summary": "A single conditional record holds an active preview or its result. Completion cannot overwrite a new claim. The gateway rejects echoed or incomplete images. Redirects, HTTP 408 and 5xx, and interrupted transfers remain locked for owners. An exact operator scope can recover a failed original younger than seven days with a single child and a separately scoped over-cap allowance. The age check still applies during cleanup. A mapped child can only replay a ready result. Known refusals use ordinary owner retry limits.",
+      "files": [
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts",
+        "backend/wrangler.production.jsonc",
+        "docs/production-angle-provider.md"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
     }
   ]
 }

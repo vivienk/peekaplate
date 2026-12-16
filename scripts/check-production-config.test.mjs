@@ -112,34 +112,27 @@ for (const [name, file, change, expected] of [
     assert.match(problems[0], new RegExp(`^${file.replaceAll('.', '\\.')}: .*${expected}`));
   });
 
-test('release preflight requires resolved production-only Hyperdrive ID and Luna fallback scope', () => {
-  const path = 'backend/wrangler.production.jsonc';
+const apiPath = 'backend/wrangler.production.jsonc';
+const productionId = 'a'.repeat(32);
+const stagingBindingId = parseJsonc(real('backend/wrangler.jsonc')).env.staging.hyperdrive.find(
+  ({ binding }) => binding === 'HYPERDRIVE',
+).id;
+const approvedLunaScope = JSON.stringify({
+  venueId: '11111111-1111-4111-8111-111111111111',
+  labels: ['flour tortilla'],
+});
+
+const releaseConfig = (id, scope, adjust = () => {}) =>
+  edited(apiPath, (config) => {
+    config.hyperdrive[0].id = id;
+    config.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = scope;
+    adjust(config);
+  });
+
+test('release preflight requires a resolved Hyperdrive ID and a valid Luna fallback scope', () => {
   const templateReleaseProblems = checkProductionConfigs(real, true).join(' ');
   assert.match(templateReleaseProblems, /HYPERDRIVE/);
   assert.match(templateReleaseProblems, /INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE/);
-  assert.deepEqual(
-    checkProductionConfigs(
-      edited(path, (c) => {
-        c.hyperdrive[0].id = 'a'.repeat(32);
-        c.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = '';
-      }),
-      true,
-    ),
-    [],
-  );
-  assert.deepEqual(
-    checkProductionConfigs(
-      edited(path, (c) => {
-        c.hyperdrive[0].id = 'a'.repeat(32);
-        c.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = JSON.stringify({
-          venueId: '11111111-1111-4111-8111-111111111111',
-          labels: ['flour tortilla'],
-        });
-      }),
-      true,
-    ),
-    [],
-  );
   for (const badScope of [
     '{invalid-json',
     JSON.stringify({ venueId: 'not-a-uuid', labels: ['flour tortilla'] }),
@@ -164,14 +157,57 @@ test('release preflight requires resolved production-only Hyperdrive ID and Luna
     }),
   ]) {
     assert.match(
-      checkProductionConfigs(
-        edited(path, (c) => {
-          c.hyperdrive[0].id = 'a'.repeat(32);
-          c.vars.INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE = badScope;
-        }),
-        true,
-      ).join(' '),
+      checkProductionConfigs(releaseConfig(productionId, badScope), true, {
+        approvedLunaScope: badScope,
+      }).join(' '),
       /INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE/,
     );
   }
+});
+
+test('the existing production API can retain its explicitly approved shared Hyperdrive', () => {
+  const read = releaseConfig(stagingBindingId, approvedLunaScope);
+  const options = { sharedHyperdriveId: stagingBindingId, approvedLunaScope };
+  assert.deepEqual(checkProductionConfigs(read, true, options), []);
+  assert.match(checkProductionConfigs(read, false, options).join(' '), /HYPERDRIVE/);
+  assert.match(checkProductionConfigs(read, true, { approvedLunaScope }).join(' '), /HYPERDRIVE/);
+  assert.match(
+    checkProductionConfigs(read, true, {
+      sharedHyperdriveId: 'b'.repeat(32),
+      approvedLunaScope,
+    }).join(' '),
+    /HYPERDRIVE/,
+  );
+  assert.match(
+    checkProductionConfigs(releaseConfig(productionId, approvedLunaScope), true, options).join(' '),
+    /HYPERDRIVE/,
+  );
+  for (const adjust of [
+    (config) => (config.name = 'wrong-worker'),
+    (config) => (config.vars.APP_ENV = 'staging'),
+  ]) {
+    const editedWorker = releaseConfig(stagingBindingId, approvedLunaScope, adjust);
+    assert.match(checkProductionConfigs(editedWorker, true, options).join(' '), /HYPERDRIVE/);
+  }
+});
+
+test('release preserves the exact approved Luna scope and fails closed for missing or empty values', () => {
+  assert.deepEqual(
+    checkProductionConfigs(releaseConfig(productionId, approvedLunaScope), true, {
+      approvedLunaScope,
+    }),
+    [],
+  );
+  for (const scope of [undefined, '', approvedLunaScope.replace('flour tortilla', 'red onion')]) {
+    assert.match(
+      checkProductionConfigs(releaseConfig(productionId, scope), true, { approvedLunaScope }).join(
+        ' ',
+      ),
+      /INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE/,
+    );
+  }
+  assert.match(
+    checkProductionConfigs(releaseConfig(productionId, approvedLunaScope), true).join(' '),
+    /INGREDIENT_ARTWORK_LUNA_FALLBACK_SCOPE/,
+  );
 });
