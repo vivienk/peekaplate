@@ -12,8 +12,13 @@ from peekaplate_processing.portion_ingestion import ingest_dish_photo
 from peekaplate_processing.sources import MAX_SOURCE_BYTES
 
 
-def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=True, processor=ingest_dish_photo):
-    slots = threading.BoundedSemaphore(1)
+# Concurrent jobs per container. A job peaks near 475 MB (segmentation child) and mostly
+# waits on the remote angle call; two fit standard-1 (4 GiB, 1/2 vCPU) with headroom.
+PROCESSING_SLOTS = 2
+
+
+def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=True, processor=ingest_dish_photo, slots=PROCESSING_SLOTS):
+    slots = threading.BoundedSemaphore(slots)
 
     @app.post('/v1/portion-uploads/{dish_id}/{revision_id}')
     async def upload(dish_id: UUID, revision_id: UUID, request: Request):
@@ -87,7 +92,9 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
                         'review_status': 'needs_review', 'publication_eligible': False}
             try:
                 return reply(await run_in_threadpool(process))
-            except Exception:
+            except Exception as error:
+                # Container logs get the exception class only: no paths, bytes or provider text.
+                print(json.dumps({'event': 'portion_processing_failed', 'error': type(error).__name__}), flush=True)
                 return reply({'error': 'photo_processing_failed'}, 422)
         finally:
             slots.release()
