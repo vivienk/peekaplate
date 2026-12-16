@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "a77f3bbc8f92709e7778667f9b1cd22e5f280f45bbde574417ac307453635baa"
     },
     {
       "id": "database",
@@ -992,7 +992,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "58f063e4f8f4a8d4d9cbe8b44a2585edd380348b057d3747f8219248d40d5a94"
+      "sourceFingerprint": "61adc887b8ac5a14e81a12dc8f21a7e9eb1c37543944c82e83a4e203b0619b48"
     },
     {
       "id": "agents",
@@ -1209,7 +1209,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "8ab4b07b962f515220bb1c56654a985eebe58aa89ee472d02fd3369c51d05267"
+      "sourceFingerprint": "b29980e10e499c0661f63869d6d9e36a85df7a018a47bedbeee971ae2498eb58"
     },
     {
       "id": "assets",
@@ -1244,20 +1244,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
     {
       "date": "2026-11-30",
       "modules": [
@@ -1389,6 +1375,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "processing",
+        "delivery"
+      ],
+      "summary": "LT-16: documented Python test commands add --extra cutout, matching CI, so the portion depth tests (OpenCV) run. Past-run records (qa02 EVIDENCE, provider-call-budget) are unchanged.",
+      "files": [
+        "README.md",
+        "processing/README.md",
+        "docs/menu-ingestion-infrastructure.md"
+      ],
+      "next": "The CI uv sync line still omits cutout while its run line adds it; aligning CI is a separate change."
     }
   ]
 }
