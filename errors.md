@@ -6697,3 +6697,7 @@ proposals on edits while retaining other support and reviewed declarations.
 ### 2026-12-11 — PR #312 review regression (resolved)
 
 The workspace Chromium regression reproduced pending proposals disappearing on Add and on editing an unrelated ingredient or description. The editor now follows saved and pending support separately. The focused owner-workspace.spec.ts cases cover Add, removal, other edits and review before save.
+
+### 2026-12-15 — One matcher for ingredient and description proposals
+
+The #312 matcher failed 40 cases when exercised with the #339 exclusions. The latter alone lost positive matches in separate description phrases. Keep both sets of examples in dishForm.test.ts and handle sentence punctuation, serving phrases, repeated ingredients and joined exclusions in one matcher. The 130 focused cases passed after reconciliation.

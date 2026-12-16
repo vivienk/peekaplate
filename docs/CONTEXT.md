@@ -523,7 +523,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "b798259881782ee0fe680b06264d067b21477a210474d2dd2afabe8879679965"
+      "sourceFingerprint": "fcba94bf39ff543b168a9714266ce9f4e72b9b34496ebe804e126b918a57e7e6"
     },
     {
       "id": "backend",
@@ -1377,17 +1377,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
     },
     {
-      "date": "2026-11-30",
+      "date": "2026-12-15",
       "modules": [
         "console"
       ],
-      "summary": "Suggest allergens checks added ingredients, the current description, and unsubmitted ingredient/allergen inputs. Inputs stay intact; proposals require review. Description support participates in stale-proposal pruning; pending-input edits remove unsupported unreviewed proposals. Phrase-scoped matching preserves joined exclusions. Async results are discarded after pending text changes. A proposed allergen remains visible while either a saved or a pending ingredient supports it. Only the owner confirms a proposal.",
+      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
       "files": [
         "frontend/console/src/owner-dashboard/DishFormView.tsx",
         "frontend/console/src/owner-menu/DishEditor.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
+        "tests/e2e/owner-workspace.spec.ts",
+        "frontend/console/src/owner-menu/dishForm.ts",
+        "frontend/console/src/owner-menu/dishForm.test.ts"
       ],
-      "next": "Review and release the console change; local browser evidence does not establish production deployment."
+      "next": "Check review suggestions and the saved dish after a pending phrase changes."
     }
   ]
 }

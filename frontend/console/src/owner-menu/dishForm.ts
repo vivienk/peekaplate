@@ -176,11 +176,10 @@ export function unsupportedAllergenNotes(ingredients: readonly string[]): string
   const notes: string[] = [];
   for (const [words, note] of UNSUPPORTED_WORDS) {
     const ingredient = ingredients.find((item) => {
-      const name = wordsOf(item);
-      const unqualified = name
-        .replace(EXPLICIT_FREE, '')
-        .replace(EXPLICIT_WITHOUT, '')
-        .replace(/\bcrustacean shellfish\b/g, '');
+      const unqualified = stripExplicitExclusions(wordsOf(item)).replace(
+        /\bcrustacean shellfish\b/g,
+        '',
+      );
       return words.test(unqualified);
     });
     if (ingredient) notes.push(note(ingredient));
@@ -238,13 +237,13 @@ const RULED_OUT_ALIASES: Readonly<Record<string, readonly AllergenCode[]>> = {
 };
 const ANIMAL: readonly AllergenCode[] = ['milk', 'egg', 'fish', 'crustacean shellfish'];
 const EXCLUSION_TERM = '(?:crustacean shellfish|tree nuts?|[a-z]+)';
-const EXCLUSION_LIST = '(' + EXCLUSION_TERM + '(?: (?:and|or|nor) ' + EXCLUSION_TERM + ')*)';
-const EXPLICIT_FREE = new RegExp('\\b' + EXCLUSION_LIST + ' free\\b', 'g');
-const EXPLICIT_WITHOUT = new RegExp(
-  '\\b(?:no|non|without|sans|zero|free of) ' + EXCLUSION_LIST + '\\b',
-  'g',
-);
-const JOINER = / (?:and|or|nor) /;
+const JOINER = /(?:, *(?:(?:and|or|nor) )?| (?:and|or|nor) )/;
+const EXCLUSION_PREFIX = '(?:no|non|without|sans|zero|free of) ';
+// A new exclusion starts another match, not another ingredient in the preceding list.
+const NEXT_TERM = `${JOINER.source}(?!${EXCLUSION_PREFIX})${EXCLUSION_TERM}`;
+const EXCLUSION_LIST = `(${EXCLUSION_TERM}(?:${NEXT_TERM})*)`;
+const EXPLICIT_FREE = new RegExp('\\b' + EXCLUSION_LIST + ' free\\b(?! of\\b)', 'g');
+const EXPLICIT_WITHOUT = new RegExp('\\b' + EXCLUSION_PREFIX + EXCLUSION_LIST + '\\b', 'g');
 // "X and Y-free Z" usually reads "X and (Y-free Z)": "shrimp and gluten-free pasta", "tuna and
 // egg-free mayo", "fish and gluten-free chips" all still contain X. So a "-free" list excludes the
 // term written next to "free", and an earlier joined term only while it is a group name that is
@@ -257,6 +256,21 @@ const JOINABLE_FREE_TERMS: ReadonlySet<string> = new Set([
   'tree nut',
   'tree nuts',
 ]);
+function stripExplicitExclusions(words: string): string {
+  return words
+    .replace(EXPLICIT_FREE, (_match, list: string) => {
+      const terms = list.split(JOINER);
+      let keep = terms.length - 1;
+      while (keep > 0) {
+        const previous = terms[keep - 1] ?? '';
+        if (!JOINABLE_FREE_TERMS.has(previous) || previous === terms.at(-1)) break;
+        keep--;
+      }
+      return terms.slice(0, keep).join(' and ');
+    })
+    .replace(EXPLICIT_WITHOUT, '');
+}
+
 function excludedTerms(words: string): Set<string> {
   const excluded = new Set<string>();
   for (const match of words.matchAll(EXPLICIT_FREE)) {
@@ -291,26 +305,33 @@ export function allergensFromIngredients(
 ): { allergen: AllergenCode; ingredient: string }[] {
   const found: { allergen: AllergenCode; ingredient: string }[] = [];
   const candidates = ingredients.flatMap((ingredient) => {
-    const text = wordsOf(ingredient);
-    // Keep joined exclusions intact ("egg and dairy free", "without egg or dairy")
-    // while separating qualifiers from unrelated ingredient phrases.
-    const exclusions = [...text.matchAll(EXPLICIT_FREE), ...text.matchAll(EXPLICIT_WITHOUT)];
-    const boundaries = [
-      ...text.matchAll(/[,;.!?]+|\b(?:with|and|plus|alongside|served on|topped with)\b/g),
-    ].filter(
-      (boundary) =>
-        !exclusions.some(
-          (span) => boundary.index >= span.index && boundary.index < span.index + span[0].length,
-        ),
-    );
-    const phrases: string[] = [];
-    let start = 0;
-    for (const boundary of boundaries) {
-      phrases.push(text.slice(start, boundary.index));
-      start = boundary.index + boundary[0].length;
-    }
-    phrases.push(text.slice(start));
-    return phrases.map((words) => {
+    const clauses = wordsOf(ingredient)
+      .split(
+        /[;.!?]+|\b(?:plus|alongside|served on|topped with|with)\b(?! (?:no|non|without|sans|zero|free of) )/,
+      )
+      .flatMap((clause) => {
+        const phrase = clause.trim();
+        // Split independent foods, but keep lists and chained modifiers with their noun.
+        const lists = [...phrase.matchAll(EXPLICIT_WITHOUT)];
+        const parts: string[] = [];
+        let start = 0;
+        for (const separator of phrase.matchAll(/, *(?:and )?| and /g)) {
+          const at = separator.index;
+          if (lists.some((m) => m.index < at && at < m.index + m[0].length)) continue;
+          const before = phrase.slice(start, at);
+          const next = at + separator[0].length;
+          // A trailing exclusion qualifies the previous food. A leading -free modifier
+          // still needs its noun, even across an Oxford comma or another adjective.
+          if (lists.some((m) => m.index === next) || /\bfree$/.test(before)) continue;
+          if (/\b(?:gluten|dairy|lactose)$/.test(before)) continue;
+          if (separator[0] === ' and ' && /\btree nuts?$/.test(before)) continue;
+          parts.push(before);
+          start = next;
+        }
+        parts.push(phrase.slice(start));
+        return parts;
+      });
+    return clauses.map((words) => {
       const excluded = excludedTerms(words);
       return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
     });
