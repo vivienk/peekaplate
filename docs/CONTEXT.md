@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "a53b7c8db4322e3fe720748ff926097bed931d8605e0a8c02b769d4e7f937ce6"
     },
     {
       "id": "database",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-13: owner prepare groups dish categories like the console picker (trimmed, case-insensitive, first spelling and order kept), so MAINS/Mains/mains publish as one diner tab. The producer's exact category check is unchanged; grouped dishes are passed with the tab spelling.",
+      "files": [
+        "backend/src/owner-prepare.ts",
+        "backend/src/owner-prepare.test.ts",
+        "backend/src/owner-prepare.integration.ts"
+      ],
+      "next": "Existing published bundles change only on republish; merged tabs take the category_id of the first spelling."
     }
   ]
 }
