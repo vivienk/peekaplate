@@ -15,7 +15,6 @@ import { createApp } from './index';
 import { bundleKey, PREPARED_BUNDLE_PATH } from './owner-prepare';
 import { readOwnerReport } from './owner-report';
 import { readOwnerReportDisplayActions } from './owner-report-display-actions';
-import type { LivePostHogOwnerEvent } from './owner-report-posthog';
 import { approveMenuRevision, publishMenu } from './publication-command';
 
 const adminUrl = process.env.PEEKAPLATE_DB_ADMIN_URL;
@@ -43,8 +42,6 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       OWNER_REPORT_DISPLAY_ACTIONS_ENABLED: 'true',
       AUTH_ISSUER: 'https://owner-report-fixture.invalid/auth/v1',
       HYPERDRIVE: { connectionString: runtimeUrl! },
-      POSTHOG_PROJECT_ID: '12',
-      POSTHOG_OWNER_REPORT_READ_KEY: 'phx_local_fixture',
       INGESTION_REPORTS_BUCKET: {
         get: async (key: string) => {
           const bytes = bundles.get(key);
@@ -207,6 +204,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       save = false,
       preview = false,
       activeMs?: number,
+      includeMenuView = true,
     ) {
       const sessionId = crypto.randomUUID();
       const producerId = crypto.randomUUID();
@@ -214,7 +212,9 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       const openingId = crypto.randomUUID();
       const dish = { dish_id: venue.dishId, dish_revision_id: venue.dishRevisionId };
       const events = [
-        { type: 'menu_viewed', payload: { entry_source: 'direct_link' } },
+        ...(includeMenuView
+          ? [{ type: 'menu_viewed' as const, payload: { entry_source: 'direct_link' } }]
+          : []),
         {
           type: 'dish_viewed',
           payload: {
@@ -258,7 +258,6 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
             ]
           : []),
       ] as const;
-      const evidence: LivePostHogOwnerEvent[] = [];
       for (const [localSequence, event] of events.entries()) {
         const eventId = crypto.randomUUID();
         const envelope = ObservationQueueMessageSchema.parse({
@@ -280,13 +279,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           status: 'acknowledged',
           reason: 'persisted',
         });
-        evidence.push({
-          eventId,
-          publicationId: venue.publicationId,
-          eventType: event.type,
-        });
       }
-      return evidence;
     }
 
     it('verifies every production publication in retained history beyond 180 days', async () => {
@@ -326,7 +319,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         await visit(publication, '2034-05-02T12:00:00.000Z');
       }
       await visit(venue, today);
-      const corroborated = await visit(venue, today);
+      await visit(venue, today);
       const result = OwnerDishReportSchema.parse(
         await readOwnerReport(runtime, venue.actorId, venue.venueId, now, 'production', {
           lifetime: {},
@@ -335,15 +328,14 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
             origin: 'https://api.peekaplate.app',
             storage: env.INGESTION_REPORTS_BUCKET,
           },
-          readTodayEvents: async () => corroborated,
         }),
       );
       expect(result.summary?.periods.current).toEqual({
         start_time: '2034-05-01T00:00:00.000Z',
         end_time: latestEnd,
       });
-      expect(result.summary?.current.menu_sessions.value).toBe(18);
-      expect(result.summary?.current.dish_opens.value).toBe(18);
+      expect(result.summary?.current.menu_sessions.value).toBe(19);
+      expect(result.summary?.current.dish_opens.value).toBe(19);
     });
 
     it('counts only approved 2.5D renders and deduplicates comparison pairs within a start', async () => {
@@ -352,12 +344,14 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       const sideA = { id: crypto.randomUUID(), revision: crypto.randomUUID(), has_portion: false };
       const sideB = { id: crypto.randomUUID(), revision: crypto.randomUUID(), has_portion: false };
       const published = { publicationId: venue.publicationId, dishes: [anchor, sideA, sideB] };
-      const events: LivePostHogOwnerEvent[] = [];
+      const singleStart = '2035-02-03T00:05:00.000Z';
+      const singleEnd = '2035-02-03T00:10:00.000Z';
       const add = async (
         eventType: 'dish_portion_opened' | 'dish_compared',
         payload: Record<string, unknown>,
         sessionId: string,
-        corroborated = true,
+        production = true,
+        occurredAt = today,
       ) => {
         const eventId = crypto.randomUUID();
         const result = await consumer.processMessage(
@@ -370,16 +364,15 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
             localSequence: 1,
             schemaVersion: 'observation.v2',
             authorizedPublicationId: venue.publicationId,
-            occurredAt: today,
-            firstReceivedAt: today,
+            occurredAt,
+            firstReceivedAt: occurredAt,
             type: eventType,
             payload,
             traffic_class: 'live',
-            sourceEnvironment: 'production',
+            ...(production ? { sourceEnvironment: 'production' } : {}),
           }),
         );
         expect(result).toEqual({ status: 'acknowledged', reason: 'persisted' });
-        if (corroborated) events.push({ eventId, publicationId: venue.publicationId, eventType });
       };
       const portion = { dish_id: anchor.id, dish_revision_id: anchor.revision };
       for (let index = 0; index < 10; index++) {
@@ -413,6 +406,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           sessionId,
         );
       }
+      // Non-production provenance is excluded from production display actions.
       await add('dish_portion_opened', portion, crypto.randomUUID(), false);
       await add(
         'dish_portion_opened',
@@ -430,6 +424,23 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         },
         crypto.randomUUID(),
       );
+      const singleSession = crypto.randomUUID();
+      const singleComparison = crypto.randomUUID();
+      await add('dish_portion_opened', portion, singleSession, true, singleStart);
+      await add(
+        'dish_compared',
+        {
+          ...portion,
+          other_dish_id: sideA.id,
+          other_dish_revision_id: sideA.revision,
+          comparison_id: singleComparison,
+          compare_action: 'start',
+          save_available: true,
+        },
+        singleSession,
+        true,
+        singleStart,
+      );
 
       await runtime.query('BEGIN READ ONLY');
       try {
@@ -439,7 +450,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           venue.venueId,
           new Date(today),
           new Date(latestEnd),
-          { start: new Date(today), events, publications: [published] },
+          { publications: [published] },
           new Set([anchor.id, sideA.id, sideB.id]),
         );
         const observed = { value: 10, status: 'NORMAL' };
@@ -453,9 +464,9 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         const firstVisit = await readOwnerReportDisplayActions(
           runtime,
           venue.venueId,
-          new Date(today),
-          new Date(latestEnd),
-          { start: new Date(today), events: events.slice(0, 4), publications: [published] },
+          new Date(singleStart),
+          new Date(singleEnd),
+          { publications: [published] },
           new Set(),
           true,
         );
@@ -473,8 +484,6 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           new Date(today),
           new Date(latestEnd),
           {
-            start: new Date(today),
-            events,
             publications: [
               {
                 ...published,
@@ -491,7 +500,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           venue.venueId,
           new Date(today),
           new Date(latestEnd),
-          { start: new Date(today), events, publications: [published] },
+          { publications: [published] },
           new Set(),
         );
         expect(omittedDish.portionTotal).toEqual({ value: null, status: 'SUPPRESSED' });
@@ -500,37 +509,27 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       }
     });
 
-    it('seals matching production batches, uses canonical previous UTC data, and isolates two restaurants', async () => {
+    it('seals matching production batches from canonical PostgreSQL without PostHog and isolates two restaurants', async () => {
       const venue = await createVenue('Production report fixture', true);
       const otherVenue = await createVenue('Other production report fixture');
-      const postHogEvents: LivePostHogOwnerEvent[] = [];
-      const otherEvents: LivePostHogOwnerEvent[] = [];
       for (let index = 0; index < 10; index++) {
         await visit(venue, oldest);
         await visit(venue, reportStart);
-        postHogEvents.push(...(await visit(venue, today, true, index === 0, true)));
-        otherEvents.push(...(await visit(otherVenue, today)));
+        await visit(venue, today, true, index === 0, true);
+        await visit(otherVenue, today);
       }
-      await visit(venue, today); // No PostHog evidence at the UTC midnight boundary.
       await visit(venue, reportStart, false); // Legacy history has no production provenance.
-      postHogEvents.push(...(await visit(venue, today, false)));
-      const mismatchedDish = await visit({ ...venue, dishRevisionId: crypto.randomUUID() }, today);
-      postHogEvents.push(...mismatchedDish.filter((event) => event.eventType !== 'menu_viewed'));
-      for (const event of await visit(venue, today)) {
-        postHogEvents.push({ ...event, publicationId: otherVenue.publicationId });
-      }
-      for (const event of await visit(venue, today)) {
-        postHogEvents.push({
-          ...event,
-          eventType: event.eventType === 'menu_viewed' ? 'dish_viewed' : 'menu_viewed',
-        });
-      }
-      postHogEvents.push(...(await visit(venue, latestEnd)));
-      postHogEvents.push(otherEvents[0]!, {
-        eventId: crypto.randomUUID(),
-        publicationId: venue.publicationId,
-        eventType: 'dish_detail_opened',
-      });
+      await visit(venue, today, false); // Same-day non-production provenance is excluded.
+      await visit(
+        { ...venue, dishRevisionId: crypto.randomUUID() },
+        today,
+        true,
+        false,
+        false,
+        undefined,
+        false,
+      ); // Unverified dish revision is excluded.
+      await visit(venue, latestEnd);
 
       vi.setSystemTime(now);
       try {
@@ -546,28 +545,13 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
             .sign(keys.privateKey);
         const token = await issueToken(venue.actorId);
         const otherToken = await issueToken(otherVenue.actorId);
-        let corruptEvidence = true;
-        const postHog = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
-          const target = JSON.parse(String(init?.body)).query.values.venue_id;
-          const events = target === otherVenue.venueId ? otherEvents : postHogEvents;
-          const results: (string | null)[][] = events.map(
-            ({ eventId, publicationId, eventType }) => [eventId, publicationId, eventType],
-          );
-          if (target === venue.venueId) {
-            if (corruptEvidence) results[0]![1] = null;
-            else results.unshift([...results[0]!, 'unexpected-column']);
-          }
-          return Response.json({
-            columns: ['event_id', 'publication_id', 'event_type'],
-            results,
-          });
+        const unexpectedNetwork = vi.fn(() => {
+          throw new Error('Unexpected network request in production report fixture');
         });
-        vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+        vi.stubGlobal('fetch', async (input: string | URL | Request) => {
           if (String(input) === `${env.AUTH_ISSUER}/.well-known/jwks.json`)
             return Response.json({ keys: [jwk] });
-          if (String(input) === 'https://us.posthog.com/api/projects/12/query/')
-            return postHog(input, init);
-          throw new Error('Unexpected network request in production report fixture');
+          return unexpectedNetwork();
         });
 
         const request = (
@@ -602,16 +586,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           expect(await forbidden.json()).toEqual({ error: 'forbidden' });
           expect((await request(suffix, token, otherVenue.venueId)).status).toBe(403);
         }
-        expect(postHog).not.toHaveBeenCalled();
-
-        const unavailable = await request('', token);
-        expect(unavailable.status).toBe(503);
-        expect(bundles.has(`owner-report-batches/v1/${venue.venueId}/${latestEnd}.json`)).toBe(
-          false,
-        );
-        expect(postHog).toHaveBeenCalledOnce();
-        postHog.mockClear();
-        corruptEvidence = false;
+        expect(unexpectedNetwork).not.toHaveBeenCalled();
 
         const response = await request('', token);
         expect(response.status).toBe(200);
@@ -680,10 +655,8 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         expect(report.summary?.daily_opens?.baseline).toEqual([
           { start_time: reportStart, end_time: today, opens: { value: 10, status: 'NORMAL' } },
         ]);
-        postHogEvents.push(...(await visit(venue, today)));
-        corruptEvidence = true;
+        await visit(venue, today);
         expect(await (await request('', token)).json()).toEqual(report);
-        corruptEvidence = false;
 
         const csv = await request('/export', token);
         expect(csv.status).toBe(200);
@@ -701,14 +674,6 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           active_sessions: '10',
           active_sessions_status: 'NORMAL',
         });
-        expect(postHog).toHaveBeenCalledTimes(1);
-        for (const [, init] of postHog.mock.calls) {
-          expect(JSON.parse(String(init?.body)).query.values).toEqual({
-            venue_id: venue.venueId,
-            window_start: '2035-02-03 00:00:00.000',
-            window_end: '2035-02-03 00:05:00.000',
-          });
-        }
         const otherResponse = await request('', otherToken, otherVenue.venueId);
         expect(otherResponse.status).toBe(200);
         const otherReport = OwnerDishReportSchema.parse(await otherResponse.json());
@@ -716,11 +681,10 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         expect(
           otherReport.dishes.map(({ dish_id, metrics }) => [dish_id, metrics.active_sessions]),
         ).toEqual([[otherVenue.dishId, { value: 10, status: 'NORMAL' }]]);
-        expect(postHog).toHaveBeenCalledTimes(2);
 
         for (let index = 0; index < 10; index++) {
-          postHogEvents.push(...(await visit(venue, latestEnd)));
-          if (index === 0) otherEvents.push(...(await visit(otherVenue, latestEnd)));
+          await visit(venue, latestEnd);
+          if (index === 0) await visit(otherVenue, latestEnd);
         }
         vi.setSystemTime(new Date('2035-02-03T00:11:00.000Z'));
         const nextResponse = await request('', token);
@@ -763,11 +727,9 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         });
         expect(day.dishes).toEqual([]);
         expect(await (await daily()).json()).toEqual(day);
-        const callsBeforeDenial = postHog.mock.calls.length;
         expect((await request('', otherToken, venue.venueId, true, 'true', 'sf-day')).status).toBe(
           403,
         );
-        expect(postHog).toHaveBeenCalledTimes(callsBeforeDenial);
 
         // No new diner events in the next five minutes. Earlier activity stays in today's report.
         vi.setSystemTime(new Date('2035-02-03T00:16:00.000Z'));
@@ -794,9 +756,9 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           start_time: '2035-02-02T08:00:00.000Z',
           end_time: '2035-02-03T07:55:00.000Z',
         });
-        postHogEvents.push(...(await visit(venue, '2035-02-03T07:59:00.000Z', true, false, true)));
+        await visit(venue, '2035-02-03T07:59:00.000Z', true, false, true);
 
-        // At Pacific midnight, yesterday's evening still requires matching events after UTC midnight.
+        // At Pacific midnight, yesterday's evening uses canonical PostgreSQL records across UTC midnight.
         vi.setSystemTime(new Date('2035-02-03T08:01:00.000Z'));
         const midnight = await request(
           '',
@@ -824,19 +786,15 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         expect(newDay.report_metadata.date_window).toMatchObject(
           newDay.summary?.periods.baseline ?? {},
         );
-        expect(JSON.parse(String(postHog.mock.lastCall?.[1]?.body)).query.values).toMatchObject({
-          window_start: '2035-02-03 00:00:00.000',
-          window_end: '2035-02-03 08:00:00.000',
-        });
         const cutover = '2035-02-03T08:00:00.000Z';
         for (let index = 0; index < 9; index++) {
-          postHogEvents.push(
-            ...(await visit(venue, '2035-02-03T07:59:00.000Z', true, false, true)),
-          );
-          postHogEvents.push(
-            ...(await visit(venue, '2035-02-03T08:02:00.000Z', true, false, true, 10_000)),
-          );
+          await visit(venue, '2035-02-03T07:59:00.000Z', true, false, true);
+          await visit(venue, '2035-02-03T08:02:00.000Z', true, false, true, 10_000);
         }
+        // The legacy PostHog-qualified snapshot must never serve a canonical-only request.
+        const legacyKey = `owner-report-batches/v1/${venue.venueId}/${cutover}.json`;
+        const legacyBytes = Uint8Array.of(0).buffer;
+        bundles.set(legacyKey, legacyBytes);
         const boundary = await request('', await issueToken(venue.actorId));
         expect(boundary.status).toBe(200);
         const boundaryReport = OwnerDishReportSchema.parse(await boundary.json());
@@ -845,7 +803,8 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           value: 10,
           status: 'NORMAL',
         });
-        const boundaryKey = `owner-report-batches/v1/${venue.venueId}/${cutover}.json`;
+        expect(bundles.get(legacyKey)).toEqual(legacyBytes);
+        const boundaryKey = `owner-report-batches/canonical/v1/${venue.venueId}/${cutover}.json`;
         const sealedBoundary = bundles.get(boundaryKey)?.slice(0);
         expect(sealedBoundary).toBeDefined();
 
@@ -877,9 +836,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         });
 
         // Ten finalized sessions from one Pacific day straddle UTC midnight 9 + 1.
-        postHogEvents.push(
-          ...(await visit(venue, '2035-02-04T00:00:00.000Z', true, false, true, 20_000)),
-        );
+        await visit(venue, '2035-02-04T00:00:00.000Z', true, false, true, 20_000);
         const dailyWithFreshToken = async (suffix = '') =>
           request(suffix, await issueToken(venue.actorId), venue.venueId, true, 'true', 'sf-day');
         vi.setSystemTime(new Date('2035-02-04T08:01:00.000Z'));
@@ -905,10 +862,8 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
         });
 
         // A lone preview today and a late arrival yesterday must not change sealed dish data.
-        postHogEvents.push(
-          ...(await visit(venue, '2035-02-04T07:59:10.000Z', true, false, true)),
-          ...(await visit(venue, '2035-02-04T08:02:00.000Z', true, true, true, 12_000)),
-        );
+        await visit(venue, '2035-02-04T07:59:10.000Z', true, false, true);
+        await visit(venue, '2035-02-04T08:02:00.000Z', true, true, true, 12_000);
         vi.setSystemTime(new Date('2035-02-04T08:06:00.000Z'));
         const nextDayResponse = await dailyWithFreshToken();
         expect(nextDayResponse.status).toBe(200);
@@ -978,11 +933,9 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           status: 'NORMAL',
         });
 
-        // One visit before the partial-day cutover and one eligible matched visit after it.
-        postHogEvents.push(
-          ...(await visit(venue, '2035-02-05T08:02:00.000Z', true, true, true, 15_000)),
-          ...(await visit(venue, '2035-02-05T08:07:00.000Z', true, true, true, 18_000)),
-        );
+        // One visit before the partial-day cutover and one eligible canonical visit after it.
+        await visit(venue, '2035-02-05T08:02:00.000Z', true, true, true, 15_000);
+        await visit(venue, '2035-02-05T08:07:00.000Z', true, true, true, 18_000);
         const todayWithFreshToken = async (
           suffix = '',
           actor = venue.actorId,
@@ -1051,11 +1004,10 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           todayReport.dishes,
         );
 
-        postHogEvents.push(
-          ...(await visit(venue, '2035-02-05T16:00:00.000Z', true, true, true, 20_000)),
-          ...(await visit(venue, '2035-02-05T16:10:00.000Z', true, true, true, 20_000)),
-          ...(await visit(venue, '2035-02-06T08:02:00.000Z', true, true, true, 22_000)),
-        );
+        await visit(venue, '2035-02-05T16:00:00.000Z', true, true, true, 20_000);
+        await visit(venue, '2035-02-05T16:10:00.000Z', true, true, true, 20_000);
+        await visit(venue, '2035-02-06T08:02:00.000Z', true, true, true, 22_000);
+        expect(unexpectedNetwork).not.toHaveBeenCalled();
         vi.setSystemTime(new Date('2035-02-06T08:11:00.000Z'));
         const metricReport = async (query = '', cutover = '2035-02-05T08:05:00.000Z') => {
           const response = await request(

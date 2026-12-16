@@ -176,11 +176,10 @@ export function unsupportedAllergenNotes(ingredients: readonly string[]): string
   const notes: string[] = [];
   for (const [words, note] of UNSUPPORTED_WORDS) {
     const ingredient = ingredients.find((item) => {
-      const name = wordsOf(item);
-      const unqualified = name
-        .replace(EXPLICIT_FREE, '')
-        .replace(EXPLICIT_WITHOUT, '')
-        .replace(/\bcrustacean shellfish\b/g, '');
+      const unqualified = stripExplicitExclusions(wordsOf(item)).replace(
+        /\bcrustacean shellfish\b/g,
+        '',
+      );
       return words.test(unqualified);
     });
     if (ingredient) notes.push(note(ingredient));
@@ -238,15 +237,53 @@ const RULED_OUT_ALIASES: Readonly<Record<string, readonly AllergenCode[]>> = {
 };
 const ANIMAL: readonly AllergenCode[] = ['milk', 'egg', 'fish', 'crustacean shellfish'];
 const EXCLUSION_TERM = '(?:crustacean shellfish|tree nuts?|[a-z]+)';
-const EXCLUSION_LIST = '(' + EXCLUSION_TERM + '(?: (?:and|or|nor) ' + EXCLUSION_TERM + ')*)';
-const EXPLICIT_FREE = new RegExp('\\b' + EXCLUSION_LIST + ' free\\b', 'g');
-const EXPLICIT_WITHOUT = new RegExp(
-  '\\b(?:no|non|without|sans|zero|free of) ' + EXCLUSION_LIST + '\\b',
-  'g',
-);
+const JOINER = /(?:, *(?:(?:and|or|nor) )?| (?:and|or|nor) )/;
+const EXCLUSION_PREFIX = '(?:no|non|without|sans|zero|free of) ';
+// A new exclusion starts another match, not another ingredient in the preceding list.
+const NEXT_TERM = `${JOINER.source}(?!${EXCLUSION_PREFIX})${EXCLUSION_TERM}`;
+const EXCLUSION_LIST = `(${EXCLUSION_TERM}(?:${NEXT_TERM})*)`;
+const EXPLICIT_FREE = new RegExp('\\b' + EXCLUSION_LIST + ' free\\b(?! of\\b)', 'g');
+const EXPLICIT_WITHOUT = new RegExp('\\b' + EXCLUSION_PREFIX + EXCLUSION_LIST + '\\b', 'g');
+// "X and Y-free Z" usually reads "X and (Y-free Z)": "shrimp and gluten-free pasta", "tuna and
+// egg-free mayo", "fish and gluten-free chips" all still contain X. So a "-free" list excludes the
+// term written next to "free", and an earlier joined term only while it is a group name that is
+// never itself a food ("gluten and dairy free"). Any food stays a possible allergen (MR-3).
+// A leading "no/without X or Y" negates the whole list, as before.
+const JOINABLE_FREE_TERMS: ReadonlySet<string> = new Set([
+  'dairy',
+  'gluten',
+  'lactose',
+  'tree nut',
+  'tree nuts',
+]);
+function stripExplicitExclusions(words: string): string {
+  return words
+    .replace(EXPLICIT_FREE, (_match, list: string) => {
+      const terms = list.split(JOINER);
+      let keep = terms.length - 1;
+      while (keep > 0) {
+        const previous = terms[keep - 1] ?? '';
+        if (!JOINABLE_FREE_TERMS.has(previous) || previous === terms.at(-1)) break;
+        keep--;
+      }
+      return terms.slice(0, keep).join(' and ');
+    })
+    .replace(EXPLICIT_WITHOUT, '');
+}
+
 function excludedTerms(words: string): Set<string> {
-  const matches = [...words.matchAll(EXPLICIT_FREE), ...words.matchAll(EXPLICIT_WITHOUT)];
-  return new Set(matches.flatMap((match) => (match[1] ?? '').split(/ (?:and|or|nor) /)));
+  const excluded = new Set<string>();
+  for (const match of words.matchAll(EXPLICIT_FREE)) {
+    const terms = (match[1] ?? '').split(JOINER);
+    for (let i = terms.length - 1; i >= 0; i--) {
+      const term = terms[i] ?? '';
+      if (i < terms.length - 1 && !JOINABLE_FREE_TERMS.has(term)) break;
+      excluded.add(term);
+    }
+  }
+  for (const match of words.matchAll(EXPLICIT_WITHOUT))
+    for (const term of (match[1] ?? '').split(JOINER)) excluded.add(term);
+  return excluded;
 }
 
 function ruledOut(words: string, excluded: ReadonlySet<string>): Set<AllergenCode> {
@@ -267,10 +304,37 @@ export function allergensFromIngredients(
   ingredients: readonly string[],
 ): { allergen: AllergenCode; ingredient: string }[] {
   const found: { allergen: AllergenCode; ingredient: string }[] = [];
-  const candidates = ingredients.map((ingredient) => {
-    const words = wordsOf(ingredient);
-    const excluded = excludedTerms(words);
-    return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+  const candidates = ingredients.flatMap((ingredient) => {
+    const clauses = wordsOf(ingredient)
+      .split(
+        /[;.!?]+|\b(?:plus|alongside|served on|topped with|with)\b(?! (?:no|non|without|sans|zero|free of) )/,
+      )
+      .flatMap((clause) => {
+        const phrase = clause.trim();
+        // Split independent foods, but keep lists and chained modifiers with their noun.
+        const lists = [...phrase.matchAll(EXPLICIT_WITHOUT)];
+        const parts: string[] = [];
+        let start = 0;
+        for (const separator of phrase.matchAll(/, *(?:and )?| and /g)) {
+          const at = separator.index;
+          if (lists.some((m) => m.index < at && at < m.index + m[0].length)) continue;
+          const before = phrase.slice(start, at);
+          const next = at + separator[0].length;
+          // A trailing exclusion qualifies the previous food. A leading -free modifier
+          // still needs its noun, even across an Oxford comma or another adjective.
+          if (lists.some((m) => m.index === next) || /\bfree$/.test(before)) continue;
+          if (/\b(?:gluten|dairy|lactose)$/.test(before)) continue;
+          if (separator[0] === ' and ' && /\btree nuts?$/.test(before)) continue;
+          parts.push(before);
+          start = next;
+        }
+        parts.push(phrase.slice(start));
+        return parts;
+      });
+    return clauses.map((words) => {
+      const excluded = excludedTerms(words);
+      return { ingredient, words, excluded, excludedCodes: ruledOut(words, excluded) };
+    });
   });
   for (const [allergen, pattern] of ALLERGEN_WORDS) {
     const match = candidates.find(({ words, excluded, excludedCodes }) => {
@@ -294,21 +358,23 @@ export function allergensFromIngredients(
 /**
  * Drops word-match allergen suggestions whose source ingredients are all gone (Sai, #299 review).
  * Only unreviewed suggestions with a recorded source are dropped; allergens the owner typed, AI
- * suggestions and reviewed allergens stay.
+ * suggestions and reviewed allergens stay. Pending text supports proposals without becoming a
+ * saved source.
  */
 export function pruneStaleAllergens(
   allergens: { alg: string[]; aiAlg: string[]; sources: Readonly<Record<string, string[]>> },
   ingredients: readonly string[],
+  pendingAllergenCodes: readonly string[] = [],
 ): { alg: string[]; aiAlg: string[]; sources: Record<string, string[]> } {
   const sources: Record<string, string[]> = {};
   const stale = new Set<string>();
-  for (const code of Object.keys(allergens.sources)) {
+  for (const code of new Set([...Object.keys(allergens.sources), ...pendingAllergenCodes])) {
     if (!allergens.aiAlg.includes(code)) continue;
     const left = ingredients.filter((item) =>
       allergensFromIngredients([item]).some((match) => match.allergen === code),
     );
     if (left.length) sources[code] = left;
-    else stale.add(code);
+    else if (!pendingAllergenCodes.includes(code)) stale.add(code);
   }
   return {
     alg: allergens.alg.filter((code) => !stale.has(code)),
