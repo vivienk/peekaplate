@@ -68,6 +68,101 @@ export type PreparedStorage = {
   ): Promise<unknown>;
 };
 
+const NON_SUPERSEDING_PORTION_FAILURES = new Set([
+  'processor_busy',
+  'processing_timeout',
+  'processing_interrupted',
+  'service_unavailable',
+]);
+
+async function hasSupersedingPreviewRecord(
+  storage: PreparedStorage,
+  key: string,
+): Promise<boolean> {
+  const object = await storage.get(`${key}/record.json`);
+  if (!object) return false;
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(await object.arrayBuffer())) as {
+      status?: unknown;
+      failureReason?: unknown;
+    };
+    if (parsed?.status === 'processing') return false;
+    if (
+      parsed?.status === 'failed' &&
+      typeof parsed.failureReason === 'string' &&
+      NON_SUPERSEDING_PORTION_FAILURES.has(parsed.failureReason)
+    ) {
+      return false;
+    }
+  } catch {
+    return true;
+  }
+  return true;
+}
+
+export async function selectApprovedPortionSource(
+  storage: PreparedStorage,
+  params: {
+    venueId: string;
+    draftId: string;
+    photoId: string;
+    sourceHash: string;
+    approvedAlternatePhotoId?: string | null;
+  },
+): Promise<{
+  composed: boolean;
+  composition: { reference_photo_id?: string };
+  compositionVersion: 1 | 2 | 3;
+} | null> {
+  const composition = params.approvedAlternatePhotoId
+    ? { reference_photo_id: params.approvedAlternatePhotoId }
+    : {};
+  let compositionVersion: 1 | 2 | 3 = params.approvedAlternatePhotoId ? 2 : 3;
+  let composedKey = previewKey(
+    params.venueId,
+    params.draftId,
+    params.photoId,
+    params.sourceHash,
+    composition,
+    compositionVersion,
+  );
+  if (!(await hasSupersedingPreviewRecord(storage, composedKey))) {
+    compositionVersion = 2;
+    composedKey = previewKey(
+      params.venueId,
+      params.draftId,
+      params.photoId,
+      params.sourceHash,
+      composition,
+      2,
+    );
+  }
+  if (!(await hasSupersedingPreviewRecord(storage, composedKey))) {
+    compositionVersion = 1;
+    composedKey = previewKey(
+      params.venueId,
+      params.draftId,
+      params.photoId,
+      params.sourceHash,
+      composition,
+      1,
+    );
+  }
+  const composed = Boolean(await storage.get(`${composedKey}/approval.json`));
+  // A newer review, including a processor-returned failure, must not silently republish a legacy cutout.
+  if (
+    !composed &&
+    (params.approvedAlternatePhotoId || (await hasSupersedingPreviewRecord(storage, composedKey)))
+  )
+    return null;
+  const key = composed
+    ? composedKey
+    : previewKey(params.venueId, params.draftId, params.photoId, params.sourceHash);
+  // No private human approval means ordinary photo fallback; corrupt approval never publishes.
+  if (!composed && !(await storage.get(`${key}/approval.json`))) return null;
+  return { composed, composition, compositionVersion };
+}
+
 /** The existing approval command (approveDishDraftAtomic), injected to avoid an import cycle. */
 export type ApproveDraft = (
   client: Client,
@@ -480,42 +575,22 @@ export async function prepareOwnerMenu(
       ...(source.servingCount !== undefined ? { servingCount: source.servingCount } : {}),
       origin,
     };
-    const composition = source.approvedAlternatePhoto
-      ? { reference_photo_id: source.approvedAlternatePhoto.photoId }
-      : {};
-    let compositionVersion: 1 | 2 | 3 = source.approvedAlternatePhoto ? 2 : 3;
-    let composedKey = previewKey(
+    const selected = await selectApprovedPortionSource(storage, {
       venueId,
-      draft.id,
-      photo.photoId,
-      photo.sha256,
-      composition,
-      compositionVersion,
-    );
-    if (!(await storage.get(`${composedKey}/record.json`))) {
-      compositionVersion = 2;
-      composedKey = previewKey(venueId, draft.id, photo.photoId, photo.sha256, composition, 2);
-    }
-    if (!(await storage.get(`${composedKey}/record.json`))) {
-      compositionVersion = 1;
-      composedKey = previewKey(venueId, draft.id, photo.photoId, photo.sha256, composition, 1);
-    }
-    const composed = Boolean(await storage.get(`${composedKey}/approval.json`));
-    // A newer review, including a failed attempt, must not silently republish a legacy cutout.
-    if (
-      !composed &&
-      (source.approvedAlternatePhoto || (await storage.get(`${composedKey}/record.json`)))
-    )
-      continue;
-    const key = composed ? composedKey : previewKey(venueId, draft.id, photo.photoId, photo.sha256);
-    // No private human approval means ordinary photo fallback; corrupt approval never publishes.
-    if (!composed && !(await storage.get(`${key}/approval.json`))) continue;
+      draftId: draft.id,
+      photoId: photo.photoId,
+      sourceHash: photo.sha256,
+      approvedAlternatePhotoId: source.approvedAlternatePhoto?.photoId ?? null,
+    });
+    if (!selected) continue;
     try {
       portions.set(
         source.dishId,
         await approvedOwnerPortion(storage, {
           ...expected,
-          ...(composed ? { composition, compositionVersion } : {}),
+          ...(selected.composed
+            ? { composition: selected.composition, compositionVersion: selected.compositionVersion }
+            : {}),
         }),
       );
     } catch {

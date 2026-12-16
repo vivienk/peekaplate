@@ -9,12 +9,15 @@ import {
   produceMenuBundle,
 } from './bundle-producer/produce';
 import { MenuBundleRequestSchema } from './bundle-producer/request';
+import { previewKey } from './owner-portion-preview';
 import {
   assetUrl,
   groupByMenuCategory,
   ownerMenuId,
   PREPARED_ASSET_PATH,
   PREPARED_BUNDLE_PATH,
+  type PreparedStorage,
+  selectApprovedPortionSource,
 } from './owner-prepare';
 import { fetchPreparedMenu } from './owner-publication';
 
@@ -456,5 +459,215 @@ describe('Part A HTTP boundary', () => {
       expect((await app.request(`/public/prepared-assets/${venueId}/${bad}`, {}, env)).status).toBe(
         404,
       );
+  });
+});
+
+describe('selectApprovedPortionSource', () => {
+  const draftId = '55555555-5555-4555-8555-555555555551';
+  const baseParams = { venueId: venue, draftId, photoId, sourceHash: hash };
+  const v2Key = previewKey(venue, draftId, photoId, hash, {}, 2);
+  const v3Key = previewKey(venue, draftId, photoId, hash, {}, 3);
+
+  function memoryStorage(entries: Record<string, unknown>): PreparedStorage {
+    const map = new Map<string, Uint8Array>();
+    for (const [key, value] of Object.entries(entries)) {
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      map.set(key, new TextEncoder().encode(text));
+    }
+    return {
+      async get(key) {
+        const bytes = map.get(key);
+        if (!bytes) return null;
+        return {
+          async arrayBuffer() {
+            return Uint8Array.from(bytes).buffer;
+          },
+        };
+      },
+      async put() {
+        return undefined;
+      },
+    };
+  }
+
+  it('retains approved v2 when v3 record.json is status processing', async () => {
+    const storage = memoryStorage({
+      [`${v2Key}/record.json`]: { status: 'approved' },
+      [`${v2Key}/approval.json`]: { approved: true },
+      [`${v3Key}/record.json`]: { status: 'processing' },
+    });
+    await expect(selectApprovedPortionSource(storage, baseParams)).resolves.toEqual({
+      composed: true,
+      composition: {},
+      compositionVersion: 2,
+    });
+  });
+
+  it.each([
+    'processor_busy',
+    'processing_timeout',
+    'processing_interrupted',
+    'service_unavailable',
+  ])('falls back to approved v2 when v3 failed with %s', async (failureReason) => {
+    const storage = memoryStorage({
+      [`${v2Key}/record.json`]: { status: 'approved' },
+      [`${v2Key}/approval.json`]: { approved: true },
+      [`${v3Key}/record.json`]: { status: 'failed', failureReason },
+    });
+    await expect(selectApprovedPortionSource(storage, baseParams)).resolves.toEqual({
+      composed: true,
+      composition: {},
+      compositionVersion: 2,
+    });
+  });
+
+  it('blocks republishing legacy v2 when v3 is needs_review or processing_failed', async () => {
+    const needsReview = memoryStorage({
+      [`${v2Key}/record.json`]: { status: 'approved' },
+      [`${v2Key}/approval.json`]: { approved: true },
+      [`${v3Key}/record.json`]: { status: 'needs_review' },
+    });
+    await expect(selectApprovedPortionSource(needsReview, baseParams)).resolves.toBeNull();
+
+    const processingFailed = memoryStorage({
+      [`${v2Key}/record.json`]: { status: 'approved' },
+      [`${v2Key}/approval.json`]: { approved: true },
+      [`${v3Key}/record.json`]: { status: 'failed', failureReason: 'processing_failed' },
+    });
+    await expect(selectApprovedPortionSource(processingFailed, baseParams)).resolves.toBeNull();
+  });
+
+  it('prefers approved v3 over approved v2 and falls back to approved v1 when newer records are absent', async () => {
+    const bothApproved = memoryStorage({
+      [`${v2Key}/record.json`]: { status: 'needs_review' },
+      [`${v2Key}/approval.json`]: { approved: true },
+      [`${v3Key}/record.json`]: { status: 'needs_review' },
+      [`${v3Key}/approval.json`]: { approved: true },
+    });
+    await expect(selectApprovedPortionSource(bothApproved, baseParams)).resolves.toEqual({
+      composed: true,
+      composition: {},
+      compositionVersion: 3,
+    });
+
+    const v1Key = previewKey(venue, draftId, photoId, hash, {}, 1);
+    const v1Only = memoryStorage({
+      [`${v1Key}/record.json`]: { status: 'needs_review' },
+      [`${v1Key}/approval.json`]: { approved: true },
+    });
+    await expect(selectApprovedPortionSource(v1Only, baseParams)).resolves.toEqual({
+      composed: true,
+      composition: {},
+      compositionVersion: 1,
+    });
+  });
+
+  it('falls back across v3 and v2 to approved v1 on transient states, but blocks on superseding v2 states', async () => {
+    const v1Key = previewKey(venue, draftId, photoId, hash, {}, 1);
+    const v3ProcessingV2Missing = memoryStorage({
+      [`${v1Key}/record.json`]: { status: 'needs_review' },
+      [`${v1Key}/approval.json`]: { approved: true },
+      [`${v3Key}/record.json`]: { status: 'processing' },
+    });
+    await expect(selectApprovedPortionSource(v3ProcessingV2Missing, baseParams)).resolves.toEqual({
+      composed: true,
+      composition: {},
+      compositionVersion: 1,
+    });
+
+    const bothTransient = memoryStorage({
+      [`${v1Key}/record.json`]: { status: 'needs_review' },
+      [`${v1Key}/approval.json`]: { approved: true },
+      [`${v2Key}/record.json`]: { status: 'failed', failureReason: 'processor_busy' },
+      [`${v3Key}/record.json`]: { status: 'failed', failureReason: 'processing_timeout' },
+    });
+    await expect(selectApprovedPortionSource(bothTransient, baseParams)).resolves.toEqual({
+      composed: true,
+      composition: {},
+      compositionVersion: 1,
+    });
+
+    const v2NeedsReview = memoryStorage({
+      [`${v1Key}/record.json`]: { status: 'needs_review' },
+      [`${v1Key}/approval.json`]: { approved: true },
+      [`${v2Key}/record.json`]: { status: 'needs_review' },
+      [`${v3Key}/record.json`]: { status: 'failed', failureReason: 'processor_busy' },
+    });
+    await expect(selectApprovedPortionSource(v2NeedsReview, baseParams)).resolves.toBeNull();
+
+    const v2ProcessingFailed = memoryStorage({
+      [`${v1Key}/record.json`]: { status: 'needs_review' },
+      [`${v1Key}/approval.json`]: { approved: true },
+      [`${v2Key}/record.json`]: { status: 'failed', failureReason: 'processing_failed' },
+      [`${v3Key}/record.json`]: { status: 'failed', failureReason: 'service_unavailable' },
+    });
+    await expect(selectApprovedPortionSource(v2ProcessingFailed, baseParams)).resolves.toBeNull();
+  });
+
+  it.each(['invalid_mask', 'angle_normalization_unavailable', 'angle_budget_exhausted', undefined])(
+    'blocks legacy v2 when v3 failed with non-transient reason %s',
+    async (failureReason) => {
+      const record = failureReason ? { status: 'failed', failureReason } : { status: 'failed' };
+      const storage = memoryStorage({
+        [`${v2Key}/record.json`]: { status: 'needs_review' },
+        [`${v2Key}/approval.json`]: { approved: true },
+        [`${v3Key}/record.json`]: record,
+      });
+      await expect(selectApprovedPortionSource(storage, baseParams)).resolves.toBeNull();
+    },
+  );
+
+  it('returns null when no approvals exist or when a newer record is malformed', async () => {
+    await expect(selectApprovedPortionSource(memoryStorage({}), baseParams)).resolves.toBeNull();
+
+    const malformedV3 = memoryStorage({
+      [`${v2Key}/record.json`]: { status: 'needs_review' },
+      [`${v2Key}/approval.json`]: { approved: true },
+      [`${v3Key}/record.json`]: '{not-valid-json',
+    });
+    await expect(selectApprovedPortionSource(malformedV3, baseParams)).resolves.toBeNull();
+  });
+
+  it('falls back to legacy approval when composed records are absent', async () => {
+    const legacyKey = previewKey(venue, draftId, photoId, hash);
+    const legacyOnly = memoryStorage({
+      [`${legacyKey}/approval.json`]: { approved: true },
+    });
+    await expect(selectApprovedPortionSource(legacyOnly, baseParams)).resolves.toEqual({
+      composed: false,
+      composition: {},
+      compositionVersion: 1,
+    });
+  });
+
+  it('preserves alternate-photo source identity and approval requirements', async () => {
+    const altPhotoId = '66666666-6666-4666-8666-666666666661';
+    const altKey = previewKey(venue, draftId, photoId, hash, { reference_photo_id: altPhotoId }, 2);
+    const legacyKey = previewKey(venue, draftId, photoId, hash);
+    const unapprovedAlt = memoryStorage({
+      [`${legacyKey}/approval.json`]: { approved: true },
+      [`${altKey}/record.json`]: { status: 'needs_review' },
+    });
+    await expect(
+      selectApprovedPortionSource(unapprovedAlt, {
+        ...baseParams,
+        approvedAlternatePhotoId: altPhotoId,
+      }),
+    ).resolves.toBeNull();
+
+    const approvedAlt = memoryStorage({
+      [`${altKey}/record.json`]: { status: 'needs_review' },
+      [`${altKey}/approval.json`]: { approved: true },
+    });
+    await expect(
+      selectApprovedPortionSource(approvedAlt, {
+        ...baseParams,
+        approvedAlternatePhotoId: altPhotoId,
+      }),
+    ).resolves.toEqual({
+      composed: true,
+      composition: { reference_photo_id: altPhotoId },
+      compositionVersion: 2,
+    });
   });
 });

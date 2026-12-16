@@ -9,11 +9,16 @@
   "preview_urls": false,
   "routes": [{ "pattern": "portions.peekaplate.app", "custom_domain": true }],
   "observability": {
-    "enabled": false
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    }
   },
   "vars": {
     "APP_ENV": "production",
-    "EXTRACTION_PRODUCTION_ENABLED": "false",
+    "EXTRACTION_PRODUCTION_ENABLED": "true",
     "EXTRACTION_PRODUCTION_PORTION_ONLY": "true",
     "EXTRACTION_SOURCE_ORIGIN": "https://extraction.peekaplate.app",
     "PORTION_ANGLE_SERVICE_URL": "https://extraction.peekaplate.app/v1/portion-angles"
