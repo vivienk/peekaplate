@@ -92,6 +92,31 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     );
     return { venue, job };
   }
+  it('counts recovery attempts without allowing their history to be erased', async () => {
+    const { venue, job } = await seed(['coconut']);
+    await admin.query(
+      `INSERT INTO app_private.ingredient_artwork_generation
+      (tenant_id,label,id,job_id,status,expected_version,recovery_attempted_at)
+      VALUES($1,'historical',gen_random_uuid(),$2,'failed',0,array_fill(now(),ARRAY[19]))`,
+      [venue, job],
+    );
+    expect(await claimCandidate(db, actor, venue, job)).toBeNull();
+    await expect(
+      admin.query(
+        `UPDATE app_private.ingredient_artwork_generation
+      SET recovery_attempted_at='{}' WHERE tenant_id=$1`,
+        [venue],
+      ),
+    ).rejects.toThrow();
+    const before = await admin.query('SELECT app_private.ingredient_artwork_attempts_today() AS n');
+    await admin.query(
+      `UPDATE app_private.ingredient_artwork_generation
+      SET recovery_attempted_at=array_append(recovery_attempted_at,now()) WHERE tenant_id=$1`,
+      [venue],
+    );
+    const after = await admin.query('SELECT app_private.ingredient_artwork_attempts_today() AS n');
+    expect(after.rows[0].n).toBe(before.rows[0].n + 1);
+  });
   it('generates once, retains private bytes, and publishes only after explicit approval', async () => {
     const { venue, job } = await seed();
     const provider = vi.fn(async () => Response.json(asset));
@@ -106,6 +131,53 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner upload ingredient generation', 
     expect(candidate?.approval?.status).toBe('approved');
     await reviewArtwork(db, actor, venue, candidate!.approval!, bucket);
     expect((await readArtwork(db, venue, ['coconut']))[0]?.status).toBe('approved');
+  });
+  it('isolates missing and transient candidates while approving the next published label', async () => {
+    const labels = new Set(['chickpea', 'coconut', 'lentil']);
+    const { venue, job } = await seed([...labels]);
+    const provider = vi.fn();
+    for (const label of labels) {
+      provider.mockResolvedValueOnce(Response.json({ ...asset, label }));
+      expect(await generateNextCandidate(db, actor, venue, job, env, provider)).toBe(true);
+    }
+    const rows = await admin.query<{ id: string; label: string }>(
+      `SELECT id,label FROM app_private.ingredient_artwork_generation
+       WHERE tenant_id=$1 ORDER BY created_at,id`,
+      [venue],
+    );
+    expect(rows.rows).toHaveLength(3);
+    const [missing, transient, valid] = rows.rows;
+    const key = (id: string) => `private-ingredient-candidates/${venue}/${id}.json`;
+    expect(objects.delete(key(missing!.id))).toBe(true);
+    const get = vi.fn(async (path: string) => {
+      if (path === key(transient!.id)) throw new Error('temporary read failure');
+      return bucket.get(path);
+    });
+    const outage = { ...env, INGREDIENT_ARTWORK_BUCKET: { ...bucket, get } } as unknown as Bindings;
+    expect(await approveNextPublishedCandidate(db, venue, labels, outage)).toBe(true);
+    expect(get.mock.calls.filter(([path]) => path === key(transient!.id))).toHaveLength(1);
+    const states = await admin.query(
+      `SELECT id,status,fallback_eligible FROM app_private.ingredient_artwork_generation
+       WHERE tenant_id=$1 ORDER BY created_at,id`,
+      [venue],
+    );
+    expect(states.rows[0]).toMatchObject({
+      id: missing!.id,
+      status: 'failed',
+      fallback_eligible: false,
+    });
+    expect(states.rows[1]).toMatchObject({ id: transient!.id, status: 'needs_review' });
+    // Exercise both scheduler paths while the transient candidate is still pending.
+    expect(await generateNextCandidate(db, null, venue, null, env, provider)).toBe(false);
+    expect(await generateNextCandidate(db, null, venue, null, lunaEnv, provider, labels)).toBe(
+      false,
+    );
+    expect(provider).toHaveBeenCalledTimes(3);
+    expect(await readArtwork(db, venue, [...labels])).toMatchObject([{ label: valid!.label }]);
+    expect(await approveNextPublishedCandidate(db, venue, labels, env)).toBe(true);
+    expect(await readArtwork(db, venue, [transient!.label])).toHaveLength(1);
+    expect(await approveNextPublishedCandidate(db, venue, labels, env)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(3);
   });
   it('concurrent requests claim one label only once', async () => {
     const { venue, job } = await seed();
