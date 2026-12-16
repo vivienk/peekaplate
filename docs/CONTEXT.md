@@ -835,7 +835,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "e9622ac51cc04c953c731938868167a7a74327109670938c548382dd83d5db6c"
+      "sourceFingerprint": "c1e7741d1d7e9c6e60bcffe247ce84ce9b32096dd89cbdaebe2dad68f73826bd"
     },
     {
       "id": "database",
@@ -1003,7 +1003,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "c30dbb1c01a2620e38c1c2264157a88ccac317cfe5825625ba6f7bce23fc7b4e"
+      "sourceFingerprint": "e4744064c79ae7419535941764c3b31ffa2844017ebbad565e3d7a1e56320918"
     },
     {
       "id": "agents",
@@ -1260,27 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "date": "2026-12-08",
       "modules": [
         "backend",
-        "processing",
-        "console",
-        "contracts"
-      ],
-      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-2xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and operator recovery mappings already in the production gateway (attempt_recoveries) are read-only for replay. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "processing/src/peekaplate_processing/angle_normalization.py",
-        "processing/src/peekaplate_processing/portion_service.py",
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/owner-menu-routes.ts",
-        "packages/contracts/src/portion.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-menu/jobs.ts"
-      ],
-      "next": "Deploy gateway, then processor, then API, then console; verify one known refusal and one ambiguous locked receipt separately. A run still dies 30s after its tab closes: move completion to a Queue or Durable Object."
-    },
-    {
-      "date": "2026-12-08",
-      "modules": [
-        "backend",
         "delivery"
       ],
       "summary": "Production templates check expected settings and leave the dedicated database ID to the operator. Required settings include owner workflow, portion host and extraction enabled, PORTION_SERVICE_URL, live non-secret vars, secret names and Workers Logs. scripts/check-production-config.mjs (node test and CI quality step) fails on disabled flags or logs, dropped bindings or secret names, or secret names in vars.",
@@ -1426,6 +1405,27 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-menu.integration.ts"
       ],
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
+    },
+    {
+      "date": "2026-11-30",
+      "modules": [
+        "backend",
+        "delivery"
+      ],
+      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
+      "files": [
+        "backend/src/owner-report-evidence.ts",
+        "backend/src/owner-report-publications.ts",
+        "backend/src/owner-report-display-actions.ts",
+        "backend/src/owner-report-summary.ts",
+        "backend/src/owner-report.ts",
+        "backend/src/index.ts",
+        "backend/src/owner-report.data17.test.ts",
+        "backend/src/owner-report-summary.test.ts",
+        "backend/src/owner-production-report.integration.ts",
+        "docs/production-release.md"
+      ],
+      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
     }
   ]
 }

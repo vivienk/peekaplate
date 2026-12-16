@@ -153,10 +153,6 @@ import {
   serializeOwnerReportCsv,
 } from './owner-report-export';
 import {
-  OwnerReportPostHogUnavailableError,
-  readLivePostHogOwnerEvents,
-} from './owner-report-posthog';
-import {
   OWNER_REPORT_RANGE_LIMIT_HEADER,
   requestedOwnerReportRange,
   resolveOwnerReportRange,
@@ -230,7 +226,6 @@ export type Bindings = {
   LOCAL_DATABASE_URL?: string;
   HYPERDRIVE?: { connectionString: string };
   POSTHOG_PROJECT_ID?: string;
-  POSTHOG_OWNER_REPORT_READ_KEY?: string;
   TEAM_GITHUB_TOKEN?: string;
   LOCAL_GITHUB_API_URL?: string;
   MENU_TOKEN_ISSUER?: string;
@@ -858,23 +853,6 @@ const dependencies: Dependencies = {
           productionPublications: {
             storage: preparedStorage(env),
             origin: 'https://api.peekaplate.app',
-          },
-          readTodayEvents: async (venueId, start, end) => {
-            if (!env.POSTHOG_OWNER_REPORT_READ_KEY || !env.POSTHOG_PROJECT_ID)
-              throw new AuthUnavailableError();
-            try {
-              return await readLivePostHogOwnerEvents({
-                projectId: env.POSTHOG_PROJECT_ID,
-                readKey: env.POSTHOG_OWNER_REPORT_READ_KEY,
-                venueId,
-                windowStart: start.toISOString(),
-                windowEnd: end.toISOString(),
-              });
-            } catch (error) {
-              if (error instanceof OwnerReportPostHogUnavailableError)
-                throw new AuthUnavailableError();
-              throw error;
-            }
           },
         });
       }

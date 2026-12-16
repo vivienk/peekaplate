@@ -2,11 +2,7 @@ import { MenuPublicationSchema } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import { AuthUnavailableError } from './auth';
 import { type PreparedStorage, verifyPublishedSnapshot } from './owner-prepare';
-import {
-  type OwnerReportLiveEvidence,
-  PRODUCTION_REPORT_FILTER,
-  TODAY_REPORT_EVIDENCE,
-} from './owner-report-evidence';
+import { PRODUCTION_REPORT_FILTER } from './owner-report-evidence';
 
 const MAX_PUBLICATIONS = 16;
 
@@ -22,18 +18,16 @@ export async function readReportPublications(
   origin: string,
   venueId: string,
   now: Date,
-  { start, events }: OwnerReportLiveEvidence,
   earliest: Date,
   lifetime = false,
 ): Promise<ReportPublication[]> {
   const wanted = await client.query<{ publicationId: string }>(
-    `WITH ${TODAY_REPORT_EVIDENCE}
-     SELECT DISTINCT obs.authorized_publication_id AS "publicationId"
+    `SELECT DISTINCT obs.authorized_publication_id AS "publicationId"
      FROM app_private.owner_observation_v1 obs
      WHERE obs.tenant_id=$1 AND obs.occurred_at >= $2 AND obs.occurred_at < $3
      ${PRODUCTION_REPORT_FILTER}
      ORDER BY "publicationId" ${lifetime ? '' : `LIMIT ${MAX_PUBLICATIONS + 1}`}`,
-    [venueId, earliest, now, start, JSON.stringify(events)],
+    [venueId, earliest, now],
   );
   if (wanted.rows.length === 0) return [];
   if (!lifetime && wanted.rows.length > MAX_PUBLICATIONS) throw new AuthUnavailableError();
