@@ -153,7 +153,16 @@ labels and failed or rejected candidates stay private. Screen 13 preview is unch
 Owner-typed ingredient saves record placeholders with `first_draft_id`; OCR saves record job
 placeholders. Both queue the venue. The 15-minute scheduler reads queued venue ids through a
 restricted security-definer function, then uses tenant-scoped transactions. It considers only
-current, non-rejected drafts from completed uploads or manually entered dishes. Exhausted venues
+owner-verified, current, non-rejected drafts from completed uploads or manually entered dishes.
+Confirmation requeues the venue inside the verification transaction. Saves and extraction can
+record placeholders, but do not authorize a provider call. Editing a dish clears verification;
+its changed ingredients become eligible only after confirmation again.
+The existing fallback for an already published ingredient remains scoped to the live
+menu and a prior eligible failed reservation. A draft edit cannot add a new label
+to that published set. Approved icons are reused
+by normalized ingredient label; diner requests use the published dish ingredients and never
+start generation. Queueing is immediate; processing waits for the next scheduler pass and its
+existing per-run and spending limits. Exhausted venues
 rotate to the end of the queue so they cannot starve other venues.
 
 Each provider call commits a reservation before sending a single label to
@@ -165,7 +174,9 @@ calls. The background scheduler attempts at most four labels (one per venue) per
 
 GPT-6 Luna is an opt-in fallback for a published label after the processor reports a provider
 or background-removal failure before candidate bytes are stored. It uses the Responses image tool
-with GPT Image 2.5 Flare and requests a transparent PNG. Each label gets at most one fallback
+with GPT Image 2.5 Flare and requests a transparent PNG. Both the OpenAI request
+and processor validation use manual redirect handling supported by workerd; non-success
+responses are rejected without following Location or forwarding credentials. Each label gets at most one fallback
 reservation. It counts against the same venue, global, and source budgets. Validation or
 storage failures and lost replies do not qualify. The usual PNG validation and published-label
 checks still control automatic approval, and existing artwork decisions block fallback generation.
@@ -194,6 +205,14 @@ approval records a scheduler identity, reuses the exact stored content and
 preserves the existing version check, event and outbox. Previously generated
 pending artwork is eligible without a second provider call. The manual
 operator API remains available for deliberate artwork decisions.
+
+Automatic approval isolates each pending candidate. A candidate whose private object is missing,
+oversized, undecodable or for another reservation is marked `failed` (not Luna-eligible); a
+storage or conflict error skips it for that run only. Either way the scheduler logs
+`ingredient_artwork_candidate_skipped` with the venue id, the published label, the reservation id
+and a fixed reason code, then tries the next candidate (at most five per venue per run) and
+generation. A venue-level failure logs `ingredient_artwork_autogen_venue_error` with the venue id
+and a fixed reason code. Error messages, object keys and secrets are never logged.
 
 Apply `20261130120000_ingredient_artwork_candidates.sql` after #305's reservation migration.
 It extends that table and adds the queue, rather than creating a second candidate ledger.
@@ -519,7 +538,10 @@ Final verification rerun: PASS — 538 Python tests in 51.950 seconds, including
 After reconciling develop: PASS `pnpm verify lint typecheck test context:check docs:check` — 1,584 unit tests (4 skipped) and 79 script tests. Node 24.16 and installed frozen dependencies were used with automatic dependency reinstallation disabled (`pnpm_config_verify_deps_before_run=`). The indexed-PNG regression passes in both backend (7 focused cases) and Python delivery (6 focused cases). No application conflict occurred; context and append-only error records were reconciled.
 
 
-## Owner upload integration (November 29, 2026)
+## Historical owner upload integration (November 29, 2026)
+
+The background-generation section above supersedes this initial workspace trigger
+and manual artwork review flow. Current generation requires dish confirmation.
 
 The owner workspace now starts decorative generation when an uploaded source has
 finished extraction and the owner reaches dish review. It resumes unclaimed work
@@ -602,3 +624,11 @@ contain the live Hyperdrive binding and is not a safe direct production deployme
 Verify multiple distinct extracted ingredients through generate/review/approve
 and the unchanged publication gate; a coconut-only provider probe does not establish
 that acceptance. The earlier staging probe was cancelled after the scope correction.
+
+### Explicit recovery accounting
+
+Operator-authorized recovery appends a timestamp to `recovery_attempted_at` on the existing generation reservation before each provider request. A database trigger prevents erasing or rewriting earlier timestamps. Original and fallback reservations remain intact. Source, rolling 24-hour and global UTC-day budgets include every additional timestamp irrespective of outcome. This migration adds no public retry endpoint and does not automatically retry uncertain calls. Operators must retain published-label and current-artwork version guards.
+
+For a manual recovery, take the same transaction-scoped advisory locks as `claimCandidate` in the same order. Lock `icon-generation:<venue UUID>` first, then `icon-generation:global` with `hashtextextended(..., 0)`. Under those locks recheck the publication, artwork version, failed reservation and all three limits using the counting rules in `hasArtworkBudget` (20 per ingestion job, 40 per venue in 24 hours, 200 globally per UTC day). Append exactly one timestamp and commit before any provider call. If a guard fails, the commit is uncertain or the approved operation has already been reserved, stop and reconcile. The append-only trigger preserves history. It does not reserve capacity on its own.
+
+Completed Luna responses may contain one finished image plus an empty generating placeholder. The adapter accepts exactly one completed image, ignores only generating entries without a result, and still rejects extra image results, unfinished-only responses and unknown states. Saved provider responses can be revalidated during explicit operator recovery without another paid generation call.
