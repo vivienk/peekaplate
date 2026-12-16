@@ -109,6 +109,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Code quality and unit tests
         run: pnpm verify lint typecheck test
+      - name: Production config parity
+        if: ${{ !cancelled() }}
+        # Fails if a production Wrangler config disables the owner workflow, 2.5D hosts or
+        # Workers Logs, or drops a required binding or secret name (scripts/check-production-config.mjs).
+        run: node scripts/check-production-config.mjs
       - run: pnpm verify build
       - name: Context freshness
         if: ${{ !cancelled() }}

@@ -98,7 +98,7 @@ function database(origin: 'manual' | 'extracted', evidence: ServingEvidence) {
   const query = vi.fn(async (statement: string, params: unknown[] = []) => {
     const sql = statement.replace(/\s+/g, ' ').trim();
     if (
-      /^(BEGIN|COMMIT|ROLLBACK|SET LOCAL)/.test(sql) ||
+      /^(BEGIN|COMMIT|ROLLBACK|SET LOCAL|SAVEPOINT|RELEASE SAVEPOINT)/.test(sql) ||
       sql.includes('set_config') ||
       sql.includes('pg_advisory_xact_lock')
     )
@@ -220,6 +220,7 @@ function database(origin: 'manual' | 'extracted', evidence: ServingEvidence) {
       });
       return { rows: [] };
     }
+    if (sql.startsWith('INSERT INTO app_private.ingredient_artwork_queue')) return { rows: [] };
     if (sql.startsWith('INSERT INTO app_private.outbox')) return { rows: [] };
     if (sql.startsWith('INSERT INTO app_private.dish_drafts')) {
       draft.manual_fields = OwnerDishFieldsSchema.parse(JSON.parse(params[9] as string));
