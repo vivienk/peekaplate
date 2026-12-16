@@ -24,8 +24,7 @@ import {
   newIdempotencyKey,
   OwnerMenuApiError,
   type OwnerMenuClient,
-  PORTION_MAX_POLLS,
-  PORTION_POLL_MS,
+  PORTION_TIMEOUT_MS,
   sha256Hex,
 } from '../owner-menu/api';
 import { DishEditor } from '../owner-menu/DishEditor';
@@ -158,6 +157,51 @@ function SavedDishThumbnail({
       )}
     </span>
   );
+}
+
+export const PORTION_POLL_INTERVAL_MS = 3_000;
+export const PORTION_POLL_LIMIT_MS = PORTION_TIMEOUT_MS;
+
+export async function pollPortionReview<T extends { status: string } | null>({
+  first,
+  read,
+  onProcessing,
+  signal,
+  intervalMs = PORTION_POLL_INTERVAL_MS,
+  limitMs = PORTION_POLL_LIMIT_MS,
+  now = Date.now,
+}: {
+  first?: T | undefined;
+  read: () => Promise<T>;
+  onProcessing?: () => void;
+  signal: AbortSignal;
+  intervalMs?: number;
+  limitMs?: number;
+  now?: () => number;
+}): Promise<T> {
+  const deadline = now() + limitMs;
+  let result = first === undefined ? await read() : first;
+  while (result?.status === 'processing') {
+    if (signal.aborted) return result;
+    onProcessing?.();
+    const remaining = deadline - now();
+    if (remaining <= 0) return result;
+    const waitMs = Math.min(intervalMs, remaining);
+    await new Promise<void>((resolve) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, waitMs);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    if (signal.aborted) return result;
+    result = await read();
+  }
+  return result;
 }
 
 export function OwnerMenuWorkspace({
@@ -606,26 +650,22 @@ export function OwnerMenuWorkspace({
         Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto));
     let disposed = false;
     let previewUrl: string | null = null;
-    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const pollController = new AbortController();
     setPortionReview({ status: generate ? 'processing' : 'loading' });
     let operation: 'load' | 'generate' = generate ? 'generate' : 'load';
     const read = () =>
       active.client.readDraftPortion(venueId, draftId, photoId, automaticReference);
     type Result = Awaited<ReturnType<typeof read>>;
     // A run may outlive this request or page (reload, another tab): follow the saved state.
-    const follow = async (first?: Result): Promise<Result> => {
-      let result = first === undefined ? await read() : first;
-      for (let polls = 0; result?.status === 'processing'; polls += 1) {
-        if (disposed || polls >= PORTION_MAX_POLLS) return result;
-        setPortionReview({ status: 'processing' });
-        await new Promise((resolve) => {
-          pollTimer = setTimeout(resolve, PORTION_POLL_MS);
-        });
-        if (disposed) return result;
-        result = await read();
-      }
-      return result;
-    };
+    const follow = (first?: Result): Promise<Result> =>
+      pollPortionReview({
+        first,
+        read,
+        onProcessing: () => {
+          if (!disposed) setPortionReview({ status: 'processing' });
+        },
+        signal: pollController.signal,
+      });
     const request = generate
       ? active.client.generateDraftPortion(venueId, draftId, photoId).then(
           (result) => follow(result),
@@ -703,7 +743,7 @@ export function OwnerMenuWorkspace({
       });
     return () => {
       disposed = true;
-      clearTimeout(pollTimer);
+      pollController.abort();
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [

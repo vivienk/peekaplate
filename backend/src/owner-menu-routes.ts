@@ -47,7 +47,9 @@ import {
 } from './owner-menu';
 import {
   approvePrivatePortion,
+  claimPrivateDishPhoto,
   exportApprovedPrivatePortion,
+  failClaimedPrivateDishPhoto,
   PortionProcessingError,
   portionHash,
   previewKey,
@@ -374,7 +376,70 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     if (useOriginalAngle && scope.composition.reference_photo_id)
       return c.json({ error: 'alternate_photo_mismatch' }, 409);
     c.header('Cache-Control', 'no-store');
+    const composition = {
+      ...scope.composition,
+      useOriginalAngle,
+      requireGeneratedAngle: c.req.query('reference') === 'generated',
+    };
     try {
+      if (c.env.PORTION_QUEUE) {
+        const claimed = await claimPrivateDishPhoto({
+          bucket: scope.bucket,
+          venueId: scope.venue,
+          draftId: scope.draftId,
+          photoId: scope.photoId,
+          sourceHash: scope.photo.source_hash,
+          composition,
+        });
+        if (claimed.record.status !== 'processing') {
+          const approval = await readPrivatePortionApproval(
+            scope.bucket,
+            scope.key,
+            claimed.record,
+          );
+          return c.json({
+            portionReview: {
+              ...claimed.record,
+              reviewToken: claimed.record.portion ? portionHash(claimed.record.portion) : null,
+              approved: Boolean(approval),
+            },
+          });
+        }
+        if (claimed.claimEtag) {
+          try {
+            await c.env.PORTION_QUEUE.send({
+              venueId: scope.venue,
+              draftId: scope.draftId,
+              photoId: scope.photoId,
+              sourceKey: scope.photo.storage_key,
+              sourceHash: scope.photo.source_hash,
+              sourceSize: scope.photo.size_bytes,
+              composition,
+              claimEtag: claimed.claimEtag,
+            });
+          } catch (enqueueError) {
+            await failClaimedPrivateDishPhoto({
+              bucket: scope.bucket,
+              venueId: scope.venue,
+              draftId: scope.draftId,
+              photoId: scope.photoId,
+              sourceHash: scope.photo.source_hash,
+              composition,
+              claimEtag: claimed.claimEtag,
+              reason: 'service_unavailable',
+            }).catch(() => {});
+            throw new PortionProcessingError(
+              enqueueError instanceof Error ? enqueueError.message : 'portion_queue_unavailable',
+              'service_unavailable',
+              'storage',
+            );
+          }
+        }
+        return c.json(
+          { portionReview: { ...claimed.record, reviewToken: null, approved: false } },
+          202,
+        );
+      }
       const pending = processPrivateDishPhoto({
         env: c.env,
         bucket: scope.bucket,
@@ -384,11 +449,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         sourceKey: scope.photo.storage_key,
         sourceHash: scope.photo.source_hash,
         sourceSize: scope.photo.size_bytes,
-        composition: {
-          ...scope.composition,
-          useOriginalAngle,
-          requireGeneratedAngle: c.req.query('reference') === 'generated',
-        },
+        composition,
       });
       // Cloudflare waitUntil allows up to 30s for processing and R2 writes after disconnect.
       // The console polls GET for the pending marker and the saved record or failure.

@@ -134,6 +134,7 @@ import {
 } from './owner-insight-actions';
 import { assertManualDraftReady, resolveApprovedAlternatePhoto } from './owner-menu';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
+import { type PortionQueueMessage, processPrivateDishPhoto } from './owner-portion-preview';
 import {
   PREPARED_ASSET_PATH,
   PREPARED_BUNDLE_PATH,
@@ -238,6 +239,7 @@ export type Bindings = {
     limit(input: { key: string }): Promise<{ success: boolean }>;
   };
   INGESTION_QUEUE?: { send(message: unknown): Promise<void> };
+  PORTION_QUEUE?: { send(message: PortionQueueMessage): Promise<void> };
   /**
    * Private bucket: ingestion writes reports with put(); the review verifier reads the extraction
    * host's attempt bundles with get(). get stays optional because ingestion-only environments and
@@ -2755,6 +2757,63 @@ export async function handleQueueBatch(
   }
 }
 
+const PORTION_QUEUE_NAMES = new Set([
+  'peekaplate-staging-portion-generation',
+  'peekaplate-production-portion-generation',
+]);
+
+function isPortionQueueBatch(batch: any): boolean {
+  if (typeof batch?.queue === 'string' && PORTION_QUEUE_NAMES.has(batch.queue)) {
+    return true;
+  }
+  const firstBody = Array.isArray(batch?.messages) ? batch.messages[0]?.body : undefined;
+  return Boolean(
+    firstBody &&
+      typeof firstBody === 'object' &&
+      'venueId' in firstBody &&
+      'draftId' in firstBody &&
+      'photoId' in firstBody &&
+      'sourceKey' in firstBody &&
+      'sourceHash' in firstBody,
+  );
+}
+
+export async function handlePortionQueueBatch(
+  batch: { messages: Array<{ body: PortionQueueMessage; ack(): void; retry(): void }> },
+  env: Bindings,
+) {
+  const bucket = env.INGESTION_REPORTS_BUCKET;
+  for (const msg of batch.messages) {
+    try {
+      if (!bucket) continue;
+      const body = msg.body;
+      await processPrivateDishPhoto({
+        env,
+        bucket,
+        venueId: body.venueId,
+        draftId: body.draftId,
+        photoId: body.photoId,
+        sourceKey: body.sourceKey,
+        sourceHash: body.sourceHash,
+        sourceSize: body.sourceSize,
+        composition: body.composition,
+        claimEtag: body.claimEtag,
+      });
+    } catch (error) {
+      console.error('portion_queue_message_failed', {
+        venueId: msg.body?.venueId,
+        draftId: msg.body?.draftId,
+        photoId: msg.body?.photoId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      try {
+        msg.ack();
+      } catch {}
+    }
+  }
+}
+
 export function createWorker(
   services: Dependencies = dependencies,
   queueServices: QueueHandlerServices = {},
@@ -2762,7 +2821,9 @@ export function createWorker(
   const app = createApp(services);
   const observationQueue = createObservationQueueHandler(queueServices);
   const queue = async (batch: any, env: any) => {
-    if (
+    if (isPortionQueueBatch(batch)) {
+      await handlePortionQueueBatch(batch, env);
+    } else if (
       batch?.queue === 'peekaplate-staging-menu-ingestion' ||
       (Array.isArray(batch?.messages) &&
         batch.messages[0]?.body &&
@@ -3055,7 +3116,9 @@ export const scheduled = async (event: unknown, env: Bindings) => {
 const defaultApp = createApp();
 const defaultObservationQueue = createObservationQueueHandler();
 export const queue = async (batch: any, env: any) => {
-  if (
+  if (isPortionQueueBatch(batch)) {
+    await handlePortionQueueBatch(batch, env);
+  } else if (
     batch?.queue === 'peekaplate-staging-menu-ingestion' ||
     (Array.isArray(batch?.messages) &&
       batch.messages[0]?.body &&

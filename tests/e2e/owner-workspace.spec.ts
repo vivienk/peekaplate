@@ -6506,3 +6506,119 @@ test('Suggest removes replaced pending sources and preserves other support', asy
   await expect(allergens).toContainText('crustacean shellfish');
   await expect(allergens).not.toContainText('Suggested');
 });
+
+test('LT-05: background 2.5D generation continues after navigating away and transitions to ready via polling', async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  const fields = {
+    name: 'Fictional Saffron Risotto',
+    category: 'Mains',
+    description: 'Creamy saffron risotto with herbs.',
+    priceAmount: '18.00',
+    priceCurrency: 'CAD',
+    servingSize: '1 plate',
+    servingCount: 1,
+    ingredients: { status: 'proposed', items: ['rice', 'saffron'] },
+    allergens: { status: 'proposed', items: [] },
+    photoId,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['rice', 'saffron'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  let phase: 'none' | 'processing' | 'ready' = 'none';
+  let generations = 0;
+  let pollsAfterReturn = 0;
+  let returnedToDish = false;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      const identity = { dish_id: id, draft_revision_id: photoId, approved: false };
+      if (method === 'POST') {
+        generations++;
+        phase = 'processing';
+        return route.fulfill({
+          status: 202,
+          json: { portionReview: { status: 'processing', reviewToken: null, ...identity } },
+          headers,
+        });
+      }
+      if (phase === 'none')
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      if (returnedToDish && phase === 'processing') {
+        pollsAfterReturn++;
+        if (pollsAfterReturn >= 2) phase = 'ready';
+      }
+      return route.fulfill({
+        json: {
+          portionReview:
+            phase === 'processing'
+              ? { status: 'processing', reviewToken: null, ...identity }
+              : { status: 'needs_review', reviewToken: 'c'.repeat(64), ...identity },
+        },
+        headers,
+      });
+    },
+  );
+
+  await signIn(page);
+  const edit = page.getByRole('button', { name: 'Edit Fictional Saffron Risotto', exact: true });
+  await edit.click();
+  const generate = page.getByRole('button', { name: 'Generate 2.5D preview', exact: true });
+  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
+  await generate.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(generate).toBeDisabled();
+
+  // Navigate away from the dish and switch tabs while generation continues in the background.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(edit).toBeVisible();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+
+  // Return to the dish: initial GET reports processing, then polling transitions to needs_review.
+  returnedToDish = true;
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await edit.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Saffron Risotto' }),
+  ).toBeVisible({ timeout: 15_000 });
+  expect(generations).toBe(1);
+  expect(pollsAfterReturn).toBeGreaterThanOrEqual(2);
+});

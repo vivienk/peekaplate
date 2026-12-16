@@ -91,6 +91,10 @@
           {
             "binding": "INGESTION_QUEUE",
             "queue": "peekaplate-staging-menu-ingestion"
+          },
+          {
+            "binding": "PORTION_QUEUE",
+            "queue": "peekaplate-staging-portion-generation"
           }
         ],
         "consumers": [
@@ -110,6 +114,12 @@
             "max_retries": 3,
             "dead_letter_queue": "peekaplate-staging-menu-ingestion-dlq",
             "retry_delay": 60
+          },
+          {
+            "queue": "peekaplate-staging-portion-generation",
+            "max_batch_size": 1,
+            "max_batch_timeout": 1,
+            "max_retries": 0
           }
         ]
       }
