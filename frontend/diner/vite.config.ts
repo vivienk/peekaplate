@@ -10,5 +10,10 @@ export default defineConfig({
   },
   plugins: [dinerBudget(), localModelPlugin()],
   optimizeDeps: { include: ['three', 'three/addons/loaders/GLTFLoader.js'] },
-  build: { manifest: true },
+  build: {
+    manifest: true,
+    // three.js (~720 kB) is a lazy chunk loaded only when AR opens (portionPreview.ts imports
+    // ./portionAR on demand). The initial-load budget is enforced separately by dinerBudget().
+    chunkSizeWarningLimit: 750,
+  },
 });

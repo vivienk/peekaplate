@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "dea1bc0173ffea15373efd44dc5a8a867710fc2904f99782d2005df3e8ce54e5"
+      "sourceFingerprint": "c22b23add0b9aadcf07b13a699c44158262efe90904dc9ee79d3ad0e8770bf54"
     },
     {
       "id": "console",
@@ -527,7 +527,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "b5e73ff31855c1c02f251c038e292ec7f113d8cb0a8078109783aadff92d2641"
+      "sourceFingerprint": "2161eda539aea9165b6827cd3d32cad85f81f755a7d7f6d1aaea672a41d201e0"
     },
     {
       "id": "backend",
@@ -1260,21 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-12-15",
       "modules": [
-        "backend"
-      ],
-      "summary": "A single conditional record holds an active preview or its result. Completion cannot overwrite a new claim. The gateway rejects echoed or incomplete images. Redirects, HTTP 408 and 5xx, and interrupted transfers remain locked for owners. An exact operator scope can recover a failed original younger than seven days with a single child and a separately scoped over-cap allowance. The age check still applies during cleanup. A mapped child can only replay a ready result. Known refusals use ordinary owner retry limits.",
-      "files": [
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/portion-angle-provider.ts",
-        "backend/src/portion-angle-provider.test.ts",
-        "backend/wrangler.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
-    },
-    {
-      "date": "2026-12-15",
-      "modules": [
         "console"
       ],
       "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
@@ -1401,6 +1386,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/chat.test.tsx"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "diner",
+        "console"
+      ],
+      "summary": "LT-17: diner live load uses the already-static tracking import instead of an ineffective dynamic one; diner and console set chunkSizeWarningLimit 750 for the lazy AR-only three.js chunk. pnpm verify build prints neither warning.",
+      "files": [
+        "frontend/diner/src/menu/menuScreen.ts",
+        "frontend/diner/vite.config.ts",
+        "frontend/console/vite.config.ts"
+      ],
+      "next": "Run the diner e2e specs on a machine with ports 5173/5174 free."
     }
   ]
 }

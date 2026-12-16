@@ -89,6 +89,9 @@ export default defineConfig(({ command, mode }) => ({
       ),
   ],
   build: {
+    // The diner draft preview carries the diner's lazy, AR-only three.js chunk (~720 kB), loaded
+    // only when AR opens (frontend/diner/src/menu/portionPreview.ts imports ./portionAR on demand).
+    chunkSizeWarningLimit: 750,
     rollupOptions: {
       input: {
         main: page('index.html'),
