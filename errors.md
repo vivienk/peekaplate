@@ -6910,3 +6910,7 @@ app-site script test hit macOS /var versus /private/var temporary-path aliases
 when checking source/output overlap. Rerun with canonical TMPDIR=/private/tmp;
 no app-site implementation is changed in this icon-trigger patch.
 The real database lane passed all 246 integration tests and its local smoke check.
+
+### 2026-12-11 — PR #285 review regression (resolved)
+
+The range test reproduced an export ignoring invalid dates. The export now uses the same reader and validation as the report. A dropped response body and a hidden CSV retry warning were reproduced in report-refresh.test.ts and owner-auth-provider.spec.ts. The focused suites pass after separating read errors from invalid JSON and separating the two status messages.

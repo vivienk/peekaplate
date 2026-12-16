@@ -526,7 +526,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "6445c846d0db11a168839e91c8806574fdd9ecdacdfd774c6cd393a09039bbe9"
+      "sourceFingerprint": "90a464ea9d11def1d32a4456d9c254b92bb70d778f05edab63b6a7fc1c34f7c4"
     },
     {
       "id": "backend",
@@ -835,7 +835,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c1e7741d1d7e9c6e60bcffe247ce84ce9b32096dd89cbdaebe2dad68f73826bd"
+      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
     },
     {
       "id": "database",
@@ -1257,21 +1257,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-08",
-      "modules": [
-        "backend",
-        "console",
-        "diner"
-      ],
-      "summary": "Quick wins (items 1-4): the icon scheduler isolates a bad candidate (failed or skipped, sanitized log) instead of blocking its venue; the workspace loads profile/setup with jobs then drafts and opens review sessions concurrently (at most 4), so Overview/Setup render first; the diner title is neutral.",
-      "files": [
-        "backend/src/ingredient-artwork-autogen.ts",
-        "frontend/console/src/owner/workspace-load.ts",
-        "frontend/diner/index.html"
-      ],
-      "next": "Measure a cold production owner load after deploy; re-arm labels marked failed once ING-8 has a sweeper."
-    },
-    {
       "date": "2026-12-15",
       "modules": [
         "backend",
@@ -1420,6 +1405,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/diner/src/menu/adapter.ts",
         "frontend/diner/src/menu/published.test.ts",
         "frontend/diner/src/compare/resultScreen.ts"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-12-11",
+      "modules": [
+        "console",
+        "backend"
+      ],
+      "summary": "Dish Performance downloads CSV for the selected interval via the shared authorised report reader. Automatic refresh failures preserve values only for the same owner and venue. A transfer interrupted after headers is a transient error. CSV and refresh warnings display independently.",
+      "files": [
+        "frontend/console/src/owner-dashboard/report-data.tsx",
+        "backend/src/index.ts",
+        "backend/src/owner-report-range.test.ts"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
     }
