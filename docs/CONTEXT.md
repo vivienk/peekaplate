@@ -835,7 +835,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "d6787980ac811c588a60f08b5ab78fc20feea9e5aada8c4672a17a21d6f558c2"
+      "sourceFingerprint": "e9622ac51cc04c953c731938868167a7a74327109670938c548382dd83d5db6c"
     },
     {
       "id": "database",
@@ -1221,7 +1221,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "eebbb722d459e2be416d0ae681113d4b75c0295189bfc2b4fb0213e293eb4989"
+      "sourceFingerprint": "26ce91d8495a39c19d7dcae90725ff4b18d21255043e2de2d3aa90c9a9206bd6"
     },
     {
       "id": "assets",
@@ -1256,20 +1256,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-12-04",
-      "modules": [
-        "delivery"
-      ],
-      "summary": "CI shards browser-core 3 ways and browser-workspace 2 ways and moves Python tests into a processing job; the ci aggregator still fails on any failed or cancelled selected job. Path filters now include shared packages, fixtures, test data and the diner model proxy, and branch pushes run every lane. PR edits no longer cancel code runs; branch pushes are never cancelled. Retry-only passes become warnings, and traces upload only on failure or retry.",
-      "files": [
-        ".github/workflows/ci.yml",
-        "scripts/playwright-summary.mjs",
-        "scripts/playwright-summary.test.mjs",
-        "docs/verification.md"
-      ],
-      "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
-    },
     {
       "date": "2026-12-08",
       "modules": [
@@ -1426,6 +1412,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/ingredient-artwork-generation.integration.ts"
       ],
       "next": "Apply the forward migration before the updated budget queries. Operator recovery remains scoped to the authorized venue and published labels."
+    },
+    {
+      "date": "2026-12-01",
+      "modules": [
+        "backend"
+      ],
+      "summary": "Icon generation claims require owner-confirmed dishes for both upload and scheduled requests. Verification requeues the venue; existing approved-label reuse and published-menu artwork mapping remain unchanged.",
+      "files": [
+        "backend/src/ingredient-artwork-generation.ts",
+        "backend/src/owner-menu.ts",
+        "backend/src/ingredient-artwork-generation.integration.ts",
+        "backend/src/owner-menu.integration.ts"
+      ],
+      "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     }
   ]
 }
