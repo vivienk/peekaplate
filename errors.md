@@ -6777,3 +6777,39 @@ Consolidated the two related handoffs and verified context:check.
 ### 2026-12-15 — Production continuity and allergen ownership
 
 Release verification rejected the existing production database binding and could lose the deployed ingredient fallback scope. The release preflight now accepts only an exact, explicit match for that shared binding and requires the approved Luna scope. The production configuration tests cover missing, mismatched and matching inputs. The allergen fixes recorded above and their tests are consolidated in #312 to keep one matcher.
+
+November 30 Suggest input regression: the focused workspace browser test failed
+before the fix because Suggest allergens inspected only added ingredient chips.
+It now checks the current description and unsubmitted ingredient/allergen text.
+The regression asserts proposed tags, unchanged inputs, no duplicate tags,
+source invalidation, and explicit no-allergen-free messaging. Local setup also
+required Node 24.16.0; the host default 24.14.0 failed the engine check.
+The existing description-provenance assertion also needed the newly tracked
+raw description alongside its ingredient chip; its stale-removal assertion is
+retained.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:47:39.717Z","exitCode":1}
+```
+The context check rejected a console summary over its 1,000-character limit;
+the summary was shortened before refreshing its fingerprint.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"context:check","timestamp":"2026-11-30T17:48:01.202Z","exitCode":1}
+```
+
+November 30 PR312 review regressions: the new matcher test reproduced missing
+fish in “Salmon with vegan mayo”; the new browser case reproduced shellfish
+remaining after unsubmitted Shrimp was replaced with Rice. Scope qualifiers
+to phrases while preserving joined exclusions, and invalidate pending-source
+proposals on edits while retaining other support and reviewed declarations.
+
+### 2026-12-11 — PR #312 review regression (resolved)
+
+The workspace Chromium regression reproduced pending proposals disappearing on Add and on editing an unrelated ingredient or description. The editor now follows saved and pending support separately. The focused owner-workspace.spec.ts cases cover Add, removal, other edits and review before save.
+
+### 2026-12-15 — One matcher for ingredient and description proposals
+
+The #312 matcher failed 40 cases when exercised with the #339 exclusions. The latter alone lost positive matches in separate description phrases. Keep both sets of examples in dishForm.test.ts and handle sentence punctuation, serving phrases, repeated ingredients and joined exclusions in one matcher. The 130 focused cases passed after reconciliation.

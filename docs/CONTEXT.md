@@ -526,7 +526,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "6e6e7ce47309213f5e888dc317a3ff2841785c577a674dc9b5bbf3ed30db6e46"
+      "sourceFingerprint": "6445c846d0db11a168839e91c8806574fdd9ecdacdfd774c6cd393a09039bbe9"
     },
     {
       "id": "backend",
@@ -1411,6 +1411,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/production-angle-provider.md"
       ],
       "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "console"
+      ],
+      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
+      "files": [
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "frontend/console/src/owner-menu/DishEditor.tsx",
+        "tests/e2e/owner-workspace.spec.ts",
+        "frontend/console/src/owner-menu/dishForm.ts",
+        "frontend/console/src/owner-menu/dishForm.test.ts"
+      ],
+      "next": "Check review suggestions and the saved dish after a pending phrase changes."
     }
   ]
 }
