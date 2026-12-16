@@ -836,7 +836,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "5fddb7066801fe7ff7c6c2c986c6f22f8b040a249d83de4f0a9a01fa612c5f40"
     },
     {
       "id": "database",
@@ -1260,21 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-12-15",
       "modules": [
-        "backend"
-      ],
-      "summary": "A single conditional record holds an active preview or its result. Completion cannot overwrite a new claim. The gateway rejects echoed or incomplete images. Redirects, HTTP 408 and 5xx, and interrupted transfers remain locked for owners. An exact operator scope can recover a failed original younger than seven days with a single child and a separately scoped over-cap allowance. The age check still applies during cleanup. A mapped child can only replay a ready result. Known refusals use ordinary owner retry limits.",
-      "files": [
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/portion-angle-provider.ts",
-        "backend/src/portion-angle-provider.test.ts",
-        "backend/wrangler.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
-    },
-    {
-      "date": "2026-12-15",
-      "modules": [
         "console"
       ],
       "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
@@ -1401,6 +1386,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/chat.test.tsx"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-13: owner prepare groups dish categories like the console picker (trimmed, case-insensitive, first spelling and order kept), so MAINS/Mains/mains publish as one diner tab. The producer's exact category check is unchanged; grouped dishes are passed with the tab spelling.",
+      "files": [
+        "backend/src/owner-prepare.ts",
+        "backend/src/owner-prepare.test.ts",
+        "backend/src/owner-prepare.integration.ts"
+      ],
+      "next": "Existing published bundles change only on republish; merged tabs take the category_id of the first spelling."
     }
   ]
 }
