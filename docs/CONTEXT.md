@@ -527,7 +527,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "82971166b756be822d64937fc7d5bf6d8558511f2b6bdf4b09dd84768e1c2c44"
+      "sourceFingerprint": "b5e73ff31855c1c02f251c038e292ec7f113d8cb0a8078109783aadff92d2641"
     },
     {
       "id": "backend",
@@ -1258,27 +1258,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-08",
-      "modules": [
-        "backend",
-        "processing",
-        "console",
-        "contracts"
-      ],
-      "summary": "2.5D bug bundle (items 5-7). The angle gateway marks a failure with a known outcome (request unsent, provider non-408 4xx, unusable image, cache write) as refused and re-reserves it, or a known expired refusal or success, on an owner retry, bounded to two retries per photo per UTC day (then 429 angle_retry_limit) and the global cap; thrown fetches, legacy failed and in-flight receipts stay locked, and a mapped operator recovery can only replay its ready result. The processor clears its local marker after definite answers, passes angle_budget_exhausted/angle_attempt_unavailable through and runs two jobs. The API persists typed hard-failure reasons, logs stage/reason only, conditionally claims a pending marker (GET processing, interrupted when stale) and backs off busy for at least 90s with jitter. The console polls in-flight runs and shows 'Last attempt failed: <reason>'; Generate no longer dirties the form (C5).",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "processing/src/peekaplate_processing/angle_normalization.py",
-        "processing/src/peekaplate_processing/portion_service.py",
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/owner-menu-routes.ts",
-        "packages/contracts/src/portion.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner-menu/jobs.ts"
-      ],
-      "next": "Deploy gateway, then processor, then API, then console; verify one known refusal and one ambiguous locked receipt separately. A run still dies 30s after its tab closes: move completion to a Queue or Durable Object."
-    },
-    {
       "date": "2026-12-15",
       "modules": [
         "backend"
@@ -1407,6 +1386,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "files": [
         "frontend/console/src/owner/review/reviewDishes.ts",
         "frontend/console/src/owner/review/priceOptions.test.ts"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-12-11",
+      "modules": [
+        "console"
+      ],
+      "summary": "Synthetic dashboard and chat leave unlinked orders unavailable. The sample report has no placeholder action to approve. Live summaries and existing suggestions retain the current report path.",
+      "files": [
+        "frontend/console/src/owner-dashboard/pages.tsx",
+        "frontend/console/src/owner-dashboard/live-pages.test.tsx",
+        "frontend/console/src/owner-dashboard/chat.test.tsx"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
     }
