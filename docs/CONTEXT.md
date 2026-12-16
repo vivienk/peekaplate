@@ -516,7 +516,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/report-summary.test.tsx",
         "frontend/console/src/owner/workspace-load.ts",
         "frontend/console/src/owner/workspace-load.test.ts",
-        "frontend/console/src/owner/review/priceOptions.test.ts"
+        "frontend/console/src/owner/review/priceOptions.test.ts",
+        "frontend/console/src/owner-menu/pillTone.ts",
+        "frontend/console/src/owner-menu/pillTone.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -527,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "b5e73ff31855c1c02f251c038e292ec7f113d8cb0a8078109783aadff92d2641"
+      "sourceFingerprint": "8634a946c39e3e2199fffa5f2166e88a01767bfb5012ff2314adf6a4052736c2"
     },
     {
       "id": "backend",
@@ -1260,21 +1262,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-12-15",
       "modules": [
-        "backend"
-      ],
-      "summary": "A single conditional record holds an active preview or its result. Completion cannot overwrite a new claim. The gateway rejects echoed or incomplete images. Redirects, HTTP 408 and 5xx, and interrupted transfers remain locked for owners. An exact operator scope can recover a failed original younger than seven days with a single child and a separately scoped over-cap allowance. The age check still applies during cleanup. A mapped child can only replay a ready result. Known refusals use ordinary owner retry limits.",
-      "files": [
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/portion-angle-provider.ts",
-        "backend/src/portion-angle-provider.test.ts",
-        "backend/wrangler.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch and check upstream authorization before any separately approved live attempt. The prior 403 remains unresolved."
-    },
-    {
-      "date": "2026-12-15",
-      "modules": [
         "console"
       ],
       "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
@@ -1401,6 +1388,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/chat.test.tsx"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-11-29",
+      "modules": [
+        "console"
+      ],
+      "summary": "Menu > Your dishes colours the Status and 2.5D Preview pills by meaning using token colours: in review yellow, approved green, error red, unknown neutral. Labels, size and layout are unchanged.",
+      "files": [
+        "frontend/console/src/owner-menu/pillTone.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner-dashboard/menu-presentation.css"
+      ],
+      "next": "When the Menu table reads per-dish 2.5D state, pass it to portionTone instead of the review_in_dish placeholder."
     }
   ]
 }
