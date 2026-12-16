@@ -827,7 +827,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "93f894df6b878039fef16d84aca497473ae1a5aad20d4de6042134d3cf502cc2"
+      "sourceFingerprint": "2c635c3cccab7794d07469ecb8b8ce12d4da6cef85c1b2b1db10a2f2cdd2e4a8"
     },
     {
       "id": "database",
@@ -1247,20 +1247,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1375,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-14",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-14: dated and live owner reports no longer return 503 when more than 16 publications had traffic. Every publication is still verified against its hash-checked bundle, four reads at a time, as lifetime reports already did.",
+      "files": [
+        "backend/src/owner-report-publications.ts",
+        "backend/src/owner-report.ts",
+        "backend/src/owner-production-report.integration.ts"
+      ],
+      "next": "Confirm the bundle-read count for the largest production venue stays well inside the Worker subrequest limit."
     }
   ]
 }

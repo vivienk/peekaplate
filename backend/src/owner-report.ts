@@ -130,7 +130,6 @@ export async function readOwnerReport(
             options,
             dateRange.start,
             dateRange.asOf,
-            true,
           )
         : undefined;
     if (dateRange && lifetimeEvidence && !options.lifetime?.start_time) {
@@ -261,7 +260,6 @@ async function readReportEvidence(
   options: ReportOptions,
   publicationStart = start,
   asOf?: Date,
-  lifetime = false,
 ): Promise<OwnerReportLiveEvidence> {
   if (!options.productionPublications || !options.readTodayEvents) throw new AuthUnavailableError();
   const { storage, origin } = options.productionPublications;
@@ -283,7 +281,6 @@ async function readReportEvidence(
       end,
       evidence,
       publicationStart,
-      lifetime,
     ),
   };
 }
@@ -377,7 +374,6 @@ async function measureReport(
           options,
           productionToday ? windowStart : baselineStart,
           dateRange?.asOf,
-          lifetime,
         )
       : undefined);
   const query = liveEvidence
