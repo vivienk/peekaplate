@@ -245,7 +245,9 @@
 
 /* S06: the card is 80 all round, so the content is up to 1040 wide; title, 48, the three option
  * cards 24 apart, then 64 to the buttons. */
-.pp-onboard__card > .pp-onboard-choose {
+/* S05 uses the same wide column as S06. */
+.pp-onboard__card > .pp-onboard-choose,
+.pp-onboard__card > .pp-onboard-details {
   max-width: 65rem;
 }
 
