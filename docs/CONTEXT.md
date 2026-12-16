@@ -515,7 +515,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/report-summary.ts",
         "frontend/console/src/owner-dashboard/report-summary.test.tsx",
         "frontend/console/src/owner/workspace-load.ts",
-        "frontend/console/src/owner/workspace-load.test.ts"
+        "frontend/console/src/owner/workspace-load.test.ts",
+        "frontend/console/src/owner/review/priceOptions.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -526,7 +527,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "90a464ea9d11def1d32a4456d9c254b92bb70d778f05edab63b6a7fc1c34f7c4"
+      "sourceFingerprint": "82971166b756be822d64937fc7d5bf6d8558511f2b6bdf4b09dd84768e1c2c44"
     },
     {
       "id": "backend",
@@ -1257,31 +1258,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-15",
-      "modules": [
-        "backend",
-        "console",
-        "delivery"
-      ],
-      "summary": "PR #339 keeps approved portion versions during transient preparation, locks ambiguous provider responses and isolates bad artwork candidates. The operator must preserve the exact live Luna scope. Only the current production API can retain its existing shared Hyperdrive with an explicit matching approval. Allergen exclusions and their regression cases move together to #312.",
-      "files": [
-        "backend/src/owner-prepare.ts",
-        "backend/src/owner-prepare.test.ts",
-        "backend/src/owner-prepare.integration.ts",
-        "backend/src/ingredient-artwork-generation.integration.ts",
-        "backend/src/portion-angle-provider.ts",
-        "backend/src/portion-angle-provider.test.ts",
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/owner-portion-preview.test.ts",
-        "docs/production-angle-provider.md",
-        "docs/production-release.md",
-        "backend/wrangler.production.jsonc",
-        "scripts/check-production-config.mjs",
-        "scripts/check-production-config.test.mjs"
-      ],
-      "next": "Check the resolved private release copy against the active production bindings and run the release preflight. Integrate #337 on the same gateway and #312 for the full allergen matcher."
-    },
-    {
       "date": "2026-12-08",
       "modules": [
         "backend",
@@ -1419,6 +1395,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/report-data.tsx",
         "backend/src/index.ts",
         "backend/src/owner-report-range.test.ts"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch before release."
+    },
+    {
+      "date": "2026-12-11",
+      "modules": [
+        "console"
+      ],
+      "summary": "Keep printed price options in Review Dishes and drafts. Ask the owner to choose an amount when only printed options are available. Publication still requires a valid price.",
+      "files": [
+        "frontend/console/src/owner/review/reviewDishes.ts",
+        "frontend/console/src/owner/review/priceOptions.test.ts"
       ],
       "next": "Verify the affected workflow on the reviewed branch before release."
     }
