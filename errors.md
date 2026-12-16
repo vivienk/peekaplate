@@ -6691,6 +6691,41 @@ rejects unchanged input and checks image structure. The preview uses one
 conditional record for its claim and terminal state. Regression cases are in
 portion-angle-provider.test.ts and owner-portion-preview.test.ts.
 
+## 2026-12-01 — same-photo angle retry locked
+
+A live same-photo retry returned HTTP 409 from the angle gateway. Non-ready receipts
+were intentionally protected against repeat spend, but there was no bounded operator
+recovery path and provider causes were discarded. The original provider failure is
+unknown; a failed receipt alone does not prove a rejected photo or exhausted credit.
+Three new regressions failed before the change: exact-scope recovery, recovery daily
+budget enforcement and retained safe provider diagnostics. The fix preserves original
+receipts and atomically reserves at most one explicitly authorized child attempt.
+Tests cover concurrent calls, restart, scope removal, original expiry, conflicts,
+in-flight/ready sources, failed recovery lockout, and real workerd SQL/R2 replay.
+
+Validation setup: the initial context summary exceeded the 1000-character limit; shortened without changing scope. The first OCR dry run attempted an unrelated container rebuild and lacked Docker on PATH; use a Worker-only bundle and preserve the live pinned container image for this gateway-only release.
+
+Production deployment observation: the first gateway-only API upload preserved
+settings bindings but omitted `resources.script_runtime.containers`, which is not
+returned by the settings endpoint. OCR container startup reported `Extraction image
+is unavailable`. Restored the prior version immediately, then redeployed the same
+reviewed module with the exact runtime container name/class/digest from the prior
+version. Verified binding equality and container-image equality after deployment.
+Recovery remained disabled throughout this correction; no receipt was reset.
+
+The authorized live recovery then returned HTTP 429 before a provider call because
+the 20-attempt daily cap was exhausted. The temporary scope was removed. The user
+had explicitly approved one additional recovery up to $0.10; a separate exact-key
+over-cap scope now permits only that one child while ordinary requests stay capped
+and usage still increments. The over-cap regression failed before this correction.
+
+### 2026-12-11 — Operator recovery while R2 cleanup is pending (resolved)
+
+The combined gateway could reserve a replacement for an expired failed receipt
+while R2 deletion was still pending. The age of the original is now checked in
+the reservation transaction. The paused-delete regression in
+portion-angle-provider.test.ts verifies zero reservations and zero provider calls.
+
 ### 2026-12-13 — PR #339 Phase 1 bugfix bundle
 
 - `backend/src/owner-prepare.ts`: A v3 `record.json` in `processing` or failed with a transient processor error (`processor_busy`, `processing_timeout`, `processing_interrupted`, `service_unavailable`) shadowed an approved v2 portion. `selectApprovedPortionSource` now ignores non-superseding v3 records while still blocking legacy v2 republication on `needs_review` or content failures.
@@ -6729,6 +6764,15 @@ The PostgreSQL queue test now attempts both primary and Luna generation after ca
 ```json
 {"kind":"resolution","references":{"check":"context:check","timestamp":"2026-12-14T15:20:06.179Z","exitCode":1},"status":"resolved","cause":"Strengthening backend/src/ingredient-artwork-generation.integration.ts changed the backend fingerprint.","fix":"Ran pnpm context:refresh and reviewed the handoff.","regression":"pnpm context:check and pnpm check passed. pnpm verify test:db passed 252 integration tests here and 255 in the isolated #335/#336 combination."}
 ```
+
+### 2026-12-15 — #337 and #339 retry-policy integration
+
+The branches classified provider HTTP 503 differently. The merged gateway
+retains safe failure diagnostics and locks redirects, HTTP 408 and 5xx for
+ordinary retries. Exact-scope operator recovery still reserves at most one
+child. Provider unit and workerd tests cover both paths and the daily cap.
+Both branches added handoffs, exceeding the ten-entry limit on merge.
+Consolidated the two related handoffs and verified context:check.
 
 ### 2026-12-15 — Production continuity and allergen ownership
 
