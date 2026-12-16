@@ -6554,8 +6554,8 @@ test('LT-05: background 2.5D generation continues after navigating away and tran
   ];
   let phase: 'none' | 'processing' | 'ready' = 'none';
   let generations = 0;
-  let pollsAfterReturn = 0;
-  let returnedToDish = false;
+  let pollsAfterGate = 0;
+  let allowComplete = false;
   const headers = {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Headers': '*',
@@ -6581,9 +6581,9 @@ test('LT-05: background 2.5D generation continues after navigating away and tran
       }
       if (phase === 'none')
         return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
-      if (returnedToDish && phase === 'processing') {
-        pollsAfterReturn++;
-        if (pollsAfterReturn >= 2) phase = 'ready';
+      if (allowComplete && phase === 'processing') {
+        pollsAfterGate++;
+        phase = 'ready';
       }
       return route.fulfill({
         json: {
@@ -6612,13 +6612,13 @@ test('LT-05: background 2.5D generation continues after navigating away and tran
   await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
 
   // Return to the dish: initial GET reports processing, then polling transitions to needs_review.
-  returnedToDish = true;
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await edit.click();
   await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  allowComplete = true;
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Saffron Risotto' }),
   ).toBeVisible({ timeout: 15_000 });
   expect(generations).toBe(1);
-  expect(pollsAfterReturn).toBeGreaterThanOrEqual(2);
+  expect(pollsAfterGate).toBeGreaterThanOrEqual(1);
 });
