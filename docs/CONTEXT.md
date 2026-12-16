@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "3f099467087357797f7a1941d9462a7bad08fcd3efa33dc08e47402ce5d77fb4"
+      "sourceFingerprint": "dea1bc0173ffea15373efd44dc5a8a867710fc2904f99782d2005df3e8ce54e5"
     },
     {
       "id": "console",
@@ -1260,23 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "date": "2026-12-08",
       "modules": [
         "backend",
-        "delivery"
-      ],
-      "summary": "Production templates check expected settings and leave the dedicated database ID to the operator. Required settings include owner workflow, portion host and extraction enabled, PORTION_SERVICE_URL, live non-secret vars, secret names and Workers Logs. scripts/check-production-config.mjs (node test and CI quality step) fails on disabled flags or logs, dropped bindings or secret names, or secret names in vars.",
-      "files": [
-        "backend/wrangler.production.jsonc",
-        "backend/wrangler.extraction.production.jsonc",
-        "backend/wrangler.ocr.production.jsonc",
-        "scripts/check-production-config.mjs",
-        ".github/workflows/ci.yml",
-        "docs/production-release.md"
-      ],
-      "next": "Before a deploy from these files, confirm OWNER_REPORT_DISPLAY_ACTIONS_ENABLED, PRODUCTION_OBSERVATION_PROVENANCE_ENABLED and the dedicated HYPERDRIVE ID against the dashboard. Run the production config checker with --release."
-    },
-    {
-      "date": "2026-12-08",
-      "modules": [
-        "backend",
         "console",
         "diner"
       ],
@@ -1426,6 +1409,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/production-release.md"
       ],
       "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
+    },
+    {
+      "date": "2026-12-11",
+      "modules": [
+        "diner"
+      ],
+      "summary": "Diner Detail and Compare distinguish unconfirmed allergens from a reviewed empty list. The public adapter retains that distinction.",
+      "files": [
+        "frontend/diner/src/menu/adapter.ts",
+        "frontend/diner/src/menu/published.test.ts",
+        "frontend/diner/src/compare/resultScreen.ts"
+      ],
+      "next": "Verify the affected workflow on the reviewed branch before release."
     }
   ]
 }
