@@ -4091,6 +4091,122 @@ test('Review and publish prepares the menu, shows a failure and retries with Pre
   expect(state.publishes).toEqual([]);
 });
 
+test('Generate on a saved photo leaves the dish clean and a running 2.5D resumes after reload', async ({
+  context,
+  page,
+}) => {
+  // Includes one reload and up to one 5s status poll.
+  test.setTimeout(60_000);
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  const fields = {
+    name: 'Fictional Barley Stew',
+    category: 'Soup',
+    description: 'Barley stew with herbs.',
+    priceAmount: '9.50',
+    priceCurrency: 'CAD',
+    servingSize: '1 bowl',
+    servingCount: 1,
+    ingredients: { status: 'proposed', items: ['barley'] },
+    allergens: { status: 'proposed', items: [] },
+    photoId,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['barley'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  let phase: 'none' | 'processing' | 'ready' = 'none';
+  let generations = 0;
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      const identity = { dish_id: id, draft_revision_id: photoId, approved: false };
+      if (method === 'POST') {
+        generations++;
+        phase = 'processing';
+        // The server answers 202 while its run continues; the editor follows GET.
+        return route.fulfill({
+          status: 202,
+          json: { portionReview: { status: 'processing', reviewToken: null, ...identity } },
+          headers,
+        });
+      }
+      if (phase === 'none')
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      return route.fulfill({
+        json: {
+          portionReview:
+            phase === 'processing'
+              ? { status: 'processing', reviewToken: null, ...identity }
+              : { status: 'needs_review', reviewToken: 'b'.repeat(64), ...identity },
+        },
+        headers,
+      });
+    },
+  );
+  await signIn(page);
+  const edit = page.getByRole('button', { name: 'Edit Fictional Barley Stew', exact: true });
+  await edit.click();
+  const generate = page.getByRole('button', { name: 'Generate 2.5D preview', exact: true });
+  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
+  await generate.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(generate).toBeDisabled();
+  // C5: generating from the saved photo changed nothing, so Back must not ask to discard.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(edit).toBeVisible();
+  expect(dialogs).toEqual([]);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await edit.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(generate).toBeDisabled();
+  phase = 'ready';
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Barley Stew' }),
+  ).toBeVisible({ timeout: 15_000 });
+  expect(generations).toBe(1);
+  expect(dialogs).toEqual([]);
+});
+
 test('retries automatic three-quarter generation after failure without manual angle controls', async ({
   context,
   page,
