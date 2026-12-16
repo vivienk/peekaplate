@@ -6609,7 +6609,7 @@ test('LT-05: background 2.5D generation continues after navigating away and tran
   // Navigate away from the dish and switch tabs while generation continues in the background.
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(edit).toBeVisible();
-  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
 
   // Return to the dish: initial GET reports processing, then polling transitions to needs_review.
   returnedToDish = true;
