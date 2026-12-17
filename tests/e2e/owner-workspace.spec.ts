@@ -4323,10 +4323,15 @@ test('retries automatic three-quarter generation after failure without manual an
   await expect.poll(() => reads + generations).toBe(2);
   await expect(rights).not.toBeChecked();
   await expect(generateBtn).toBeDisabled();
+  const rightsHint = 'Confirm you have the right to use this photo to generate a preview.';
+  await expect(page.getByText(rightsHint, { exact: true })).toBeVisible();
+  await expect(generateBtn).toHaveAccessibleDescription(rightsHint);
   expect(generations).toBe(0);
   expect(reads).toBe(2);
   await rights.check();
   await expect(generateBtn).toBeEnabled();
+  await expect(page.getByText(rightsHint, { exact: true })).toHaveCount(0);
+  await expect(generateBtn).toHaveAccessibleDescription('');
   expect(generations).toBe(0);
   // Generation must not save or discard unrelated edits, even when the draft is stale.
   await page.getByRole('textbox', { name: /^Dish name/ }).fill('Unsaved fictional soup edit');

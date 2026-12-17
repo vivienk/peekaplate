@@ -447,6 +447,22 @@ describe('live Screen 9 on the authored #172 presentation', () => {
       button(render({ ...props, reviewConfirmed: true, licenseConfirmed: true })),
     ).not.toContain(' disabled=""');
   });
+  it('describes the photo rights requirement until the owner confirms it', () => {
+    const props = {
+      photoUrl: 'blob:private-photo',
+      onLicenseConfirmedChange: noop,
+      onGeneratePortion: noop,
+    };
+    const hint = 'Confirm you have the right to use this photo to generate a preview.';
+    const pending = render({ ...props, licenseConfirmed: false });
+    expect(pending).toContain(`id="f-rights-hint">${hint}</p>`);
+    expect(pending).toMatch(
+      /<button[^>]*aria-describedby="f-rights-hint"[^>]*>Generate 2\.5D preview/,
+    );
+    const confirmed = render({ ...props, licenseConfirmed: true });
+    expect(confirmed).not.toContain(hint);
+    expect(confirmed).not.toContain('f-rights-hint');
+  });
   it('disables Generate 2.5D preview until photo rights are confirmed (S7-VIS-06)', () => {
     const value = { ...emptyManualDish(), photoId: '00000000-0000-4000-8000-000000000111' };
     const props = {
