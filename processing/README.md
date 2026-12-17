@@ -398,7 +398,7 @@ uv run --project processing --frozen python -m peekaplate_processing.prepare_spa
 ADR 0004 T1 ceiling of 400,000 bytes, which is provisional until the render
 budget is measured in this repository. The layers manifest is caller-supplied
 JSON with `schema_version: 1`, `tier: "T1"`, the `dish` reference, `motion`
-limits of at most ±3°, a `layers[]` list of bare filenames with `depth` values,
+limits of at most ±5°, a `layers[]` list of bare filenames with `depth` values,
 `capture_evidence` and `rights_confirmed: true`. Layer files must sit beside the
 layers manifest.
 

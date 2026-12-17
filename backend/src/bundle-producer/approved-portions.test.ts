@@ -39,7 +39,7 @@ function fixture() {
     dish_revision_id: photoId,
     width: 128,
     height: 128,
-    motion: { max_yaw_degrees: 3, max_pitch_degrees: 3 },
+    motion: { max_yaw_degrees: 5, max_pitch_degrees: 5 },
     layers: portions.map((item) => ({
       url: `https://portion-ingestion.invalid/fixture/${item.name}`,
       sha256: hash(item.bytes),

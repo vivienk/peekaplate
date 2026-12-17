@@ -2,7 +2,7 @@
   "source_pr": 147,
   "source_commit": "d8e186b450845f5f6035eb32ab1858d9c7a7a3ce",
   "preview_only": true,
-  "pipeline_sha256": "963c4d917aaa2949eb417bf357a19f73a855c60ed83770b21c4325707250f15d",
+  "pipeline_sha256": "6b6766b49f95f5c716d1b6d546e1ff943ed231aac411194777fb387dc877efe8",
   "background": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"640\"></svg>",
   "entries": [
     {
@@ -12,8 +12,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -37,8 +37,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -62,8 +62,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -87,8 +87,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -112,8 +112,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -137,8 +137,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {

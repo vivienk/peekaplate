@@ -176,7 +176,7 @@ acceptable substitute.
 See the pull request body for the exact commands, results and limits. The
 harness was exercised in Chromium at a 390×844 viewport with a device pixel
 ratio of 3: layers loaded, the fallback stayed visible, pointer and keyboard
-movement stayed within ±3°, `Home` reset the movement, reduced motion applied
+movement stayed within ±5°, `Home` reset the movement, reduced motion applied
 no transform, a deleted layer produced `layer_load_failed` with the T0 photo
 still visible, a missing manifest produced one retry, and a missing fallback
 produced `fallback_load_failed`. Those are local measurements, not a phone

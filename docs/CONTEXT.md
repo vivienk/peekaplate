@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "ef087f5d98523eaa23fdff49fa90a11bdb54ad35c39c3aa4321a01b77ebd8341"
+      "sourceFingerprint": "0fb0353fb45ed0994430f642f0bbb5f5925446d30f3a22f895f5e38f855f444c"
     },
     {
       "id": "tokens",
@@ -110,7 +110,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0004-visual-tiers.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "718ef1f80715da06acefcd2e2c14e99fb432e015b592a3882d9c4de9a47bb4ac"
+      "sourceFingerprint": "27b3f03709b5111e2b3251a0eb51af22c773c41384628dc93da169379023f43e"
     },
     {
       "id": "ui",
@@ -129,7 +129,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tokens",
         "contracts"
       ],
-      "sourceFingerprint": "08a6c2ca705c6239c59a675cc27eeebd0e560dae1d5272330cd5f00f25797edd"
+      "sourceFingerprint": "89c82ec42112d728b28b67edeaa16a4adaf0a0f8d5a58914bd50e79fb0fab6d5"
     },
     {
       "id": "diner",
@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "dea1bc0173ffea15373efd44dc5a8a867710fc2904f99782d2005df3e8ce54e5"
+      "sourceFingerprint": "1374703bd018828b68a4a74f5490a57a55dec55e5cae317d396aefc4de8137be"
     },
     {
       "id": "console",
@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "3dd543c0c33eb55c7fe11ddf389a1705003128e05d62f23f5c977951b229075c"
     },
     {
       "id": "database",
@@ -1224,7 +1224,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "26ce91d8495a39c19d7dcae90725ff4b18d21255043e2de2d3aa90c9a9206bd6"
+      "sourceFingerprint": "e39f6962d64fe1c77c1d711ef6127c0c77463e1ae791ff2668069c86b8da0f3e"
     },
     {
       "id": "assets",
@@ -1255,7 +1255,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "processing"
       ],
-      "sourceFingerprint": "52a001609f554356c0c489bc8dfa1ab91f690ce240e26f2e192e70dfe7cc03c7"
+      "sourceFingerprint": "6f4f68c31d5b6b86ce13e77fcef128752a19263c64ad43b8e05c5ca9a3dc8795"
     }
   ],
   "handoffs": [

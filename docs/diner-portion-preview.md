@@ -62,7 +62,7 @@ relax the 180 KB public contract. Production excludes both images and the select
 
 Movement and image handling follow `review_preview_html.py`; screen composition follows the three requested Figma frames:
 
-- CSS `perspective(900px)`, at most ±3° pitch/yaw, and foreground translation up to
+- CSS `perspective(900px)`, at most ±5° pitch/yaw, and foreground translation up to
   5px horizontally / 3px vertically. Manifest motion limits can restrict rotation.
 - One shared clamped x/y position: pointer movement replaces it; arrow keys adjust
   it by 1/6. Pointer tracking uses 55ms linear transitions; keys/reset use 300ms ease-out.
@@ -89,7 +89,7 @@ No reviewer downloads or publication actions are exposed in the diner UI.
 The optional public `portion` field is revision-bound and validated by
 `PublicPortionSchema`. It contains width/height, two to six HTTPS layers with exact
 byte lengths, SHA-256 and depths, and optional PR25-shaped motion limits. Existing
-photo-only menus and manifests without motion remain compatible (default ±3°).
+photo-only menus and manifests without motion remain compatible (default ±5°).
 Exactly one layer has depth zero and at least one has positive depth. Dimensions
 are capped at 2048, combined layer bytes at 180 KB, and serialized manifest at 20 KB.
 The renderer verifies fetched lengths, hashes and decoded dimensions; it does not
@@ -191,7 +191,7 @@ approximation labels. Only supported, tracked table AR uses the measured footpri
 
 The camera portal starts with a contained image and comfortable margins. Manual placement uses image-center coordinates: tap or drag to position, with edges clamped so the whole photo remains visible. It preserves the preferred pixel width, zoom and relative placement across viewport changes; a smaller viewport can temporarily constrain the image to avoid clipping. Reposition explicitly resets these choices. These are approximate screen-space dimensions, never physical serving-size measurements.
 
-Flat 2.5D images have a Tilt dish control limited to ±3°, rather than rotating edge-on or showing their reverse. Optional local 3D retains its rotation range; switching representation resets rotation. The opening gesture requests landscape on supported touch browsers. A portrait Landscape view button retries with a fresh gesture, including when already fullscreen. Unsupported browsers retain a manual sideways-rotation prompt; the app does not rotate the camera pixels to fake a physical orientation change. Closing releases only fullscreen acquired by this viewer.
+Flat 2.5D images have a Tilt dish control limited to ±5°, rather than rotating edge-on or showing their reverse. Optional local 3D retains its rotation range; switching representation resets rotation. The opening gesture requests landscape on supported touch browsers. A portrait Landscape view button retries with a fresh gesture, including when already fullscreen. Unsupported browsers retain a manual sideways-rotation prompt; the app does not rotate the camera pixels to fake a physical orientation change. Closing releases only fullscreen acquired by this viewer.
 
 The landscape regression now targets the default test server and is included in the portion browser suite. Real-phone rotation, camera and physical AR acceptance remain separate from simulated browser evidence.
 

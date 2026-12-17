@@ -189,7 +189,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                     files.update({'dish.webp': foreground, 'background.svg': background})
                     portion = {'schema_version': 1, 'dish_id': dish_id, 'dish_revision_id': revision_id,
                                'width': width, 'height': height,
-                               'motion': {'max_yaw_degrees': 3, 'max_pitch_degrees': 3},
+                               'motion': {'max_yaw_degrees': 5, 'max_pitch_degrees': 5},
                                'layers': [{'url': prefix + name, 'sha256': digest(files[name]),
                                            'size_bytes': len(files[name]), 'depth': depth}
                                           for name, depth in [('background.svg', 0), ('dish.webp', 1)]]}

@@ -103,8 +103,8 @@ export async function mountSurfaceReview(
   label.textContent = 'Tilt preview ';
   const tilt = document.createElement('input');
   tilt.type = 'range';
-  tilt.min = '-3';
-  tilt.max = '3';
+  tilt.min = '-5';
+  tilt.max = '5';
   tilt.step = '.25';
   tilt.value = '0';
   tilt.setAttribute('aria-label', 'Tilt 2.5D review');
