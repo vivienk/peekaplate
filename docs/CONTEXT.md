@@ -310,7 +310,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in the background. Saved edits reopen read-only. Production confirmation returns to sign-in and S05 creates the first restaurant. S13 verifies its diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D uploads run independently of text saves and ingredient review, preserving edits with upload progress. Continue saves all edits; reopen to approve the photo-bound preview.",
+      "summary": "Console reuses authentication, owner shell, onboarding S05-S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and retry dates. KPIs preserve gaps. Live dish scatter supports axis selection, keyboard access, tables and honest missing values. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered token-bound surface before approval. Ingredient artwork runs asynchronously. Saved edits reopen read-only. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner links and QR codes and reuses the diner renderer. Rights-confirmed 2.5D uploads preserve edits and progress independently of text saves and ingredient review. Continue saves edits; reopen to approve photo-bound previews.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -343,6 +343,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-dashboard/date-range-filter.tsx",
         "frontend/console/src/owner-dashboard/date-range.test.tsx",
         "frontend/console/src/owner-dashboard/ui.tsx",
+        "frontend/console/src/owner-dashboard/hbars-accessibility.test.tsx",
         "frontend/console/src/owner-dashboard/pages.tsx",
         "frontend/console/src/owner-dashboard/report-data.tsx",
         "frontend/console/src/owner-dashboard/report-format.ts",
@@ -523,7 +524,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "19fce45631294cc99b87cf7e63ca4dcb1c01822d8c4c3d990e62c55088b74d9a"
+      "sourceFingerprint": "14c3f1861b30f3c4a05f4b84a2ccb305df919d56d7f9371c331c954a4b736aa6"
     },
     {
       "id": "backend",
@@ -1247,20 +1248,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-11-30",
       "modules": [
-        "backend",
-        "processing"
-      ],
-      "summary": "Connect the existing single-photo angle adapter to a private OpenRouter image-reference endpoint. Preserve allowlisted processor failure reasons through private storage and owner reloads; legacy failures remain explicitly unknown. Replays use durable SQL receipts and private R2; ambiguous calls cannot repeat spend. The Python adapter identifies its service client to avoid edge rejection of the default urllib user-agent.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/wrangler.ocr.production.jsonc",
-        "docs/production-angle-provider.md"
-      ],
-      "next": "Verify production generated reference, actual composition and owner approval separately; do not publish generated food unattended."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
         "console"
       ],
       "summary": "Remove manual three-quarter upload and original-angle override controls. One rights-confirmed photo requests automatic normalization; failures retain the original without asking for another reference.",
@@ -1389,6 +1376,24 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/verification.md"
       ],
       "next": "Compare the first runs with the recorded 6m32s p50 baseline, then fix the tracking-outbox retries the new warnings surface."
+    },
+    {
+      "date": "2026-12-17",
+      "modules": [
+        "console"
+      ],
+      "summary": "Live dish performance replaces single-metric bars with a two-axis scatter chart, preserving measured values, valid zero and unavailable statuses. Native selectors, keyboard inspection, table view and improved chart contrast are covered by regression tests.",
+      "files": [
+        "frontend/console/src/owner-dashboard/pages.tsx",
+        "frontend/console/src/owner-dashboard/ui.tsx",
+        "frontend/console/src/owner-dashboard/performance.css",
+        "frontend/console/src/owner-dashboard/owner-dashboard.css",
+        "frontend/console/src/owner-dashboard/performance-report.test.tsx",
+        "frontend/console/src/owner-dashboard/hbars-accessibility.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts",
+        "tests/e2e/owner-auth-provider.spec.ts"
+      ],
+      "next": "Review synthetic screenshot evidence and final CI. Targeted owner browser tests passed; full local checks have outstanding failures. Production acceptance remains unverified."
     }
   ]
 }

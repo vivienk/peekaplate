@@ -6664,3 +6664,56 @@ symlink-path assertion mismatch in prepare-app-site.test.mjs.
 The final snapshot lookup now passes the existing default composition version (2)
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-15T11:57:20.573Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-15T12:01:41.883Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:e2e","timestamp":"2026-12-17T10:11:54.783Z","exitCode":1}
+```
+
+
+### 2026-12-17 - Owner dashboard multivariate verification
+
+Branch: fix/owner-dashboard-multivariate
+
+- Vitest startup failed because Vite's misc/true.js contained
+  null bytes. The origin of the file corruption is unknown.
+  A fresh dependency installation restored the Vitest config
+  import. Focused regression tests subsequently passed.
+- Initial lint failures were formatting and import-order
+  violations. Biome corrected the affected files, and the
+  subsequent check progressed through lint and typecheck.
+- The Vitest suite passed 2989 tests with 5 skipped.
+- Three Node script tests in scripts/playwright-summary.test.mjs
+  failed because Windows path separators differed from expected
+  forward slashes. The affected script and tests are unchanged
+  from origin/develop. A standalone rerun reproduced the failures.
+  Baseline execution has not been independently verified.
+- Full browser verification failed in portion and tracking tests.
+  These failures remain unresolved and outside the scatter-chart
+  change scope. Their root causes have not been confirmed.
+- Targeted owner workspace and authentication browser verification
+  passed all 115 tests, including responsive scatter-chart coverage.
+- Context validation and documentation link checks passed.
+
+Prevention and follow-up:
+Use a fresh dependency installation when package corruption is
+confirmed. Run Biome before full verification. Retain the unrelated
+test failures as outstanding verification findings and require final CI and human review before merge.
+
+Regression references:
+- frontend/console/src/owner-dashboard/performance-report.test.tsx
+- frontend/console/src/owner-dashboard/hbars-accessibility.test.tsx
+- tests/e2e/owner-workspace.spec.ts
+- tests/e2e/owner-auth-provider.spec.ts
+
+Production acceptance remains unverified.
