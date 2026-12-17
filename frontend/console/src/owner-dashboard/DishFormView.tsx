@@ -103,6 +103,7 @@ export function DishFormView({
   const [readySurface, setReadySurface] = useState<PortionSurface | null>(null);
   const dr = ed.draft;
   const awaitingReview = portionReview?.status === 'needs_review' && !portionReview.approved;
+  const showRightsHint = Boolean(dr.upload && !dr.rights);
   const latest = useRef(ed);
   latest.current = ed;
   const mounted = useRef(true);
@@ -426,33 +427,31 @@ export function DishFormView({
                 {onGeneratePortion &&
                   !awaitingReview &&
                   (!portionReview?.approved || !portionReview.surface) && (
-                    <Btn
-                      kind="outlined"
-                      size="md"
-                      type="button"
-                      disabled={
-                        busy ||
-                        !dr.upload ||
-                        !dr.rights ||
-                        portionReview?.status === 'uploading' ||
-                        portionReview?.status === 'processing'
-                      }
-                      onClick={() => {
-                        if (!dr.rights) {
-                          setErrs((prev) => ({
-                            ...prev,
-                            'f-rights': 'Confirm you have the right to use this photo',
-                          }));
-                          document.getElementById('f-rights')?.focus();
-                          return;
+                    <>
+                      <Btn
+                        kind="outlined"
+                        size="md"
+                        type="button"
+                        disabled={
+                          busy ||
+                          !dr.upload ||
+                          !dr.rights ||
+                          portionReview?.status === 'uploading' ||
+                          portionReview?.status === 'processing'
                         }
-                        onGeneratePortion();
-                      }}
-                    >
-                      {portionReview?.approved && !portionReview.surface
-                        ? 'Generate depth preview'
-                        : 'Generate 2.5D preview'}
-                    </Btn>
+                        aria-describedby={showRightsHint ? 'f-rights-hint' : undefined}
+                        onClick={() => onGeneratePortion()}
+                      >
+                        {portionReview?.approved && !portionReview.surface
+                          ? 'Generate depth preview'
+                          : 'Generate 2.5D preview'}
+                      </Btn>
+                      {showRightsHint && (
+                        <p id="f-rights-hint">
+                          Confirm you have the right to use this photo to generate a preview.
+                        </p>
+                      )}
+                    </>
                   )}
                 {portionReview?.approvalBlocked && portionReview.status === 'needs_review' && (
                   <p>
