@@ -534,7 +534,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. CI checks templates. Operator supplies the isolated production binding. Portion-only deployment requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys and verify layers, preserving legacy reads. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, select automatic references explicitly and persist typed failures. Approval/export require the active saved photo. One scoped recovery for an unexpired failure shares the gateway.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. CI checks templates. Operator supplies the isolated production binding. Portion-only deployment requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys and verify layers, preserving legacy reads. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, select automatic references explicitly, persist typed failures and refund daily 2.5D budget on 401/402/403/429/5xx. Approval/export require the active saved photo. One scoped recovery shares the gateway.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "61269522b4dd47c80dc97db2436072ee863d03f1d4e64cad4480ffd437dba932"
     },
     {
       "id": "database",
@@ -1260,6 +1260,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
+      "date": "2026-12-16",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-03 refunds the daily 2.5D angle-provider budget on definite provider error statuses (401, 402, 403, 429, 5xx) while still returning 502 angle_unavailable and leaving daily cap enforcement intact.",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts"
+      ],
+      "next": "Review and merge PR to develop."
+    },
+    {
       "date": "2026-12-15",
       "modules": [
         "console"
@@ -1315,27 +1327,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-menu.integration.ts"
       ],
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "delivery"
-      ],
-      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
-      "files": [
-        "backend/src/owner-report-evidence.ts",
-        "backend/src/owner-report-publications.ts",
-        "backend/src/owner-report-display-actions.ts",
-        "backend/src/owner-report-summary.ts",
-        "backend/src/owner-report.ts",
-        "backend/src/index.ts",
-        "backend/src/owner-report.data17.test.ts",
-        "backend/src/owner-report-summary.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "docs/production-release.md"
-      ],
-      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
     },
     {
       "date": "2026-12-11",

@@ -269,6 +269,17 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
                   ? 'provider_rate_limit'
                   : 'provider_rejected';
         }
+        const refundBudget =
+          response.status === 401 ||
+          response.status === 402 ||
+          response.status === 403 ||
+          response.status === 429 ||
+          (response.status >= 500 && response.status < 600);
+        if (refundBudget) {
+          this.ctx.storage.transactionSync(() => {
+            sql.exec('UPDATE daily_budget SET used = used - 1 WHERE day = ? AND used > 0', day);
+          });
+        }
         await response.body?.cancel();
         throw new Error('Provider unavailable');
       }
