@@ -160,6 +160,20 @@ function SavedDishThumbnail({
   );
 }
 
+export function approvePortionErrorMessage(reason: unknown): string | null {
+  if (!(reason instanceof OwnerMenuApiError) || reason.status !== 409) return null;
+  switch (reason.code) {
+    case 'stale_portion_review':
+      return 'This preview changed. Reopen the dish to see the latest one.';
+    case 'surface_review_required':
+      return 'Check the depth surface, then approve.';
+    case 'portion_not_ready':
+      return 'The preview is not ready yet.';
+    default:
+      return null;
+  }
+}
+
 export function OwnerMenuWorkspace({
   active = true,
   apiBase,
@@ -1546,13 +1560,22 @@ export function OwnerMenuWorkspace({
             )
               return;
             void run(async (active) => {
-              await active.client.approveDraftPortion(
-                venueId,
-                id,
-                photoId,
-                portionReview!.reviewToken!,
-                portionReview!.surface ? portionReview!.reviewToken! : undefined,
-              );
+              try {
+                await active.client.approveDraftPortion(
+                  venueId,
+                  id,
+                  photoId,
+                  portionReview!.reviewToken!,
+                  portionReview!.surface ? portionReview!.reviewToken! : undefined,
+                );
+              } catch (reason) {
+                const message = approvePortionErrorMessage(reason);
+                if (message) {
+                  if (current(active)) setPortionReview({ status: 'unavailable', message });
+                  return;
+                }
+                throw reason;
+              }
               if (current(active)) {
                 setPortionReview((previous) =>
                   previous?.status === 'needs_review' ? { ...previous, approved: true } : previous,

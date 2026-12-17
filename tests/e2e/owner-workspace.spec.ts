@@ -4393,6 +4393,94 @@ test('retries automatic three-quarter generation after failure without manual an
   expect(generations).toBe(2);
 });
 
+test('shows surface_review_required 409 in the 2.5D card without triggering the save-conflict banner (LT-12)', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: 'Fictional Lentil Soup',
+      category: 'Soup',
+      description: 'Slow cooked lentil soup with herbs.',
+      price_amount: '9.50',
+      price_currency: 'CAD',
+      ingredients: ['lentils'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: {
+        name: 'Fictional Lentil Soup',
+        category: 'Soup',
+        description: 'Slow cooked lentil soup with herbs.',
+        priceAmount: '9.50',
+        priceCurrency: 'CAD',
+        servingSize: '1 bowl',
+        servingCount: 1,
+        ingredients: { status: 'proposed', items: ['lentils'] },
+        allergens: { status: 'proposed', items: ['milk'] },
+        photoId,
+      },
+    },
+  ];
+  let approveAttempts = 0;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      if (path.endsWith('/approve')) {
+        approveAttempts++;
+        return route.fulfill({ status: 409, json: { error: 'surface_review_required' }, headers });
+      }
+      return route.fulfill({
+        json: {
+          portionReview: {
+            reviewToken: 'b'.repeat(64),
+            status: 'needs_review',
+            dish_id: id,
+            draft_revision_id: photoId,
+            approved: false,
+          },
+        },
+        headers,
+      });
+    },
+  );
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  const portionCard = page.getByRole('region', { name: '2.5D preview', exact: true });
+  const approveBtn = portionCard.getByRole('button', { name: 'Approve 2.5D preview', exact: true });
+  await expect(approveBtn).toBeEnabled();
+  await approveBtn.click();
+  await expect.poll(() => approveAttempts).toBe(1);
+  await expect(portionCard.getByRole('alert')).toContainText(
+    'Check the depth surface, then approve.',
+  );
+  await expect(page.getByRole('alert').filter({ hasText: 'Saved data changed' })).toHaveCount(0);
+});
+
 for (const noWebGL of [false, true])
   test(`automatically generates the three-quarter 2.5D reference from one rights-confirmed photo (WebGL unavailable=${noWebGL})`, async ({
     context,
