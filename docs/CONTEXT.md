@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks in-flight runs and shows last failure reason. Visible hint explains photo-rights gate on Generate. Continue saves edits; reopen to approve photo-bound preview.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant and S13 verifies diner link, QR code and diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks in-flight runs and shows last failure reason. Visible hint explains the rights gate on Generate; pending review shows a different-photo hint instead.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "fb2e2461dc3c87554b012d1e0d714a23dc75e96ea0867404677802d94cc091be"
     },
     {
       "id": "backend",
@@ -1264,6 +1264,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
+      "summary": "LT-06 hides the Generate 2.5D preview button when a dish already has an unapproved preview pending review, showing a different-photo hint instead.",
+      "files": [
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "frontend/console/src/owner-menu/DishEditor.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Verify PR #365 CI checks and mergeability."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "console"
+      ],
       "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
       "files": [
         "frontend/console/src/owner-dashboard/DishFormView.tsx",
@@ -1315,27 +1328,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-menu.integration.ts"
       ],
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "delivery"
-      ],
-      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
-      "files": [
-        "backend/src/owner-report-evidence.ts",
-        "backend/src/owner-report-publications.ts",
-        "backend/src/owner-report-display-actions.ts",
-        "backend/src/owner-report-summary.ts",
-        "backend/src/owner-report.ts",
-        "backend/src/index.ts",
-        "backend/src/owner-report.data17.test.ts",
-        "backend/src/owner-report-summary.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "docs/production-release.md"
-      ],
-      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
     },
     {
       "date": "2026-12-11",
