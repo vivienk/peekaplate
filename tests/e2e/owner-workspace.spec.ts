@@ -96,6 +96,7 @@ async function fixture(context: BrowserContext, reportReady = false) {
   const state = {
     venues: [venue],
     reportStatus: 200,
+    csvExports: [] as string[],
     reportRevision: 0,
     reportHasReference: true,
     reportFirstDishName: UNEEZA_REPORT.dishes[0]!.name,
@@ -648,6 +649,18 @@ async function fixture(context: BrowserContext, reportReady = false) {
         return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
       return route.fulfill({ status: 404, json: { error: 'synthetic_not_found' }, headers });
     } else {
+      if (url.pathname.endsWith('/analytics/dishes/export')) {
+        state.csvExports.push(request.headers().authorization ?? '');
+        return route.fulfill({
+          status: state.reportStatus,
+          body:
+            state.reportStatus === 200
+              ? 'dish_id,dish_name\nsynthetic,Fictional Lentil Soup\n'
+              : '',
+          contentType: 'text/csv; charset=utf-8',
+          headers: { 'Access-Control-Allow-Origin': origin },
+        });
+      }
       if (state.delayReport)
         await new Promise<void>((resolve) => {
           state.releaseReport = resolve;
@@ -4150,6 +4163,122 @@ test('Review and publish prepares the menu, shows a failure and retries with Pre
   expect(state.publishes).toEqual([]);
 });
 
+test('Generate on a saved photo leaves the dish clean and a running 2.5D resumes after reload', async ({
+  context,
+  page,
+}) => {
+  // Includes one reload and up to one 5s status poll.
+  test.setTimeout(60_000);
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  const fields = {
+    name: 'Fictional Barley Stew',
+    category: 'Soup',
+    description: 'Barley stew with herbs.',
+    priceAmount: '9.50',
+    priceCurrency: 'CAD',
+    servingSize: '1 bowl',
+    servingCount: 1,
+    ingredients: { status: 'proposed', items: ['barley'] },
+    allergens: { status: 'proposed', items: [] },
+    photoId,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['barley'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  let phase: 'none' | 'processing' | 'ready' = 'none';
+  let generations = 0;
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      const identity = { dish_id: id, draft_revision_id: photoId, approved: false };
+      if (method === 'POST') {
+        generations++;
+        phase = 'processing';
+        // The server answers 202 while its run continues; the editor follows GET.
+        return route.fulfill({
+          status: 202,
+          json: { portionReview: { status: 'processing', reviewToken: null, ...identity } },
+          headers,
+        });
+      }
+      if (phase === 'none')
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      return route.fulfill({
+        json: {
+          portionReview:
+            phase === 'processing'
+              ? { status: 'processing', reviewToken: null, ...identity }
+              : { status: 'needs_review', reviewToken: 'b'.repeat(64), ...identity },
+        },
+        headers,
+      });
+    },
+  );
+  await signIn(page);
+  const edit = page.getByRole('button', { name: 'Edit Fictional Barley Stew', exact: true });
+  await edit.click();
+  const generate = page.getByRole('button', { name: 'Generate 2.5D preview', exact: true });
+  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
+  await generate.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(generate).toBeDisabled();
+  // C5: generating from the saved photo changed nothing, so Back must not ask to discard.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(edit).toBeVisible();
+  expect(dialogs).toEqual([]);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await edit.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(generate).toBeDisabled();
+  phase = 'ready';
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Barley Stew' }),
+  ).toBeVisible({ timeout: 15_000 });
+  expect(generations).toBe(1);
+  expect(dialogs).toEqual([]);
+});
+
 test('retries automatic three-quarter generation after failure without manual angle controls', async ({
   context,
   page,
@@ -4253,10 +4382,15 @@ test('retries automatic three-quarter generation after failure without manual an
   await expect.poll(() => reads + generations).toBe(2);
   await expect(rights).not.toBeChecked();
   await expect(generateBtn).toBeDisabled();
+  const rightsHint = 'Confirm you have the right to use this photo to generate a preview.';
+  await expect(page.getByText(rightsHint, { exact: true })).toBeVisible();
+  await expect(generateBtn).toHaveAccessibleDescription(rightsHint);
   expect(generations).toBe(0);
   expect(reads).toBe(2);
   await rights.check();
   await expect(generateBtn).toBeEnabled();
+  await expect(page.getByText(rightsHint, { exact: true })).toHaveCount(0);
+  await expect(generateBtn).toHaveAccessibleDescription('');
   expect(generations).toBe(0);
   // Generation must not save or discard unrelated edits, even when the draft is stale.
   await page.getByRole('textbox', { name: /^Dish name/ }).fill('Unsaved fictional soup edit');
@@ -4826,6 +4960,23 @@ test('Overview uses validated KPI cards and clears their values across restauran
   await expect(cards).toHaveCount(0);
 });
 
+test('Dish performance downloads the owner CSV with the owner token', async ({ context, page }) => {
+  const state = await fixture(context, true);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+  await expect(page.getByRole('table').first()).toBeVisible();
+  const button = page.getByRole('button', { name: 'Download CSV', exact: true });
+  const download = page.waitForEvent('download');
+  await button.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^owner-report-[0-9a-f-]+-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(state.csvExports).toHaveLength(1);
+  expect(state.csvExports[0]).toMatch(/^Bearer /);
+  state.reportStatus = 503;
+  await button.click();
+  await expect(page.getByText('Couldn’t download the CSV. Try again.')).toBeVisible();
+  await expect(page.getByRole('table').first()).toBeVisible();
+});
 for (const width of [1440, 390]) {
   test(`live insight report matches authored cards with synced evidence at ${width}px`, async ({
     context,
@@ -6337,3 +6488,112 @@ for (const failure of [409, 503, 'surface'] as const) {
     expect(requests).toBe(2);
   });
 }
+
+test('Suggest allergens scans the description and unsubmitted text without Add', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  await page.locator('#f-desc').fill('Rice with sesame');
+  await page.locator('#f-ing').fill('Shrimp');
+  await page.locator('#f-alg').fill('Cheddar cheese');
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  const allergens = page.getByRole('list', { name: 'Allergens', exact: true });
+  for (const code of ['sesame', 'crustacean shellfish', 'milk']) {
+    await expect(allergens.getByRole('listitem').filter({ hasText: code })).toContainText(
+      'Suggested',
+    );
+  }
+  await expect(page.locator('#f-ing')).toHaveValue('Shrimp');
+  await expect(page.locator('#f-alg')).toHaveValue('Cheddar cheese');
+  await expect(page.getByRole('list', { name: 'Ingredients', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue to review' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  await expect(allergens.getByRole('listitem')).toHaveCount(3);
+  await page.locator('#f-desc').fill('Rice with lime');
+  await expect(allergens).not.toContainText('sesame');
+  await expect(allergens).toContainText('crustacean shellfish');
+  await expect(allergens).toContainText('milk');
+  await page.locator('#f-ing').fill('');
+  await page.locator('#f-alg').fill('');
+  await page.locator('#f-desc').fill('Dairy-free rice without eggs');
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  await expect(allergens).toHaveCount(0);
+  await expect(page.getByText(/This does not mean the dish is allergen-free/)).toBeVisible();
+});
+
+test('a pending allergen follows its ingredient through Add and Remove', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  const ingredient = 'Shrimp and gluten-free pasta';
+  await page.locator('#f-ing').fill(ingredient);
+  await page.getByRole('button', { name: 'Suggest allergens', exact: true }).click();
+  const allergens = page.getByRole('list', { name: 'Allergens', exact: true });
+  const shellfish = allergens.getByRole('listitem').filter({ hasText: 'crustacean shellfish' });
+  await expect(shellfish).toContainText('Suggested');
+  await page.locator('#f-ing').press('Enter');
+  await expect(shellfish).toContainText('Suggested');
+  await page.getByRole('button', { name: `Remove ${ingredient}`, exact: true }).click();
+  await expect(allergens).toHaveCount(0);
+});
+
+test('Suggest removes replaced pending sources and preserves other support', async ({
+  context,
+  page,
+}) => {
+  await fixture(context);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add dish', exact: true }).click();
+  const suggest = page.getByRole('button', { name: 'Suggest allergens', exact: true });
+  const allergens = page.getByRole('list', { name: 'Allergens', exact: true });
+  await page.locator('#f-desc').fill('Salmon with vegan mayo');
+  await page.locator('#f-ing').fill('Shrimp');
+  await page.locator('#f-alg').fill('Cheddar cheese');
+  await suggest.click();
+  await expect(allergens.getByRole('listitem').filter({ hasText: /^fish/ })).toHaveCount(1);
+  await expect(allergens).not.toContainText('egg');
+  await page.locator('#f-ing').fill('Rice');
+  await expect(allergens).not.toContainText('crustacean shellfish');
+  await expect(allergens).toContainText('milk');
+  await page.locator('#f-alg').fill('');
+  await expect(allergens).not.toContainText('milk');
+  await expect(allergens.getByRole('listitem').filter({ hasText: /^fish/ })).toHaveCount(1);
+  await page.locator('#f-desc').fill('Porridge with oat milk and butter');
+  await suggest.click();
+  await expect(allergens).toContainText('milk');
+  await page.locator('#f-alg').fill('Butter');
+  await suggest.click();
+  await page.locator('#f-desc').fill('Porridge with oat milk');
+  await expect(allergens.getByRole('listitem').filter({ hasText: 'milk' })).toContainText(
+    'Suggested',
+  );
+  await page.locator('#f-ing').fill('Rice');
+  await page.locator('#f-ing').press('Enter');
+  await expect(allergens.getByRole('listitem').filter({ hasText: 'milk' })).toContainText(
+    'Suggested',
+  );
+  await page.locator('#f-desc').fill('Porridge with oat milk and butter');
+  await page.locator('#f-alg').fill('');
+  await expect(allergens).toContainText('milk');
+  // Either pending field can support the same proposal.
+  await page.locator('#f-ing').fill('Shrimp');
+  await page.locator('#f-alg').fill('Shrimp');
+  await suggest.click();
+  await page.locator('#f-ing').fill('Rice');
+  await expect(allergens).toContainText('crustacean shellfish');
+  await page.locator('#f-alg').fill('');
+  await expect(allergens).not.toContainText('crustacean shellfish');
+  // Once reviewed, a declaration is not removed by editing a transient input.
+  await page.locator('#f-ing').fill('Shrimp');
+  await suggest.click();
+  await page.locator('#f-ai').check();
+  await page.locator('#f-ing').fill('Rice');
+  await expect(allergens).toContainText('crustacean shellfish');
+  await expect(allergens).not.toContainText('Suggested');
+});

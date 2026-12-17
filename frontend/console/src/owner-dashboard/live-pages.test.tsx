@@ -23,6 +23,13 @@ const noSamples = (html: string) => {
   );
 };
 
+it('leaves missing order evidence unavailable and offers no placeholder for approval', () => {
+  const html = renderToStaticMarkup(<Report {...common} />);
+  expect(html).toContain('Verified order outcomes are unavailable');
+  expect(html).toContain('No suggestion available');
+  expect(html).not.toMatch(/Evidence checked|Edit wording|>Approve<|>Dismiss</);
+});
+
 describe('authored dashboard pages with live inputs', () => {
   it('plots one verified opening under its own UTC batch across midnight', () => {
     const absent = { value: null, status: 'MISSING' };
