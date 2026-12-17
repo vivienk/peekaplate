@@ -186,17 +186,28 @@ def _apply_guided_edge_smoothing(rgb, mask_bool, cv2, np, *, radius=3):
 
 
 def _refine_studio_background(rgb, lab, lcc_mask, bg_median, border_dists, cv2, np):
-    """Separate uniform studio light-gray backdrops while keeping white/cream plates solid."""
+    """Separate uniform studio light-gray backdrops while keeping white/cream plates solid.
+
+    Restricts outward expansion beyond the model seed to light neutral ceramic pixels so
+    connected cast shadows or colored props touching a correctly masked dark bowl are not
+    pulled back into the foreground.
+    """
     h, w = lcc_mask.shape
     seed_bin = lcc_mask >= 128
     seed_area = float(seed_bin.mean())
     dist = np.linalg.norm(lab - bg_median, axis=2)
+    ab_dist = np.linalg.norm(lab[:, :, 1:] - bg_median[1:], axis=2)
+    chroma = np.linalg.norm(lab[:, :, 1:] - 128.0, axis=2)
+    bg_L = float(bg_median[0])
     p95 = float(np.percentile(border_dists, 95)) if len(border_dists) else 4.0
     thresh = min(16.0, max(5.0, p95 * 1.45 + 2.0))
 
     erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     seed_protected = cv2.erode((lcc_mask >= 224).astype(np.uint8), erode_kernel) > 0
-    bg_cand = (dist <= thresh) & (~seed_protected)
+    # Treat backdrop-colored pixels AND neutral cast shadows darker than the backdrop as background.
+    shadow_ab_thresh = max(8.0, p95 * 1.45 + 4.0)
+    studio_shadow = (lab[:, :, 0] < bg_L - 4.0) & (ab_dist <= shadow_ab_thresh) & (~seed_bin)
+    bg_cand = ((dist <= thresh) | studio_shadow) & (~seed_protected)
 
     _, labels = cv2.connectedComponents(bg_cand.astype(np.uint8))
     border_labels = set()
@@ -208,7 +219,11 @@ def _refine_studio_background(rgb, lab, lcc_mask, bg_median, border_dists, cv2, 
     if not border_labels:
         return None
 
-    fg_cand = ~np.isin(labels, list(border_labels))
+    non_bg = ~np.isin(labels, list(border_labels))
+    # Only allow outward expansion beyond the seed into light neutral vessel pixels (white/cream plates),
+    # never into dark shadows or colored props that ISNet already excluded.
+    light_vessel = (lab[:, :, 0] >= bg_L - 12.0) & (chroma <= 28.0)
+    fg_cand = seed_bin | (non_bg & light_vessel)
     fg_cand = _keep_seed_overlapping_components(fg_cand, seed_bin, cv2, np)
     fg_cand = _fill_holes(fg_cand, cv2, np)
 
@@ -217,7 +232,8 @@ def _refine_studio_background(rgb, lab, lcc_mask, bg_median, border_dists, cv2, 
     fg_cand = _fill_holes(fg_cand, cv2, np)
 
     fg_area = float(fg_cand.mean())
-    if fg_area < seed_area * 0.90 or fg_area > 0.88:
+    max_allowed = min(0.85, max(seed_area * 3.5, seed_area + 0.35))
+    if fg_area < seed_area * 0.90 or fg_area > max_allowed:
         return None
     seed_touches = _border_touch_count(seed_bin)
     refined_touches = _border_touch_count(fg_cand)

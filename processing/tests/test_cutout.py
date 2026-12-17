@@ -138,6 +138,29 @@ class HybridRefinementTests(unittest.TestCase):
         self.assertEqual(int(refined[10, 10]), 0)
         self.assertEqual(int(refined[230, 310]), 0)
 
+    def test_studio_gray_dark_bowl_excludes_connected_shadow_and_prop(self):
+        img = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(img)
+        # Connected soft dark-gray cast shadow directly beneath a dark ceramic bowl
+        draw.ellipse((80, 155, 245, 220), fill=(145, 145, 145))
+        # Connected colored prop (e.g. terracotta napkin/coaster) touching the right edge of the bowl
+        draw.rectangle((225, 85, 285, 155), fill=(180, 95, 65))
+        # Dark matte ceramic bowl + food
+        draw.ellipse((75, 45, 235, 190), fill=(42, 42, 46))
+        draw.ellipse((105, 72, 205, 160), fill=(215, 185, 115))
+
+        # Raw ISNet mask already captures the dark bowl cleanly and excludes shadow + prop
+        raw = Image.new('L', (320, 240), 0)
+        rdraw = ImageDraw.Draw(raw)
+        rdraw.ellipse((75, 45, 235, 190), fill=255)
+
+        refined = refine_dish_mask(np.asarray(img), np.asarray(raw))
+        # Dark bowl remains opaque
+        self.assertGreaterEqual(int(refined[120, 155]), 240)
+        # Connected cast shadow and touching colored prop stay excluded
+        self.assertLessEqual(int(refined[205, 160]), 16)
+        self.assertLessEqual(int(refined[120, 260]), 16)
+
     def test_tabletop_plate_preservation_recovers_cream_rim_and_excludes_border_napkin(self):
         img = Image.new('RGB', (400, 260), (145, 98, 58))
         draw = ImageDraw.Draw(img)
