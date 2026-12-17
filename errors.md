@@ -6987,3 +6987,22 @@ Production acceptance remains unverified.
 - Console and diner builds completed. Backend build completion was not visible in the captured output.
 - Earlier full-suite failures remain unresolved.
 - Final CI, independent review, Overview visual evidence and production acceptance remain pending.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-17T14:03:34.064Z","exitCode":1}
+```
+
+### 2026-12-17 - Multivariate browser-flows CI correction
+
+- PR #376 quality check passed after correcting the PR description to match the required Markdown template.
+- Browser-flows CI failed in owner-auth-provider.spec.ts because toBeDisabled() reported a native option as enabled despite the rendered disabled attribute.
+- Replaced both native option assertions with toHaveJSProperty('disabled', true), preserving the regression requirement.
+- No application code or CI workflow changes were made.
+- Local authentication suite: 19 passed, 1 timed out at a later navigation assertion.
+- Individual deep-link regression test passed in 29.9 seconds with one worker.
+- The local timeout root cause remains unconfirmed. Existing timeout was preserved.
+- Initial formatting failure resolved using Biome.
+- Final lint, context freshness and documentation checks passed.
+- Regression coverage: tests/e2e/owner-auth-provider.spec.ts.
+- Final GitHub CI confirmation remains pending.

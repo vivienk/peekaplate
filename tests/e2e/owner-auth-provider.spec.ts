@@ -254,8 +254,8 @@ test('production deep links resume after sign-in and keep orientation through br
   await expect(xAxis).toHaveValue('active_sessions');
   await expect(yAxis).toHaveValue('open_rate');
 
-  await expect(xAxis.locator('option[value="open_rate"]')).toBeDisabled();
-  await expect(yAxis.locator('option[value="active_sessions"]')).toBeDisabled();
+  await expect(xAxis.locator('option[value="open_rate"]')).toHaveJSProperty('disabled', true);
+  await expect(yAxis.locator('option[value="active_sessions"]')).toHaveJSProperty('disabled', true);
 
   await xAxis.selectOption('portion_previews_shown');
   await yAxis.selectOption('comparisons_started');
