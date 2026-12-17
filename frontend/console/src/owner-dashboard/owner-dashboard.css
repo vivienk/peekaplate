@@ -38,10 +38,10 @@
     --warn-soft: var(--pp-color-orange-100);
     --unk: var(--pp-role-on-surface-variant);
     --unk-soft: color-mix(in srgb, var(--pp-color-gray-900) 7%, transparent);
-    --c1: var(--pp-color-orange-600);
+    --c1: var(--pp-color-orange-800);
     --c2: var(--pp-color-info-500);
     --c3: var(--pp-color-success-600);
-    --cg: var(--pp-color-gray-400);
+    --cg: var(--pp-color-gray-500);
     --serif: var(--pp-font-family-base);
     --sans: var(--pp-font-family-base);
     color-scheme: light;

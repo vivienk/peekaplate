@@ -1846,7 +1846,54 @@ for (const width of [1440, 390]) {
     expect(state.apiCalls.some((call) => /publications|\/approvals$/.test(call.path))).toBe(false);
     await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
     await expect(page.getByRole('table')).toBeVisible();
+
+    const scatter = page.locator('.scatter-svg');
+    await expect(scatter).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'X-axis', exact: true })).toHaveValue(
+      'active_sessions',
+    );
+    await expect(page.getByRole('combobox', { name: 'Y-axis', exact: true })).toHaveValue(
+      'open_rate',
+    );
+
+    await scatter.focus();
+    await expect(scatter).toBeFocused();
+    await expect(page.locator('.scatter-detail')).toContainText('Open rate');
+
+    await scatter.press('ArrowRight');
+    await expect(page.locator('.scatter-detail')).toContainText('Visits');
+
+    const detail = page.locator('.scatter-detail');
+    const beforeNavigation = await detail.innerText();
+
+    await scatter.press('ArrowRight');
+    await expect(detail).not.toHaveText(beforeNavigation);
+
+    const dots = scatter.locator('.scatter-dot');
+    await expect(dots).toHaveCount(3);
+
+    const overlapping = dots.last();
+    const cx = await overlapping.getAttribute('cx');
+    const cy = await overlapping.getAttribute('cy');
+
+    const samePosition = scatter.locator(`.scatter-dot[cx="${cx}"][cy="${cy}"]`);
+    await expect(samePosition).toHaveCount(2);
+
+    await samePosition.last().click({ force: true });
+    const firstSelection = await detail.innerText();
+
+    await samePosition.last().click({ force: true });
+    await expect(detail).not.toHaveText(firstSelection);
+    await expect(detail).toContainText('Open rate 50%');
+
     await capture('owner-report');
+
+    await page.getByRole('button', { name: 'View as table', exact: true }).click();
+    await expect(scatter).toHaveCount(0);
+    await capture('owner-report-table');
+
+    await page.getByRole('button', { name: 'Show chart', exact: true }).click();
+    await expect(scatter).toBeVisible();
     if (process.env.PEEKAPLATE_TEST_OWNER_AI !== 'false') {
       if (width <= 900) await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
       const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
@@ -2953,7 +3000,13 @@ test('the AI answer and requested chart use the displayed report values, includi
     ['Soup', '50%'],
     ['Salad', '50%'],
   ]) {
-    await expect(page.getByRole('row', { name: `${dish} ${value}`, exact: true })).toBeVisible();
+    const reportRow = page
+      .locator('section.card')
+      .filter({ has: page.getByRole('heading', { name: 'Dish performance', exact: true }) })
+      .getByRole('row')
+      .filter({ has: page.getByRole('cell', { name: dish, exact: true }) });
+
+    await expect(reportRow.getByRole('cell').nth(2)).toHaveText(value);
     const item = chart.getByRole('listitem').filter({ hasText: dish });
     await expect(item.getByText(dish, { exact: true })).toBeVisible();
     await expect(item.getByText(value, { exact: true })).toBeVisible();
@@ -3019,7 +3072,13 @@ test('the AI chart shows recorded dish values with unknown freshness and rejects
   await askReportQuestion(panel, chartQuestion);
   const chart = panel.getByRole('figure', { name: 'Open rate chart', exact: true });
   await expect(chart.getByRole('listitem').filter({ hasText: 'Bowl' })).toContainText('0%');
-  await expect(page.getByRole('row', { name: 'Bowl 0%', exact: true })).toBeVisible();
+  const bowlRow = page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'Dish performance', exact: true }) })
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: 'Bowl', exact: true }) });
+
+  await expect(bowlRow.getByRole('cell').nth(2)).toHaveText('0%');
   await expect(
     panel.getByText(
       'These values were recorded in this report. Report freshness hasn’t been verified.',
@@ -5570,24 +5629,51 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
     const averageValue = '<0.01 s';
     await expect(dishRow.getByRole('cell', { name: averageValue, exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Avg time', exact: true }).click();
-    const barName = `${historicalDishName}: Avg time ${averageValue}`;
-    const bar = page.getByRole('img', { name: barName, exact: true }).getByTitle(barName);
-    await expect(bar).toBeVisible();
-    const barWidth = await bar.evaluate((element: HTMLElement) =>
-      Number.parseFloat(element.style.width),
-    );
-    expect(barWidth).toBeCloseTo((100 * historicalAverage) / 12, 7);
+    const xAxis = page.getByRole('combobox', { name: 'X-axis', exact: true });
+    const yAxis = page.getByRole('combobox', { name: 'Y-axis', exact: true });
+
+    await expect(xAxis).toHaveValue('active_sessions');
+    await expect(xAxis.locator('option[value="portion_previews_shown"]')).toHaveCount(0);
+    await expect(yAxis.locator('option[value="comparisons_started"]')).toHaveCount(0);
+
+    await yAxis.selectOption('avg_interaction_time_seconds');
+
+    const scatter = page.locator('.scatter-svg');
+    await expect(scatter).toBeVisible();
+
+    const point = scatter.locator('.scatter-dot').filter({
+      has: page.locator('title').filter({ hasText: historicalDishName }),
+    });
+
+    await expect(point).toHaveCount(1);
+    await expect(point.locator('title')).toContainText(`Avg time ${averageValue}`);
+
+    const position = await point.evaluate((element) => ({
+      x: Number(element.getAttribute('cx')),
+      y: Number(element.getAttribute('cy')),
+    }));
+
+    expect(Number.isFinite(position.x)).toBe(true);
+    expect(Number.isFinite(position.y)).toBe(true);
+    expect(position.y).toBeLessThan(248);
+
+    await point.click();
+    await expect(page.locator('.scatter-detail')).toContainText(historicalDishName);
+    await expect(page.locator('.scatter-detail')).toContainText(averageValue);
+
     await page.getByRole('button', { name: 'View as table', exact: true }).click();
+
     const timeChart = page
       .locator('section.card')
-      .filter({ has: page.getByRole('heading', { name: 'Avg time', exact: true }) });
+      .filter({ has: page.getByRole('heading', { name: 'Dish performance', exact: true }) });
+
     await expect(
       timeChart.getByRole('row').filter({ hasText: historicalDishName }).getByRole('cell', {
         name: averageValue,
         exact: true,
       }),
     ).toBeVisible();
+
     await askReportQuestion(panel, averageQuestion);
     await expect(panel.getByRole('listitem').filter({ hasText: historicalDishName })).toContainText(
       averageValue,
