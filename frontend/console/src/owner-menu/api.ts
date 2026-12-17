@@ -263,6 +263,16 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
     (typeof record.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(record.reviewToken))
   )
     throw new Error('portion review token');
+  const rawTimestamp =
+    typeof record.updated_at === 'string'
+      ? record.updated_at
+      : typeof record.execution_started_at === 'string'
+        ? record.execution_started_at
+        : typeof record.started_at === 'string'
+          ? record.started_at
+          : undefined;
+  const updatedAt =
+    rawTimestamp && Number.isFinite(Date.parse(rawTimestamp)) ? rawTimestamp : undefined;
   return {
     // 'processing': a run for this photo is in flight; poll readDraftPortion.
     status: record.status as 'needs_review' | 'failed' | 'processing',
@@ -274,6 +284,7 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
       PublicPortionSchema.safeParse(record.portion).data?.layers.some((layer) => !!layer.relief) ===
       true,
     reviewToken: typeof record.reviewToken === 'string' ? record.reviewToken : undefined,
+    ...(updatedAt ? { updatedAt } : {}),
   };
 }
 

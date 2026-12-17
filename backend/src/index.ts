@@ -2816,7 +2816,7 @@ export async function handlePortionQueueBatch(
         dispatchId: body.dispatchId,
       });
     } catch (error) {
-      if (error instanceof PortionProcessingError && error.beforeClaim) {
+      if (error instanceof PortionProcessingError && error.retryable) {
         shouldRetry = true;
       }
       // Allowlisted labels only: no identities, URLs, provider text or raw error messages.

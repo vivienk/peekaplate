@@ -1339,4 +1339,150 @@ describe('portion background queue', () => {
       errorSpy.mockRestore();
     }
   });
+
+  it('retries transient terminal failure writes and propagates retryable storage error when all terminal writes fail', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('upstream down', { status: 503 })),
+    );
+
+    const postRes = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes.status).toBe(202);
+
+    // Case A: 1st terminal failed-record put throws transiently; 2nd put succeeds -> durable failed record + ack.
+    const originalPut = base.bucket.put;
+    let failFirstTerminalWrite = true;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        failFirstTerminalWrite &&
+        typeof value === 'string' &&
+        value.includes('"status":"failed"')
+      ) {
+        failFirstTerminalWrite = false;
+        throw new Error('r2_transient_put_error');
+      }
+      return originalPut(key, value, options);
+    });
+
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+      },
+      base.env,
+    );
+
+    expect(ack1).toHaveBeenCalledTimes(1);
+    expect(retry1).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'service_unavailable' });
+
+    // Case B: sustained R2 write outage on all terminal write attempts -> not swallowed, calls msg.retry().
+    base.bucket.put = originalPut;
+    const postRes2 = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes2.status).toBe(202);
+    expect(queued).toHaveLength(2);
+
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (typeof value === 'string' && value.includes('"status":"failed"')) {
+        throw new Error('r2_persistent_put_error');
+      }
+      return originalPut(key, value, options);
+    });
+
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[1]!, ack: ack2, retry: retry2 }],
+      },
+      base.env,
+    );
+
+    expect(retry2).toHaveBeenCalledTimes(1);
+    expect(ack2).not.toHaveBeenCalled();
+  });
+
+  it('retries when a transient storage read error occurs after losing the conditional execution-claim race', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const postRes = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes.status).toBe(202);
+
+    const originalPut = base.bucket.put;
+    const originalGet = base.bucket.get!;
+    let failPostRaceRead = false;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (typeof value === 'string' && value.includes('"phase":"executing"')) {
+        // Simulate losing the conditional execution-claim race.
+        failPostRaceRead = true;
+        return null;
+      }
+      return originalPut(key, value, options);
+    });
+    base.bucket.get = vi.fn(async (key: string) => {
+      if (failPostRaceRead && key.endsWith('/record.json')) {
+        failPostRaceRead = false;
+        throw new Error('r2_transient_post_race_read_error');
+      }
+      return originalGet(key);
+    });
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });

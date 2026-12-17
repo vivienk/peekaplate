@@ -209,7 +209,9 @@ export function clearAcceptedGeneratedPortion(
   } catch {}
 }
 
-export async function resolveReopenedPortionRead<T extends { status: string } | null>({
+export async function resolveReopenedPortionRead<
+  T extends { status: string; updatedAt?: string | undefined } | null,
+>({
   venueId,
   draftId,
   photoId,
@@ -232,11 +234,21 @@ export async function resolveReopenedPortionRead<T extends { status: string } | 
     return { first: await read(true), automaticReference: true };
   }
   if (savedAlternate) {
-    const generated = await read(true);
-    if (generated?.status === 'processing') {
-      markAcceptedGeneratedPortion(venueId, draftId, photoId, storage);
-      return { first: generated, automaticReference: true };
+    const [generated, alternate] = await Promise.all([read(true), read(false)]);
+    if (generated) {
+      const generatedTs = generated.updatedAt ? Date.parse(generated.updatedAt) : Number.NaN;
+      const alternateTs = alternate?.updatedAt ? Date.parse(alternate.updatedAt) : Number.NaN;
+      const generatedIsNewer =
+        generated.status === 'processing' ||
+        !alternate ||
+        (Number.isFinite(generatedTs) &&
+          (!Number.isFinite(alternateTs) || generatedTs > alternateTs));
+      if (generatedIsNewer) {
+        markAcceptedGeneratedPortion(venueId, draftId, photoId, storage);
+        return { first: generated, automaticReference: true };
+      }
     }
+    return { first: alternate, automaticReference: false };
   }
   return { first: await read(false), automaticReference: false };
 }

@@ -259,8 +259,12 @@ describe('portion 202 acceptance and polling', () => {
     const OLD_ALT_TOKEN = 'd'.repeat(64);
     const read = vi.fn(async (automaticReference: boolean) =>
       automaticReference
-        ? ({ status: 'processing' } as const)
-        : ({ status: 'needs_review', reviewToken: OLD_ALT_TOKEN } as const),
+        ? ({ status: 'processing', updatedAt: '2026-12-17T09:05:00.000Z' } as const)
+        : ({
+            status: 'needs_review',
+            reviewToken: OLD_ALT_TOKEN,
+            updatedAt: '2026-12-17T09:00:00.000Z',
+          } as const),
     );
 
     const reopened = await resolveReopenedPortionRead({
@@ -274,10 +278,104 @@ describe('portion 202 acceptance and polling', () => {
     });
 
     expect(reopened).toEqual({
-      first: { status: 'processing' },
+      first: { status: 'processing', updatedAt: '2026-12-17T09:05:00.000Z' },
       automaticReference: true,
     });
-    expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith(true);
+  });
+
+  it('tracks a completed (needs_review) or failed newer generated run on reopen without local storage', async () => {
+    const OLD_ALT_TOKEN = 'e'.repeat(64);
+    const NEW_GEN_TOKEN = 'f'.repeat(64);
+
+    // Completed needs_review generated run is newer than saved alternate preview.
+    const completed = await resolveReopenedPortionRead({
+      venueId: VENUE,
+      draftId: DRAFT,
+      photoId: PHOTO,
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'needs_review',
+              reviewToken: NEW_GEN_TOKEN,
+              updatedAt: '2026-12-17T09:10:00.000Z',
+            }
+          : {
+              status: 'needs_review',
+              reviewToken: OLD_ALT_TOKEN,
+              updatedAt: '2026-12-17T09:00:00.000Z',
+            },
+      storage: null,
+    });
+    expect(completed).toEqual({
+      first: {
+        status: 'needs_review',
+        reviewToken: NEW_GEN_TOKEN,
+        updatedAt: '2026-12-17T09:10:00.000Z',
+      },
+      automaticReference: true,
+    });
+
+    // Failed generated run is newer than saved alternate preview.
+    const failed = await resolveReopenedPortionRead({
+      venueId: VENUE,
+      draftId: DRAFT,
+      photoId: PHOTO,
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'failed',
+              failureReason: 'service_unavailable',
+              updatedAt: '2026-12-17T09:12:00.000Z',
+            }
+          : {
+              status: 'needs_review',
+              reviewToken: OLD_ALT_TOKEN,
+              updatedAt: '2026-12-17T09:00:00.000Z',
+            },
+      storage: null,
+    });
+    expect(failed).toEqual({
+      first: {
+        status: 'failed',
+        failureReason: 'service_unavailable',
+        updatedAt: '2026-12-17T09:12:00.000Z',
+      },
+      automaticReference: true,
+    });
+
+    // When the saved alternate preview is newer than an older generated run, keep the alternate.
+    const keptAlternate = await resolveReopenedPortionRead({
+      venueId: VENUE,
+      draftId: DRAFT,
+      photoId: PHOTO,
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'needs_review',
+              reviewToken: NEW_GEN_TOKEN,
+              updatedAt: '2026-12-17T08:00:00.000Z',
+            }
+          : {
+              status: 'needs_review',
+              reviewToken: OLD_ALT_TOKEN,
+              updatedAt: '2026-12-17T09:00:00.000Z',
+            },
+      storage: null,
+    });
+    expect(keptAlternate).toEqual({
+      first: {
+        status: 'needs_review',
+        reviewToken: OLD_ALT_TOKEN,
+        updatedAt: '2026-12-17T09:00:00.000Z',
+      },
+      automaticReference: false,
+    });
   });
 });
