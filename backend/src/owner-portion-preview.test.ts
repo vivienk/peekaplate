@@ -5,6 +5,7 @@ import type { Client } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unstable_dev } from 'wrangler';
 import type { Bindings } from './index';
+import { IngestionError } from './ingestion/repository';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
   approvePrivatePortion,
@@ -165,6 +166,10 @@ function portionApp() {
     verify: async () => id(4),
     authorizeVenue: async () => {},
     database: async (_env, work) => work(fakeClient),
+  });
+  app.onError((error, c) => {
+    if (error instanceof IngestionError) return c.json({ error: error.code }, error.status as any);
+    return c.json({ error: 'service_unavailable' }, 503);
   });
   return app;
 }
@@ -942,6 +947,56 @@ it('maps approve route errors to explicit 409 and 503 codes', async () => {
   );
   expect(surfaceRequired.status).toBe(409);
   await expect(surfaceRequired.json()).resolves.toEqual({ error: 'surface_review_required' });
+
+  const invalidJson = await app.request(
+    url,
+    { method: 'POST', headers, body: '{not-json' },
+    input.env,
+  );
+  expect(invalidJson.status).toBe(400);
+  await expect(invalidJson.json()).resolves.toEqual({ error: 'invalid_json' });
+
+  const unsupportedType = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer staff-token', 'Content-Type': 'text/plain' },
+      body: '{}',
+    },
+    input.env,
+  );
+  expect(unsupportedType.status).toBe(415);
+  await expect(unsupportedType.json()).resolves.toEqual({ error: 'unsupported_media_type' });
+
+  const unauthorized = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedPortionSha256: portionReview.reviewToken }),
+    },
+    input.env,
+  );
+  expect(unauthorized.status).toBe(401);
+  await expect(unauthorized.json()).resolves.toEqual({ error: 'unauthorized' });
+
+  vi.spyOn(input.bucket, 'get').mockRejectedValueOnce(new Error('r2_read_timeout'));
+  const readUnavailable = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expectedPortionSha256: portionReview.reviewToken,
+        surfaceReviewToken: portionReview.reviewToken,
+      }),
+    },
+    input.env,
+  );
+  expect(readUnavailable.status).toBe(503);
+  await expect(readUnavailable.json()).resolves.toEqual({
+    error: 'portion_processing_unavailable',
+  });
 
   vi.spyOn(input.bucket, 'put').mockRejectedValueOnce(new Error('r2_timeout'));
   const unavailable = await app.request(

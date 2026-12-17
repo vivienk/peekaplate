@@ -345,15 +345,20 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     let key = previewKey(venue, draftId, photoId, photo.source_hash, composition);
     const generating = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/portion');
     const generatedKey = previewKey(venue, draftId, photoId, photo.source_hash, composition, 3);
-    const stored = async (candidate: string) =>
-      Boolean(await bucket.get!(`${candidate}/record.json`));
+    const stored = async (candidate: string) => {
+      try {
+        return Boolean(await bucket.get!(`${candidate}/record.json`));
+      } catch {
+        throw new PortionProcessingError('preview_lookup', 'processing_failed', 'storage');
+      }
+    };
     if (automaticReference || (!generating && !photo.reference && (await stored(generatedKey))))
       key = generatedKey;
     // Preserve historical review/export reads until a new composition exists.
     // A selected alternate never inherits the original photo's legacy approval.
     if (!generating && !automaticReference && !(await stored(key))) {
       key = previewKey(venue, draftId, photoId, photo.source_hash, composition, 1);
-      if (!photo.reference && !(await bucket.get(`${key}/record.json`)))
+      if (!photo.reference && !(await stored(key)))
         key = previewKey(venue, draftId, photoId, photo.source_hash);
     }
     return {
@@ -447,17 +452,25 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
   });
 
   app.post('/venues/:venueId/drafts/:draftId/photos/:photoId/portion/approve', async (c) => {
-    const scope = await portionScope(c);
+    let scope: Awaited<ReturnType<typeof portionScope>>;
     try {
-      const input = (await json(c)) as {
-        expectedPortionSha256?: unknown;
-        surfaceReviewToken?: unknown;
-      };
-      if (
-        typeof input?.expectedPortionSha256 !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(input.expectedPortionSha256)
-      )
-        return c.json({ error: 'stale_portion_review' }, 409);
+      scope = await portionScope(c);
+    } catch (error) {
+      if (error instanceof PortionProcessingError) {
+        return c.json({ error: 'portion_processing_unavailable' }, 503);
+      }
+      throw error;
+    }
+    const input = (await json(c)) as {
+      expectedPortionSha256?: unknown;
+      surfaceReviewToken?: unknown;
+    };
+    if (
+      typeof input?.expectedPortionSha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(input.expectedPortionSha256)
+    )
+      return c.json({ error: 'stale_portion_review' }, 409);
+    try {
       const approval = await approvePrivatePortion(
         scope.bucket,
         scope.key,
