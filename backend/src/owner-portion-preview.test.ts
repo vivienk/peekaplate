@@ -1340,7 +1340,8 @@ describe('portion background queue', () => {
     }
   });
 
-  it('retries transient terminal failure writes and propagates retryable storage error when all terminal writes fail', async () => {
+  it('retries transient terminal failure writes and recovers orphaned executing markers on delayed redelivery after sustained storage outage', async () => {
+    vi.useFakeTimers();
     const app = portionApp();
     const base = fixture({
       APP_ENV: 'staging',
@@ -1353,10 +1354,8 @@ describe('portion background queue', () => {
         queued.push(message);
       }),
     };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('upstream down', { status: 503 })),
-    );
+    const fetcher = vi.fn(async () => new Response('upstream down', { status: 503 }));
+    vi.stubGlobal('fetch', fetcher);
 
     const postRes = await app.request(
       `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
@@ -1397,7 +1396,7 @@ describe('portion background queue', () => {
       await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
     ).toMatchObject({ status: 'failed', failureReason: 'service_unavailable' });
 
-    // Case B: sustained R2 write outage on all terminal write attempts -> not swallowed, calls msg.retry().
+    // Case B: sustained R2 write outage on all terminal write attempts -> schedules delayed retry.
     base.bucket.put = originalPut;
     const postRes2 = await app.request(
       `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
@@ -1424,8 +1423,34 @@ describe('portion background queue', () => {
       base.env,
     );
 
+    const expectedDelaySeconds = Math.ceil(PENDING_PORTION_TTL_MS / 1000);
     expect(retry2).toHaveBeenCalledTimes(1);
+    expect(retry2).toHaveBeenCalledWith({ delaySeconds: expectedDelaySeconds });
     expect(ack2).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    // Outage clears and the delayed redelivery arrives after the execution lease expires.
+    base.bucket.put = originalPut;
+    await vi.advanceTimersByTimeAsync(expectedDelaySeconds * 1_000);
+
+    const ack3 = vi.fn();
+    const retry3 = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[1]!, ack: ack3, retry: retry3 }],
+      },
+      base.env,
+    );
+
+    expect(ack3).toHaveBeenCalledTimes(1);
+    expect(retry3).not.toHaveBeenCalled();
+    // Must not re-invoke the external processor when reconciling an expired executing marker.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    // The orphaned executing marker is replaced in R2 with a persisted terminal failed record.
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
   });
 
   it('retries when a transient storage read error occurs after losing the conditional execution-claim race', async () => {

@@ -2784,12 +2784,19 @@ function isPortionQueueBatch(batch: any): boolean {
 }
 
 export async function handlePortionQueueBatch(
-  batch: { messages: Array<{ body: PortionQueueMessage; ack(): void; retry(): void }> },
+  batch: {
+    messages: Array<{
+      body: PortionQueueMessage;
+      ack(): void;
+      retry(options?: { delaySeconds?: number }): void;
+    }>;
+  },
   env: Bindings,
 ) {
   const bucket = env.INGESTION_REPORTS_BUCKET;
   for (const msg of batch.messages) {
     let shouldRetry = false;
+    let retryDelaySeconds: number | undefined;
     try {
       if (!bucket) {
         shouldRetry = true;
@@ -2818,13 +2825,18 @@ export async function handlePortionQueueBatch(
     } catch (error) {
       if (error instanceof PortionProcessingError && error.retryable) {
         shouldRetry = true;
+        retryDelaySeconds = error.retryDelaySeconds;
       }
       // Allowlisted labels only: no identities, URLs, provider text or raw error messages.
       console.error(portionFailureLog(error, 'portion_queue_failed'));
     } finally {
       try {
         if (shouldRetry) {
-          msg.retry();
+          if (retryDelaySeconds !== undefined) {
+            msg.retry({ delaySeconds: retryDelaySeconds });
+          } else {
+            msg.retry();
+          }
         } else {
           msg.ack();
         }

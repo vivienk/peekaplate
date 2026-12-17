@@ -92,6 +92,7 @@ export class PortionProcessingError extends Error {
     readonly stage: 'config' | 'source' | 'processor' | 'validation' | 'storage',
     readonly upstreamStatus?: number,
     readonly retryable = false,
+    readonly retryDelaySeconds?: number,
   ) {
     super(code);
   }
@@ -527,7 +528,44 @@ export async function processPrivateDishPhoto(input: {
       }
       if (input.dispatchId) {
         if (current.value.dispatch_id !== input.dispatchId) return current.value;
-        if (current.value.phase === 'executing') return current.value;
+        if (current.value.phase === 'executing') {
+          if (processingFresh(current.value)) return current.value;
+          // Lease expired on an orphaned executing marker (e.g. delayed recovery after
+          // a terminal-write outage): persist a terminal failure without re-running the processor.
+          if (!current.etag) {
+            throw new PortionProcessingError(
+              'storage_unavailable',
+              'service_unavailable',
+              'storage',
+              undefined,
+              true,
+            );
+          }
+          const interrupted: PrivatePreview = {
+            status: 'failed',
+            ...identity,
+            updated_at: new Date().toISOString(),
+            failureReason: 'processing_interrupted',
+            message: 'Processing failed; original photo retained.',
+          };
+          try {
+            const finalized = await bucket.put(markerKey, JSON.stringify(interrupted), {
+              onlyIf: { etagMatches: current.etag },
+            });
+            if (finalized !== null) return interrupted;
+          } catch (putError) {
+            const code = putError instanceof Error ? putError.message : 'storage_unavailable';
+            throw new PortionProcessingError(
+              code,
+              'service_unavailable',
+              'storage',
+              undefined,
+              true,
+            );
+          }
+          const winner = await readPreClaimState();
+          return winner?.status === 'needs_review' ? checkReady(winner) : (winner ?? interrupted);
+        }
       } else if (input.claimEtag) {
         if (current.etag !== input.claimEtag || current.value.phase === 'executing') {
           return current.value;
@@ -641,6 +679,7 @@ export async function processPrivateDishPhoto(input: {
         'storage',
         failure.upstreamStatus,
         true,
+        Math.ceil(PENDING_PORTION_TTL_MS / 1000),
       );
     }
     throw failure;
