@@ -32,9 +32,10 @@ def generate_candidate(label, *, provider=None):
             raise ValueError("Expected a bounded square PNG/WebP")
         with picture.convert("RGBA") as candidate:
             if candidate.getchannel("A").getextrema() == (255, 255):
-                from .cutout import automatic_mask
+                from .cutout import ICON_MODEL, automatic_mask
                 # The provider can take 120 s. Leave time within the API's 150 s deadline.
-                mask_bytes, _ = automatic_mask(candidate, timeout=20)
+                # Keep ingredient icons on the lightweight u2netp path (no dish-plate refinement).
+                mask_bytes, _ = automatic_mask(candidate, timeout=20, model=ICON_MODEL, refine=False)
                 with Image.open(io.BytesIO(mask_bytes)) as mask:
                     candidate.putalpha(mask)
             with io.BytesIO() as output:
