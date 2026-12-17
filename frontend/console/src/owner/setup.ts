@@ -102,7 +102,18 @@ function statusOf(id: StepId, state: StepState): StepView['status'] {
   if (id === 'details' && state === 'done') return { text: 'Verified', tone: 'success' };
   if (id === 'menu' && state === 'done') return { text: 'Added', tone: 'success' };
   if (id === 'publish' && state === 'current') return { text: 'Not published', tone: 'warning' };
+  if (id === 'publish' && state === 'done') return { text: 'Published', tone: 'success' };
   return null;
+}
+
+/** Step 3 text follows the publish state; the other steps keep one description (LT-10). */
+const PUBLISH_DESCRIPTION: Partial<Record<StepState, string>> = {
+  done: 'Your menu is published. Change it from the Menu page.',
+  current: 'Ready to publish. Nothing is published unless you choose to.',
+};
+
+function descriptionOf(id: StepId, state: StepState): string {
+  return (id === 'publish' ? PUBLISH_DESCRIPTION[state] : undefined) ?? STEP_TEXT[id].description;
 }
 
 function lockedReasonOf(setup: OwnerSetup): string {
@@ -129,7 +140,7 @@ export function setupSteps(setup: OwnerSetup): StepView[] {
       id,
       number: (index + 1) as StepView['number'],
       title: text.title,
-      description: text.description,
+      description: descriptionOf(id, state),
       state,
       status: statusOf(id, state),
       action: actionOf(id, state),
