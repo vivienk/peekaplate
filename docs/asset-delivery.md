@@ -176,7 +176,7 @@ acceptable substitute.
 See the pull request body for the exact commands, results and limits. The
 harness was exercised in Chromium at a 390×844 viewport with a device pixel
 ratio of 3: layers loaded, the fallback stayed visible, pointer and keyboard
-movement stayed within ±5°, `Home` reset the movement, reduced motion applied
+movement stayed within ±3°, `Home` reset the movement, reduced motion applied
 no transform, a deleted layer produced `layer_load_failed` with the T0 photo
 still visible, a missing manifest produced one retry, and a missing fallback
 produced `fallback_load_failed`. Those are local measurements, not a phone
@@ -217,7 +217,7 @@ Invalid masks, tampered T0 data, missing provenance and over-budget artifacts fa
 without publishing an output bundle. Identical runs refuse to overwrite output.
 Every bundle remains `needs_review` and `publication.eligible=false`.
 
-The page offers PNG downloads, original comparison, bounded +/-3 degree pointer
+The page offers PNG downloads, original comparison, bounded +/-5 degree pointer
 and keyboard tilt, horizontal touch dragging, vertical scroll cooperation and a
 smooth return on pointer exit/touch release. Reduce Motion applies immediately.
 This is a single-card depth illusion, not reconstructed geometry or a production
