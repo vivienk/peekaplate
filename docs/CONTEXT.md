@@ -530,12 +530,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "df28a7e5a38dd6fd4f0548d56f5f3556dc42e904ef7ecab6b525743069bce8c1"
+      "sourceFingerprint": "b7b8440a9e0b9b08a418d4983a83407dcaa696ee7d5631c1a49ebd58e8518dd2"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use first eligible event; batch freshness stays unknown without queue-drain watermarks. Owner AI requires checked fresh report references. CI checks templates. Operator supplies isolated production binding. Portion-only deploy requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys, verify layers and preserve legacy reads. Tenant ingredient art uses current corrections and approves only verified public labels. Private previews preserve accepted state, hide staging IDs until first save, select automatic references explicitly, persist typed failures and enqueue background runs on PORTION_QUEUE (max_retries: 0, 202). Approval/export require active saved photo. One scoped recovery shares the gateway.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use first eligible event; batch freshness stays unknown without queue-drain watermarks. Owner AI requires checked fresh report references. CI checks templates. Operator supplies isolated production binding. Portion-only deploy requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys, verify layers and preserve legacy reads. Tenant ingredient art uses current corrections and approves only verified public labels. Private previews preserve accepted state, hide staging IDs until first save, select automatic references explicitly, persist typed failures and queue background runs on PORTION_QUEUE (202, atomic dequeue claim, separate leases, redacted logs). Approval/export require active saved photo. One scoped recovery shares the gateway.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -839,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "d7da76bfb633bfd305c8bb3fec08087942b4ac8e92d947f376949b55f3375167"
+      "sourceFingerprint": "a25a8254aecde367c95647a19085ebf4b9b2bf58f2c48a712f668d2ad0e6b647"
     },
     {
       "id": "database",
@@ -1256,7 +1256,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "processing"
       ],
-      "sourceFingerprint": "3b6b3fa3a2668cfd99424398ef908cfd2af93d8f53c511bb8cd3f979dbb14dca"
+      "sourceFingerprint": "40ed7169f4ee41b18fd08f6e289448b09db70964e60f1d51d4eb0ec1eccfc5ef"
     }
   ],
   "handoffs": [
@@ -1383,12 +1383,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
     },
     {
-      "date": "2026-12-16",
+      "date": "2026-12-17",
       "modules": [
         "backend",
         "console"
       ],
-      "summary": "LT-05 (#354) moves 2.5D portion generation off ctx.waitUntil onto dedicated Cloudflare Queue PORTION_QUEUE (max_batch_size: 1, max_retries: 0). POST .../portion claims the pending marker, enqueues PortionQueueMessage with claimEtag, and returns 202 processing (marking service_unavailable if enqueue fails); handlePortionQueueBatch runs processPrivateDishPhoto and always acks. Console pollPortionReview polls GET .../portion every 3s up to PORTION_TIMEOUT_MS with AbortController cleanup, verified by unit and E2E tests.",
+      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, and executing leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and marks queued; handlePortionQueueBatch atomically claims executing at dequeue (starting the 360s execution lease so duplicate deliveries run once and delayed delivery is not interrupted), retries pre-claim transient storage errors, and logs only allowlisted stage/reason/upstreamStatus fields. Console pollPortionReview polls every 3s with AbortController cleanup and tracks accepted reference=generated runs on reopen even with a saved alternate photo.",
       "files": [
         "backend/src/index.ts",
         "backend/src/owner-menu-routes.ts",

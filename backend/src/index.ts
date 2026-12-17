@@ -134,7 +134,12 @@ import {
 } from './owner-insight-actions';
 import { assertManualDraftReady, resolveApprovedAlternatePhoto } from './owner-menu';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
-import { type PortionQueueMessage, processPrivateDishPhoto } from './owner-portion-preview';
+import {
+  PortionProcessingError,
+  type PortionQueueMessage,
+  portionFailureLog,
+  processPrivateDishPhoto,
+} from './owner-portion-preview';
 import {
   PREPARED_ASSET_PATH,
   PREPARED_BUNDLE_PATH,
@@ -2784,8 +2789,18 @@ export async function handlePortionQueueBatch(
 ) {
   const bucket = env.INGESTION_REPORTS_BUCKET;
   for (const msg of batch.messages) {
+    let shouldRetry = false;
     try {
-      if (!bucket) continue;
+      if (!bucket) {
+        shouldRetry = true;
+        throw new PortionProcessingError(
+          'storage_unavailable',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
       const body = msg.body;
       await processPrivateDishPhoto({
         env,
@@ -2798,17 +2813,21 @@ export async function handlePortionQueueBatch(
         sourceSize: body.sourceSize,
         composition: body.composition,
         claimEtag: body.claimEtag,
+        dispatchId: body.dispatchId,
       });
     } catch (error) {
-      console.error('portion_queue_message_failed', {
-        venueId: msg.body?.venueId,
-        draftId: msg.body?.draftId,
-        photoId: msg.body?.photoId,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      if (error instanceof PortionProcessingError && error.beforeClaim) {
+        shouldRetry = true;
+      }
+      // Allowlisted labels only: no identities, URLs, provider text or raw error messages.
+      console.error(portionFailureLog(error, 'portion_queue_failed'));
     } finally {
       try {
-        msg.ack();
+        if (shouldRetry) {
+          msg.retry();
+        } else {
+          msg.ack();
+        }
       } catch {}
     }
   }

@@ -62,17 +62,26 @@ export type PrivatePreview = {
 };
 
 /** Marker for a generation in flight; never a reviewable or publishable record. */
+export type PortionProgressPhase = 'dispatching' | 'queued' | 'executing';
+
 export type PortionProgress = {
   status: 'processing';
   photo_sha256: string;
   dish_id: string;
   draft_revision_id: string;
   started_at: string;
+  phase?: PortionProgressPhase;
+  dispatch_id?: string;
+  execution_started_at?: string;
 };
 // Covers the 320s processor-stage deadline plus 40s headroom for R2 source reads and
-// post-processor writes. An older marker without a terminal record means the run was
-// cut off (browser-tab durability is tracked separately).
+// post-processor writes. Starts when execution is claimed by the consumer (or inline runner).
 export const PENDING_PORTION_TTL_MS = 360_000;
+// Short handoff window while POST .../portion is calling PORTION_QUEUE.send().
+// If the send never completes, the marker expires quickly so retries can recover.
+export const DISPATCH_PORTION_TTL_MS = 30_000;
+// Separate queue wait window so delayed delivery does not eat into the execution lease.
+export const QUEUED_PORTION_TTL_MS = 900_000;
 
 /** A hard failure with an allowlisted owner-facing reason and a safe stage label. */
 export class PortionProcessingError extends Error {
@@ -81,15 +90,38 @@ export class PortionProcessingError extends Error {
     readonly reason: PortionFailureReason,
     readonly stage: 'config' | 'source' | 'processor' | 'validation' | 'storage',
     readonly upstreamStatus?: number,
+    readonly beforeClaim = false,
   ) {
     super(code);
   }
 }
 
+/** Allowlisted diagnostic payload: no identities, URLs, provider text or raw error messages. */
+export function portionFailureLog(error: unknown, event = 'portion_failed') {
+  const failure =
+    error instanceof PortionProcessingError
+      ? error
+      : new PortionProcessingError('unexpected', 'processing_failed', 'storage');
+  return JSON.stringify({
+    event,
+    stage: failure.stage,
+    reason: failure.reason,
+    upstreamStatus: failure.upstreamStatus ?? null,
+  });
+}
+
 // A single conditional record holds the active claim or its result. An old worker
 // cannot delete or overwrite a replacement claim while completing its own run.
 function processingFresh(progress: PortionProgress) {
-  return Date.now() - Date.parse(progress.started_at) < PENDING_PORTION_TTL_MS;
+  const now = Date.now();
+  if (progress.phase === 'dispatching') {
+    return now - Date.parse(progress.started_at) < DISPATCH_PORTION_TTL_MS;
+  }
+  if (progress.phase === 'queued') {
+    return now - Date.parse(progress.started_at) < QUEUED_PORTION_TTL_MS;
+  }
+  const leaseStart = progress.execution_started_at ?? progress.started_at;
+  return now - Date.parse(leaseStart) < PENDING_PORTION_TTL_MS;
 }
 
 export async function readPortionState(
@@ -160,7 +192,15 @@ async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
     throw new Error('invalid_record');
   }
   if (record.status === 'processing') {
-    if (bytes.byteLength > 2000 || !Number.isFinite(Date.parse(record.started_at)))
+    if (
+      bytes.byteLength > 2000 ||
+      !Number.isFinite(Date.parse(record.started_at)) ||
+      (record.phase !== undefined &&
+        !['dispatching', 'queued', 'executing'].includes(record.phase)) ||
+      (record.dispatch_id !== undefined && !id.test(record.dispatch_id)) ||
+      (record.execution_started_at !== undefined &&
+        !Number.isFinite(Date.parse(record.execution_started_at)))
+    )
       throw new Error('invalid_record');
     return { value: record, etag: item.etag };
   }
@@ -259,6 +299,7 @@ export type PortionQueueMessage = {
   sourceSize: number;
   composition?: PortionCompositionInput | undefined;
   claimEtag?: string | undefined;
+  dispatchId?: string | undefined;
 };
 
 function checkReadyPortion(prior: PrivatePreview, composition?: PortionCompositionInput) {
@@ -279,8 +320,13 @@ export async function claimPrivateDishPhoto(input: {
   photoId: string;
   sourceHash: string;
   composition?: PortionCompositionInput | undefined;
-}): Promise<{ record: PrivatePreview | PortionProgress; claimEtag: string | null }> {
-  const { bucket, venueId, draftId, photoId, sourceHash, composition } = input;
+  phase?: 'dispatching' | 'executing';
+}): Promise<{
+  record: PrivatePreview | PortionProgress;
+  claimEtag: string | null;
+  dispatchId?: string;
+}> {
+  const { bucket, venueId, draftId, photoId, sourceHash, composition, phase = 'executing' } = input;
   const key = previewKey(
     venueId,
     draftId,
@@ -299,10 +345,15 @@ export async function claimPrivateDishPhoto(input: {
   }
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
   const markerKey = `${key}/record.json`;
+  const now = new Date().toISOString();
+  const dispatchId = phase === 'dispatching' ? crypto.randomUUID() : undefined;
   const progress: PortionProgress = {
     status: 'processing',
     ...identity,
-    started_at: new Date().toISOString(),
+    started_at: now,
+    ...(dispatchId
+      ? { phase: 'dispatching', dispatch_id: dispatchId }
+      : { phase: 'executing', execution_started_at: now }),
   };
   if (previous && !previous.etag) throw new Error('storage_unavailable');
   const claim = await bucket.put(markerKey, JSON.stringify(progress), {
@@ -326,7 +377,39 @@ export async function claimPrivateDishPhoto(input: {
     !claim.etag
   )
     throw new Error('storage_unavailable');
-  return { record: progress, claimEtag: claim.etag };
+  return {
+    record: progress,
+    claimEtag: claim.etag,
+    ...(dispatchId ? { dispatchId } : {}),
+  };
+}
+
+export async function markPrivateDishPhotoQueued(input: {
+  bucket: Bucket;
+  venueId: string;
+  draftId: string;
+  photoId: string;
+  sourceHash: string;
+  composition?: PortionCompositionInput | undefined;
+  claimEtag: string;
+  progress: PortionProgress;
+}): Promise<PortionProgress> {
+  const key = previewKey(
+    input.venueId,
+    input.draftId,
+    input.photoId,
+    input.sourceHash,
+    input.composition,
+    input.composition?.requireGeneratedAngle ? 3 : 2,
+  );
+  const queued: PortionProgress = {
+    ...input.progress,
+    phase: 'queued',
+  };
+  await input.bucket.put(`${key}/record.json`, JSON.stringify(queued), {
+    onlyIf: { etagMatches: input.claimEtag },
+  });
+  return queued;
 }
 
 export async function failClaimedPrivateDishPhoto(input: {
@@ -372,6 +455,7 @@ export async function processPrivateDishPhoto(input: {
   sourceSize: number;
   composition?: PortionCompositionInput | undefined;
   claimEtag?: string | undefined;
+  dispatchId?: string | undefined;
   busyRetryDelaysMs?: readonly number[];
 }): Promise<PrivatePreview | PortionProgress> {
   const {
@@ -398,11 +482,100 @@ export async function processPrivateDishPhoto(input: {
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
   const markerKey = `${key}/record.json`;
   let claimEtag: string;
-  if (input.claimEtag) {
-    const current = await readPreviewSlot(bucket, key);
-    if (current?.value.status === 'needs_review') return checkReady(current.value);
-    if (current?.etag !== input.claimEtag) throw new Error('processing_interrupted');
-    claimEtag = input.claimEtag;
+  if (input.dispatchId || input.claimEtag) {
+    // Queue consumer path: atomically claim execution at dequeue so duplicate/concurrent
+    // deliveries never run the processor twice, and start the execution lease now.
+    let claimedEtag: string | null = null;
+    for (let claimAttempt = 0; claimAttempt < 2; claimAttempt += 1) {
+      let current: Awaited<ReturnType<typeof readPreviewSlot>>;
+      try {
+        current = await readPreviewSlot(bucket, key);
+      } catch (readError) {
+        const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+        if (code === 'invalid_record' || code === 'invalid_private_portion') {
+          throw new PortionProcessingError(code, 'processing_failed', 'storage');
+        }
+        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+      }
+      if (current?.value.status === 'needs_review') return checkReady(current.value);
+      if (!current || current.value.status !== 'processing') {
+        return (
+          current?.value ?? {
+            status: 'failed',
+            ...identity,
+            failureReason: 'processing_interrupted',
+          }
+        );
+      }
+      if (input.dispatchId) {
+        if (current.value.dispatch_id !== input.dispatchId) return current.value;
+        if (current.value.phase === 'executing') return current.value;
+      } else if (input.claimEtag) {
+        if (current.etag !== input.claimEtag || current.value.phase === 'executing') {
+          return current.value;
+        }
+      }
+      if (!current.etag) {
+        throw new PortionProcessingError(
+          'storage_unavailable',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
+      const executing: PortionProgress = {
+        ...current.value,
+        phase: 'executing',
+        execution_started_at: new Date().toISOString(),
+      };
+      let claimed: Awaited<ReturnType<Bucket['put']>>;
+      try {
+        claimed = await bucket.put(markerKey, JSON.stringify(executing), {
+          onlyIf: { etagMatches: current.etag },
+        });
+      } catch (putError) {
+        const code = putError instanceof Error ? putError.message : 'storage_unavailable';
+        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+      }
+      if (claimed === null) {
+        // Either a concurrent delivery won the execution claim, or the producer just
+        // transitioned dispatching -> queued. Re-read once if we observed dispatching.
+        if (input.dispatchId && current.value.phase === 'dispatching' && claimAttempt === 0) {
+          continue;
+        }
+        const winner = await readPortionState(bucket, key);
+        return winner?.status === 'needs_review' ? checkReady(winner) : (winner ?? executing);
+      }
+      if (
+        !claimed ||
+        typeof claimed !== 'object' ||
+        !('etag' in claimed) ||
+        typeof claimed.etag !== 'string' ||
+        !claimed.etag
+      ) {
+        throw new PortionProcessingError(
+          'storage_unavailable',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
+      claimedEtag = claimed.etag;
+      break;
+    }
+    if (!claimedEtag) {
+      const winner = await readPortionState(bucket, key);
+      return (
+        winner ?? {
+          status: 'failed',
+          ...identity,
+          failureReason: 'processing_interrupted',
+        }
+      );
+    }
+    claimEtag = claimedEtag;
   } else {
     const claimed = await claimPrivateDishPhoto({
       bucket,
@@ -411,6 +584,7 @@ export async function processPrivateDishPhoto(input: {
       photoId,
       sourceHash,
       composition,
+      phase: 'executing',
     });
     if (!claimed.claimEtag) return claimed.record;
     claimEtag = claimed.claimEtag;

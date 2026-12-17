@@ -274,19 +274,26 @@ without being cut off by `ctx.waitUntil`:
   `backend/wrangler.jsonc`) and `peekaplate-production-portion-generation`
   (production, in `backend/wrangler.production.jsonc`).
 - **Consumer configuration:** `max_batch_size: 1`, `max_batch_timeout: 1`, and
-  `max_retries: 0`. Retries are disabled at the queue layer because 2.5D
-  generation invokes budgeted external angle/portion services; failed runs
-  persist a typed failure record and require an explicit owner retry rather than
-  automatic queue redelivery.
+  `max_retries: 2`. Post-claim processing failures persist a typed terminal failure
+  record and acknowledge (`msg.ack()`), and duplicate deliveries are blocked by the
+  atomic dequeue execution claim, so retries only redeliver pre-claim transient
+  storage failures before the external processor is invoked.
 - **Request and claim flow:** `POST /venues/:venueId/drafts/:draftId/photos/:photoId/portion`
-  conditionally claims the pending marker via `claimPrivateDishPhoto`, enqueues a
-  `PortionQueueMessage` (carrying `claimEtag` and composition metadata) on
-  `PORTION_QUEUE`, and responds immediately with `202` and
-  `{ portionReview: { status: 'processing', ... } }`. If enqueueing fails, the
-  claimed marker is marked `service_unavailable` via `failClaimedPrivateDishPhoto`.
+  conditionally claims a short-TTL `dispatching` marker with a `dispatch_id` via
+  `claimPrivateDishPhoto`, enqueues a `PortionQueueMessage` on `PORTION_QUEUE`,
+  transitions the marker to `queued` via `markPrivateDishPhotoQueued`, and responds
+  with `202` `{ portionReview: { status: 'processing', ... } }`. Concurrent POSTs
+  while a dispatch is still in flight receive `503` instead of `202`, failed sends
+  mark `service_unavailable` via `failClaimedPrivateDishPhoto`, and stalled
+  dispatches expire after `DISPATCH_PORTION_TTL_MS` (30s).
 - **Consumer and polling:** `handlePortionQueueBatch` executes
-  `processPrivateDishPhoto` using the claimed `claimEtag` and always acknowledges
-  the message (`msg.ack()`). The owner console polls `GET .../portion` every 3s
-  (bounded by `PORTION_TIMEOUT_MS` and cancelled cleanly via `AbortController`
-  on unmount or navigation) until the preview transitions to `needs_review` or a
-  terminal failure.
+  `processPrivateDishPhoto`, which atomically transitions `queued`/`dispatching` to
+  `executing` at dequeue and starts the `PENDING_PORTION_TTL_MS` (360s) execution
+  lease from `execution_started_at` (so queue delay does not count against
+  processing). Pre-claim storage errors call `msg.retry()`; completion, duplicate
+  deliveries, and post-claim failures call `msg.ack()` and log allowlisted
+  `stage`/`reason`/`upstreamStatus` fields only. The owner console polls
+  `GET .../portion` every 3s (bounded by `PORTION_TIMEOUT_MS` and cancelled cleanly
+  via `AbortController` on unmount or navigation) and preserves tracking of an
+  accepted `reference=generated` run across close-and-reopen even when the saved
+  dish still has an alternate photo.

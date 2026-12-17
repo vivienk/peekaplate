@@ -47,7 +47,7 @@
         "queue": "peekaplate-production-portion-generation",
         "max_batch_size": 1,
         "max_batch_timeout": 1,
-        "max_retries": 0
+        "max_retries": 2
       }
     ]
   },

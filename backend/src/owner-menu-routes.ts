@@ -50,7 +50,9 @@ import {
   claimPrivateDishPhoto,
   exportApprovedPrivatePortion,
   failClaimedPrivateDishPhoto,
+  markPrivateDishPhotoQueued,
   PortionProcessingError,
+  portionFailureLog,
   portionHash,
   previewKey,
   privatePreviewImage,
@@ -390,6 +392,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
           photoId: scope.photoId,
           sourceHash: scope.photo.source_hash,
           composition,
+          phase: 'dispatching',
         });
         if (claimed.record.status !== 'processing') {
           const approval = await readPrivatePortionApproval(
@@ -405,40 +408,59 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
             },
           });
         }
-        if (claimed.claimEtag) {
-          try {
-            await c.env.PORTION_QUEUE.send({
-              venueId: scope.venue,
-              draftId: scope.draftId,
-              photoId: scope.photoId,
-              sourceKey: scope.photo.storage_key,
-              sourceHash: scope.photo.source_hash,
-              sourceSize: scope.photo.size_bytes,
-              composition,
-              claimEtag: claimed.claimEtag,
-            });
-          } catch (enqueueError) {
-            await failClaimedPrivateDishPhoto({
-              bucket: scope.bucket,
-              venueId: scope.venue,
-              draftId: scope.draftId,
-              photoId: scope.photoId,
-              sourceHash: scope.photo.source_hash,
-              composition,
-              claimEtag: claimed.claimEtag,
-              reason: 'service_unavailable',
-            }).catch(() => {});
+        if (!claimed.claimEtag) {
+          if (claimed.record.phase === 'dispatching') {
             throw new PortionProcessingError(
-              enqueueError instanceof Error ? enqueueError.message : 'portion_queue_unavailable',
+              'portion_dispatch_in_progress',
               'service_unavailable',
               'storage',
             );
           }
+          return c.json(
+            { portionReview: { ...claimed.record, reviewToken: null, approved: false } },
+            202,
+          );
         }
-        return c.json(
-          { portionReview: { ...claimed.record, reviewToken: null, approved: false } },
-          202,
-        );
+        try {
+          await c.env.PORTION_QUEUE.send({
+            venueId: scope.venue,
+            draftId: scope.draftId,
+            photoId: scope.photoId,
+            sourceKey: scope.photo.storage_key,
+            sourceHash: scope.photo.source_hash,
+            sourceSize: scope.photo.size_bytes,
+            composition,
+            claimEtag: claimed.claimEtag,
+            ...(claimed.dispatchId ? { dispatchId: claimed.dispatchId } : {}),
+          });
+        } catch (enqueueError) {
+          await failClaimedPrivateDishPhoto({
+            bucket: scope.bucket,
+            venueId: scope.venue,
+            draftId: scope.draftId,
+            photoId: scope.photoId,
+            sourceHash: scope.photo.source_hash,
+            composition,
+            claimEtag: claimed.claimEtag,
+            reason: 'service_unavailable',
+          }).catch(() => {});
+          throw new PortionProcessingError(
+            enqueueError instanceof Error ? enqueueError.message : 'portion_queue_unavailable',
+            'service_unavailable',
+            'storage',
+          );
+        }
+        const queued = await markPrivateDishPhotoQueued({
+          bucket: scope.bucket,
+          venueId: scope.venue,
+          draftId: scope.draftId,
+          photoId: scope.photoId,
+          sourceHash: scope.photo.source_hash,
+          composition,
+          claimEtag: claimed.claimEtag,
+          progress: claimed.record,
+        }).catch(() => claimed.record);
+        return c.json({ portionReview: { ...queued, reviewToken: null, approved: false } }, 202);
       }
       const pending = processPrivateDishPhoto({
         env: c.env,
@@ -475,14 +497,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
           ? error
           : new PortionProcessingError('unexpected', 'processing_failed', 'storage');
       // Allowlisted labels only: no identities, URLs, provider text or credentials.
-      console.error(
-        JSON.stringify({
-          event: 'portion_failed',
-          stage: failure.stage,
-          reason: failure.reason,
-          upstreamStatus: failure.upstreamStatus ?? null,
-        }),
-      );
+      console.error(portionFailureLog(failure, 'portion_failed'));
       return c.json(
         { error: 'portion_processing_unavailable', failureReason: failure.reason },
         failure.reason === 'processing_timeout' ? 504 : 503,

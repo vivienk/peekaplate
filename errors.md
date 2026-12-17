@@ -6921,3 +6921,17 @@ The real database lane passed all 246 integration tests and its local smoke chec
 ### 2026-12-11 — PR #285 review regression (resolved)
 
 The range test reproduced an export ignoring invalid dates. The export now uses the same reader and validation as the report. A dropped response body and a hidden CSV retry warning were reproduced in report-refresh.test.ts and owner-auth-provider.spec.ts. The focused suites pass after separating read errors from invalid JSON and separating the two status messages.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-17T09:15:48.535Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-17T09:17:13.858Z","exitCode":2}
+```
+
+### 2026-12-17 — LT-05 PR #373 review fixes lint/typecheck observations (resolved)
+
+Formatting in `backend/src/owner-menu-routes.ts` and `frontend/console/src/owner/OwnerMenuWorkspace.tsx`, plus `exactOptionalPropertyTypes` narrowing on `dispatchId` in `backend/src/owner-portion-preview.ts`, were fixed and verified with `pnpm check` (PASS).
