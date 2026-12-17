@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for 5m. Analytics shares date ranges per owner/restaurant. Chat preserves validated values, gaps and retry dates; KPIs preserve gaps. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry, requires a rendered token-bound surface, and shows recovery copy for 409 approval conflicts. Ingredient art runs in background; saved edits reopen read-only; review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link/QR and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs and shows last failure reason. Continue saves edits; reopen to approve photo-bound preview.",
+      "summary": "Console reuses auth, owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for 5m. Analytics shares date ranges per owner/restaurant. Chat preserves validated values, gaps and retry dates; KPIs preserve gaps. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry, requires a rendered token-bound surface, and shows recovery copy for 409 approval conflicts. Ingredient art runs in background; saved edits reopen read-only; review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link/QR and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs, shows last failure reason, and explains the photo-rights gate on Generate. Continue saves edits; reopen to approve photo-bound preview.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -530,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "377597c85beb406d1e20e009fc6ec0ee735c41de062f52d5c5788f5bdeeeab86"
+      "sourceFingerprint": "4564bf6f20cb1a8d7c43d9250aee56ec3b6579fd89f43e2f5740fb389392cb1b"
     },
     {
       "id": "backend",
@@ -839,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "23839dc9f6f4010843f58b0653419950a3b018b7bdb68fc0356d8b80f5aaec97"
+      "sourceFingerprint": "2ec59be7126961afb1da1b8d73fc1c6e26c89726a2bc847c2f3bd4ac65503cca"
     },
     {
       "id": "database",
@@ -1278,20 +1278,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-12-01",
       "modules": [
-        "backend"
-      ],
-      "summary": "Luna artwork and validation hops use Worker-supported manual redirect handling. Native workerd regression reproduces pre-network failure with redirect:error and verifies exact-byte storage plus rejection of provider and validator redirects.",
-      "files": [
-        "backend/src/ingredient-artwork-luna.ts",
-        "backend/src/ingredient-artwork-generation.ts",
-        "backend/src/ingredient-artwork-transport.test.ts",
-        "backend/src/ingredient-artwork.workerd-harness.ts"
-      ],
-      "next": "Deploy reviewed transport fix and reconcile failed reservations before a controlled live attempt. No retries, budgets, recipe facts or publication rules changed."
-    },
-    {
-      "date": "2026-12-01",
-      "modules": [
         "backend",
         "database"
       ],
@@ -1391,19 +1377,33 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Verify the affected workflow on the reviewed branch before release."
     },
     {
-      "date": "2026-12-16",
+      "date": "2026-12-15",
+      "modules": [
+        "console"
+      ],
+      "summary": "LT-11 links the disabled Generate button to a visible photo rights hint. Editor and browser tests verify that confirming rights removes the hint and accessible description and enables generation when ready.",
+      "files": [
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "frontend/console/src/owner-menu/DishEditor.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-17",
       "modules": [
         "backend",
         "console"
       ],
-      "summary": "LT-12 (#351): Portion approval route maps stale_portion_review, surface_review_required, and portion_not_ready to 409 with explicit error codes and unexpected failures to 503 portion_processing_unavailable. OwnerMenuWorkspace maps those 409 codes to actionable recovery messages in the portion review panel while letting other errors propagate.",
+      "summary": "LT-12 (#351): Portion approval route maps stale_portion_review, surface_review_required, and portion_not_ready to 409, maps both initial R2 preview-key lookup and approval storage failures to 503 portion_processing_unavailable, and preserves auth/scope/input errors. Live workspace test verifies 409 surface_review_required renders in the 2.5D card without triggering the save-conflict banner.",
       "files": [
         "backend/src/owner-menu-routes.ts",
         "backend/src/owner-portion-preview.test.ts",
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner/approve-portion-error.test.tsx"
+        "frontend/console/src/owner/approve-portion-error.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
       ],
-      "next": "Review and merge LT-12 (#351) after CI passes."
+      "next": "Re-review and merge LT-12 (#351) after CI passes."
     }
   ]
 }
