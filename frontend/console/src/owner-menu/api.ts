@@ -320,13 +320,11 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
   ): Promise<T> {
     const isAborted = () => Boolean(options.signal?.aborted || init.signal?.aborted);
     if (isAborted()) throw new OwnerMenuApiError(0, 'aborted');
-    const token = await options.getToken();
-    if (isAborted()) throw new OwnerMenuApiError(0, 'aborted');
-    if (!token) throw new OwnerMenuApiError(401, 'unauthorized');
     const limit =
       init.timeoutMs ??
       (init.upload ? (options.uploadTimeoutMs ?? 120_000) : (options.timeoutMs ?? 30_000));
     if (limit <= 0) throw new OwnerMenuApiError(0, 'timeout');
+    const deadline = Date.now() + limit;
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -340,6 +338,33 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
     let response: Response;
     let body: unknown = null;
     try {
+      const rawToken = options.getToken();
+      const token =
+        rawToken && typeof (rawToken as PromiseLike<string | null>).then === 'function'
+          ? await new Promise<string | null>((resolve, reject) => {
+              if (requestSignal.aborted) {
+                reject(new OwnerMenuApiError(0, timedOut ? 'timeout' : 'aborted'));
+                return;
+              }
+              const onAbort = () => {
+                reject(new OwnerMenuApiError(0, timedOut ? 'timeout' : 'aborted'));
+              };
+              requestSignal.addEventListener('abort', onAbort, { once: true });
+              (rawToken as PromiseLike<string | null>).then(
+                (value) => {
+                  requestSignal.removeEventListener('abort', onAbort);
+                  resolve(value);
+                },
+                (err) => {
+                  requestSignal.removeEventListener('abort', onAbort);
+                  reject(err);
+                },
+              );
+            })
+          : rawToken;
+      if (timedOut || deadline - Date.now() <= 0) throw new OwnerMenuApiError(0, 'timeout');
+      if (isAborted()) throw new OwnerMenuApiError(0, 'aborted');
+      if (!token) throw new OwnerMenuApiError(401, 'unauthorized');
       try {
         response = await send(url, {
           method: init.method,

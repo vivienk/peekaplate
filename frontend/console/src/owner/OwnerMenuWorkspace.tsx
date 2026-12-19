@@ -200,13 +200,18 @@ export async function resolveReopenedPortionRead<T extends ReopenedPortionCandid
       throw alternateResult.reason;
     }
     if (generated) {
+      if (!alternate) {
+        return { first: generated, automaticReference: true };
+      }
       const generatedTs = portionOrderTimestamp(generated);
       const alternateTs = portionOrderTimestamp(alternate);
-      const generatedIsNewer =
-        !alternate ||
-        (generated.status === 'processing' && alternate.status !== 'processing') ||
-        (Number.isFinite(generatedTs) &&
-          (!Number.isFinite(alternateTs) || generatedTs > alternateTs));
+      const hasBothTimestamps = Number.isFinite(generatedTs) && Number.isFinite(alternateTs);
+      const generatedIsNewer = hasBothTimestamps
+        ? generatedTs !== alternateTs
+          ? generatedTs > alternateTs
+          : generated.status === 'processing' && alternate.status !== 'processing'
+        : (generated.status === 'processing' && alternate.status !== 'processing') ||
+          (Number.isFinite(generatedTs) && !Number.isFinite(alternateTs));
       if (generatedIsNewer) {
         return { first: generated, automaticReference: true };
       }
@@ -1675,6 +1680,25 @@ export function OwnerMenuWorkspace({
           onGeneratePortion={() => {
             void generatePortion();
           }}
+          {...(portionReview?.status === 'needs_review' &&
+          portionReview.automaticReference === true &&
+          !portionReview.approved &&
+          Boolean(editing.form.alternatePhoto)
+            ? {
+                onUseGeneratedPortion: () => {
+                  if (busy) return;
+                  setPortionRequest(null);
+                  setEditing((latest) =>
+                    latest && latest.id === editing.id && latest.form.alternatePhoto
+                      ? {
+                          ...latest,
+                          form: { ...latest.form, alternatePhoto: null },
+                        }
+                      : latest,
+                  );
+                },
+              }
+            : {})}
           onApprovePortion={() => {
             const id = editing.id;
             const photoId = editing.form.photoId;

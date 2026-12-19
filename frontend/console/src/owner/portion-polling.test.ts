@@ -369,6 +369,80 @@ describe('portion 202 acceptance and polling', () => {
       automaticReference: true,
     });
 
+    // Older processing generated run (09:00) must not override a newer completed alternate run (09:01).
+    const olderProcessingVsNewerCompleted = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'processing',
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            }
+          : {
+              status: 'needs_review',
+              reviewToken: OLD_ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:01:00.000Z',
+            },
+    });
+    expect(olderProcessingVsNewerCompleted).toEqual({
+      first: {
+        status: 'needs_review',
+        reviewToken: OLD_ALT_TOKEN,
+        acceptedAt: '2026-12-17T09:01:00.000Z',
+      },
+      automaticReference: false,
+    });
+
+    // Older processing generated run (09:00) must not override a newer failed alternate run (09:01).
+    const olderProcessingVsNewerFailed = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'processing',
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            }
+          : {
+              status: 'failed',
+              failureReason: 'processing_failed',
+              acceptedAt: '2026-12-17T09:01:00.000Z',
+            },
+    });
+    expect(olderProcessingVsNewerFailed).toEqual({
+      first: {
+        status: 'failed',
+        failureReason: 'processing_failed',
+        acceptedAt: '2026-12-17T09:01:00.000Z',
+      },
+      automaticReference: false,
+    });
+
+    // Only when timestamps are equal or absent does processing act as the tie-breaker.
+    const equalTimestampTieBreak = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'processing',
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            }
+          : {
+              status: 'needs_review',
+              reviewToken: OLD_ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            },
+    });
+    expect(equalTimestampTieBreak).toEqual({
+      first: {
+        status: 'processing',
+        acceptedAt: '2026-12-17T09:00:00.000Z',
+      },
+      automaticReference: true,
+    });
+
     // When saved alternate preview is newer than an older generated run, keep the alternate.
     const keptAlternate = await resolveReopenedPortionRead({
       savedAlternate: true,

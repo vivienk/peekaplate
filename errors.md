@@ -6949,3 +6949,12 @@ Formatting in `backend/src/owner-menu-routes.ts` and `frontend/console/src/owner
 ### 2026-12-19 — LT-05 PR #373 follow-up typecheck observations (resolved)
 
 Explicitly typed `initialProcessing` in `frontend/console/src/owner/portion-polling.test.ts` as `Awaited<ReturnType<typeof client.readDraftPortion>>` so `pollPortionReview` infers the full `readDraftPortion` union return type. Verified with `pnpm check && pnpm verify build` (PASS).
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-19T07:24:26.006Z","exitCode":1}
+```
+
+### 2026-12-19 — LT-05 PR #373 review-fix lint observation (resolved)
+
+Wrapped the long `getByRole` call in the new `tests/e2e/owner-workspace.spec.ts` test to match Biome formatting. Verified with `pnpm check && pnpm verify build` (PASS).

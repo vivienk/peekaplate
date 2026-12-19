@@ -692,6 +692,40 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     );
   });
 
+  it('exposes an explicit owner action to switch from a saved alternatePhoto to a ready generated preview', () => {
+    captured.buttons = [];
+    const onUseGeneratedPortion = vi.fn();
+    const alternatePhoto = {
+      photoId: '00000000-0000-4000-8000-000000000222',
+      sourcePhotoId: calibrationPhotoId,
+    };
+    const value = {
+      ...emptyManualDish(),
+      name: 'Garden Soup',
+      photoId: calibrationPhotoId,
+      alternatePhoto,
+    };
+    const html = render({
+      value,
+      portionReview: {
+        status: 'needs_review',
+        previewUrl: 'blob:generated-preview',
+        approvalBlocked: true,
+      },
+      onApprovePortion: noop,
+      onUseGeneratedPortion,
+    });
+    expect(html).toContain('Use generated 2.5D preview');
+    expect(html).toContain(
+      'This dish still uses its saved alternate photo. Switch to this generated 2.5D preview, save the dish, then reopen to approve it.',
+    );
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>Approve 2\.5D preview<\/button>/);
+    const switchButton = captured.buttons.find((b) => b.children === 'Use generated 2.5D preview');
+    expect(switchButton).toBeDefined();
+    switchButton!.onClick?.({} as never);
+    expect(onUseGeneratedPortion).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the ingredient-name suggestions when the AI check fails', async () => {
     captured.buttons = [];
     const onChange = vi.fn();

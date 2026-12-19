@@ -698,4 +698,31 @@ describe('2.5D progress and persisted failure reasons', () => {
     await expect(workspaceRead).resolves.toMatchObject({ code: 'aborted' });
     vi.useRealTimers();
   });
+
+  it('starts the request deadline timer before async token retrieval and skips fetch if expired', async () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.fn<typeof fetch>();
+    const api = createOwnerMenuClient({
+      baseUrl: ['https:', '', 'peekaplate-api-staging.vxkong.workers.dev'].join('/'),
+      getToken: () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => resolve('delayed-token'), 2_000);
+        }),
+      fetch: fetchSpy,
+      timeoutMs: 30_000,
+    });
+
+    const pending = api
+      .readDraftPortion(VENUE, JOB, JOB, false, { timeoutMs: 1_000 })
+      .catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(pending).resolves.toMatchObject({ code: 'timeout', isRetryable: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Even after the delayed token resolves later, fetch is never invoked.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 });
