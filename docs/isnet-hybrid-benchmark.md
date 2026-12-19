@@ -28,10 +28,10 @@ limits (`0.5` vCPU, `4 GiB` RAM, no swap).
 
 ## Built Image & Verified Model Checksums
 
-Built from `processing/Dockerfile` with `docker build -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/`:
+Built from `processing/Dockerfile` at commit `01d4d2101650559a31f87d3ca8cd5356a3f6269d` with `docker build -t peekaplate-processing:isnet-hybrid-final -f processing/Dockerfile processing/`:
 
-- **Image ID / Digest:** `sha256:b9bee379e1fbeaf7c55ad2988f99348c63a8531c5971cd714fec2a9a608d5a80`
-- **Image Size:** `1,945,061,399` bytes (~`1.81 GiB`)
+- **Image ID / Digest:** `sha256:427593d0951a60b1f8f558c308a8c97c1dc7fc9f6123342be33522504a481e73`
+- **Image Size:** `1,945,083,123` bytes (~`1.81 GiB`)
 
 `processing/Dockerfile` fails closed during image build (`sha256sum -c -` and
 Python SHA-256 assertion for depth) if any baked model deviates from its pinned
@@ -83,10 +83,10 @@ Inputs (kept outside Git in private scratch storage):
 | Metric | Run 1 | Run 2 (diagnostic repeat) |
 | --- | --- | --- |
 | Concurrency | `2` (simultaneous full pipeline) | `2` (simultaneous full pipeline) |
-| Total wall time | `62.726 s` | `47.832 s` |
-| `wagyu-smash-burger.jpg` wall time | `62.725 s` | `47.831 s` |
-| `seared-salmon-risotto.jpg` wall time | `61.999 s` | `47.100 s` |
-| Peak cgroup memory (`memory.peak`) | `2,291,548,160 B` (`2,185.39 MiB` / `2.13 GiB`) | `2,354,483,200 B` (`2,245.41 MiB` / `2.19 GiB`) |
+| Total wall time | `48.812 s` | `48.697 s` |
+| `wagyu-smash-burger.jpg` wall time | `48.811 s` | `48.696 s` |
+| `seared-salmon-risotto.jpg` wall time | `48.209 s` | `48.080 s` |
+| Peak cgroup memory (`memory.peak`) | `2,292,305,920 B` (`2,186.11 MiB` / `2.13 GiB`) | `2,338,557,952 B` (`2,230.22 MiB` / `2.18 GiB`) |
 | Container memory limit (`memory.max`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) |
 | OOM / max events (`memory.events`) | `oom=0`, `oom_kill=0`, `max=0` | `oom=0`, `oom_kill=0`, `max=0` |
 | Exit code / preview status | Exit `0`; both `status="ready"` | Exit `0`; both `status="ready"` |
@@ -97,8 +97,8 @@ Inputs (kept outside Git in private scratch storage):
 ### Conclusion & Memory Headroom
 
 Both passes completed with **0 OOM kills** and **both previews `ready`**, peaking
-at `2,245.41 MiB` (~`2.19 GiB`, ~`54.8%` of the `4 GiB` `standard-1` ceiling,
-leaving ~`1.81 GiB` of headroom). Because two concurrent full-pipeline jobs fit
+at `2,230.22 MiB` (~`2.18 GiB`, ~`54.45%` of the `4 GiB` `standard-1` ceiling,
+leaving ~`1.82 GiB` of headroom). Because two concurrent full-pipeline jobs fit
 comfortably within `4 GiB`, `PROCESSING_SLOTS = 2` remains valid without adding
 an extra serialization semaphore in `cutout.py`.
 
