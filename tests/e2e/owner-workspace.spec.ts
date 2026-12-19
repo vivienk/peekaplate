@@ -6627,3 +6627,112 @@ test('LT-05: background 2.5D generation continues after navigating away and tran
   expect(generations).toBe(1);
   expect(pollsAfterGate).toBeGreaterThanOrEqual(1);
 });
+
+test('LT-05: reopening a dish with a saved alternate photo and saving text-only edits preserves alternatePhoto even with 404 alternate preview, failed generated history, and legacy localStorage marker', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const altPhotoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.photos.set(altPhotoId, image);
+  const alternatePhoto = { photoId: altPhotoId, sourcePhotoId: photoId };
+  const fields: OwnerDishFields = {
+    name: 'Fictional Roasted Carrots',
+    category: 'Sides',
+    description: 'Glazed carrots with thyme.',
+    priceAmount: '11.00',
+    priceCurrency: 'USD',
+    servingSize: '1',
+    servingCount: 1,
+    ingredients: { status: 'confirmed', items: ['carrots', 'thyme'] },
+    allergens: { status: 'confirmed', items: [] },
+    photoId,
+    alternatePhoto,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['carrots', 'thyme'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('reference') === 'generated') {
+        return route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            portionReview: {
+              status: 'failed',
+              failureReason: 'processing_failed',
+              dish_id: id,
+              draft_revision_id: photoId,
+              accepted_at: '2026-12-17T08:00:00.000Z',
+              updated_at: '2026-12-17T08:01:00.000Z',
+              reviewToken: null,
+              approved: false,
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404, headers, json: { error: 'not_found' } });
+    },
+  );
+
+  // Seed a stale legacy localStorage marker before signing in.
+  await page.addInitScript(
+    ({ venueId, draftId, sourcePhotoId }) => {
+      window.localStorage.setItem(
+        `peekaplate:portion-generated:${venueId}:${draftId}:${sourcePhotoId}`,
+        '1',
+      );
+    },
+    { venueId: venue.venueId, draftId: id, sourcePhotoId: photoId },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Roasted Carrots', exact: true }).click();
+  await expect(page.getByRole('region', { name: '2.5D preview', exact: true })).toContainText(
+    'Failed',
+  );
+
+  // Perform a text-only edit and save the draft.
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Honey Roasted Carrots');
+  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByText('Draft saved.')).toBeVisible();
+
+  const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+  expect(savedFields.name).toBe('Fictional Honey Roasted Carrots');
+  expect(savedFields.alternatePhoto).toEqual(alternatePhoto);
+});

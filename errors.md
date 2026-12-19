@@ -6935,3 +6935,17 @@ The range test reproduced an export ignoring invalid dates. The export now uses 
 ### 2026-12-17 — LT-05 PR #373 review fixes lint/typecheck observations (resolved)
 
 Formatting in `backend/src/owner-menu-routes.ts` and `frontend/console/src/owner/OwnerMenuWorkspace.tsx`, plus `exactOptionalPropertyTypes` narrowing on `dispatchId` in `backend/src/owner-portion-preview.ts`, were fixed and verified with `pnpm check` (PASS).
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-19T07:06:20.957Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-19T07:07:43.671Z","exitCode":2}
+```
+
+### 2026-12-19 — LT-05 PR #373 follow-up typecheck observations (resolved)
+
+Explicitly typed `initialProcessing` in `frontend/console/src/owner/portion-polling.test.ts` as `Awaited<ReturnType<typeof client.readDraftPortion>>` so `pollPortionReview` infers the full `readDraftPortion` union return type. Verified with `pnpm check && pnpm verify build` (PASS).

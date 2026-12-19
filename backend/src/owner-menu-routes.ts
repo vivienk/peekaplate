@@ -443,6 +443,8 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
             composition,
             claimEtag: claimed.claimEtag,
             reason: 'service_unavailable',
+            dispatchId: claimed.dispatchId,
+            acceptedAt: claimed.record.started_at,
           }).catch(() => {});
           throw new PortionProcessingError(
             enqueueError instanceof Error ? enqueueError.message : 'portion_queue_unavailable',
@@ -450,7 +452,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
             'storage',
           );
         }
-        const queued = await markPrivateDishPhotoQueued({
+        const acked = await markPrivateDishPhotoQueued({
           bucket: scope.bucket,
           venueId: scope.venue,
           draftId: scope.draftId,
@@ -459,8 +461,18 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
           composition,
           claimEtag: claimed.claimEtag,
           progress: claimed.record,
-        }).catch(() => claimed.record);
-        return c.json({ portionReview: { ...queued, reviewToken: null, approved: false } }, 202);
+        });
+        if (acked.status !== 'processing') {
+          const approval = await readPrivatePortionApproval(scope.bucket, scope.key, acked);
+          return c.json({
+            portionReview: {
+              ...acked,
+              reviewToken: acked.portion ? portionHash(acked.portion) : null,
+              approved: Boolean(approval),
+            },
+          });
+        }
+        return c.json({ portionReview: { ...acked, reviewToken: null, approved: false } }, 202);
       }
       const pending = processPrivateDishPhoto({
         env: c.env,

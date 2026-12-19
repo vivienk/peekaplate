@@ -657,6 +657,41 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     );
   });
 
+  it('preserves a saved alternatePhoto on text-only edits even when a failed or blocked generated preview is shown', () => {
+    const onChange = vi.fn();
+    const alternatePhoto = {
+      photoId: '00000000-0000-4000-8000-000000000222',
+      sourcePhotoId: calibrationPhotoId,
+    };
+    const value = {
+      ...emptyManualDish(),
+      name: 'Garden Soup',
+      photoId: calibrationPhotoId,
+      alternatePhoto,
+    };
+    const html = render({
+      value,
+      onChange,
+      portionReview: {
+        status: 'needs_review',
+        previewUrl: 'blob:generated-preview',
+        approvalBlocked: true,
+      },
+      onApprovePortion: noop,
+    });
+    expect(html).toContain('Approve 2.5D preview');
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>Approve 2\.5D preview<\/button>/);
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, name: 'Garden Soup Revised' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Garden Soup Revised',
+        photoId: calibrationPhotoId,
+        alternatePhoto,
+      }),
+    );
+  });
+
   it('keeps the ingredient-name suggestions when the AI check fails', async () => {
     captured.buttons = [];
     const onChange = vi.fn();

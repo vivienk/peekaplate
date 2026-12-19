@@ -530,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "93d2c0fec4fd11f57c08172c1e00944370798b9e7a92ed39747e2523b91bce29"
+      "sourceFingerprint": "817accf0c01c5995838d49534d6b377acca7473f3fb6b402b4c02f2c85a6dc10"
     },
     {
       "id": "backend",
@@ -839,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c51968970f1d096c3ba7b068fb485f19742d526e538a74925b01f19accd9be92"
+      "sourceFingerprint": "a61e953424a47a99d5ac16b91081541157bfa86360b21335d570c152635448cd"
     },
     {
       "id": "database",
@@ -1256,7 +1256,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "processing"
       ],
-      "sourceFingerprint": "40ed7169f4ee41b18fd08f6e289448b09db70964e60f1d51d4eb0ec1eccfc5ef"
+      "sourceFingerprint": "8db6e60ef55d86f100b132662a9d9cb247de331dac79fe1ba4add2c4fe6b0a02"
     }
   ],
   "handoffs": [
@@ -1388,7 +1388,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, and executing leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and marks queued; handlePortionQueueBatch atomically claims executing at dequeue (starting the 360s execution lease so duplicate deliveries run once and delayed delivery is not interrupted), retries pre-claim transient storage errors, and logs only allowlisted stage/reason/upstreamStatus fields. Console pollPortionReview polls every 3s with AbortController cleanup and tracks accepted reference=generated runs on reopen even with a saved alternate photo.",
+      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, and executing leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (202 on confirmed queued/executing, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, preserves dispatch_id and accepted_at onto terminal records, starts the 360s execution lease at dequeue, retries pre-claim transient storage errors, and logs only allowlisted stage/reason/upstreamStatus fields. Console pollPortionReview forwards AbortSignal and remaining 340s budget to readDraftPortion, and reopen discovery is pure read-only (Promise.allSettled ordered by acceptedAt with updatedAt fallback) without auto-clearing saved alternatePhoto.",
       "files": [
         "backend/src/index.ts",
         "backend/src/owner-menu-routes.ts",
@@ -1398,6 +1398,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/wrangler.production.jsonc",
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "frontend/console/src/owner/portion-polling.test.ts",
+        "frontend/console/src/owner-menu/api.ts",
+        "frontend/console/src/owner-menu/api.test.ts",
+        "frontend/console/src/owner-menu/DishEditor.test.tsx",
         "tests/e2e/owner-workspace.spec.ts",
         "docs/asset-delivery.md"
       ],

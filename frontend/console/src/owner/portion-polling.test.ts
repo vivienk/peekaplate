@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createOwnerMenuClient, PORTION_TIMEOUT_MS } from '../owner-menu/api';
+import { createOwnerMenuClient, OwnerMenuApiError, PORTION_TIMEOUT_MS } from '../owner-menu/api';
 import {
-  clearAcceptedGeneratedPortion,
-  hasAcceptedGeneratedPortion,
-  markAcceptedGeneratedPortion,
   PORTION_POLL_INTERVAL_MS,
   PORTION_POLL_LIMIT_MS,
   pollPortionReview,
@@ -68,7 +65,7 @@ describe('portion 202 acceptance and polling', () => {
     const controller = new AbortController();
     const pending = pollPortionReview({
       first: accepted,
-      read: () => client.readDraftPortion(VENUE, DRAFT, PHOTO, true),
+      read: (options) => client.readDraftPortion(VENUE, DRAFT, PHOTO, true, options),
       onProcessing,
       signal: controller.signal,
     });
@@ -94,7 +91,12 @@ describe('portion 202 acceptance and polling', () => {
   it('resumes polling every 3s when reopening a dish already in processing state', async () => {
     vi.useFakeTimers();
     const read = vi
-      .fn<() => Promise<{ status: 'processing' | 'failed'; failureReason?: string } | null>>()
+      .fn<
+        (options: {
+          signal: AbortSignal;
+          timeoutMs: number;
+        }) => Promise<{ status: 'processing' | 'failed'; failureReason?: string } | null>
+      >()
       .mockResolvedValueOnce({ status: 'processing' })
       .mockResolvedValueOnce({ status: 'failed', failureReason: 'segmentation_timeout' });
     const onProcessing = vi.fn();
@@ -118,9 +120,19 @@ describe('portion 202 acceptance and polling', () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it('stops polling once the 340s ceiling is reached', async () => {
+  it('stops polling once the 340s ceiling is reached and bounds the final 339s GET to 1000ms', async () => {
     vi.useFakeTimers();
-    const read = vi.fn(async () => ({ status: 'processing' as const }));
+    const budgets: number[] = [];
+    const read = vi.fn(async (options: { signal: AbortSignal; timeoutMs: number }) => {
+      budgets.push(options.timeoutMs);
+      if (budgets.length === 113) {
+        // Hold the 339s GET open until its remaining 1000ms budget expires.
+        return await new Promise<{ status: 'processing' }>((_resolve, reject) => {
+          setTimeout(() => reject(new OwnerMenuApiError(0, 'timeout')), options.timeoutMs);
+        });
+      }
+      return { status: 'processing' as const };
+    });
     const controller = new AbortController();
 
     const pending = pollPortionReview({
@@ -131,14 +143,15 @@ describe('portion 202 acceptance and polling', () => {
 
     await vi.advanceTimersByTimeAsync(340_000);
     await expect(pending).resolves.toEqual({ status: 'processing' });
-    // 340_000 / 3_000 = 113 full 3s intervals + 1 final 1s wait to reach the 340s deadline.
-    expect(read).toHaveBeenCalledTimes(114);
+    // 340_000 / 3_000 = 113 polls (at 3s, 6s, ..., 339s); the 113th GET gets a 1000ms budget.
+    expect(read).toHaveBeenCalledTimes(113);
+    expect(budgets.at(-1)).toBe(1_000);
 
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(read).toHaveBeenCalledTimes(114);
+    expect(read).toHaveBeenCalledTimes(113);
   });
 
-  it('cleans up timers and stops polling on abort (unmount or dish change)', async () => {
+  it('cleans up timers and cancels in-flight GETs on abort (unmount or dish change)', async () => {
     vi.useFakeTimers();
     const read = vi.fn(async () => ({ status: 'processing' as const }));
     const controller = new AbortController();
@@ -154,145 +167,82 @@ describe('portion 202 acceptance and polling', () => {
     await expect(pending).resolves.toEqual({ status: 'processing' });
     expect(vi.getTimerCount()).toBe(0);
     expect(read).not.toHaveBeenCalled();
-  });
 
-  it('tracks the newly accepted generated-reference run on reopen even when a saved alternate photo has an older preview', async () => {
-    vi.useFakeTimers();
-    const OLD_ALT_TOKEN = 'b'.repeat(64);
-    const NEW_GEN_TOKEN = 'c'.repeat(64);
-    const store = new Map<string, string>();
-    const memoryStorage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
-      getItem: (key) => store.get(key) ?? null,
-      setItem: (key, value) => {
-        store.set(key, value);
-      },
-      removeItem: (key) => {
-        store.delete(key);
-      },
-    };
-
-    let generatedPollCount = 0;
-    const send = vi.fn<typeof fetch>(async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      const isGenerated = url.includes('reference=generated');
-      if (init?.method === 'POST') {
-        expect(isGenerated).toBe(true);
-        return Response.json(portionBody('processing'), { status: 202 });
-      }
-      if (!isGenerated) {
-        // Older preview stored under the saved alternate photo key.
-        return Response.json(portionBody('needs_review', { reviewToken: OLD_ALT_TOKEN }), {
-          status: 200,
-        });
-      }
-      generatedPollCount += 1;
-      if (generatedPollCount === 1) {
-        return Response.json(portionBody('processing'), { status: 200 });
-      }
-      return Response.json(portionBody('needs_review', { reviewToken: NEW_GEN_TOKEN }), {
-        status: 200,
+    // Abort mid-GET cancels the in-flight fetch via the forwarded signal.
+    let observedSignal: AbortSignal | undefined;
+    const hangingFetch = vi.fn<typeof fetch>((_input, init) => {
+      observedSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        );
       });
     });
-
     const client = createOwnerMenuClient({
       baseUrl: API_BASE,
       getToken: async () => 'synthetic-token',
-      fetch: send,
+      fetch: hangingFetch,
     });
-
-    // 1. Owner clicks Generate on a dish that has a saved alternate photo.
-    const accepted = await client.generateDraftPortion(VENUE, DRAFT, PHOTO);
-    expect(accepted?.status).toBe('processing');
-    markAcceptedGeneratedPortion(VENUE, DRAFT, PHOTO, memoryStorage);
-    expect(hasAcceptedGeneratedPortion(VENUE, DRAFT, PHOTO, memoryStorage)).toBe(true);
-
-    // 2. Owner closes and reopens the dish (saved alternate photo is still present on the server).
-    const reopened = await resolveReopenedPortionRead({
-      venueId: VENUE,
-      draftId: DRAFT,
-      photoId: PHOTO,
-      savedAlternate: true,
-      formAlternateCleared: false,
-      read: (automaticReference) =>
-        client.readDraftPortion(VENUE, DRAFT, PHOTO, automaticReference),
-      storage: memoryStorage,
-    });
-    expect(reopened.automaticReference).toBe(true);
-    expect(reopened.first?.status).toBe('processing');
-
-    const controller = new AbortController();
-    const polled = pollPortionReview({
-      first: reopened.first,
-      read: () => client.readDraftPortion(VENUE, DRAFT, PHOTO, reopened.automaticReference),
-      signal: controller.signal,
+    const midGetController = new AbortController();
+    const initialProcessing: Awaited<ReturnType<typeof client.readDraftPortion>> = {
+      status: 'processing',
+      approved: false,
+      hasRelief: false,
+      reviewToken: undefined,
+    };
+    const midGetPending = pollPortionReview({
+      first: initialProcessing,
+      read: (options) => client.readDraftPortion(VENUE, DRAFT, PHOTO, true, options),
+      signal: midGetController.signal,
     });
 
     await vi.advanceTimersByTimeAsync(3_000);
-    await expect(polled).resolves.toMatchObject({
-      status: 'needs_review',
-      reviewToken: NEW_GEN_TOKEN,
-    });
+    expect(hangingFetch).toHaveBeenCalledTimes(1);
+    expect(observedSignal?.aborted).toBe(false);
+    midGetController.abort();
+    expect(observedSignal?.aborted).toBe(true);
+    await expect(midGetPending).resolves.toEqual(initialProcessing);
+  });
 
-    // 3. Reopening again after completion (still before saving) continues to track NEW_GEN_TOKEN, not OLD_ALT_TOKEN.
-    const reopenedAfterDone = await resolveReopenedPortionRead({
-      venueId: VENUE,
-      draftId: DRAFT,
-      photoId: PHOTO,
+  it('aborts in-flight dual-reference reopen discovery when cancelled', async () => {
+    const observedSignals: Array<AbortSignal | undefined> = [];
+    const hangingFetch = vi.fn<typeof fetch>((_input, init) => {
+      observedSignals.push(init?.signal ?? undefined);
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        );
+      });
+    });
+    const client = createOwnerMenuClient({
+      baseUrl: API_BASE,
+      getToken: async () => 'synthetic-token',
+      fetch: hangingFetch,
+    });
+    const controller = new AbortController();
+    const pending = resolveReopenedPortionRead({
       savedAlternate: true,
       formAlternateCleared: false,
       read: (automaticReference) =>
-        client.readDraftPortion(VENUE, DRAFT, PHOTO, automaticReference),
-      storage: memoryStorage,
-    });
-    expect(reopenedAfterDone.automaticReference).toBe(true);
-    expect(reopenedAfterDone.first).toMatchObject({
-      status: 'needs_review',
-      reviewToken: NEW_GEN_TOKEN,
+        client.readDraftPortion(VENUE, DRAFT, PHOTO, automaticReference, {
+          signal: controller.signal,
+        }),
     });
 
-    // 4. Clearing the marker (after save) restores default alternate lookup when no generated run is processing.
-    clearAcceptedGeneratedPortion(VENUE, DRAFT, PHOTO, memoryStorage);
-    expect(hasAcceptedGeneratedPortion(VENUE, DRAFT, PHOTO, memoryStorage)).toBe(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hangingFetch).toHaveBeenCalledTimes(2);
+    controller.abort();
+    expect(observedSignals.every((signal) => signal?.aborted)).toBe(true);
+    await expect(pending).rejects.toMatchObject({ code: 'aborted' });
   });
 
-  it('tracks an in-flight generated-reference run on reopen with a saved alternate even without local storage', async () => {
-    const OLD_ALT_TOKEN = 'd'.repeat(64);
-    const read = vi.fn(async (automaticReference: boolean) =>
-      automaticReference
-        ? ({ status: 'processing', updatedAt: '2026-12-17T09:05:00.000Z' } as const)
-        : ({
-            status: 'needs_review',
-            reviewToken: OLD_ALT_TOKEN,
-            updatedAt: '2026-12-17T09:00:00.000Z',
-          } as const),
-    );
+  it('is read-only on reopen and selects by acceptance timestamp even when completion order is reversed', async () => {
+    const OLD_ALT_TOKEN = 'b'.repeat(64);
+    const NEW_GEN_TOKEN = 'c'.repeat(64);
 
-    const reopened = await resolveReopenedPortionRead({
-      venueId: VENUE,
-      draftId: DRAFT,
-      photoId: PHOTO,
-      savedAlternate: true,
-      formAlternateCleared: false,
-      read,
-      storage: null,
-    });
-
-    expect(reopened).toEqual({
-      first: { status: 'processing', updatedAt: '2026-12-17T09:05:00.000Z' },
-      automaticReference: true,
-    });
-    expect(read).toHaveBeenCalledWith(true);
-  });
-
-  it('tracks a completed (needs_review) or failed newer generated run on reopen without local storage', async () => {
-    const OLD_ALT_TOKEN = 'e'.repeat(64);
-    const NEW_GEN_TOKEN = 'f'.repeat(64);
-
-    // Completed needs_review generated run is newer than saved alternate preview.
-    const completed = await resolveReopenedPortionRead({
-      venueId: VENUE,
-      draftId: DRAFT,
-      photoId: PHOTO,
+    // Older alternate run accepted at 09:00 finished at 09:12; newer generated run accepted at 09:05 finished at 09:08.
+    const reversed = await resolveReopenedPortionRead({
       savedAlternate: true,
       formAlternateCleared: false,
       read: async (automaticReference) =>
@@ -300,29 +250,79 @@ describe('portion 202 acceptance and polling', () => {
           ? {
               status: 'needs_review',
               reviewToken: NEW_GEN_TOKEN,
-              updatedAt: '2026-12-17T09:10:00.000Z',
+              acceptedAt: '2026-12-17T09:05:00.000Z',
+              updatedAt: '2026-12-17T09:08:00.000Z',
             }
           : {
               status: 'needs_review',
               reviewToken: OLD_ALT_TOKEN,
-              updatedAt: '2026-12-17T09:00:00.000Z',
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+              updatedAt: '2026-12-17T09:12:00.000Z',
             },
-      storage: null,
     });
-    expect(completed).toEqual({
+    expect(reversed).toEqual({
       first: {
         status: 'needs_review',
         reviewToken: NEW_GEN_TOKEN,
-        updatedAt: '2026-12-17T09:10:00.000Z',
+        acceptedAt: '2026-12-17T09:05:00.000Z',
+        updatedAt: '2026-12-17T09:08:00.000Z',
       },
       automaticReference: true,
     });
 
-    // Failed generated run is newer than saved alternate preview.
-    const failed = await resolveReopenedPortionRead({
-      venueId: VENUE,
-      draftId: DRAFT,
-      photoId: PHOTO,
+    // Conversely, when the alternate run was accepted later, keep the alternate even if generated updated_at is later.
+    const alternateNewer = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'needs_review',
+              reviewToken: NEW_GEN_TOKEN,
+              acceptedAt: '2026-12-17T08:00:00.000Z',
+              updatedAt: '2026-12-17T09:15:00.000Z',
+            }
+          : {
+              status: 'needs_review',
+              reviewToken: OLD_ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+              updatedAt: '2026-12-17T09:04:00.000Z',
+            },
+    });
+    expect(alternateNewer).toEqual({
+      first: {
+        status: 'needs_review',
+        reviewToken: OLD_ALT_TOKEN,
+        acceptedAt: '2026-12-17T09:00:00.000Z',
+        updatedAt: '2026-12-17T09:04:00.000Z',
+      },
+      automaticReference: false,
+    });
+  });
+
+  it('tracks an in-flight generated-reference run on reopen with a saved alternate and falls back to updatedAt when acceptedAt is absent', async () => {
+    const OLD_ALT_TOKEN = 'd'.repeat(64);
+    const NEW_GEN_TOKEN = 'e'.repeat(64);
+
+    const inFlight = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? ({ status: 'processing', acceptedAt: '2026-12-17T09:05:00.000Z' } as const)
+          : ({
+              status: 'needs_review',
+              reviewToken: OLD_ALT_TOKEN,
+              updatedAt: '2026-12-17T09:00:00.000Z',
+            } as const),
+    });
+    expect(inFlight).toEqual({
+      first: { status: 'processing', acceptedAt: '2026-12-17T09:05:00.000Z' },
+      automaticReference: true,
+    });
+
+    // Legacy records without acceptedAt still compare by updatedAt.
+    const legacyFailed = await resolveReopenedPortionRead({
       savedAlternate: true,
       formAlternateCleared: false,
       read: async (automaticReference) =>
@@ -337,9 +337,8 @@ describe('portion 202 acceptance and polling', () => {
               reviewToken: OLD_ALT_TOKEN,
               updatedAt: '2026-12-17T09:00:00.000Z',
             },
-      storage: null,
     });
-    expect(failed).toEqual({
+    expect(legacyFailed).toEqual({
       first: {
         status: 'failed',
         failureReason: 'service_unavailable',
@@ -348,11 +347,30 @@ describe('portion 202 acceptance and polling', () => {
       automaticReference: true,
     });
 
-    // When the saved alternate preview is newer than an older generated run, keep the alternate.
+    // Historical failed generated job with 404 alternate preview still returns the generated record cleanly without mutating storage.
+    const historicalFailedWithMissingAlt = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) =>
+        automaticReference
+          ? {
+              status: 'failed',
+              failureReason: 'processing_failed',
+              updatedAt: '2026-12-17T08:00:00.000Z',
+            }
+          : null,
+    });
+    expect(historicalFailedWithMissingAlt).toEqual({
+      first: {
+        status: 'failed',
+        failureReason: 'processing_failed',
+        updatedAt: '2026-12-17T08:00:00.000Z',
+      },
+      automaticReference: true,
+    });
+
+    // When saved alternate preview is newer than an older generated run, keep the alternate.
     const keptAlternate = await resolveReopenedPortionRead({
-      venueId: VENUE,
-      draftId: DRAFT,
-      photoId: PHOTO,
       savedAlternate: true,
       formAlternateCleared: false,
       read: async (automaticReference) =>
@@ -367,7 +385,6 @@ describe('portion 202 acceptance and polling', () => {
               reviewToken: OLD_ALT_TOKEN,
               updatedAt: '2026-12-17T09:00:00.000Z',
             },
-      storage: null,
     });
     expect(keptAlternate).toEqual({
       first: {
@@ -377,5 +394,50 @@ describe('portion 202 acceptance and polling', () => {
       },
       automaticReference: false,
     });
+  });
+
+  it('tolerates a partial read failure in dual-reference reopen discovery when the other reference succeeds', async () => {
+    const ALT_TOKEN = 'a'.repeat(64);
+    const GEN_TOKEN = 'f'.repeat(64);
+
+    // Generated read fails, alternate succeeds -> returns alternate.
+    const alternateFallback = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) => {
+        if (automaticReference) throw new OwnerMenuApiError(503, 'service_unavailable');
+        return { status: 'needs_review', reviewToken: ALT_TOKEN };
+      },
+    });
+    expect(alternateFallback).toEqual({
+      first: { status: 'needs_review', reviewToken: ALT_TOKEN },
+      automaticReference: false,
+    });
+
+    // Alternate read fails, generated succeeds -> returns generated.
+    const generatedFallback = await resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) => {
+        if (!automaticReference) throw new OwnerMenuApiError(503, 'service_unavailable');
+        return { status: 'needs_review', reviewToken: GEN_TOKEN };
+      },
+    });
+    expect(generatedFallback).toEqual({
+      first: { status: 'needs_review', reviewToken: GEN_TOKEN },
+      automaticReference: true,
+    });
+
+    // One fails and the other is 404 (null) -> rethrows the failure instead of hiding it.
+    await expect(
+      resolveReopenedPortionRead({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        read: async (automaticReference) => {
+          if (automaticReference) throw new OwnerMenuApiError(503, 'service_unavailable');
+          return null;
+        },
+      }),
+    ).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
   });
 });

@@ -53,6 +53,8 @@ export type PrivatePreview = {
   photo_sha256: string;
   dish_id: string;
   draft_revision_id: string;
+  dispatch_id?: string;
+  accepted_at?: string;
   updated_at?: string;
   foreground_sha256?: string;
   foreground_size?: number;
@@ -138,6 +140,8 @@ export async function readPortionState(
     photo_sha256: progress.photo_sha256,
     dish_id: progress.dish_id,
     draft_revision_id: progress.draft_revision_id,
+    ...(progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {}),
+    accepted_at: progress.started_at,
     updated_at: progress.execution_started_at ?? progress.started_at,
     failureReason: 'processing_interrupted',
   };
@@ -207,7 +211,11 @@ async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
       throw new Error('invalid_record');
     return { value: record, etag: item.etag };
   }
-  if (record.updated_at !== undefined && !Number.isFinite(Date.parse(record.updated_at))) {
+  if (
+    (record.updated_at !== undefined && !Number.isFinite(Date.parse(record.updated_at))) ||
+    (record.accepted_at !== undefined && !Number.isFinite(Date.parse(record.accepted_at))) ||
+    (record.dispatch_id !== undefined && !id.test(record.dispatch_id))
+  ) {
     throw new Error('invalid_record');
   }
   if (record.portion) {
@@ -399,7 +407,7 @@ export async function markPrivateDishPhotoQueued(input: {
   composition?: PortionCompositionInput | undefined;
   claimEtag: string;
   progress: PortionProgress;
-}): Promise<PortionProgress> {
+}): Promise<PortionProgress | PrivatePreview> {
   const key = previewKey(
     input.venueId,
     input.draftId,
@@ -408,14 +416,58 @@ export async function markPrivateDishPhotoQueued(input: {
     input.composition,
     input.composition?.requireGeneratedAngle ? 3 : 2,
   );
+  const markerKey = `${key}/record.json`;
+  const expectedDispatchId = input.progress.dispatch_id;
   const queued: PortionProgress = {
     ...input.progress,
     phase: 'queued',
   };
-  await input.bucket.put(`${key}/record.json`, JSON.stringify(queued), {
-    onlyIf: { etagMatches: input.claimEtag },
-  });
-  return queued;
+  const serializedQueued = JSON.stringify(queued);
+  const putQueued = () =>
+    input.bucket.put(markerKey, serializedQueued, {
+      onlyIf: { etagMatches: input.claimEtag },
+    });
+  const reconcile = async (allowRetry: boolean): Promise<PortionProgress | PrivatePreview> => {
+    let current: Awaited<ReturnType<typeof readPreviewSlot>>;
+    try {
+      current = await readPreviewSlot(input.bucket, key);
+    } catch (readError) {
+      throw new PortionProcessingError(
+        readError instanceof Error ? readError.message : 'storage_unavailable',
+        'service_unavailable',
+        'storage',
+      );
+    }
+    const record = current?.value;
+    if (!record || !expectedDispatchId || record.dispatch_id !== expectedDispatchId) {
+      throw new PortionProcessingError('portion_queue_ack_lost', 'service_unavailable', 'storage');
+    }
+    if (record.status === 'processing') {
+      if ((record.phase === 'queued' || record.phase === 'executing') && processingFresh(record)) {
+        return record;
+      }
+      if (allowRetry && record.phase === 'dispatching' && processingFresh(record)) {
+        let retried: Awaited<ReturnType<Bucket['put']>>;
+        try {
+          retried = await putQueued();
+        } catch {
+          return reconcile(false);
+        }
+        if (retried !== null) return queued;
+        return reconcile(false);
+      }
+      throw new PortionProcessingError('portion_queue_ack_lost', 'service_unavailable', 'storage');
+    }
+    return record.status === 'needs_review' ? checkReadyPortion(record, input.composition) : record;
+  };
+  let stored: Awaited<ReturnType<Bucket['put']>>;
+  try {
+    stored = await putQueued();
+  } catch {
+    return reconcile(true);
+  }
+  if (stored !== null) return queued;
+  return reconcile(false);
 }
 
 export async function failClaimedPrivateDishPhoto(input: {
@@ -427,6 +479,8 @@ export async function failClaimedPrivateDishPhoto(input: {
   composition?: PortionCompositionInput | undefined;
   claimEtag: string;
   reason: PortionFailureReason;
+  dispatchId?: string | undefined;
+  acceptedAt?: string | undefined;
 }): Promise<void> {
   const key = previewKey(
     input.venueId,
@@ -441,6 +495,8 @@ export async function failClaimedPrivateDishPhoto(input: {
     photo_sha256: input.sourceHash,
     dish_id: input.draftId,
     draft_revision_id: input.photoId,
+    ...(input.dispatchId ? { dispatch_id: input.dispatchId } : {}),
+    ...(input.acceptedAt ? { accepted_at: input.acceptedAt } : {}),
     updated_at: new Date().toISOString(),
     failureReason: input.reason,
     message: 'Processing failed; original photo retained.',
@@ -489,6 +545,8 @@ export async function processPrivateDishPhoto(input: {
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
   const markerKey = `${key}/record.json`;
   let claimEtag: string;
+  let activeDispatchId = input.dispatchId;
+  let acceptedAt: string | undefined;
   if (input.dispatchId || input.claimEtag) {
     // Queue consumer path: atomically claim execution at dequeue so duplicate/concurrent
     // deliveries never run the processor twice, and start the execution lease now.
@@ -544,6 +602,8 @@ export async function processPrivateDishPhoto(input: {
           const interrupted: PrivatePreview = {
             status: 'failed',
             ...identity,
+            ...(current.value.dispatch_id ? { dispatch_id: current.value.dispatch_id } : {}),
+            accepted_at: current.value.started_at,
             updated_at: new Date().toISOString(),
             failureReason: 'processing_interrupted',
             message: 'Processing failed; original photo retained.',
@@ -618,6 +678,8 @@ export async function processPrivateDishPhoto(input: {
           true,
         );
       }
+      activeDispatchId = current.value.dispatch_id ?? input.dispatchId;
+      acceptedAt = current.value.started_at;
       claimedEtag = claimed.etag;
       break;
     }
@@ -643,6 +705,10 @@ export async function processPrivateDishPhoto(input: {
       phase: 'executing',
     });
     if (!claimed.claimEtag) return claimed.record;
+    if (claimed.record.status === 'processing') {
+      activeDispatchId = claimed.record.dispatch_id;
+      acceptedAt = claimed.record.started_at;
+    }
     claimEtag = claimed.claimEtag;
   }
   const finish = (record: string) =>
@@ -657,6 +723,8 @@ export async function processPrivateDishPhoto(input: {
     const failed: PrivatePreview = {
       status: 'failed',
       ...identity,
+      ...(activeDispatchId ? { dispatch_id: activeDispatchId } : {}),
+      ...(acceptedAt ? { accepted_at: acceptedAt } : {}),
       updated_at: new Date().toISOString(),
       failureReason: failure.reason,
       message: 'Processing failed; original photo retained.',
@@ -847,6 +915,8 @@ export async function processPrivateDishPhoto(input: {
       photo_sha256: sourceHash,
       dish_id: draftId,
       draft_revision_id: photoId,
+      ...(activeDispatchId ? { dispatch_id: activeDispatchId } : {}),
+      ...(acceptedAt ? { accepted_at: acceptedAt } : {}),
       updated_at: new Date().toISOString(),
       ...(foreground && portion
         ? {
