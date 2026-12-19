@@ -16,6 +16,7 @@ import shutil
 import time
 import uuid
 
+from peekaplate_processing.cutout import DISH_MODEL, REFINEMENT_VERSION
 from peekaplate_processing.portion_ingestion import ingest_dish_photo
 
 
@@ -153,6 +154,9 @@ def main(argv=None) -> int:
     all_ready = all(
         item.get("status") == "ready"
         and item.get("error") is None
+        and isinstance(item.get("segmentation"), dict)
+        and item["segmentation"].get("model") == DISH_MODEL
+        and item["segmentation"].get("refinement") == REFINEMENT_VERSION
         and (not use_depth or item.get("has_depth_relief") is True)
         for item in results
     )

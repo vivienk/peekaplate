@@ -13,9 +13,9 @@ limits (`0.5` vCPU, `4 GiB` RAM, no swap).
   refinement (`refinement: "isnet-hybrid-v1"`), running in a disposable
   subprocess (`OMP_NUM_THREADS=1`, `NUMBA_DISABLE_JIT=1`).
 - **Ingredient icons (`processing/src/peekaplate_processing/ingredient_icon_service.py`):**
-  Explicitly untouched and pinned to `u2netp` (`model=ICON_MODEL`, `timeout=20`,
-  `refine=False`) so decorative icon cutouts stay fast within the 150 s API
-  deadline.
+  Relative to `origin/develop`, explicitly pins `model='u2netp'` (`ICON_MODEL`),
+  `timeout=20`, and `refine=False` so ingredient icons stay on the exact
+  existing `u2netp` path and remain fast within the 150 s API deadline.
 
 ## Runner & Environment
 

@@ -110,7 +110,10 @@ def _min_opaque_core_pixels(shape):
 
 
 def _preserves_selected_subject(selected_mask, candidate_mask):
-    """Ensure refinement retains the established opaque core and connected soft subject."""
+    """Ensure refinement retains the established opaque core, soft subject, and perimeter contact."""
+    if _border_contact_edges(selected_mask) - _border_contact_edges(candidate_mask):
+        return False
+
     opaque_core = selected_mask >= 224
     opaque_count = int(opaque_core.sum())
     if opaque_count > 0:
@@ -544,6 +547,27 @@ def _resize_mask_to_source(mask, size):
         return full.point(lambda x: 0 if x < 8 else 255 if x > 247 else x)
 
 
+def _preserve_border_contact_after_resize(source_mask, resized_mask, required_edges):
+    """Restore any genuine >=32 border contact lost to Lanczos downward ringing."""
+    lost_edges = required_edges - _border_contact_edges(resized_mask)
+    if not lost_edges:
+        return resized_mask
+    import numpy as np
+
+    with source_mask.resize(resized_mask.size, Image.Resampling.BILINEAR) as linear:
+        linear_arr = np.asarray(linear)
+        out_arr = np.asarray(resized_mask).copy()
+    if 'left' in lost_edges:
+        out_arr[:, 0] = np.maximum(out_arr[:, 0], linear_arr[:, 0])
+    if 'top' in lost_edges:
+        out_arr[0, :] = np.maximum(out_arr[0, :], linear_arr[0, :])
+    if 'right' in lost_edges:
+        out_arr[:, -1] = np.maximum(out_arr[:, -1], linear_arr[:, -1])
+    if 'bottom' in lost_edges:
+        out_arr[-1, :] = np.maximum(out_arr[-1, :], linear_arr[-1, :])
+    return Image.fromarray(out_arr, mode='L')
+
+
 def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
     if model not in SUPPORTED_MODELS:
         raise ExtractionError('Unsupported automatic cutout model.')
@@ -575,7 +599,14 @@ def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
                 # Reject degenerate output; a retained photo remains the safe fallback.
                 if mask.getextrema()[0] > 32 or mask.getextrema()[1] < 224:
                     raise ValueError('No separated subject')
+                pre_resize_mask_edges = _border_contact_edges(mask)
                 full = _resize_mask_to_source(mask, image.size)
+                preserved_from_mask = _preserve_border_contact_after_resize(
+                    mask, full, pre_resize_mask_edges
+                )
+                if preserved_from_mask is not full:
+                    full.close()
+                    full = preserved_from_mask
             try:
                 seed_path = root / 'seed_mask.png'
                 if use_refinement and seed_path.is_file():
@@ -583,13 +614,27 @@ def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
                         if seed_mask.mode == 'L' and max(seed_mask.size) <= 1024:
                             seed_mask.load()
                             if seed_mask.getextrema()[0] <= 32 and seed_mask.getextrema()[1] >= 224:
+                                pre_resize_seed_edges = _border_contact_edges(seed_mask)
                                 full_seed = _resize_mask_to_source(seed_mask, image.size)
+                                preserved_seed = _preserve_border_contact_after_resize(
+                                    seed_mask, full_seed, pre_resize_seed_edges
+                                )
+                                if preserved_seed is not full_seed:
+                                    full_seed.close()
+                                    full_seed = preserved_seed
                                 try:
                                     if _introduces_new_border_contact(full_seed, full):
                                         full.close()
                                         full = full_seed
                                         full_seed = None
                                         metadata.pop('refinement', None)
+                                    else:
+                                        preserved_full = _preserve_border_contact_after_resize(
+                                            seed_mask, full, pre_resize_seed_edges
+                                        )
+                                        if preserved_full is not full:
+                                            full.close()
+                                            full = preserved_full
                                 finally:
                                     if full_seed is not None:
                                         full_seed.close()

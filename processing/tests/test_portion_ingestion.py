@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import numpy as np
@@ -154,6 +155,58 @@ class PortionIngestionTests(unittest.TestCase):
             'peekaplate_processing.cutout.automatic_mask',
             return_value=(mask_buf.getvalue(), {'model': 'isnet-general-use'}),
         ):
+            directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'composition_subject_clipped')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
+    def test_clipped_white_plate_soft_rim_after_refinement_fails_closed(self):
+        photo = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(photo)
+        draw.ellipse((80, 120, 240, 260), fill=(252, 252, 252))
+        draw.ellipse((95, 130, 225, 228), fill=(165, 75, 45))
+        photo.save(self.source, format='PNG')
+
+        raw = Image.new('L', (320, 240), 0)
+        rdraw = ImageDraw.Draw(raw)
+        rdraw.ellipse((80, 120, 240, 260), fill=96)
+        rdraw.ellipse((95, 130, 225, 228), fill=255)
+        refined = Image.fromarray(refine_dish_mask(np.asarray(photo), np.asarray(raw)), mode='L')
+        mask_buf = io.BytesIO()
+        refined.save(mask_buf, format='PNG')
+        photo.close()
+        raw.close()
+        refined.close()
+
+        with patch(
+            'peekaplate_processing.cutout.automatic_mask',
+            return_value=(mask_buf.getvalue(), {'model': 'isnet-general-use'}),
+        ):
+            directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'composition_subject_clipped')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
+    def test_lanczos_upscaled_soft_bottom_clipping_fails_closed(self):
+        with Image.new('RGB', (2048, 1536), (218, 218, 218)) as photo:
+            photo.save(self.source, format='PNG')
+
+        def fake_run(command, **kwargs):
+            root = Path(command[-1])
+            arr = np.zeros((768, 1024), dtype=np.uint8)
+            arr[200:767, 200:800] = 255
+            arr[767, 200:800] = 48
+            seed = Image.fromarray(arr, mode='L')
+            seed.save(root / 'seed_mask.png')
+            seed.save(root / 'mask.png')
+            (root / 'model.json').write_text(
+                json.dumps({'model': 'isnet-general-use', 'refinement': 'isnet-hybrid-v1'})
+            )
+            return SimpleNamespace(returncode=0)
+
+        with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
             directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
         self.assertEqual(result['status'], 'fallback_retained')
         self.assertEqual(result['reason'], 'composition_subject_clipped')

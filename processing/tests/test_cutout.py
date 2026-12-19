@@ -381,3 +381,39 @@ class HybridRefinementTests(unittest.TestCase):
 
         refined = refine_dish_mask(np.asarray(img), np.asarray(raw))
         self.assertGreaterEqual(int(refined[-1, :].max()), 32)
+
+    def test_clipped_white_plate_soft_rim_preserves_bottom_contact(self):
+        img = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((80, 120, 240, 260), fill=(252, 252, 252))
+        draw.ellipse((95, 130, 225, 228), fill=(165, 75, 45))
+
+        raw = Image.new('L', (320, 240), 0)
+        rdraw = ImageDraw.Draw(raw)
+        rdraw.ellipse((80, 120, 240, 260), fill=96)
+        rdraw.ellipse((95, 130, 225, 228), fill=255)
+
+        refined = refine_dish_mask(np.asarray(img), np.asarray(raw))
+        self.assertGreaterEqual(int(refined[-1, :].max()), 32)
+
+    def test_lanczos_upscale_preserves_genuine_bottom_border_contact(self):
+        def fake_run(command, **kwargs):
+            root = Path(command[-1])
+            arr = np.zeros((768, 1024), dtype=np.uint8)
+            arr[200:767, 200:800] = 255
+            arr[767, 200:800] = 48
+            seed = Image.fromarray(arr, mode='L')
+            seed.save(root / 'seed_mask.png')
+            seed.save(root / 'mask.png')
+            (root / 'model.json').write_text(
+                json.dumps({'model': DISH_MODEL, 'refinement': REFINEMENT_VERSION})
+            )
+            return SimpleNamespace(returncode=0)
+
+        with Image.new('RGB', (2048, 1536), (218, 218, 218)) as photo:
+            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                mask_bytes, _ = automatic_mask(photo)
+        with Image.open(io.BytesIO(mask_bytes)) as full_mask:
+            full_arr = np.asarray(full_mask)
+            self.assertEqual(full_mask.size, (2048, 1536))
+            self.assertGreaterEqual(int(full_arr[-1, :].max()), 32)
