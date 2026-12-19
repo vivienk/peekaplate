@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "dea1bc0173ffea15373efd44dc5a8a867710fc2904f99782d2005df3e8ce54e5"
+      "sourceFingerprint": "9113b77136be1019c95217674ddcde082494f176abd41759bfe17acad710129b"
     },
     {
       "id": "console",
@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "10e0aa9d805891bd0a0a87dd6239d747c3e4a6141dbfb1631df529898b94d49b"
     },
     {
       "id": "backend",
@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "80ba05683f2e5f798d62c4a641a286db278e691cf5e3544138b228f2a96771d5"
     },
     {
       "id": "database",
@@ -1073,7 +1073,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Real-menu accuracy, physical scale and hosted acceptance require live evidence. Authenticated ingredient art cuts out opaque images before private review. New compositions require a pinned depth model in a bounded subprocess and reject foreground clipped at frame edges.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds Tripo. Dish cutouts use isnet-general-use with guarded LCC and plate-preservation refinement; ingredient icons explicitly retain u2netp (20s timeout); both models are baked in processing/Dockerfile. New compositions require the pinned depth model and reject edge-clipped foregrounds.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1198,6 +1198,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/src/peekaplate_processing/cutout.py",
         "processing/tests/test_cutout.py",
         "processing/tests/test_portion_ingestion.py",
+        "processing/eval/benchmark_dish_previews.py",
+        "docs/isnet-hybrid-benchmark.md",
         "processing/src/peekaplate_processing/prepare_assets.py",
         "processing/src/peekaplate_processing/provider_budget.py",
         "processing/tests/test_provider_budget.py",
@@ -1224,7 +1226,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "26ce91d8495a39c19d7dcae90725ff4b18d21255043e2de2d3aa90c9a9206bd6"
+      "sourceFingerprint": "e2bbe6d09359503accd2f67dd7bb56ae49459b0378846375d644408996901920"
     },
     {
       "id": "assets",
@@ -1317,25 +1319,25 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     },
     {
-      "date": "2026-11-30",
+      "date": "2026-12-17",
       "modules": [
-        "backend",
-        "delivery"
+        "processing",
+        "diner"
       ],
-      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
+      "summary": "Scoped dish cutouts to isnet-general-use with guarded LCC cleanup and studio/tabletop plate-preservation refinement while keeping ingredient icons explicitly on u2netp (20s timeout). Pinned and verified SHA-256 checksums for u2netp.onnx and isnet-general-use.onnx in processing/Dockerfile, added processing/eval/benchmark_dish_previews.py, and recorded 2-photo concurrent full-pipeline standard-1 (4 GiB, 0.5 vCPU) benchmark evidence (peak 2245.41 MiB, 0 OOM kills) plus ADR 0004 licence-gate blocker (xuebinqin/DIS #150) in docs/isnet-hybrid-benchmark.md.",
       "files": [
-        "backend/src/owner-report-evidence.ts",
-        "backend/src/owner-report-publications.ts",
-        "backend/src/owner-report-display-actions.ts",
-        "backend/src/owner-report-summary.ts",
-        "backend/src/owner-report.ts",
-        "backend/src/index.ts",
-        "backend/src/owner-report.data17.test.ts",
-        "backend/src/owner-report-summary.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "docs/production-release.md"
+        "processing/src/peekaplate_processing/cutout.py",
+        "processing/src/peekaplate_processing/portion_service.py",
+        "processing/src/peekaplate_processing/ingredient_icon_service.py",
+        "processing/Dockerfile",
+        "processing/eval/benchmark_dish_previews.py",
+        "docs/isnet-hybrid-benchmark.md",
+        "processing/tests/test_cutout.py",
+        "processing/tests/test_portion_ingestion.py",
+        "processing/tests/test_ingredient_icon_service.py",
+        "frontend/diner/src/menu/fixture-assets/portion-fixtures.json"
       ],
-      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
+      "next": "Astra review and ADR 0004 licence-gate resolution for isnet-general-use.pth (xuebinqin/DIS #150) before production rollout."
     },
     {
       "date": "2026-12-11",

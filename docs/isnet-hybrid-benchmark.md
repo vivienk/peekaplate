@@ -1,0 +1,120 @@
+# ISNet Hybrid Dish Cutout — `standard-1` (4 GiB) Benchmark & Provenance
+
+This document records the container build integrity checks, licence status, and
+full-pipeline 2-photo concurrent benchmark for Track B
+(`feat/dish-cutout-isnet-hybrid`) under Cloudflare Containers `standard-1`
+limits (`0.5` vCPU, `4 GiB` RAM, no swap).
+
+## Scope & Service Split
+
+- **Dish cutouts (`processing/src/peekaplate_processing/cutout.py`):**
+  Default to `isnet-general-use` (`rembg-2.0.67`) with guarded
+  largest-connected-component cleanup and studio/tabletop plate-preservation
+  refinement (`refinement: "isnet-hybrid-v1"`), running in a disposable
+  subprocess (`OMP_NUM_THREADS=1`, `NUMBA_DISABLE_JIT=1`).
+- **Ingredient icons (`processing/src/peekaplate_processing/ingredient_icon_service.py`):**
+  Relative to `origin/develop`, explicitly pins `model='u2netp'` (`ICON_MODEL`),
+  `timeout=20`, and `refine=False` so ingredient icons stay on the exact
+  existing `u2netp` path and remain fast within the 150 s API deadline.
+
+## Runner & Environment
+
+- **Host OS:** CachyOS Linux (`Linux cachyos-y105 7.3.8-1-cachyos-eac #1 SMP PREEMPT_DYNAMIC Wed, 09 Dec 2026 12:59:01 +0000 x86_64`)
+- **Host CPU:** AMD Ryzen 7 4800H with Radeon Graphics (`x86_64`, 8 cores / 16 threads)
+- **Host / Docker Engine RAM:** `16,143,654,912` bytes (~`15.0 GiB`, Docker Engine `29.10.1`, cgroup v2) — confirming full `4 GiB` (`4,294,967,296` bytes) is available to the container.
+- **Container Limits (`standard-1`):** `--cpus=0.5 --memory=4g --memory-swap=4g`
+  (verified inside cgroup v2 as `cpu.max = 50000 100000`,
+  `memory.max = 4294967296`, `memory.swap.max = 0`).
+
+## Built Image & Verified Model Checksums
+
+Built from `processing/Dockerfile` with `docker build -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/`:
+
+- **Image ID / Digest:** `sha256:b9bee379e1fbeaf7c55ad2988f99348c63a8531c5971cd714fec2a9a608d5a80`
+- **Image Size:** `1,945,061,399` bytes (~`1.81 GiB`)
+
+`processing/Dockerfile` fails closed during image build (`sha256sum -c -` and
+Python SHA-256 assertion for depth) if any baked model deviates from its pinned
+digest. Verified inside the built image via
+`docker run --rm --entrypoint sha256sum peekaplate-processing:isnet-hybrid-bench ...`:
+
+| Model File | Role | Verified SHA-256 |
+| --- | --- | --- |
+| `/app/models/isnet-general-use.onnx` | Dish cutout (`DISH_MODEL`) | `60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a` |
+| `/app/models/u2netp.onnx` | Ingredient icons (`ICON_MODEL`) | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` |
+| `/app/models/depth-anything-v2-small.onnx` | Relative depth relief (`portion_depth.py`) | `afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c` |
+
+## Checkpoint Licence Evidence (ADR 0004 Blocker)
+
+> **Production rollout gate (ADR 0004):** `docs/adr/0004-visual-tiers.md`
+> requires verifying model/checkpoint licences before processing production
+> captures.
+
+- **Upstream repository (`xuebinqin/DIS`):** The source code and evaluation
+  metrics are licensed under **Apache-2.0**.
+- **Pretrained weights (`isnet-general-use.pth` -> `isnet-general-use.onnx`):**
+  Commercial-use rights for the pretrained `isnet-general-use.pth` checkpoint
+  (trained on DIS5K) remain **unconfirmed upstream** (tracked in
+  `xuebinqin/DIS` issue `#150`).
+- **Status:** Flagged as an explicit **ADR 0004 licence-gate blocker** prior to
+  production rollout. This branch is strictly for evaluation, review, and
+  local/staging testing until legal/licence sign-off is obtained or a
+  commercially cleared checkpoint is substituted.
+
+## Full-Pipeline 2-Photo Concurrent Benchmark
+
+Executed with `processing/eval/benchmark_dish_previews.py` inside the built
+container (`--cpus=0.5 --memory=4g --memory-swap=4g`). Each pass runs **both**
+full-size dish photos concurrently (`concurrency=2`, matching
+`PROCESSING_SLOTS = 2` in `portion_service.py`) through the full local
+`ingest_dish_photo(..., normalize_angle=True, use_original_angle=True)` pipeline:
+
+1. Automatic ISNet hybrid cutout (`isnet-general-use` + `isnet-hybrid-v1`)
+2. Depth Anything V2 Small relief estimation (`33x33` grid)
+3. Bounded WebP foreground encoding + SVG shadow background (`<= 180,000` bytes)
+
+Inputs (kept outside Git in private scratch storage):
+
+- `wagyu-smash-burger.jpg` (`2,695,329` bytes)
+- `seared-salmon-risotto.jpg` (`2,689,775` bytes)
+
+### Results
+
+| Metric | Run 1 | Run 2 (diagnostic repeat) |
+| --- | --- | --- |
+| Concurrency | `2` (simultaneous full pipeline) | `2` (simultaneous full pipeline) |
+| Total wall time | `62.726 s` | `47.832 s` |
+| `wagyu-smash-burger.jpg` wall time | `62.725 s` | `47.831 s` |
+| `seared-salmon-risotto.jpg` wall time | `61.999 s` | `47.100 s` |
+| Peak cgroup memory (`memory.peak`) | `2,291,548,160 B` (`2,185.39 MiB` / `2.13 GiB`) | `2,354,483,200 B` (`2,245.41 MiB` / `2.19 GiB`) |
+| Container memory limit (`memory.max`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) |
+| OOM / max events (`memory.events`) | `oom=0`, `oom_kill=0`, `max=0` | `oom=0`, `oom_kill=0`, `max=0` |
+| Exit code / preview status | Exit `0`; both `status="ready"` | Exit `0`; both `status="ready"` |
+| Depth relief produced | Both `true` (`depth-anything-v2-small`, `33x33`) | Both `true` (`depth-anything-v2-small`, `33x33`) |
+| Output WebP sizes (`640x360`) | `30,276 B` / `35,596 B` | `30,276 B` / `35,596 B` |
+| Deterministic asset IDs | `portion_a2e2e5b438fa3afc870414356c6ca82f` / `portion_f134e26856268ba7b94bda2d31da23f3` | Identical |
+
+### Conclusion & Memory Headroom
+
+Both passes completed with **0 OOM kills** and **both previews `ready`**, peaking
+at `2,245.41 MiB` (~`2.19 GiB`, ~`54.8%` of the `4 GiB` `standard-1` ceiling,
+leaving ~`1.81 GiB` of headroom). Because two concurrent full-pipeline jobs fit
+comfortably within `4 GiB`, `PROCESSING_SLOTS = 2` remains valid without adding
+an extra serialization semaphore in `cutout.py`.
+
+## Reproducing Locally
+
+```sh
+docker build -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/
+docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
+  --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
+  -v "/abs/path/to/photo1.jpg:/inputs/photo1.jpg:ro" \
+  -v "/abs/path/to/photo2.jpg:/inputs/photo2.jpg:ro" \
+  -v "/abs/path/to/output:/output" \
+  --entrypoint /app/.venv/bin/python \
+  peekaplate-processing:isnet-hybrid-bench \
+  /bench/benchmark_dish_previews.py \
+  --run-label run1 --output-dir /output \
+  /inputs/photo1.jpg /inputs/photo2.jpg
+```

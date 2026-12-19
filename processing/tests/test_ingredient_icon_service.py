@@ -107,6 +107,8 @@ class IngredientIconServiceTest(unittest.TestCase):
         opener.return_value.open.assert_called_once()
         cutout.assert_called_once()
         self.assertEqual(cutout.call_args.kwargs["timeout"], 20)
+        self.assertEqual(cutout.call_args.kwargs["model"], "u2netp")
+        self.assertIs(cutout.call_args.kwargs["refine"], False)
         self.assertEqual(result["status"], "needs_review")
         self.assertEqual(result["label"], "coconut")
         self.assertIn("google/gemini-3.1-flash-image", result["recipe"])
