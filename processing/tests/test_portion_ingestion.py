@@ -7,8 +7,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from uuid import UUID
 
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageDraw
 
+from peekaplate_processing.cutout import refine_dish_mask
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.portion_ingestion import digest, ingest_dish_photo, main
 from peekaplate_processing.prepare_assets import main as prepare_photo
@@ -106,6 +108,57 @@ class PortionIngestionTests(unittest.TestCase):
             photo.save(reference)
         _, result = self.ingest(normalize_angle=True, reference_path=reference)
         self.assertEqual(result['status'], 'ready')
+
+    def test_studio_napkin_repaired_composition_succeeds_cleanly(self):
+        photo = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(photo)
+        draw.rectangle((222, 109, 319, 131), fill=(252, 252, 252))
+        draw.ellipse((150 - 82, 120 - 76, 150 + 82, 120 + 76), fill=(252, 252, 252))
+        draw.ellipse((110, 82, 190, 158), fill=(165, 75, 45))
+        photo.save(self.source, format='PNG')
+
+        raw = Image.new('L', (320, 240), 0)
+        ImageDraw.Draw(raw).ellipse((150 - 82, 120 - 76, 150 + 82, 120 + 76), fill=255)
+        refined = Image.fromarray(refine_dish_mask(np.asarray(photo), np.asarray(raw)), mode='L')
+        mask_buf = io.BytesIO()
+        refined.save(mask_buf, format='PNG')
+        photo.close()
+        raw.close()
+        refined.close()
+
+        with patch(
+            'peekaplate_processing.cutout.automatic_mask',
+            return_value=(mask_buf.getvalue(), {'model': 'isnet-general-use'}),
+        ):
+            _, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'ready')
+        self.assertIsNotNone(result['portion'])
+
+    def test_genuine_source_clipping_after_refinement_still_fails_closed(self):
+        photo = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(photo)
+        draw.ellipse((80, 120, 240, 260), fill=(252, 252, 252))
+        draw.ellipse((115, 145, 205, 225), fill=(165, 75, 45))
+        photo.save(self.source, format='PNG')
+
+        raw = Image.new('L', (320, 240), 0)
+        ImageDraw.Draw(raw).ellipse((80, 120, 240, 260), fill=255)
+        refined = Image.fromarray(refine_dish_mask(np.asarray(photo), np.asarray(raw)), mode='L')
+        mask_buf = io.BytesIO()
+        refined.save(mask_buf, format='PNG')
+        photo.close()
+        raw.close()
+        refined.close()
+
+        with patch(
+            'peekaplate_processing.cutout.automatic_mask',
+            return_value=(mask_buf.getvalue(), {'model': 'isnet-general-use'}),
+        ):
+            directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'composition_subject_clipped')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
 
     def test_angle_standard_identity_is_stable_and_separate_from_legacy(self):
         provider = Mock()

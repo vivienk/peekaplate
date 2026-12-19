@@ -536,8 +536,12 @@ Install the pinned local CPU segmentation runtime with `uv sync --extra cutout -
 Opaque dish photos now automatically run rembg `isnet-general-use` with guarded
 largest-connected-component and plate-preservation refinement (no supplied mask or
 paid API key); ingredient icon cutouts explicitly retain the lightweight `u2netp`
-model with a 20 s timeout. Both models are pre-baked in `processing/Dockerfile` for
-the `standard-1` (4 GiB RAM, 0.5 vCPU) container limit.
+model with a 20 s timeout. Both models are pre-baked and SHA-256 verified at build time in
+`processing/Dockerfile` for the `standard-1` (4 GiB RAM, 0.5 vCPU) container
+limit. See `docs/isnet-hybrid-benchmark.md`
+for the 2-photo concurrent full-pipeline container benchmark
+(`processing/eval/benchmark_dish_previews.py`) and the ADR 0004 checkpoint
+licence blocker (`xuebinqin/DIS` `#150`).
 The model changes alpha only; original food pixels and the source-photo fallback remain.
 Existing transparent PR147 photos bypass inference and retain their exact bytes.
 First use downloads public model weights; photos remain on the local machine. Use

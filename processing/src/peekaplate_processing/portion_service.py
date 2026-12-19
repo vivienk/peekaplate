@@ -12,8 +12,9 @@ from peekaplate_processing.portion_ingestion import ingest_dish_photo
 from peekaplate_processing.sources import MAX_SOURCE_BYTES
 
 
-# Concurrent jobs per container. A job peaks near 475 MB (segmentation child) and mostly
-# waits on the remote angle call; two fit standard-1 (4 GiB, 1/2 vCPU) with headroom.
+# Concurrent jobs per container. Two simultaneous full-pipeline jobs (ISNet hybrid cutout +
+# Depth Anything V2 Small + WebP) peak near 2.19 GiB cgroup RAM (docs/isnet-hybrid-benchmark.md),
+# fitting standard-1 (4 GiB, 1/2 vCPU) with ~1.8 GiB headroom.
 PROCESSING_SLOTS = 2
 
 

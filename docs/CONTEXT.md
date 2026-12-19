@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "184a60085a0412d28883e7b4fdfb8b5dbce1ec84e7ae1f0bf1ef13c47bfdb726"
+      "sourceFingerprint": "c5e9e6d3b96bd27b31f136471a0fc8f0ee39e5be7ac1de0b9f8fe0f289a694f5"
     },
     {
       "id": "console",
@@ -1198,6 +1198,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/src/peekaplate_processing/cutout.py",
         "processing/tests/test_cutout.py",
         "processing/tests/test_portion_ingestion.py",
+        "processing/eval/benchmark_dish_previews.py",
+        "docs/isnet-hybrid-benchmark.md",
         "processing/src/peekaplate_processing/prepare_assets.py",
         "processing/src/peekaplate_processing/provider_budget.py",
         "processing/tests/test_provider_budget.py",
@@ -1224,7 +1226,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "20290747c27ebb40162e8ecb375b8f4bb9efd1c61675456028855aba53bb2163"
+      "sourceFingerprint": "e9f3c107f01dcc30f7fa7658e7e2cc51d9d76943b56efc390179c7196f62634f"
     },
     {
       "id": "assets",
@@ -1322,16 +1324,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "diner"
       ],
-      "summary": "Scoped dish cutouts to isnet-general-use with guarded LCC cleanup and studio/tabletop plate-preservation refinement while keeping ingredient icons explicitly on u2netp (20s timeout). Baked isnet-general-use.onnx alongside u2netp.onnx in processing/Dockerfile for standard-1 (4 GiB, 0.5 vCPU) and refreshed PR147 fixture pipeline hash without altering transparent fixture bytes.",
+      "summary": "Scoped dish cutouts to isnet-general-use with guarded LCC cleanup and studio/tabletop plate-preservation refinement while keeping ingredient icons explicitly on u2netp (20s timeout). Pinned and verified SHA-256 checksums for u2netp.onnx and isnet-general-use.onnx in processing/Dockerfile, added processing/eval/benchmark_dish_previews.py, and recorded 2-photo concurrent full-pipeline standard-1 (4 GiB, 0.5 vCPU) benchmark evidence (peak 2245.41 MiB, 0 OOM kills) plus ADR 0004 licence-gate blocker (xuebinqin/DIS #150) in docs/isnet-hybrid-benchmark.md.",
       "files": [
         "processing/src/peekaplate_processing/cutout.py",
+        "processing/src/peekaplate_processing/portion_service.py",
         "processing/src/peekaplate_processing/ingredient_icon_service.py",
         "processing/Dockerfile",
+        "processing/eval/benchmark_dish_previews.py",
+        "docs/isnet-hybrid-benchmark.md",
         "processing/tests/test_cutout.py",
+        "processing/tests/test_portion_ingestion.py",
         "processing/tests/test_ingredient_icon_service.py",
         "frontend/diner/src/menu/fixture-assets/portion-fixtures.json"
       ],
-      "next": "Independent review of feat/dish-cutout-isnet-hybrid and benchmark artifacts before pushing or opening a PR."
+      "next": "Astra review and ADR 0004 licence-gate resolution for isnet-general-use.pth (xuebinqin/DIS #150) before production rollout."
     },
     {
       "date": "2026-12-11",

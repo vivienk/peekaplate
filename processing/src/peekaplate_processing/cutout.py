@@ -44,20 +44,89 @@ def _fill_holes(mask_bool, cv2, np):
     return ~exterior
 
 
-def _border_touch_count(mask_bool):
-    h, w = mask_bool.shape
-    min_run_h = max(2, int(0.02 * w))
-    min_run_v = max(2, int(0.02 * h))
-    touches = 0
-    if mask_bool[0, :].sum() >= min_run_h:
-        touches += 1
-    if mask_bool[-1, :].sum() >= min_run_h:
-        touches += 1
-    if mask_bool[:, 0].sum() >= min_run_v:
-        touches += 1
-    if mask_bool[:, -1].sum() >= min_run_v:
-        touches += 1
-    return touches
+def _border_contact_edges(mask, threshold=32):
+    """Return frame edges ('left', 'top', 'right', 'bottom') touched at alpha >= threshold.
+
+    Matches portion_ingestion.py's composition_subject_clipped boundary check.
+    """
+    if isinstance(mask, Image.Image):
+        with mask.point(lambda value: 255 if value >= threshold else 0) as solid:
+            bounds = solid.getbbox()
+        if not bounds:
+            return set()
+        width, height = mask.size
+        edges = set()
+        if bounds[0] == 0:
+            edges.add('left')
+        if bounds[1] == 0:
+            edges.add('top')
+        if bounds[2] == width:
+            edges.add('right')
+        if bounds[3] == height:
+            edges.add('bottom')
+        return edges
+
+    edges = set()
+    if mask.size == 0:
+        return edges
+    if bool((mask[:, 0] >= threshold).any()):
+        edges.add('left')
+    if bool((mask[0, :] >= threshold).any()):
+        edges.add('top')
+    if bool((mask[:, -1] >= threshold).any()):
+        edges.add('right')
+    if bool((mask[-1, :] >= threshold).any()):
+        edges.add('bottom')
+    return edges
+
+
+def _introduces_new_border_contact(seed_mask, candidate_mask, threshold=32):
+    return bool(
+        _border_contact_edges(candidate_mask, threshold=threshold)
+        - _border_contact_edges(seed_mask, threshold=threshold)
+    )
+
+
+def _remove_border_connected_additions(expansion, cv2, np):
+    """Drop connected components of proposed expansion that touch any frame border."""
+    if not expansion.any():
+        return expansion
+    n_labels, labels = cv2.connectedComponents(expansion.astype(np.uint8))
+    if n_labels <= 1:
+        return expansion
+    border_labels = set()
+    border_labels.update(np.unique(labels[0, :]).tolist())
+    border_labels.update(np.unique(labels[-1, :]).tolist())
+    border_labels.update(np.unique(labels[:, 0]).tolist())
+    border_labels.update(np.unique(labels[:, -1]).tolist())
+    border_labels.discard(0)
+    if not border_labels:
+        return expansion
+    return expansion & (~np.isin(labels, list(border_labels)))
+
+
+def _min_opaque_core_pixels(shape):
+    return max(8, int(0.0002 * shape[0] * shape[1]))
+
+
+def _preserves_selected_subject(selected_mask, candidate_mask):
+    """Ensure refinement retains the established opaque core and connected soft subject."""
+    opaque_core = selected_mask >= 224
+    opaque_count = int(opaque_core.sum())
+    if opaque_count > 0:
+        retained_opaque = int(((candidate_mask >= 224) & opaque_core).sum())
+        if retained_opaque == 0 or retained_opaque < 0.90 * opaque_count:
+            return False
+
+    soft_support = selected_mask >= 32
+    soft_count = int(soft_support.sum())
+    if soft_count > 0:
+        hard_count = int((selected_mask >= 128).sum())
+        retained_soft = int(((candidate_mask >= 32) & soft_support).sum())
+        if hard_count < 0.50 * soft_count and retained_soft < 0.50 * soft_count:
+            return False
+
+    return True
 
 
 def _guided_filter_gray(guide_gray, src, radius, eps, cv2):
@@ -76,18 +145,55 @@ def _guided_filter_gray(guide_gray, src, radius, eps, cv2):
     return mean_a * guide_gray + mean_b
 
 
-def _keep_largest_component(raw_mask, cv2, np):
-    """Drop detached prop islands while preserving native soft edges of the main dish."""
+def _select_primary_component(raw_mask, cv2, np):
+    """Select the primary dish component, ranking credible opaque cores (>= 224) first.
+
+    Uses hard foreground area (>= 128) and alpha mass as deterministic tie-breakers
+    while preserving the selected component's native soft boundary. When no credible
+    opaque component exists, returns the original soft mask untouched.
+    """
     n_cc, labels = cv2.connectedComponents((raw_mask >= 24).astype(np.uint8))
-    if n_cc <= 2:
-        return raw_mask.copy()
-    best_lbl = max(range(1, n_cc), key=lambda idx: float(raw_mask[labels == idx].sum()))
+    if n_cc <= 1:
+        return raw_mask.copy(), False
+
+    min_opaque_px = _min_opaque_core_pixels(raw_mask.shape)
+    best_lbl = None
+    best_key = None
+    has_credible_opaque = False
+
+    for idx in range(1, n_cc):
+        comp = labels == idx
+        comp_alpha = raw_mask[comp]
+        opaque_px = int((comp_alpha >= 224).sum())
+        credible = opaque_px >= min_opaque_px
+        if credible:
+            has_credible_opaque = True
+        hard_px = int((comp_alpha >= 128).sum())
+        alpha_mass = int(comp_alpha.astype(np.int64).sum())
+        key = (1 if credible else 0, hard_px, alpha_mass, -idx)
+        if best_key is None or key > best_key:
+            best_key = key
+            best_lbl = idx
+
+    if not has_credible_opaque:
+        return raw_mask.copy(), False
+
+    if n_cc == 2:
+        return raw_mask.copy(), True
+
     lcc = labels == best_lbl
     halo = cv2.dilate(
         lcc.astype(np.uint8),
         cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
     ) > 0
-    return np.where(halo, raw_mask, 0).astype(np.uint8)
+    keep = lcc | (halo & (labels == 0))
+    return np.where(keep, raw_mask, 0).astype(np.uint8), True
+
+
+def _keep_largest_component(raw_mask, cv2, np):
+    """Drop detached prop islands while preserving native soft edges of the main dish."""
+    selected, _ = _select_primary_component(raw_mask, cv2, np)
+    return selected
 
 
 def _keep_seed_overlapping_components(candidate, seed, cv2, np):
@@ -221,28 +327,32 @@ def _refine_studio_background(rgb, lab, lcc_mask, bg_median, border_dists, cv2, 
 
     non_bg = ~np.isin(labels, list(border_labels))
     # Only allow outward expansion beyond the seed into light neutral vessel pixels (white/cream plates),
-    # never into dark shadows or colored props that ISNet already excluded.
+    # never into dark shadows, colored props, or border-connected additions (e.g. touching white napkins).
     light_vessel = (lab[:, :, 0] >= bg_L - 12.0) & (chroma <= 28.0)
-    fg_cand = seed_bin | (non_bg & light_vessel)
+    proposed_additions = (non_bg & light_vessel) & (~seed_bin)
+    safe_additions = _remove_border_connected_additions(proposed_additions, cv2, np)
+    fg_cand = seed_bin | safe_additions
     fg_cand = _keep_seed_overlapping_components(fg_cand, seed_bin, cv2, np)
     fg_cand = _fill_holes(fg_cand, cv2, np)
 
     close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     fg_cand = cv2.morphologyEx(fg_cand.astype(np.uint8), cv2.MORPH_CLOSE, close_kernel) > 0
     fg_cand = _fill_holes(fg_cand, cv2, np)
+    fg_cand = seed_bin | _remove_border_connected_additions(fg_cand & (~seed_bin), cv2, np)
 
     fg_area = float(fg_cand.mean())
     max_allowed = min(0.85, max(seed_area * 3.5, seed_area + 0.35))
     if fg_area < seed_area * 0.90 or fg_area > max_allowed:
         return None
-    seed_touches = _border_touch_count(seed_bin)
-    refined_touches = _border_touch_count(fg_cand)
-    if refined_touches > 2 and refined_touches > seed_touches:
-        return None
 
     soft = _apply_guided_edge_smoothing(rgb, fg_cand, cv2, np, radius=1)
     soft = np.where(fg_cand, np.maximum(soft, lcc_mask.astype(np.float32)), soft)
-    return np.clip(np.rint(soft), 0, 255).astype(np.uint8)
+    refined = np.clip(np.rint(soft), 0, 255).astype(np.uint8)
+    if _introduces_new_border_contact(lcc_mask, refined):
+        return None
+    if not _preserves_selected_subject(lcc_mask, refined):
+        return None
+    return refined
 
 
 def _recover_light_tabletop_plate(rgb, lab, lcc_mask, plate_L, plate_ab, plate_chroma, cv2, np):
@@ -350,16 +460,25 @@ def _recover_light_tabletop_plate(rgb, lab, lcc_mask, plate_L, plate_ab, plate_c
         else:
             combined = gc_fg
 
+    combined = hard | _remove_border_connected_additions(combined & (~hard), cv2, np)
     fg_area = float(combined.mean())
     if fg_area < hard_area * 0.92 or fg_area > min(0.88, hard_area * 2.4):
         return None
-    seed_touches = _border_touch_count(hard)
-    refined_touches = _border_touch_count(combined)
-    if refined_touches > 2 and refined_touches > seed_touches:
-        return None
 
     soft = _apply_guided_edge_smoothing(rgb, combined, cv2, np, radius=3)
-    return np.clip(np.rint(soft), 0, 255).astype(np.uint8)
+    refined = np.clip(np.rint(soft), 0, 255).astype(np.uint8)
+    if _introduces_new_border_contact(lcc_mask, refined):
+        return None
+    if not _preserves_selected_subject(lcc_mask, refined):
+        return None
+    return refined
+
+
+def _fallback_solidify(lcc, cv2, np):
+    solidified = _solidify_interior(lcc, cv2, np)
+    if _introduces_new_border_contact(lcc, solidified) or not _preserves_selected_subject(lcc, solidified):
+        return lcc
+    return solidified
 
 
 def refine_dish_mask(rgb, raw_mask):
@@ -371,7 +490,9 @@ def refine_dish_mask(rgb, raw_mask):
         return raw_mask
 
     h, w = raw_mask.shape
-    lcc = _keep_largest_component(raw_mask, cv2, np)
+    lcc, has_credible_opaque = _select_primary_component(raw_mask, cv2, np)
+    if not has_credible_opaque:
+        return lcc
     seed_bin = lcc >= 128
     seed_area = float(seed_bin.mean())
     if seed_area < 0.005 or seed_area > 0.92:
@@ -399,7 +520,7 @@ def refine_dish_mask(rgb, raw_mask):
             studio = _refine_studio_background(rgb, lab, lcc, bg_median, border_dists, cv2, np)
             if studio is not None:
                 return studio
-            return _solidify_interior(lcc, cv2, np)
+            return _fallback_solidify(lcc, cv2, np)
 
     mid_band = (lcc >= 16) & (lcc < 128)
     mid_sample = (lcc >= 16) & (lcc < 160)
@@ -415,7 +536,12 @@ def refine_dish_mask(rgb, raw_mask):
             if recovered is not None:
                 return recovered
 
-    return _solidify_interior(lcc, cv2, np)
+    return _fallback_solidify(lcc, cv2, np)
+
+
+def _resize_mask_to_source(mask, size):
+    with mask.resize(size, Image.Resampling.LANCZOS) as full:
+        return full.point(lambda x: 0 if x < 8 else 255 if x > 247 else x)
 
 
 def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
@@ -449,13 +575,28 @@ def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
                 # Reject degenerate output; a retained photo remains the safe fallback.
                 if mask.getextrema()[0] > 32 or mask.getextrema()[1] < 224:
                     raise ValueError('No separated subject')
-                with mask.resize(image.size, Image.Resampling.LANCZOS) as full:
-                    full = full.point(lambda x: 0 if x < 8 else 255 if x > 247 else x)
-                    try:
-                        output = io.BytesIO()
-                        full.save(output, format='PNG')
-                    finally:
-                        full.close()
+                full = _resize_mask_to_source(mask, image.size)
+            try:
+                seed_path = root / 'seed_mask.png'
+                if use_refinement and seed_path.is_file():
+                    with Image.open(seed_path) as seed_mask:
+                        if seed_mask.mode == 'L' and max(seed_mask.size) <= 1024:
+                            seed_mask.load()
+                            if seed_mask.getextrema()[0] <= 32 and seed_mask.getextrema()[1] >= 224:
+                                full_seed = _resize_mask_to_source(seed_mask, image.size)
+                                try:
+                                    if _introduces_new_border_contact(full_seed, full):
+                                        full.close()
+                                        full = full_seed
+                                        full_seed = None
+                                        metadata.pop('refinement', None)
+                                finally:
+                                    if full_seed is not None:
+                                        full_seed.close()
+                output = io.BytesIO()
+                full.save(output, format='PNG')
+            finally:
+                full.close()
             return output.getvalue(), metadata
         except (OSError, ValueError, subprocess.TimeoutExpired):
             raise ExtractionError('Automatic cutout unavailable; original photo retained.') from None
@@ -493,9 +634,17 @@ def worker(directory, *, model=DISH_MODEL, refine=False):
         try:
             if refine:
                 try:
+                    import cv2
                     import numpy as np
                     rgb_arr = np.asarray(source.convert('RGB'))
-                    refined_arr = refine_dish_mask(rgb_arr, np.asarray(mask_l))
+                    raw_arr = np.asarray(mask_l)
+                    selected_arr, _ = _select_primary_component(raw_arr, cv2, np)
+                    refined_arr = refine_dish_mask(rgb_arr, raw_arr)
+                    seed_img = Image.fromarray(selected_arr, mode='L')
+                    try:
+                        seed_img.save(root / 'seed_mask.png')
+                    finally:
+                        seed_img.close()
                     refined_img = Image.fromarray(refined_arr, mode='L')
                     try:
                         refined_img.save(root / 'mask.png')
@@ -503,6 +652,7 @@ def worker(directory, *, model=DISH_MODEL, refine=False):
                         refined_img.close()
                     refinement_applied = True
                 except Exception:
+                    (root / 'seed_mask.png').unlink(missing_ok=True)
                     mask_l.save(root / 'mask.png')
             else:
                 mask_l.save(root / 'mask.png')
