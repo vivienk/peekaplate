@@ -10,7 +10,7 @@ from uuid import UUID
 from PIL import Image
 
 from peekaplate_processing.errors import ExtractionError
-from peekaplate_processing.portion_ingestion import digest, ingest_dish_photo, main
+from peekaplate_processing.portion_ingestion import asset_id_for, digest, ingest_dish_photo, main
 from peekaplate_processing.prepare_assets import main as prepare_photo
 
 DISH = UUID('11111111-1111-4111-8111-111111111111')
@@ -74,6 +74,10 @@ class PortionIngestionTests(unittest.TestCase):
         _, manual = self.ingest(normalize_angle=True, reference_path=reference, reference_photo_id=DISH)
         self.assertEqual(generated['status'], 'ready')
         self.assertEqual(manual['status'], 'ready')
+        self.assertEqual(generated['provenance']['recipe'], 'photo-to-portion-v6-45-degree-tilt-5deg')
+        self.assertEqual(manual['provenance']['recipe'], 'photo-to-portion-v5-35-degree-tilt-5deg')
+        self.assertEqual(generated['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
+        self.assertEqual(manual['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
         self.assertEqual(generated['portion']['layers'][0]['sha256'], manual['portion']['layers'][0]['sha256'])
         self.assertEqual(generated['portion']['layers'][1]['sha256'], manual['portion']['layers'][1]['sha256'])
         self.assertEqual(generated['portion']['composition']['normalization'], 'generated')
@@ -145,6 +149,151 @@ class PortionIngestionTests(unittest.TestCase):
         (directory / 'dish.webp').write_bytes(b'changed')
         with self.assertRaises(ExtractionError):
             self.ingest()
+
+    def test_tampered_motion_manifest_fails_integrity_check(self):
+        directory, _ = self.ingest()
+        manifest_path = directory / 'portion-ingestion.json'
+        tampered = json.loads(manifest_path.read_text())
+        tampered['portion']['motion'] = {'max_yaw_degrees': 3, 'max_pitch_degrees': 3}
+        manifest_path.write_text(json.dumps(tampered, indent=2) + '\n')
+        with self.assertRaises(ExtractionError):
+            self.ingest()
+
+    def test_retained_three_degree_artifact_coexists_with_five_degree_retry(self):
+        reference = self.root / 'reference-45.png'
+        with Image.open(self.source) as photo:
+            altered = photo.transpose(Image.Transpose.ROTATE_90)
+            try:
+                altered.save(reference)
+            finally:
+                altered.close()
+        source_bytes = self.source.read_bytes()
+        source_hash = digest(source_bytes)
+        reference_bytes = reference.read_bytes()
+        reference_hash = digest(reference_bytes)
+        relief_value = {
+            'model': 'depth-anything-v2-small',
+            'model_sha256': 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c',
+            'grid_size': 33,
+            'samples': [i % 256 for i in range(1089)],
+        }
+        cases = [
+            (
+                'default-35-degree',
+                'photo-to-portion-v5-35-degree',
+                'photo-to-portion-v5-35-degree-tilt-5deg',
+                None,
+                None,
+                {},
+            ),
+            (
+                'generated-45-degree',
+                'photo-to-portion-v6-45-degree',
+                'photo-to-portion-v6-45-degree-tilt-5deg',
+                {
+                    'schema_version': 1,
+                    'source_sha256': source_hash,
+                    'reference_sha256': reference_hash,
+                    'normalization': 'generated',
+                    'geometry_is_estimated': True,
+                },
+                relief_value,
+                {'normalize_angle': True},
+            ),
+        ]
+        for name, legacy_recipe, expected_recipe, composition, relief, extra_kwargs in cases:
+            with self.subTest(case=name):
+                output_root = self.root / f'output-{name}'
+                legacy_identity = {
+                    'recipe': legacy_recipe,
+                    'dish_id': str(DISH),
+                    'revision_id': str(REVISION),
+                    'source_sha256': source_hash,
+                    'mask_sha256': None,
+                    'budget_bytes': 180_000,
+                    'capture_evidence': 'Synthetic test photo',
+                    'composition': composition,
+                    'normalization_failed': False,
+                    'serving_width_mm': None,
+                    'plate_calibration': None,
+                    'segmentation': None,
+                    'segmentation_failed': False,
+                    'relief': relief,
+                    'depth_failed': False,
+                }
+                legacy_asset_id = asset_id_for(legacy_identity)
+                legacy_dir = output_root / legacy_asset_id
+                legacy_dir.mkdir(parents=True, exist_ok=True)
+                legacy_prefix = f'https://portion-ingestion.invalid/{legacy_asset_id}/'
+                legacy_fg = b'historical-3deg-foreground-bytes'
+                legacy_bg = b'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"></svg>'
+                legacy_files = {
+                    'photo.webp': source_bytes,
+                    'dish.webp': legacy_fg,
+                    'background.svg': legacy_bg,
+                }
+                legacy_record = {
+                    'schema_version': 1,
+                    'asset_id': legacy_asset_id,
+                    'provenance': legacy_identity,
+                    'status': 'ready',
+                    'reason': None,
+                    'review': {'status': 'needs_review'},
+                    'publication': {'eligible': False},
+                    'fallback': 'photo.webp',
+                    'portion': {
+                        'schema_version': 1,
+                        'dish_id': str(DISH),
+                        'dish_revision_id': str(REVISION),
+                        'width': 80,
+                        'height': 60,
+                        'motion': {'max_yaw_degrees': 3, 'max_pitch_degrees': 3},
+                        'layers': [
+                            {'url': legacy_prefix + 'background.svg', 'sha256': digest(legacy_bg), 'size_bytes': len(legacy_bg), 'depth': 0},
+                            {'url': legacy_prefix + 'dish.webp', 'sha256': digest(legacy_fg), 'size_bytes': len(legacy_fg), 'depth': 1},
+                        ],
+                    },
+                    'files': {fname: {'sha256': digest(val), 'size_bytes': len(val)} for fname, val in legacy_files.items()},
+                }
+                legacy_files['portion-ingestion.json'] = (json.dumps(legacy_record, indent=2) + '\n').encode()
+                for fname, val in legacy_files.items():
+                    (legacy_dir / fname).write_bytes(val)
+
+                kwargs = dict(extra_kwargs)
+                if kwargs.get('normalize_angle'):
+                    provider = Mock()
+                    provider.normalize.return_value = reference_bytes
+                    kwargs['angle_provider'] = provider
+
+                directory, result = ingest_dish_photo(
+                    input_path=self.source,
+                    dish_id=DISH,
+                    revision_id=REVISION,
+                    output_root=output_root,
+                    capture_evidence='Synthetic test photo',
+                    **kwargs,
+                )
+                self.assertEqual(result['status'], 'ready')
+                self.assertEqual(result['provenance']['recipe'], expected_recipe)
+                self.assertEqual(result['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
+                self.assertEqual({**result['provenance'], 'recipe': legacy_recipe}, legacy_identity)
+                self.assertNotEqual(result['asset_id'], legacy_asset_id)
+                self.assertNotEqual(directory, legacy_dir)
+                self.assertTrue(legacy_dir.is_dir())
+                self.assertTrue(directory.is_dir())
+                self.assertEqual(sorted(p.name for p in legacy_dir.iterdir()), sorted(legacy_files.keys()))
+                for fname, expected_bytes in legacy_files.items():
+                    self.assertEqual((legacy_dir / fname).read_bytes(), expected_bytes)
+
+                retry_dir, retry_result = ingest_dish_photo(
+                    input_path=self.source,
+                    dish_id=DISH,
+                    revision_id=REVISION,
+                    output_root=output_root,
+                    capture_evidence='Synthetic test photo',
+                    **kwargs,
+                )
+                self.assertEqual((retry_dir, retry_result), (directory, result))
 
     def test_new_revision_and_new_photo_have_distinct_artifacts(self):
         _, first = self.ingest()
@@ -237,6 +386,8 @@ class PortionIngestionTests(unittest.TestCase):
         _, result = self.ingest(budget_bytes=1)
         self.assertEqual(result['reason'], 'delivery_budget_exceeded')
         self.assertIsNone(result['portion'])
+        self.assertEqual(result['provenance']['recipe'], 'photo-to-portion-v5-35-degree')
+        self.assertEqual(result['asset_id'], asset_id_for(result['provenance']))
 
     def test_corrupt_mask_retains_source_photo(self):
         mask = self.root / 'mask.png'

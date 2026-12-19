@@ -19,11 +19,16 @@ from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.spatial import open_layer_image
 
 RECIPE = 'photo-to-portion-v5-35-degree'
+TILT_DEGREES = 5
 MAX_BUDGET = 180_000
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def asset_id_for(identity):
+    return 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
 
 
 def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
@@ -116,8 +121,6 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
     if normalization_failed and normalization_reason != 'angle_normalization_unavailable':
         # Distinct reasons need distinct immutable artifacts; existing identities are unchanged.
         identity['normalization_reason'] = normalization_reason
-    asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
-    prefix = f'https://portion-ingestion.invalid/{asset_id}/'
     files = {'photo.' + {'PNG': 'png', 'WEBP': 'webp', 'JPEG': 'jpg'}[source_format]: source_data}
     reason, portion = (normalization_reason if normalization_failed else
                        'automatic_cutout_unavailable' if segmentation_failed else None), None
@@ -161,8 +164,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                     reason = 'depth_estimation_unavailable'
             identity['relief'] = relief
             identity['depth_failed'] = reason == 'depth_estimation_unavailable'
-            asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
-            prefix = f'https://portion-ingestion.invalid/{asset_id}/'
+            asset_id = asset_id_for(identity)
             if reason is None:
                 # Reuse exact transparent WebP bytes if no orientation/resize/mask is needed.
                 def candidates():
@@ -186,10 +188,13 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                          if composition else '') + '</svg>').encode()
                     if len(foreground) + len(background) > budget_bytes:
                         continue
+                    identity['recipe'] = f'{recipe}-tilt-{TILT_DEGREES}deg'
+                    asset_id = asset_id_for(identity)
+                    prefix = f'https://portion-ingestion.invalid/{asset_id}/'
                     files.update({'dish.webp': foreground, 'background.svg': background})
                     portion = {'schema_version': 1, 'dish_id': dish_id, 'dish_revision_id': revision_id,
                                'width': width, 'height': height,
-                               'motion': {'max_yaw_degrees': 5, 'max_pitch_degrees': 5},
+                               'motion': {'max_yaw_degrees': TILT_DEGREES, 'max_pitch_degrees': TILT_DEGREES},
                                'layers': [{'url': prefix + name, 'sha256': digest(files[name]),
                                            'size_bytes': len(files[name]), 'depth': depth}
                                           for name, depth in [('background.svg', 0), ('dish.webp', 1)]]}

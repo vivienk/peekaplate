@@ -134,7 +134,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "diner",
       "status": "foundation",
-      "summary": "Published menus verify bundle integrity and scoped asset bytes, hashes and dimensions. Static cards/details/Search/Saved/Compare and camera flatten all approved layers; the interactive viewer uses those layers with bounded depth motion. No standalone angle-photo viewer. Approved GLB falls back to interactive 2.5D then original photo. Legacy cutouts remain usable. Serving count is separate from plate size; estimated composition has no original-photo calibration. Production PostHog requires the exact origin and browser privacy consent; Screen 13 iframe sends none. Withdrawn publications deny new content reads. Compare shows two dishes and keeps the ID on Replace. Ready viewer exposure is separate from detail timing. Facts and controls remain usable while photos load; synthetic views retain fixture notices. The private S13 preview shares the diner renderer with analytics and persistence disabled. It uses bundled ingredient art and only published menus request public art.",
+      "summary": "Published menus verify bundle integrity and scoped asset bytes, hashes and dimensions. Static cards/details/Search/Saved/Compare and camera flatten approved layers; the interactive viewer uses those layers with bounded depth motion (up to ±5° tilt, keeping ±3° compatibility). No standalone angle-photo viewer. Approved GLB falls back to 2.5D then original photo. Legacy cutouts stay usable. Serving count is separate from plate size; estimated composition has no original-photo calibration. Production PostHog requires exact origin and privacy consent; Screen 13 iframe sends none. Withdrawn publications deny reads. Compare shows two dishes and keeps the ID on Replace. Ready viewer exposure is separate from detail timing. Facts and controls work while photos load; synthetic views keep fixture notices. Private S13 preview shares the diner renderer without analytics or persistence, using bundled ingredient art while only published menus request public art.",
       "paths": [
         "frontend/diner/index.html",
         "frontend/diner/src/main.ts",
@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "ce1563b4ab025a44a992e97423db53a0a728fedcd639e1928c6b852c6aa5f84b"
+      "sourceFingerprint": "570c9e7a9ac36c62a5227ef1391249c9cd91af02662d240562890a455f5f2df3"
     },
     {
       "id": "console",
@@ -932,7 +932,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "delivery",
       "status": "foundation",
-      "summary": "CI requires the Python, database and sharded browser jobs selected for each change. The staging workflow checks an exact main commit. The manual extraction workflow deploys the private host and container. Production uses separate Pages, Queues and R2 during the Meta freeze. New deployments require a dedicated database. The production API can retain its existing binding only with explicit matching approval. Release checks pin the current Luna scope. Reporting requires verified provenance and disclosure.",
+      "summary": "CI requires the Python, database and sharded browser jobs selected for each change. The staging workflow checks an exact main commit. The manual extraction workflow deploys the private host and container. Production uses separate Pages, Queues and R2 during the Meta freeze. New deployments require a dedicated database. The production API can retain its existing binding only with explicit matching approval. Release checks pin the current Luna scope. Reporting requires verified provenance and disclosure. Upgrading existing environments from ±3° to ±5° tilt rolls out readers before the portion container and rolls back the container first.",
       "paths": [
         "README.md",
         "SECURITY.md",
@@ -1006,7 +1006,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "e4744064c79ae7419535941764c3b31ffa2844017ebbad565e3d7a1e56320918"
+      "sourceFingerprint": "2093a48a05345288a2eec6367b1f6192d5ca1bdc1a32d27a19ed1e1adddc3da9"
     },
     {
       "id": "agents",
@@ -1073,7 +1073,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets remain publication-ineligible. Configurable angle normalization and manual references use one ingestion path; missing normalization is explicit fallback. Approved composition import feeds the existing Tripo path. Meshy generation is not implemented. Real-menu accuracy, physical scale and hosted acceptance require live evidence. Authenticated ingredient art cuts out opaque images before private review. New compositions require a pinned depth model in a bounded subprocess and reject foreground clipped at frame edges.",
+      "summary": "Vision drafts keep source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets stay publication-ineligible. Angle normalization and manual references share one ingestion path; missing normalization falls back, and successful ±5° artifacts suffix -tilt-5deg for distinct immutable IDs alongside retained ±3° outputs. Approved composition feeds Tripo. Meshy is unimplemented. Real-menu accuracy, physical scale and hosted acceptance need live evidence. Ingredient art cuts out opaque images before review. Compositions require a pinned depth model subprocess and reject clipped foregrounds.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1224,7 +1224,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "e39f6962d64fe1c77c1d711ef6127c0c77463e1ae791ff2668069c86b8da0f3e"
+      "sourceFingerprint": "a7b62320cb07625c41a72bfc23c301758632265b3713658c496a7be29fdbdef3"
     },
     {
       "id": "assets",
@@ -1317,27 +1317,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     },
     {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "delivery"
-      ],
-      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
-      "files": [
-        "backend/src/owner-report-evidence.ts",
-        "backend/src/owner-report-publications.ts",
-        "backend/src/owner-report-display-actions.ts",
-        "backend/src/owner-report-summary.ts",
-        "backend/src/owner-report.ts",
-        "backend/src/index.ts",
-        "backend/src/owner-report.data17.test.ts",
-        "backend/src/owner-report-summary.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "docs/production-release.md"
-      ],
-      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
-    },
-    {
       "date": "2026-12-11",
       "modules": [
         "diner"
@@ -1401,6 +1380,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-19",
+      "modules": [
+        "processing",
+        "diner",
+        "delivery"
+      ],
+      "summary": "Successful ±5° portion ingestion artifacts now append -tilt-5deg to their recipe so they receive distinct immutable asset IDs and coexist alongside retained ±3° artifacts, while fallback records keep unsuffixed recipes. Regenerated PR147 portion fixtures and documented reader-first ±3° to ±5° rollout and container-first rollback in docs/production-release.md.",
+      "files": [
+        "processing/src/peekaplate_processing/portion_ingestion.py",
+        "processing/tests/test_portion_ingestion.py",
+        "frontend/diner/src/menu/fixture-assets/portion-fixtures.json",
+        "processing/README.md",
+        "docs/production-release.md"
+      ],
+      "next": "Await Astra review on PR #374 before pushing or merging feat/tilt-5-deg."
     }
   ]
 }
