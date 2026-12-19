@@ -392,6 +392,52 @@ class PortionIngestionTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse((self.root / 'out').exists())
 
+    def test_single_pixel_border_contact_survives_upscale_and_fails_closed(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from peekaplate_processing.cutout import _preserve_border_contact_after_resize
+
+        for border_alpha in (32, 40):
+            source_arr = np.zeros((768, 1024), dtype=np.uint8)
+            source_arr[200:767, 200:800] = 255
+            source_arr[767, 500] = border_alpha
+            with Image.fromarray(source_arr, mode='L') as src_mask:
+                with src_mask.resize((2048, 1536), Image.Resampling.LANCZOS) as lanczos:
+                    restored = _preserve_border_contact_after_resize(src_mask, lanczos, {'bottom'})
+                    try:
+                        self.assertGreaterEqual(int(np.asarray(restored)[-1, :].max()), border_alpha)
+                    finally:
+                        restored.close()
+
+            photo_path = self.root / f'single-px-{border_alpha}.png'
+            with Image.new('RGB', (2048, 1536), (205, 205, 205)) as photo:
+                photo.save(photo_path, format='PNG')
+
+            def fake_worker(command, **kwargs):
+                root = Path(command[-1])
+                Image.fromarray(source_arr, mode='L').save(root / 'mask.png')
+                Image.fromarray(source_arr, mode='L').save(root / 'seed_mask.png')
+                (root / 'model.json').write_text(json.dumps({
+                    'engine': 'rembg-2.0.67',
+                    'model': 'isnet-general-use',
+                    'refinement': 'isnet-hybrid-v1',
+                }))
+                return SimpleNamespace(returncode=0)
+
+            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker), \
+                 patch('peekaplate_processing.portion_depth.estimate_relief', return_value=None):
+                _, result = ingest_dish_photo(
+                    input_path=photo_path,
+                    output_root=self.root / f'out-single-px-{border_alpha}',
+                    dish_id=DISH,
+                    revision_id=REVISION,
+                    capture_evidence='Synthetic single-pixel border clipping',
+                    normalize_angle=True,
+                    use_original_angle=True,
+                )
+            self.assertEqual(result['status'], 'fallback_retained')
+            self.assertEqual(result['reason'], 'composition_subject_clipped')
+
 
 if __name__ == '__main__':
     unittest.main()

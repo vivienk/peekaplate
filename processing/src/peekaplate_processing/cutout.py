@@ -554,17 +554,17 @@ def _preserve_border_contact_after_resize(source_mask, resized_mask, required_ed
         return resized_mask
     import numpy as np
 
-    with source_mask.resize(resized_mask.size, Image.Resampling.BILINEAR) as linear:
-        linear_arr = np.asarray(linear)
+    with source_mask.resize(resized_mask.size, Image.Resampling.NEAREST) as nearest:
+        nearest_arr = np.asarray(nearest)
         out_arr = np.asarray(resized_mask).copy()
     if 'left' in lost_edges:
-        out_arr[:, 0] = np.maximum(out_arr[:, 0], linear_arr[:, 0])
+        out_arr[:, 0] = np.maximum(out_arr[:, 0], nearest_arr[:, 0])
     if 'top' in lost_edges:
-        out_arr[0, :] = np.maximum(out_arr[0, :], linear_arr[0, :])
+        out_arr[0, :] = np.maximum(out_arr[0, :], nearest_arr[0, :])
     if 'right' in lost_edges:
-        out_arr[:, -1] = np.maximum(out_arr[:, -1], linear_arr[:, -1])
+        out_arr[:, -1] = np.maximum(out_arr[:, -1], nearest_arr[:, -1])
     if 'bottom' in lost_edges:
-        out_arr[-1, :] = np.maximum(out_arr[-1, :], linear_arr[-1, :])
+        out_arr[-1, :] = np.maximum(out_arr[-1, :], nearest_arr[-1, :])
     return Image.fromarray(out_arr, mode='L')
 
 
