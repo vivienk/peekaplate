@@ -263,3 +263,42 @@ unspecified as recorded by the original tool. Both pages loaded, tilted, compare
 against the original and reset in Chromium. This is runtime evidence, not a human
 food-fidelity, rights or publication approval. Inputs and generated bundles are
 excluded from Git.
+
+## Background 2.5D portion generation queue (`PORTION_QUEUE`)
+
+Owner 2.5D preview generation runs asynchronously on a dedicated Cloudflare Queue
+(`PORTION_QUEUE`) so processing outlives browser tab closes and request timeouts
+without being cut off by `ctx.waitUntil`:
+
+- **Queue bindings:** `peekaplate-staging-portion-generation` (staging, in
+  `backend/wrangler.jsonc`) and `peekaplate-production-portion-generation`
+  (production, in `backend/wrangler.production.jsonc`).
+- **Consumer configuration:** `max_batch_size: 1`, `max_batch_timeout: 1`, and
+  `max_retries: 2`. Post-claim processing failures persist a typed terminal failure
+  record and acknowledge (`msg.ack()`), and duplicate deliveries are blocked by the
+  atomic dequeue execution claim, so retries only redeliver pre-claim transient
+  storage failures before the external processor is invoked.
+- **Request and claim flow:** `POST /venues/:venueId/drafts/:draftId/photos/:photoId/portion`
+  conditionally claims a short-TTL `dispatching` marker with a `dispatch_id` via
+  `claimPrivateDishPhoto`, enqueues a `PortionQueueMessage` on `PORTION_QUEUE`,
+  and reconciles the conditional `queued` acknowledgement via
+  `markPrivateDishPhotoQueued`: a confirmed `queued`/`executing` record for the
+  same `dispatch_id` returns `202`, a fast-consumer terminal record for the same
+  `dispatch_id` returns `200` with its actual `reviewToken` or failure, a thrown
+  conditional `put` while still `dispatching` retries once, and lost ownership or
+  unconfirmed storage returns `503` without resending or emitting `202`.
+  Concurrent POSTs while a dispatch is still in flight receive `503`, failed
+  sends mark `service_unavailable` via `failClaimedPrivateDishPhoto`, and stalled
+  dispatches expire after `DISPATCH_PORTION_TTL_MS` (30s).
+- **Consumer and polling:** `handlePortionQueueBatch` executes
+  `processPrivateDishPhoto`, which atomically transitions `queued`/`dispatching` to
+  `executing` at dequeue, preserves `dispatch_id` and `accepted_at` onto terminal
+  records, and starts the `PENDING_PORTION_TTL_MS` (360s) execution lease from
+  `execution_started_at` (so queue delay does not count against processing).
+  Pre-claim storage errors call `msg.retry()`; completion, duplicate deliveries,
+  and post-claim failures call `msg.ack()` and log allowlisted
+  `stage`/`reason`/`upstreamStatus` fields only. The owner console polls
+  `GET .../portion` every 3s with forwarded `AbortSignal` and remaining
+  `PORTION_TIMEOUT_MS` budget (340s), and uses read-only dual-reference reopen
+  discovery (`Promise.allSettled`, ordered by `acceptedAt` with `updatedAt`
+  fallback) without mutating or auto-clearing a saved `alternatePhoto`.

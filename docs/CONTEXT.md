@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks in-flight runs and shows last failure reason. Visible hint explains photo-rights gate on Generate. Continue saves edits; reopen to approve photo-bound preview.",
+      "summary": "The console reuses auth, owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner/restaurant; chat and KPIs preserve gaps. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in background; saved edits reopen read-only; review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant; S13 verifies diner link/QR and reuses diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs via cancellable 3s polling and shows the last failure reason. Visible hint explains photo-rights gate on Generate. Continue saves all edits; reopen to approve the photo-bound preview.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -518,7 +518,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/workspace-load.test.ts",
         "frontend/console/src/owner/review/priceOptions.test.ts",
         "frontend/console/src/owner-menu/pillTone.ts",
-        "frontend/console/src/owner-menu/pillTone.test.ts"
+        "frontend/console/src/owner-menu/pillTone.test.ts",
+        "frontend/console/src/owner/portion-polling.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -529,12 +530,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "850255696117a6df66c8b779d1059b1a98494ed448361381ece5e1caf541ec37"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermark infrastructure exists. Owner AI requires checked fresh report references. CI checks templates. Operator supplies the isolated production binding. Portion-only deployment requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys and verify layers, preserving legacy reads. Tenant-scoped ingredient art uses current corrections and approves only labels in verified public snapshots. Private previews preserve accepted state, hide new staging identities until first save, select automatic references explicitly and persist typed failures. Approval/export require the active saved photo. One scoped recovery for an unexpired failure shares the gateway.",
+      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only through approved revisions. Production day aggregates use first eligible event; batch freshness stays unknown without queue-drain watermarks. Owner AI requires checked fresh report references. CI checks templates. Operator supplies isolated production binding. Portion-only deploy requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys, verify layers and preserve legacy reads. Tenant ingredient art uses current corrections and approves only verified public labels. Private previews preserve accepted state, hide staging IDs until first save, select automatic references explicitly, persist typed failures and queue background runs on PORTION_QUEUE (202, atomic dequeue claim, separate leases, redacted logs). Approval/export require active saved photo. One scoped recovery shares the gateway.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -838,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "a61e953424a47a99d5ac16b91081541157bfa86360b21335d570c152635448cd"
     },
     {
       "id": "database",
@@ -1255,7 +1256,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "processing"
       ],
-      "sourceFingerprint": "52a001609f554356c0c489bc8dfa1ab91f690ce240e26f2e192e70dfe7cc03c7"
+      "sourceFingerprint": "8db6e60ef55d86f100b132662a9d9cb247de331dac79fe1ba4add2c4fe6b0a02"
     }
   ],
   "handoffs": [
@@ -1315,27 +1316,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-menu.integration.ts"
       ],
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
-    },
-    {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "delivery"
-      ],
-      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
-      "files": [
-        "backend/src/owner-report-evidence.ts",
-        "backend/src/owner-report-publications.ts",
-        "backend/src/owner-report-display-actions.ts",
-        "backend/src/owner-report-summary.ts",
-        "backend/src/owner-report.ts",
-        "backend/src/index.ts",
-        "backend/src/owner-report.data17.test.ts",
-        "backend/src/owner-report-summary.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "docs/production-release.md"
-      ],
-      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
     },
     {
       "date": "2026-12-11",
@@ -1401,6 +1381,30 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-17",
+      "modules": [
+        "backend",
+        "console"
+      ],
+      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, and executing leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (202 on confirmed queued/executing, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, preserves dispatch_id and accepted_at onto terminal records, starts the 360s execution lease at dequeue, retries pre-claim transient storage errors, and logs only allowlisted stage/reason/upstreamStatus fields. Console pollPortionReview forwards AbortSignal and remaining 340s budget to readDraftPortion, and reopen discovery is pure read-only (Promise.allSettled ordered by acceptedAt with updatedAt fallback) without auto-clearing saved alternatePhoto.",
+      "files": [
+        "backend/src/index.ts",
+        "backend/src/owner-menu-routes.ts",
+        "backend/src/owner-portion-preview.ts",
+        "backend/src/owner-portion-preview.test.ts",
+        "backend/wrangler.jsonc",
+        "backend/wrangler.production.jsonc",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/portion-polling.test.ts",
+        "frontend/console/src/owner-menu/api.ts",
+        "frontend/console/src/owner-menu/api.test.ts",
+        "frontend/console/src/owner-menu/DishEditor.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts",
+        "docs/asset-delivery.md"
+      ],
+      "next": "Create staging/production portion-generation queues in Cloudflare before deploy and verify a real background 2.5D run after closing the tab for 2 minutes."
     }
   ]
 }

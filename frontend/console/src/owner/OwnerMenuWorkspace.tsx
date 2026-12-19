@@ -24,8 +24,7 @@ import {
   newIdempotencyKey,
   OwnerMenuApiError,
   type OwnerMenuClient,
-  PORTION_MAX_POLLS,
-  PORTION_POLL_MS,
+  PORTION_TIMEOUT_MS,
   sha256Hex,
 } from '../owner-menu/api';
 import { DishEditor } from '../owner-menu/DishEditor';
@@ -160,6 +159,132 @@ function SavedDishThumbnail({
   );
 }
 
+export const PORTION_POLL_INTERVAL_MS = 3_000;
+export const PORTION_POLL_LIMIT_MS = PORTION_TIMEOUT_MS;
+
+type ReopenedPortionCandidate = {
+  status: string;
+  acceptedAt?: string | undefined;
+  updatedAt?: string | undefined;
+};
+
+function portionOrderTimestamp(record: ReopenedPortionCandidate | null | undefined): number {
+  if (!record) return Number.NaN;
+  const raw = record.acceptedAt ?? record.updatedAt;
+  return raw ? Date.parse(raw) : Number.NaN;
+}
+
+export async function resolveReopenedPortionRead<T extends ReopenedPortionCandidate | null>({
+  savedAlternate,
+  formAlternateCleared,
+  read,
+}: {
+  savedAlternate: boolean;
+  formAlternateCleared: boolean;
+  read: (automaticReference: boolean) => Promise<T>;
+}): Promise<{ first: T; automaticReference: boolean }> {
+  if (savedAlternate && formAlternateCleared) {
+    return { first: await read(true), automaticReference: true };
+  }
+  if (savedAlternate) {
+    const [generatedResult, alternateResult] = await Promise.allSettled([read(true), read(false)]);
+    if (generatedResult.status === 'rejected' && alternateResult.status === 'rejected') {
+      throw alternateResult.reason;
+    }
+    const generated = generatedResult.status === 'fulfilled' ? generatedResult.value : null;
+    const alternate = alternateResult.status === 'fulfilled' ? alternateResult.value : null;
+    if (generatedResult.status === 'rejected' && !alternate) {
+      throw generatedResult.reason;
+    }
+    if (alternateResult.status === 'rejected' && !generated) {
+      throw alternateResult.reason;
+    }
+    if (generated) {
+      if (!alternate) {
+        return { first: generated, automaticReference: true };
+      }
+      const generatedTs = portionOrderTimestamp(generated);
+      const alternateTs = portionOrderTimestamp(alternate);
+      const hasBothTimestamps = Number.isFinite(generatedTs) && Number.isFinite(alternateTs);
+      const generatedIsNewer = hasBothTimestamps
+        ? generatedTs !== alternateTs
+          ? generatedTs > alternateTs
+          : generated.status === 'processing' && alternate.status !== 'processing'
+        : (generated.status === 'processing' && alternate.status !== 'processing') ||
+          (Number.isFinite(generatedTs) && !Number.isFinite(alternateTs));
+      if (generatedIsNewer) {
+        return { first: generated, automaticReference: true };
+      }
+    }
+    return { first: alternate as T, automaticReference: false };
+  }
+  return { first: await read(false), automaticReference: false };
+}
+
+export async function pollPortionReview<T extends { status: string } | null>({
+  first,
+  read,
+  onProcessing,
+  signal,
+  intervalMs = PORTION_POLL_INTERVAL_MS,
+  limitMs = PORTION_POLL_LIMIT_MS,
+  now = Date.now,
+}: {
+  first?: T | undefined;
+  read: (options: { signal: AbortSignal; timeoutMs: number }) => Promise<T>;
+  onProcessing?: () => void;
+  signal: AbortSignal;
+  intervalMs?: number;
+  limitMs?: number;
+  now?: () => number;
+}): Promise<T> {
+  const deadline = now() + limitMs;
+  let result: T;
+  if (first === undefined) {
+    const initialBudget = deadline - now();
+    if (signal.aborted || initialBudget <= 0) return null as T;
+    try {
+      result = await read({ signal, timeoutMs: initialBudget });
+    } catch (error) {
+      if (signal.aborted) return null as T;
+      throw error;
+    }
+  } else {
+    result = first;
+  }
+  while (result?.status === 'processing') {
+    if (signal.aborted) return result;
+    onProcessing?.();
+    const remaining = deadline - now();
+    if (remaining <= 0) return result;
+    const waitMs = Math.min(intervalMs, remaining);
+    await new Promise<void>((resolve) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, waitMs);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    if (signal.aborted) return result;
+    const readBudget = deadline - now();
+    if (readBudget <= 0) return result;
+    try {
+      result = await read({ signal, timeoutMs: readBudget });
+    } catch (error) {
+      if (signal.aborted) return result;
+      if (error instanceof OwnerMenuApiError && error.code === 'timeout' && deadline - now() <= 0) {
+        return result;
+      }
+      throw error;
+    }
+  }
+  return result;
+}
+
 export function OwnerMenuWorkspace({
   active = true,
   apiBase,
@@ -269,6 +394,7 @@ export function OwnerMenuWorkspace({
         message?: string;
         approved?: boolean;
         reviewToken?: string;
+        automaticReference?: boolean;
       }
     | undefined
   >(undefined);
@@ -600,35 +726,49 @@ export function OwnerMenuWorkspace({
       portionRequest?.editorGeneration === viewGeneration.current &&
       portionRequest.draftId === draftId &&
       portionRequest.photoId === photoId;
-    const automaticReference =
-      generate ||
-      (editing.form.alternatePhoto === null &&
-        Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto));
+    const savedAlternate = Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto);
+    const formAlternateCleared = editing.form.alternatePhoto === null && savedAlternate;
+    let activeAutomaticReference = generate || formAlternateCleared;
     let disposed = false;
     let previewUrl: string | null = null;
-    let pollTimer: ReturnType<typeof setTimeout> | undefined;
-    setPortionReview({ status: generate ? 'processing' : 'loading' });
+    const pollController = new AbortController();
+    setPortionReview({
+      status: generate ? 'processing' : 'loading',
+      automaticReference: activeAutomaticReference,
+    });
     let operation: 'load' | 'generate' = generate ? 'generate' : 'load';
-    const read = () =>
-      active.client.readDraftPortion(venueId, draftId, photoId, automaticReference);
-    type Result = Awaited<ReturnType<typeof read>>;
+    const readWithReference = (
+      useAutomaticReference: boolean,
+      requestOptions?: { signal?: AbortSignal; timeoutMs?: number },
+    ) =>
+      active.client.readDraftPortion(
+        venueId,
+        draftId,
+        photoId,
+        useAutomaticReference,
+        requestOptions,
+      );
+    type Result = Awaited<ReturnType<typeof readWithReference>>;
     // A run may outlive this request or page (reload, another tab): follow the saved state.
-    const follow = async (first?: Result): Promise<Result> => {
-      let result = first === undefined ? await read() : first;
-      for (let polls = 0; result?.status === 'processing'; polls += 1) {
-        if (disposed || polls >= PORTION_MAX_POLLS) return result;
-        setPortionReview({ status: 'processing' });
-        await new Promise((resolve) => {
-          pollTimer = setTimeout(resolve, PORTION_POLL_MS);
-        });
-        if (disposed) return result;
-        result = await read();
-      }
-      return result;
-    };
+    const follow = (
+      first?: Result,
+      useAutomaticReference = activeAutomaticReference,
+    ): Promise<Result> =>
+      pollPortionReview({
+        first,
+        read: (pollOptions) => readWithReference(useAutomaticReference, pollOptions),
+        onProcessing: () => {
+          if (!disposed)
+            setPortionReview({
+              status: 'processing',
+              automaticReference: useAutomaticReference,
+            });
+        },
+        signal: pollController.signal,
+      });
     const request = generate
       ? active.client.generateDraftPortion(venueId, draftId, photoId).then(
-          (result) => follow(result),
+          (result) => follow(result, true),
           (reason: unknown) => {
             // The server persisted a reason; anything else may still be running or saved.
             if (
@@ -637,11 +777,19 @@ export function OwnerMenuWorkspace({
               reason.isRetryable &&
               !disposed
             )
-              return follow();
+              return follow(undefined, true);
             throw reason;
           },
         )
-      : follow();
+      : resolveReopenedPortionRead({
+          savedAlternate,
+          formAlternateCleared,
+          read: (useAutomaticReference) =>
+            readWithReference(useAutomaticReference, { signal: pollController.signal }),
+        }).then(({ first, automaticReference }) => {
+          activeAutomaticReference = automaticReference;
+          return follow(first, automaticReference);
+        });
     void request
       .then(async (result) => {
         if (disposed || !current(active)) return;
@@ -653,6 +801,7 @@ export function OwnerMenuWorkspace({
         if (result.status === 'processing') {
           setPortionReview({
             status: 'unavailable',
+            automaticReference: activeAutomaticReference,
             message:
               '2.5D generation is still running. Reopen this dish in a few minutes to see the preview.',
           });
@@ -661,6 +810,7 @@ export function OwnerMenuWorkspace({
         if (result.status === 'failed') {
           setPortionReview({
             status: 'failed',
+            automaticReference: activeAutomaticReference,
             message: portionProcessingFailureMessage(result.failureReason),
           });
           return;
@@ -671,7 +821,7 @@ export function OwnerMenuWorkspace({
           draftId,
           photoId,
           result.reviewToken,
-          automaticReference,
+          activeAutomaticReference,
         );
         const surface = result.hasRelief
           ? await active.client.readDraftPortionSurface(
@@ -679,7 +829,7 @@ export function OwnerMenuWorkspace({
               draftId,
               photoId,
               result.reviewToken,
-              automaticReference,
+              activeAutomaticReference,
             )
           : undefined;
         if (disposed || !current(active)) return;
@@ -690,6 +840,7 @@ export function OwnerMenuWorkspace({
           ...(surface ? { surface } : {}),
           approved: result.approved,
           reviewToken: result.reviewToken,
+          automaticReference: activeAutomaticReference,
         });
       })
       .catch((reason: unknown) => {
@@ -703,7 +854,7 @@ export function OwnerMenuWorkspace({
       });
     return () => {
       disposed = true;
-      clearTimeout(pollTimer);
+      pollController.abort();
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [
@@ -1070,13 +1221,6 @@ export function OwnerMenuWorkspace({
     if (!selectedPhoto && !editing.form.photoId) return;
     setPortionReview({ status: selectedPhoto ? 'uploading' : 'processing' });
     if (!selectedPhoto && editing.form.photoId) {
-      // Clearing an absent alternate would mark the dish dirty and trigger "Leave these
-      // unsaved changes?" although nothing changed (C5).
-      setEditing((latest) =>
-        latest?.id === editing.id && latest.form.alternatePhoto
-          ? { ...latest, form: { ...latest.form, alternatePhoto: null } }
-          : latest,
-      );
       setPortionRequest({
         draftId: editing.id,
         photoId: editing.form.photoId,
@@ -1523,8 +1667,9 @@ export function OwnerMenuWorkspace({
                   ...portionReview,
                   approvalBlocked:
                     editing.form.photoId !== (JSON.parse(editing.saved) as DishForm).photoId ||
-                    (editing.form.alternatePhoto === null &&
-                      Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto)),
+                    (Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto) &&
+                      (editing.form.alternatePhoto === null ||
+                        portionReview.automaticReference === true)),
                 },
               }
             : {})}
@@ -1535,6 +1680,25 @@ export function OwnerMenuWorkspace({
           onGeneratePortion={() => {
             void generatePortion();
           }}
+          {...(portionReview?.status === 'needs_review' &&
+          portionReview.automaticReference === true &&
+          !portionReview.approved &&
+          Boolean(editing.form.alternatePhoto)
+            ? {
+                onUseGeneratedPortion: () => {
+                  if (busy) return;
+                  setPortionRequest(null);
+                  setEditing((latest) =>
+                    latest && latest.id === editing.id && latest.form.alternatePhoto
+                      ? {
+                          ...latest,
+                          form: { ...latest.form, alternatePhoto: null },
+                        }
+                      : latest,
+                  );
+                },
+              }
+            : {})}
           onApprovePortion={() => {
             const id = editing.id;
             const photoId = editing.form.photoId;

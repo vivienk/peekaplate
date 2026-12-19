@@ -54,6 +54,7 @@ export function DishFormView({
   onApprovePortion,
   onGeneratePortion,
   onReloadPortion,
+  onUseGeneratedPortion,
 }: {
   ed: Extract<EditState, { step: 'form' | 'review' }>;
   setEd: (e: EditState, pendingAllergenCodes?: readonly string[]) => void;
@@ -99,6 +100,7 @@ export function DishFormView({
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
   onReloadPortion?: () => void;
+  onUseGeneratedPortion?: () => void;
 }) {
   const [readySurface, setReadySurface] = useState<PortionSurface | null>(null);
   const dr = ed.draft;
@@ -449,8 +451,9 @@ export function DishFormView({
                 )}
                 {portionReview?.approvalBlocked && portionReview.status === 'needs_review' && (
                   <p>
-                    Continue to review saves this photo and all your dish edits. Then reopen the
-                    dish to approve its 2.5D preview.
+                    {onUseGeneratedPortion
+                      ? 'This dish still uses its saved alternate photo. Switch to this generated 2.5D preview, save the dish, then reopen to approve it.'
+                      : 'Continue to review saves this photo and all your dish edits. Then reopen the dish to approve its 2.5D preview.'}
                   </p>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
@@ -474,6 +477,17 @@ export function DishFormView({
                       This generated image remains private until the menu is published with the
                       approved portion assets.
                     </p>
+                    {!portionReview.approved && onUseGeneratedPortion && (
+                      <Btn
+                        kind="outlined"
+                        size="md"
+                        type="button"
+                        onClick={onUseGeneratedPortion}
+                        disabled={busy}
+                      >
+                        Use generated 2.5D preview
+                      </Btn>
+                    )}
                     {!portionReview.approved && onApprovePortion && (
                       <Btn
                         kind="outlined"

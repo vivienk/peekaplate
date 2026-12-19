@@ -6511,3 +6511,360 @@ test('Suggest removes replaced pending sources and preserves other support', asy
   await expect(allergens).toContainText('crustacean shellfish');
   await expect(allergens).not.toContainText('Suggested');
 });
+
+test('LT-05: background 2.5D generation continues after navigating away and transitions to ready via polling', async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  const fields = {
+    name: 'Fictional Saffron Risotto',
+    category: 'Mains',
+    description: 'Creamy saffron risotto with herbs.',
+    priceAmount: '18.00',
+    priceCurrency: 'CAD',
+    servingSize: '1 plate',
+    servingCount: 1,
+    ingredients: { status: 'proposed', items: ['rice', 'saffron'] },
+    allergens: { status: 'proposed', items: [] },
+    photoId,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['rice', 'saffron'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  let phase: 'none' | 'processing' | 'ready' = 'none';
+  let generations = 0;
+  let pollsAfterGate = 0;
+  let allowComplete = false;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      const identity = { dish_id: id, draft_revision_id: photoId, approved: false };
+      if (method === 'POST') {
+        generations++;
+        phase = 'processing';
+        return route.fulfill({
+          status: 202,
+          json: { portionReview: { status: 'processing', reviewToken: null, ...identity } },
+          headers,
+        });
+      }
+      if (phase === 'none')
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      if (allowComplete && phase === 'processing') {
+        pollsAfterGate++;
+        phase = 'ready';
+      }
+      return route.fulfill({
+        json: {
+          portionReview:
+            phase === 'processing'
+              ? { status: 'processing', reviewToken: null, ...identity }
+              : { status: 'needs_review', reviewToken: 'c'.repeat(64), ...identity },
+        },
+        headers,
+      });
+    },
+  );
+
+  await signIn(page);
+  const edit = page.getByRole('button', { name: 'Edit Fictional Saffron Risotto', exact: true });
+  await edit.click();
+  const generate = page.getByRole('button', { name: 'Generate 2.5D preview', exact: true });
+  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
+  await generate.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(generate).toBeDisabled();
+
+  // Navigate away from the dish and switch tabs while generation continues in the background.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(edit).toBeVisible();
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+
+  // Return to the dish: initial GET reports processing, then polling transitions to needs_review.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await edit.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  allowComplete = true;
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Saffron Risotto' }),
+  ).toBeVisible({ timeout: 15_000 });
+  expect(generations).toBe(1);
+  expect(pollsAfterGate).toBeGreaterThanOrEqual(1);
+});
+
+test('LT-05: reopening a dish with a saved alternate photo and saving text-only edits preserves alternatePhoto even with 404 alternate preview, failed generated history, and legacy localStorage marker', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const altPhotoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.photos.set(altPhotoId, image);
+  const alternatePhoto = { photoId: altPhotoId, sourcePhotoId: photoId };
+  const fields: OwnerDishFields = {
+    name: 'Fictional Roasted Carrots',
+    category: 'Sides',
+    description: 'Glazed carrots with thyme.',
+    priceAmount: '11.00',
+    priceCurrency: 'USD',
+    servingSize: '1',
+    servingCount: 1,
+    ingredients: { status: 'confirmed', items: ['carrots', 'thyme'] },
+    allergens: { status: 'confirmed', items: [] },
+    photoId,
+    alternatePhoto,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['carrots', 'thyme'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('reference') === 'generated') {
+        return route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            portionReview: {
+              status: 'failed',
+              failureReason: 'processing_failed',
+              dish_id: id,
+              draft_revision_id: photoId,
+              accepted_at: '2026-12-17T08:00:00.000Z',
+              updated_at: '2026-12-17T08:01:00.000Z',
+              reviewToken: null,
+              approved: false,
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404, headers, json: { error: 'not_found' } });
+    },
+  );
+
+  // Seed a stale legacy localStorage marker before signing in.
+  await page.addInitScript(
+    ({ venueId, draftId, sourcePhotoId }) => {
+      window.localStorage.setItem(
+        `peekaplate:portion-generated:${venueId}:${draftId}:${sourcePhotoId}`,
+        '1',
+      );
+    },
+    { venueId: venue.venueId, draftId: id, sourcePhotoId: photoId },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Roasted Carrots', exact: true }).click();
+  await expect(page.getByRole('region', { name: '2.5D preview', exact: true })).toContainText(
+    'Failed',
+  );
+
+  // Perform a text-only edit and save the draft.
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Honey Roasted Carrots');
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Honey Roasted Carrots', exact: true }),
+  ).toBeVisible();
+
+  const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+  expect(savedFields.name).toBe('Fictional Honey Roasted Carrots');
+  expect(savedFields.alternatePhoto).toEqual(alternatePhoto);
+});
+
+test('LT-05: explicit switch to a ready generated 2.5D preview clears alternatePhoto on save and enables approval after reopen', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const altPhotoId = crypto.randomUUID();
+  const reviewToken = 'b'.repeat(64);
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.photos.set(altPhotoId, image);
+  const alternatePhoto = { photoId: altPhotoId, sourcePhotoId: photoId };
+  const fields: OwnerDishFields = {
+    name: 'Fictional Herb Polenta',
+    category: 'Sides',
+    description: 'Creamy polenta with herbs.',
+    priceAmount: '12.00',
+    priceCurrency: 'USD',
+    servingSize: '1',
+    servingCount: 1,
+    ingredients: { status: 'confirmed', items: ['polenta', 'herbs'] },
+    allergens: { status: 'confirmed', items: [] },
+    photoId,
+    alternatePhoto,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['polenta', 'herbs'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  };
+  let approved = false;
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/portion/image')) {
+        return route.fulfill({ status: 200, headers, contentType: 'image/webp', body: image });
+      }
+      if (url.pathname.endsWith('/portion/approve') && method === 'POST') {
+        approved = true;
+        return route.fulfill({ status: 200, headers, json: { approved: true } });
+      }
+      const currentFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+      const isGenerated =
+        url.searchParams.get('reference') === 'generated' || !currentFields.alternatePhoto;
+      if (isGenerated) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            portionReview: {
+              status: 'needs_review',
+              dish_id: id,
+              draft_revision_id: photoId,
+              accepted_at: '2026-12-17T09:05:00.000Z',
+              updated_at: '2026-12-17T09:06:00.000Z',
+              reviewToken,
+              approved,
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404, headers, json: { error: 'not_found' } });
+    },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Herb Polenta', exact: true }).click();
+  const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+  await expect(
+    card.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Polenta' }),
+  ).toBeVisible();
+  const switchButton = card.getByRole('button', {
+    name: 'Use generated 2.5D preview',
+    exact: true,
+  });
+  const approveButton = card.getByRole('button', { name: 'Approve 2.5D preview', exact: true });
+  await expect(switchButton).toBeVisible();
+  await expect(approveButton).toBeDisabled();
+
+  // Explicit owner click clears alternatePhoto on the draft form, then saving persists null.
+  await switchButton.click();
+  await expect(switchButton).toHaveCount(0);
+  await expect(approveButton).toBeDisabled();
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Herb Polenta', exact: true }),
+  ).toBeVisible();
+
+  const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+  expect(savedFields.alternatePhoto).toBeNull();
+
+  // Reopening the saved dish now enables approval for the generated 2.5D preview.
+  await page.getByRole('button', { name: 'Edit Fictional Herb Polenta', exact: true }).click();
+  await expect(
+    card.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Polenta' }),
+  ).toBeVisible();
+  await expect(approveButton).toBeEnabled();
+  await approveButton.click();
+  await expect(card).toContainText('Approved for publication review');
+  expect(approved).toBe(true);
+});
