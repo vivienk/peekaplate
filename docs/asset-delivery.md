@@ -217,7 +217,7 @@ Invalid masks, tampered T0 data, missing provenance and over-budget artifacts fa
 without publishing an output bundle. Identical runs refuse to overwrite output.
 Every bundle remains `needs_review` and `publication.eligible=false`.
 
-The page offers PNG downloads, original comparison, bounded +/-3 degree pointer
+The page offers PNG downloads, original comparison, bounded +/-5 degree pointer
 and keyboard tilt, horizontal touch dragging, vertical scroll cooperation and a
 smooth return on pointer exit/touch release. Reduce Motion applies immediately.
 This is a single-card depth illusion, not reconstructed geometry or a production

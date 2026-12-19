@@ -1,5 +1,7 @@
 import io
 import json
+import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -95,6 +97,73 @@ class ReviewPreviewTests(unittest.TestCase):
         directory, _ = self.prepare(capture_evidence='<script>alert(1)</script>')
         self.assertNotIn('<script>alert(1)</script>',(directory/'index.html').read_text())
         self.assertNotIn(str(self.root),(directory/'review-manifest.json').read_text())
+
+    def test_review_preview_html_clamps_tilt_to_five_degrees(self):
+        directory, _ = self.prepare()
+        html = (directory / 'index.html').read_text()
+        self.assertIn("rotateX('+ (off?0:-y*5)+'deg) rotateY('+(off?0:x*5)+'deg)", html)
+        self.assertNotIn('-y*3', html)
+        self.assertNotIn('x*3', html)
+        match = re.search(r'<script>(.*)</script>', html, re.DOTALL)
+        self.assertIsNotNone(match)
+        harness = f"""
+const listeners = new Map();
+function makeEl(id) {{
+  const classes = new Set();
+  return {{
+    id,
+    style: {{}},
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    src: '',
+    classList: {{
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)),
+    }},
+    setAttribute: () => {{}},
+    decode: () => Promise.resolve(),
+    getBoundingClientRect: () => ({{ left: 0, top: 0, width: 200, height: 200 }}),
+    addEventListener: (type, fn) => {{
+      const list = listeners.get(id + ':' + type) || [];
+      list.push(fn);
+      listeners.set(id + ':' + type, list);
+    }},
+  }};
+}}
+const els = Object.fromEntries(['stage','card','dish','original','status','compare','reset'].map((id) => [id, makeEl(id)]));
+globalThis.document = {{ getElementById: (id) => els[id] }};
+globalThis.window = {{ addEventListener: () => {{}} }};
+globalThis.matchMedia = () => ({{ matches: false, addEventListener: () => {{}} }});
+{match.group(1)}
+Promise.resolve().then(() => Promise.resolve()).then(() => {{
+  const fireKey = (key) => {{
+    for (const fn of listeners.get('stage:keydown') || []) fn({{ key, preventDefault: () => {{}} }});
+  }};
+  for (let i = 0; i < 10; i++) fireKey('ArrowRight');
+  const maxYaw = els.card.style.transform;
+  for (let i = 0; i < 10; i++) fireKey('ArrowUp');
+  const maxYawAndPitch = els.card.style.transform;
+  for (let i = 0; i < 20; i++) fireKey('ArrowLeft');
+  for (let i = 0; i < 20; i++) fireKey('ArrowDown');
+  const minYawAndPitch = els.card.style.transform;
+  fireKey('Home');
+  const resetTransform = els.card.style.transform;
+  console.log(JSON.stringify({{ maxYaw, maxYawAndPitch, minYawAndPitch, resetTransform }}));
+}});
+"""
+        completed = subprocess.run(
+            ['node', '-e', harness],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        result = json.loads(completed.stdout.strip())
+        self.assertEqual(result['maxYaw'], 'perspective(900px) rotateX(0deg) rotateY(5deg)')
+        self.assertEqual(result['maxYawAndPitch'], 'perspective(900px) rotateX(5deg) rotateY(5deg)')
+        self.assertEqual(result['minYawAndPitch'], 'perspective(900px) rotateX(-5deg) rotateY(-5deg)')
+        self.assertEqual(result['resetTransform'], 'perspective(900px) rotateX(0deg) rotateY(0deg)')
 
 
 if __name__ == '__main__': unittest.main()

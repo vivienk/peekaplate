@@ -752,7 +752,7 @@ test('PR25 interactive cutout fallback stays tiltable without WebGL', async ({ p
   const stage = page.getByRole('group', { name: 'Avocado Toast portion preview' });
   await stage.press('ArrowRight');
   await expect(card).toHaveCSS('transform', /matrix3d/);
-  await expect(card).toHaveAttribute('style', /rotateY\(0.5deg\)/);
+  await expect(card).toHaveAttribute('style', /rotateY\(0\.833333deg\)/);
   await stage.press('Home');
   await expect(card).toHaveAttribute('style', /rotateY\(0deg\)/);
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -801,7 +801,7 @@ test('Figma shell retains PR25 movement and expandable compare/reset controls', 
   expect(stageBox.width).toBe(250);
   expect(stageBox.width).toBeCloseTo(stageBox.height, 0);
   await stage.press('ArrowRight');
-  await expect(card).toHaveAttribute('style', /rotateY\(0.5deg\)/);
+  await expect(card).toHaveAttribute('style', /rotateY\(0\.833333deg\)/);
   await expect(card.locator('img').last()).toHaveAttribute('style', /translate\(0.833333px, 0px\)/);
   await expect(card).toHaveCSS('transition-duration', '0.3s');
   await compare.click();
@@ -842,7 +842,7 @@ test('PR25 touch tracking uses linear motion, release resets and vertical gestur
     clientX: box.x + 50 + box.width * 0.35,
     clientY: box.y + 100,
   });
-  await expect(card).toHaveAttribute('style', /rotateY\(3deg\)/);
+  await expect(card).toHaveAttribute('style', /rotateY\(5deg\)/);
   await expect(card.locator('img').last()).toHaveAttribute('style', /translate\(5px, 0px\)/);
   await expect(card).toHaveCSS('transition-timing-function', 'linear');
   await expect(card).toHaveCSS('transition-duration', '0.055s');

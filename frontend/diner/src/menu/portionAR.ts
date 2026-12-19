@@ -64,7 +64,7 @@ export function bindPortionAR(
           <button type="button" data-action="reset" hidden>Reposition</button>
           <button type="button" data-action="mode" hidden>Show 3D</button>
         </div>
-        <label><span data-rotation-label>Tilt dish</span> <input aria-label="Tilt dish" type="range" min="-3" max="3" value="0" disabled></label>
+        <label><span data-rotation-label>Tilt dish</span> <input aria-label="Tilt dish" type="range" min="-5" max="5" value="0" disabled></label>
         <label>Visual size <input aria-label="Visual size" type="range" min="50" max="150" value="100" disabled></label>
       </div></details>`;
     if (sampleNotice) {
@@ -303,7 +303,7 @@ export function bindPortionAR(
           : 'Approximate preview · matching serving/plate measurements not supplied');
     };
     const changed = () => {
-      const tilt = Math.max(-3, Math.min(3, Number(rotation.value)));
+      const tilt = Math.max(-5, Math.min(5, Number(rotation.value)));
       content.rotation.y = THREE.MathUtils.degToRad(use3d ? Number(rotation.value) : tilt);
       if (model && modelDimensions) model.position.y = tracked ? modelDimensions.y / 2 : 0;
       if (!tracked) layoutCameraDish();
@@ -551,8 +551,8 @@ export function bindPortionAR(
     mode.addEventListener('click', () => {
       if (!model) return;
       use3d = !use3d;
-      rotation.min = use3d ? '-180' : '-3';
-      rotation.max = use3d ? '180' : '3';
+      rotation.min = use3d ? '-180' : '-5';
+      rotation.max = use3d ? '180' : '5';
       rotation.value = '0';
       rotation.setAttribute('aria-label', use3d ? 'Rotate dish' : 'Tilt dish');
       dialog.querySelector('[data-rotation-label]')!.textContent = use3d

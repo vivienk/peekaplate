@@ -2,7 +2,7 @@
   "source_pr": 147,
   "source_commit": "d8e186b450845f5f6035eb32ab1858d9c7a7a3ce",
   "preview_only": true,
-  "pipeline_sha256": "963c4d917aaa2949eb417bf357a19f73a855c60ed83770b21c4325707250f15d",
+  "pipeline_sha256": "7bcd30dfdd71cb0d92b7fd47774d2937a216ce34d594f89dc6c501e140cd660c",
   "background": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"640\"></svg>",
   "entries": [
     {
@@ -12,8 +12,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -37,8 +37,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -62,8 +62,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -87,8 +87,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -112,8 +112,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -137,8 +137,8 @@
       "width": 640,
       "height": 640,
       "motion": {
-        "max_yaw_degrees": 3,
-        "max_pitch_degrees": 3
+        "max_yaw_degrees": 5,
+        "max_pitch_degrees": 5
       },
       "layers": [
         {
@@ -158,9 +158,9 @@
   ],
   "ingestions": [
     {
-      "asset_id": "portion_765d61ed2fb1a734ba7c779baf0a38f1",
+      "asset_id": "portion_09feaf2f28461a0ddfc90c91d07c723f",
       "provenance": {
-        "recipe": "photo-to-portion-v5-35-degree",
+        "recipe": "photo-to-portion-v5-35-degree-tilt-5deg",
         "dish_id": "a1000000-0000-4000-8000-000000000001",
         "revision_id": "a2000000-0000-4000-8000-000000000001",
         "source_sha256": "a8bd1c4efcbfc5a8a67e6a9fcf51ee8b2a79178a36fb5c8fca19fc974d598be0",
@@ -184,9 +184,9 @@
       }
     },
     {
-      "asset_id": "portion_e4a05feed26ef3887d3876e91cc7fccc",
+      "asset_id": "portion_6494276af49ca03492357410621cd978",
       "provenance": {
-        "recipe": "photo-to-portion-v5-35-degree",
+        "recipe": "photo-to-portion-v5-35-degree-tilt-5deg",
         "dish_id": "a1000000-0000-4000-8000-000000000002",
         "revision_id": "a2000000-0000-4000-8000-000000000002",
         "source_sha256": "4b4c7a19f71519f6f926962b12843c4c9c03c032673f341c264e69f07db9933c",
@@ -210,9 +210,9 @@
       }
     },
     {
-      "asset_id": "portion_6200ee6984c9becc794ea188e8df551b",
+      "asset_id": "portion_d950381c1577a5df5801981af7dc9068",
       "provenance": {
-        "recipe": "photo-to-portion-v5-35-degree",
+        "recipe": "photo-to-portion-v5-35-degree-tilt-5deg",
         "dish_id": "a1000000-0000-4000-8000-000000000003",
         "revision_id": "a2000000-0000-4000-8000-000000000003",
         "source_sha256": "dce9b6acd8f5692528f2501117d922042a2df4a2e6443209d9a82811ba98f51f",
@@ -236,9 +236,9 @@
       }
     },
     {
-      "asset_id": "portion_f7486dc9e47a6a2807631731e8f51518",
+      "asset_id": "portion_61a689e930468c8760e1bd62150c05bc",
       "provenance": {
-        "recipe": "photo-to-portion-v5-35-degree",
+        "recipe": "photo-to-portion-v5-35-degree-tilt-5deg",
         "dish_id": "a1000000-0000-4000-8000-000000000004",
         "revision_id": "a2000000-0000-4000-8000-000000000004",
         "source_sha256": "91cdc1681dfe59e76576c8d5c83ff039ea3bba28449e7d4f51404d8f54b0f0dd",
@@ -262,9 +262,9 @@
       }
     },
     {
-      "asset_id": "portion_9906bf214b1a0d35197b49638fb34c44",
+      "asset_id": "portion_551234a444d8883bb7c1b53df152fac9",
       "provenance": {
-        "recipe": "photo-to-portion-v5-35-degree",
+        "recipe": "photo-to-portion-v5-35-degree-tilt-5deg",
         "dish_id": "a1000000-0000-4000-8000-000000000005",
         "revision_id": "a2000000-0000-4000-8000-000000000005",
         "source_sha256": "a4112fbb1c3df979472df424d34e9ac3f131c8754a123643ba109b46969d0c7e",
@@ -288,9 +288,9 @@
       }
     },
     {
-      "asset_id": "portion_94f31806eceb62fa696f5ae9e4936587",
+      "asset_id": "portion_12e6dc5871aafdb690c63eafde7232c4",
       "provenance": {
-        "recipe": "photo-to-portion-v5-35-degree",
+        "recipe": "photo-to-portion-v5-35-degree-tilt-5deg",
         "dish_id": "a1000000-0000-4000-8000-000000000006",
         "revision_id": "a2000000-0000-4000-8000-000000000006",
         "source_sha256": "3e83d63a4588793b9844b8de927da537db51387f1b2031379164997187b9770a",

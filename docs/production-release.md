@@ -28,7 +28,7 @@ Check the existing Cloudflare DNS and HTTPS rules before attaching custom domain
 
 ## Production portion rollout
 
-Use the production extraction config with its production-only custom domain, container and private R2. The production config matches the live portion Worker: `EXTRACTION_PRODUCTION_ENABLED=true` and `EXTRACTION_PRODUCTION_PORTION_ONLY=true`. Set a purpose-specific `EXTRACTION_SERVICE_SECRET` on that host. The production API uses that same value in `PORTION_SERVICE_SECRET`, with `PORTION_SERVICE_URL=https://portions.peekaplate.app/`. The OCR hostname and the portion Worker are separate. Deploy the host first. Verify authenticated health reports production, then bind the pair on the API. Check that an unauthenticated request is rejected and that authenticated menu extraction, source and budget paths are unavailable in portion-only mode. The container starts without Internet access or provider credentials in this mode. Its bundled cutout model runs locally.
+Use the production extraction config with its production-only custom domain, container and private R2. The production config matches the live portion Worker: `EXTRACTION_PRODUCTION_ENABLED=true` and `EXTRACTION_PRODUCTION_PORTION_ONLY=true`. Set a purpose-specific `EXTRACTION_SERVICE_SECRET` on that host. The production API uses that same value in `PORTION_SERVICE_SECRET`, with `PORTION_SERVICE_URL=https://portions.peekaplate.app/`. The OCR hostname and the portion Worker are separate. For greenfield or disconnected initial provisioning only (before any live API or diner traffic reads from the portion service), deploy the host first. Verify authenticated health reports production, then bind the pair on the API. Check that an unauthenticated request is rejected and that authenticated menu extraction, source and budget paths are unavailable in portion-only mode. The container starts without Internet access or provider credentials in this mode. Its bundled cutout model runs locally.
 
 The API's menu OCR transport still uses `EXTRACTION_SERVICE_*`. Preserve its active settings, existing production Hyperdrive, queues, auth and routes during the API update. Do not bring staging keys or bind the portion-only credential to OCR. Before expanding this host to OCR, verify a separate approved source-signing setup, production provider configuration and the bounded image-only upload flow. Exercise S09 generation and approval on the five-dish QA restaurant, republish via S13, and confirm the same public diner URL renders the revision-bound portion after reload.
 
@@ -39,6 +39,23 @@ publish through Screen 13 and switch between the photo and interactive 2.5D on
 the returned diner URL. Once a capture is published, keep a compatible diner and
 API available during rollback. Restore the QA publication to a compatible
 revision before reverting to code that predates the capture schema.
+
+### Upgrading existing environments from ±3° to ±5° tilt
+
+Existing deployments must roll out readers before the portion container emits `±5°` artifacts:
+
+1. Record the active deployment IDs for diner, owner console, API, and the portion container.
+2. Deploy the compatible diner and owner console readers first (accounting for cached open tabs that may still hold an older bundle).
+3. Deploy the compatible API accepting `0–5°` motion caps.
+4. Deploy the `±5°` portion container last.
+5. Verify a fresh QA preview through Screen 9 approval and Screen 13 publication, reload the published diner URL to confirm the `±5°` portion renders, and confirm existing `±3°` publications still load unchanged.
+
+Rollback order:
+
+1. Restore the `±3°` portion container first to stop new `±5°` artifact emission.
+2. Keep the compatible `±5°` diner, owner console, and API readers deployed while any `±5°` previews or publications remain active.
+3. Replace or republish affected dishes with compatible `±3°` revisions before downgrading any reader.
+4. Never mutate immutable artifacts or signed publication bundles in place.
 
 ## Tracking and reporting boundary
 
