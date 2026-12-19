@@ -63,8 +63,8 @@ function returnToSignIn() {
   document.title = SIGN_IN_TITLE;
 }
 
-// owner-auth.html serves every owner page with the static sign-in title. A workspace URL is only
-// "sign in" once the form renders, so until then it reads as loading (LT-09).
+// owner-auth.html serves every owner page with a neutral title. A workspace URL is only "sign in"
+// once the form renders (SignInForm sets that title), so until then it reads as loading (LT-09).
 if (runtime && ownerPageForPath(window.location.pathname)) document.title = 'PeekaPlate · Loading';
 
 function LiveOwnerAuth({ auth }: { auth: OwnerAuthRuntime }) {

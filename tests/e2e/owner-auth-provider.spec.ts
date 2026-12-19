@@ -177,24 +177,40 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveTitle('PeekaPlate · Overview');
 
-  // Cold load with the saved session: record every title from the moment the app script has run.
+  // Cold load with the saved session: record every title from the moment the document exists, and
+  // hold the console's scripts so the title the HTML itself carries is observable (LT-09).
   await page.addInitScript(() => {
     const seen: string[] = [];
     (window as unknown as { __titles: string[] }).__titles = seen;
     const record = () => {
-      if (seen.at(-1) !== document.title) seen.push(document.title);
+      if (document.title && seen.at(-1) !== document.title) seen.push(document.title);
     };
-    document.addEventListener('DOMContentLoaded', () => {
-      record();
-      new MutationObserver(record).observe(document.head, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-      });
+    new MutationObserver(record).observe(document, {
+      subtree: true,
+      childList: true,
+      characterData: true,
     });
   });
+  let releaseScripts: () => void = () => {};
+  const scriptsHeld = new Promise<void>((resolve) => {
+    releaseScripts = resolve;
+  });
+  let scriptRequested: () => void = () => {};
+  const firstScript = new Promise<void>((resolve) => {
+    scriptRequested = resolve;
+  });
+  await page.route(`${productionOrigin}/**`, async (route) => {
+    if (route.request().resourceType() === 'script') {
+      scriptRequested();
+      await scriptsHeld;
+    }
+    await route.fallback();
+  });
   holdVenues = true;
-  await page.goto(`${productionOrigin}/overview`);
+  await page.goto(`${productionOrigin}/overview`, { waitUntil: 'commit' });
+  await firstScript;
+  await expect(page).toHaveTitle('PeekaPlate');
+  releaseScripts();
   await expect(
     page
       .getByRole('status')
