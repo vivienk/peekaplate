@@ -112,6 +112,14 @@ describe('owner onboarding setup rules', () => {
   describe('step 3 description and status by state', () => {
     const locked =
       'Available after your details are verified and your menu is added. Nothing is published unless you choose to.';
+    const ready = 'Ready to review your menu. Nothing is published unless you choose to.';
+    const savedUnverified = {
+      ...base,
+      detailsStatus: 'verified' as const,
+      menuAdded: true,
+      menuVerified: false,
+      published: false,
+    };
     const cases: Array<
       [string, OwnerSetup, string, string, { text: string; tone: string } | null]
     > = [
@@ -123,10 +131,20 @@ describe('owner onboarding setup rules', () => {
         { text: 'Published', tone: 'success' },
       ],
       [
-        'ready to publish',
+        'ready to review',
         { ...base, detailsStatus: 'verified', menuAdded: true, published: false },
         'current',
-        'Ready to publish. Nothing is published unless you choose to.',
+        ready,
+        { text: 'Not published', tone: 'warning' },
+      ],
+      // The Setup API reports menuVerified separately; a saved but unverified draft still reaches
+      // this step, and preparation rejects it (menu_not_verified), so the text must not promise
+      // publishing.
+      [
+        'saved but unverified menu',
+        savedUnverified,
+        'current',
+        ready,
         { text: 'Not published', tone: 'warning' },
       ],
       ['locked', { ...base, detailsStatus: 'submitted', menuAdded: true }, 'locked', locked, null],

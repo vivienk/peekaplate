@@ -109,7 +109,8 @@ function statusOf(id: StepId, state: StepState): StepView['status'] {
 /** Step 3 text follows the publish state; the other steps keep one description (LT-10). */
 const PUBLISH_DESCRIPTION: Partial<Record<StepState, string>> = {
   done: 'Your menu is published. Change it from the Menu page.',
-  current: 'Ready to publish. Nothing is published unless you choose to.',
+  // A saved draft may still be unverified (the API's menuVerified), so this is not "ready to publish".
+  current: 'Ready to review your menu. Nothing is published unless you choose to.',
 };
 
 function descriptionOf(id: StepId, state: StepState): string {

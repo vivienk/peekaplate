@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "0cec2c15f7d10bf927b27755825b5248e0d6432726cfc0a305bd49650b36c891"
+      "sourceFingerprint": "fb180e17af1c180e38f523ca61e41a5f57dfa6ea15837e649d30c6966373684b"
     },
     {
       "id": "backend",
