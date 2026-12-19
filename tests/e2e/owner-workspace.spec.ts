@@ -6728,9 +6728,11 @@ test('LT-05: reopening a dish with a saved alternate photo and saving text-only 
 
   // Perform a text-only edit and save the draft.
   await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Honey Roasted Carrots');
-  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
-  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-  await expect(page.getByText('Draft saved.')).toBeVisible();
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Honey Roasted Carrots', exact: true }),
+  ).toBeVisible();
 
   const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
   expect(savedFields.name).toBe('Fictional Honey Roasted Carrots');
@@ -6799,11 +6801,11 @@ test('LT-05: explicit switch to a ready generated 2.5D preview clears alternateP
       if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
       const url = new URL(route.request().url());
       if (url.pathname.endsWith('/portion/image')) {
-        return route.fulfill({ status: 200, headers, contentType: 'image/png', body: image });
+        return route.fulfill({ status: 200, headers, contentType: 'image/webp', body: image });
       }
       if (url.pathname.endsWith('/portion/approve') && method === 'POST') {
         approved = true;
-        return route.fulfill({ status: 200, headers, json: { ok: true } });
+        return route.fulfill({ status: 200, headers, json: { approved: true } });
       }
       const currentFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
       const isGenerated =
@@ -6847,9 +6849,11 @@ test('LT-05: explicit switch to a ready generated 2.5D preview clears alternateP
   await switchButton.click();
   await expect(switchButton).toHaveCount(0);
   await expect(approveButton).toBeDisabled();
-  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
-  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-  await expect(page.getByText('Draft saved.')).toBeVisible();
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Herb Polenta', exact: true }),
+  ).toBeVisible();
 
   const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
   expect(savedFields.alternatePhoto).toBeNull();
