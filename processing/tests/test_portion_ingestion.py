@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -10,7 +11,13 @@ from uuid import UUID
 from PIL import Image
 
 from peekaplate_processing.errors import ExtractionError
-from peekaplate_processing.portion_ingestion import asset_id_for, digest, ingest_dish_photo, main
+from peekaplate_processing.portion_ingestion import (
+    asset_id_for,
+    configured_tilt_degrees,
+    digest,
+    ingest_dish_photo,
+    main,
+)
 from peekaplate_processing.prepare_assets import main as prepare_photo
 
 DISH = UUID('11111111-1111-4111-8111-111111111111')
@@ -294,6 +301,48 @@ class PortionIngestionTests(unittest.TestCase):
                     **kwargs,
                 )
                 self.assertEqual((retry_dir, retry_result), (directory, result))
+
+    def test_tilt_env_switch_produces_unsuffixed_3deg_artifacts_and_fails_closed(self):
+        reference = self.root / 'reference-env.png'
+        with Image.open(self.source) as photo:
+            altered = photo.transpose(Image.Transpose.ROTATE_90)
+            try:
+                altered.save(reference)
+            finally:
+                altered.close()
+
+        with patch.dict(os.environ, {'PEEKAPLATE_PORTION_TILT_DEGREES': '3'}, clear=False):
+            self.assertEqual(configured_tilt_degrees(), 3)
+            dir_35, res_35 = self.ingest()
+            self.assertEqual(res_35['status'], 'ready')
+            self.assertEqual(res_35['provenance']['recipe'], 'photo-to-portion-v5-35-degree')
+            self.assertEqual(res_35['portion']['motion'], {'max_yaw_degrees': 3, 'max_pitch_degrees': 3})
+            self.assertEqual(res_35['asset_id'], asset_id_for(res_35['provenance']))
+
+            provider = Mock()
+            provider.normalize.return_value = reference.read_bytes()
+            _, res_45 = self.ingest(normalize_angle=True, angle_provider=provider)
+            self.assertEqual(res_45['status'], 'ready')
+            self.assertEqual(res_45['provenance']['recipe'], 'photo-to-portion-v6-45-degree')
+            self.assertEqual(res_45['portion']['motion'], {'max_yaw_degrees': 3, 'max_pitch_degrees': 3})
+            self.assertEqual(res_45['asset_id'], asset_id_for(res_45['provenance']))
+
+        with patch.dict(os.environ, {'PEEKAPLATE_PORTION_TILT_DEGREES': '5'}, clear=False):
+            self.assertEqual(configured_tilt_degrees(), 5)
+            dir_5, res_5 = self.ingest()
+            self.assertEqual(res_5['status'], 'ready')
+            self.assertEqual(res_5['provenance']['recipe'], 'photo-to-portion-v5-35-degree-tilt-5deg')
+            self.assertEqual(res_5['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
+            self.assertNotEqual(res_5['asset_id'], res_35['asset_id'])
+            self.assertNotEqual(dir_5, dir_35)
+
+        for invalid in ('', '0', '4', '6', ' 3 ', 'five'):
+            with self.subTest(invalid=invalid):
+                with patch.dict(os.environ, {'PEEKAPLATE_PORTION_TILT_DEGREES': invalid}, clear=False):
+                    with self.assertRaises(ExtractionError):
+                        configured_tilt_degrees()
+                    with self.assertRaises(ExtractionError):
+                        self.ingest()
 
     def test_new_revision_and_new_photo_have_distinct_artifacts(self):
         _, first = self.ingest()

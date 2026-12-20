@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { type PlateCalibration, PublicPortionSchema } from '@peekaplate/contracts';
+import type { Client } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { prepareApprovedPortion } from './bundle-producer/approved-portions';
 import {
   type ApprovedDishSource,
@@ -16,10 +18,11 @@ import {
   PREPARED_ASSET_PATH,
   PREPARED_BUNDLE_PATH,
   type PreparedStorage,
+  prepareOwnerMenu,
   selectApprovedPortionSource,
 } from './owner-prepare';
-import { fetchPreparedMenu } from './owner-publication';
-import { replayPublication } from './publication-command';
+import { fetchPreparedMenu, listPreparedMenus } from './owner-publication';
+import { approveMenuRevision, PublicationCommandError, publishMenu } from './publication-command';
 
 const venue = '11111111-1111-4111-8111-111111111111';
 const origin = 'https://api.example.test';
@@ -766,158 +769,772 @@ describe('±5° tilt rollback proof (processor-only vs publication-level)', () =
     }
   });
 
-  it('proves republishing to a prior ±3° publication or photo-only publication restores ±3° or photo-only cleanly', async () => {
-    const threeDeg = makePortionFixture(3);
-    const fiveDeg = makePortionFixture(5);
-    const approvedSources = new Map([[soupId, source()]]);
-    const ownerPhotos = new Map([[soupId, photo()]]);
-
-    // Build three immutable bundles: prior ±3°, rolled-out ±5°, and photo-only fallback.
-    const bundle3 = await produceMenuBundle(
-      await request([{ dish_id: soupId, portion: threeDeg.prepared.portion }]),
-      approvedSources,
-      new Map(),
-      { ownerPhotos, ownerPortions: new Map([[soupId, threeDeg.prepared]]) },
-    );
-    const bundle5 = await produceMenuBundle(
-      await request([{ dish_id: soupId, portion: fiveDeg.prepared.portion }]),
-      approvedSources,
-      new Map(),
-      { ownerPhotos, ownerPortions: new Map([[soupId, fiveDeg.prepared]]) },
-    );
-    const bundlePhotoOnly = await produceMenuBundle(
-      await request([{ dish_id: soupId }]),
-      approvedSources,
-      new Map(),
-      { ownerPhotos },
-    );
-
-    // Each bundle is immutable with distinct revision and hashes.
-    expect(bundle5.menuRevisionId).not.toBe(bundle3.menuRevisionId);
-    expect(bundle5.contentHash).not.toBe(bundle3.contentHash);
-    expect(bundlePhotoOnly.menuRevisionId).not.toBe(bundle5.menuRevisionId);
-
-    const menuId = await ownerMenuId(venue);
-    const approval3 = '10000000-0000-4000-8000-000000000001';
-    const approval5 = '10000000-0000-4000-8000-000000000002';
-    const approvalPhoto = '10000000-0000-4000-8000-000000000003';
-
-    // Publication-level rollback from ±5° back to prior ±3° approval.
-    const rolledBackTo3 = replayPublication([
-      {
-        tenantId: venue,
-        streamType: 'menu_publication',
-        streamId: menuId,
-        version: 1,
-        schemaVersion: 1,
-        eventType: 'menu.published',
-        payload: {
-          menuId,
-          publicationId: '20000000-0000-4000-8000-000000000001',
-          version: 1,
-          approvalId: approval3,
-          publicationHash: bundle3.contentHash,
-          availabilityVersion: 1,
-          status: 'published',
-        },
-        metadata: { actorId },
-      },
-      {
-        tenantId: venue,
-        streamType: 'menu_publication',
-        streamId: menuId,
-        version: 2,
-        schemaVersion: 1,
-        eventType: 'menu.published',
-        payload: {
-          menuId,
-          publicationId: '20000000-0000-4000-8000-000000000002',
-          version: 2,
-          approvalId: approval5,
-          publicationHash: bundle5.contentHash,
-          availabilityVersion: 2,
-          status: 'published',
-        },
-        metadata: { actorId },
-      },
-      {
-        tenantId: venue,
-        streamType: 'menu_publication',
-        streamId: menuId,
-        version: 3,
-        schemaVersion: 1,
-        eventType: 'menu.published',
-        payload: {
-          menuId,
-          publicationId: '20000000-0000-4000-8000-000000000003',
-          version: 3,
-          approvalId: approval3,
-          publicationHash: bundle3.contentHash,
-          availabilityVersion: 3,
-          status: 'published',
-        },
-        metadata: { actorId },
-      },
-    ]);
-    expect(rolledBackTo3).toMatchObject({
-      status: 'published',
-      approvalId: approval3,
-      publicationHash: bundle3.contentHash,
-      availabilityVersion: 3,
-    });
-    const dish3 = bundle3.bundle.categories[0]!.dishes[0]!;
-    expect(dish3.complete && dish3.portion?.motion).toEqual({
-      max_yaw_degrees: 3,
-      max_pitch_degrees: 3,
+  it('exercises real prepare -> approve -> publish -> fetch rollback from ±5° to photo-only and ±3°', async () => {
+    // Legacy origin/develop strictObject schema enforcing the pre-change max(3) tilt cap.
+    const LegacyDevelopPublicMenuBundleSchema = z.strictObject({
+      schema_version: z.literal(1),
+      venue_id: z.uuid(),
+      menu_id: z.uuid(),
+      menu_revision_id: z.uuid(),
+      restaurant: z.strictObject({
+        name: z.string().min(1),
+        logo: z.null(),
+      }),
+      categories: z.array(
+        z.strictObject({
+          category_id: z.uuid(),
+          name: z.string().min(1),
+          dishes: z.array(
+            z.strictObject({
+              dish_id: z.uuid(),
+              dish_revision_id: z.uuid(),
+              complete: z.literal(true),
+              name: z.string().min(1),
+              description: z.string(),
+              price: z.strictObject({
+                amount: z.string(),
+                currency: z.string(),
+              }),
+              ingredients: z.array(
+                z.strictObject({
+                  ingredient_id: z.uuid(),
+                  name: z.string(),
+                  description: z.string().nullable(),
+                }),
+              ),
+              allergens: z.array(z.string()).nullable(),
+              dietary: z.array(z.string()),
+              serving_count: z.number().int().min(1).max(100).optional(),
+              images: z
+                .strictObject({
+                  card: z.strictObject({
+                    url: z.url(),
+                    width: z.number().int().positive(),
+                    height: z.number().int().positive(),
+                    alt: z.string().min(1),
+                  }),
+                  detail: z.strictObject({
+                    url: z.url(),
+                    width: z.number().int().positive(),
+                    height: z.number().int().positive(),
+                    alt: z.string().min(1),
+                  }),
+                })
+                .nullable(),
+              portion: z
+                .strictObject({
+                  schema_version: z.literal(1),
+                  dish_id: z.uuid(),
+                  dish_revision_id: z.uuid(),
+                  width: z.number().int().positive().max(2048),
+                  height: z.number().int().positive().max(2048),
+                  motion: z
+                    .strictObject({
+                      max_yaw_degrees: z.number().min(0).max(3),
+                      max_pitch_degrees: z.number().min(0).max(3),
+                    })
+                    .optional(),
+                  layers: z
+                    .array(
+                      z.strictObject({
+                        url: z.url(),
+                        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+                        size_bytes: z.number().int().positive(),
+                        depth: z.number().min(0).max(1),
+                      }),
+                    )
+                    .min(2)
+                    .max(6),
+                })
+                .optional(),
+            }),
+          ),
+        }),
+      ),
     });
 
-    // Publication-level rollback from ±5° to a photo-only publication.
-    const rolledBackToPhoto = replayPublication([
-      {
-        tenantId: venue,
-        streamType: 'menu_publication',
-        streamId: menuId,
-        version: 1,
-        schemaVersion: 1,
-        eventType: 'menu.published',
-        payload: {
-          menuId,
-          publicationId: '20000000-0000-4000-8000-000000000002',
-          version: 1,
-          approvalId: approval5,
-          publicationHash: bundle5.contentHash,
-          availabilityVersion: 1,
-          status: 'published',
-        },
-        metadata: { actorId },
+    const makeJpeg = (width: number, height: number) =>
+      Uint8Array.from([
+        255,
+        216,
+        255,
+        192,
+        0,
+        11,
+        8,
+        (height >> 8) & 0xff,
+        height & 0xff,
+        (width >> 8) & 0xff,
+        width & 0xff,
+        1,
+        1,
+        17,
+        0,
+        255,
+        217,
+      ]);
+
+    const objects = new Map<string, Uint8Array>();
+    const storage: PreparedStorage = {
+      get: async (key) => {
+        const bytes = objects.get(key);
+        return bytes ? { arrayBuffer: async () => Uint8Array.from(bytes).buffer } : null;
       },
-      {
-        tenantId: venue,
-        streamType: 'menu_publication',
-        streamId: menuId,
-        version: 2,
-        schemaVersion: 1,
-        eventType: 'menu.published',
-        payload: {
-          menuId,
-          publicationId: '20000000-0000-4000-8000-000000000004',
-          version: 2,
-          approvalId: approvalPhoto,
-          publicationHash: bundlePhotoOnly.contentHash,
-          availabilityVersion: 2,
-          status: 'published',
-        },
-        metadata: { actorId },
+      put: async (key, bytes, options) => {
+        if (options?.onlyIf?.etagDoesNotMatch === '*' && objects.has(key)) return null;
+        objects.set(key, new Uint8Array(bytes));
+        return { key };
       },
-    ]);
-    expect(rolledBackToPhoto).toMatchObject({
-      status: 'published',
-      approvalId: approvalPhoto,
-      publicationHash: bundlePhotoOnly.contentHash,
-      availabilityVersion: 2,
+    };
+    const ownHost = {
+      origin,
+      read: async (key: string) => {
+        const bytes = objects.get(key);
+        return bytes ? Uint8Array.from(bytes) : null;
+      },
+    };
+    const putJson = (key: string, value: unknown) =>
+      objects.set(key, new TextEncoder().encode(JSON.stringify(value)));
+
+    type DishCurrentState = {
+      dish_id: string;
+      revision_id: string;
+      version: number;
+      name: string;
+      description: string;
+      approved_facts: Record<string, unknown>;
+    };
+    type PhotoState = {
+      id: string;
+      draft_id: string;
+      source_hash: string;
+      storage_key: string;
+      content_type: string;
+    };
+    type PreparedMenuState = {
+      tenant_id: string;
+      menu_id: string;
+      menu_revision_id: string;
+      content_approval_id: string;
+      content_hash: string;
+      asset_approval_id: string;
+      asset_manifest_hash: string;
+      bundle_url: string;
+      created_at: number;
+    };
+    type MenuApprovalState = {
+      tenant_id: string;
+      approval_id: string;
+      menu_id: string;
+      review_version: number;
+      menu_revision_id: string;
+      content_approval_id: string;
+      content_hash: string;
+      asset_approval_id: string;
+      asset_manifest_hash: string;
+      approved_by: string;
+    };
+    type MenuPublicationState = {
+      tenant_id: string;
+      menu_id: string;
+      version: number;
+      publication_id: string;
+      approval_id: string;
+      publication_hash: string;
+      availability_version: number;
+      status: 'published' | 'withdrawn';
+    };
+
+    const state = {
+      dishDrafts: [
+        {
+          id: draftId,
+          draft_version: 1,
+          review_status: 'accepted' as const,
+          published_dish_id: soupId,
+          verification_status: 'verified',
+        },
+      ],
+      dishCurrent: new Map<string, DishCurrentState>(),
+      dishDraftPhotos: new Map<string, PhotoState>(),
+      preparedMenus: new Map<string, PreparedMenuState>(),
+      menuApprovals: new Map<string, MenuApprovalState>(),
+      menuReviewCurrent: new Map<string, { version: number; approval_id: string }>(),
+      menuPublications: new Map<string, MenuPublicationState>(),
+      restaurantLinks: new Map<string, string>(),
+      esEvents: [] as Array<{ stream_type: string; version: number; event_type: string }>,
+      esCommands: new Map<string, { request_hash: string; result: unknown }>(),
+      createdOrder: 0,
+    };
+
+    const client = {
+      query: async (sql: string, params: unknown[] = []) => {
+        const q = sql.replace(/\s+/g, ' ').trim();
+        if (
+          q.startsWith('BEGIN') ||
+          q.startsWith('COMMIT') ||
+          q.startsWith('ROLLBACK') ||
+          q.startsWith('SET LOCAL') ||
+          q.startsWith('SELECT set_config') ||
+          q.startsWith('SELECT pg_advisory_xact_lock')
+        ) {
+          return { rows: [] };
+        }
+        if (q.includes('FROM app_private.staff_membership')) {
+          return {
+            rows: params[0] === venue && params[1] === actorId ? [{ permission: 'owner' }] : [],
+          };
+        }
+        if (q.includes('FROM app_private.es_command')) {
+          const key = `${params[0]}:${params[1]}:${params[2]}`;
+          const found = state.esCommands.get(key);
+          return { rows: found ? [found] : [] };
+        }
+        if (q.startsWith('INSERT INTO app_private.es_command')) {
+          const key = `${params[1]}:${params[2]}:${params[4]}`;
+          state.esCommands.set(key, {
+            request_hash: String(params[6]),
+            result: JSON.parse(String(params[7])),
+          });
+          return { rows: [] };
+        }
+        if (q.startsWith('INSERT INTO app_private.outbox')) {
+          return { rows: [] };
+        }
+        if (q.startsWith('INSERT INTO app_private.es_event')) {
+          const streamType = q.includes("'menu_review'") ? 'menu_review' : 'menu_publication';
+          const eventType = q.includes("'menu.review.approved'")
+            ? 'menu.review.approved'
+            : 'menu.published';
+          state.esEvents.push({
+            stream_type: streamType,
+            version: Number(params[3]),
+            event_type: eventType,
+          });
+          return { rows: [] };
+        }
+        if (q.includes('SELECT d.id, d.draft_version, d.review_status')) {
+          return {
+            rows: state.dishDrafts.map((d) => ({
+              ...d,
+              extraction_id: null,
+              review_version: null,
+              has_session: false,
+            })),
+          };
+        }
+        if (
+          q.includes(
+            'SELECT dish_id, revision_id, name, description, approved_facts FROM app_private.dish_current',
+          )
+        ) {
+          const ids = params[1] as string[];
+          return {
+            rows: ids
+              .map((id) => state.dishCurrent.get(id))
+              .filter((row): row is DishCurrentState => Boolean(row)),
+          };
+        }
+        if (
+          q.includes('SELECT published_dish_id, price_amount::text') ||
+          q.includes('JOIN app_private.extraction_review_session')
+        ) {
+          return { rows: [] };
+        }
+        if (q.includes('FROM app_private.venues v LEFT JOIN app_private.restaurant_profile')) {
+          return {
+            rows: [
+              {
+                name: 'Synthetic Cafe',
+                venue_name: 'Synthetic Cafe',
+                storage_key: null,
+                content_type: null,
+                source_hash: null,
+              },
+            ],
+          };
+        }
+        if (
+          q.includes(
+            'SELECT d.published_dish_id AS dish_id, p.id, p.source_hash, p.storage_key, p.content_type',
+          )
+        ) {
+          const dishIds = new Set(params[1] as string[]);
+          const photoIds = new Set(params[2] as string[]);
+          const rows = [];
+          for (const draft of state.dishDrafts) {
+            if (!dishIds.has(draft.published_dish_id)) continue;
+            for (const p of state.dishDraftPhotos.values()) {
+              if (p.draft_id === draft.id && photoIds.has(p.id)) {
+                rows.push({ dish_id: draft.published_dish_id, ...p });
+              }
+            }
+          }
+          return { rows };
+        }
+        if (q.includes('SELECT app_private.admit_owner_prepared_menu')) {
+          const [
+            menuIdArg,
+            menuRevisionId,
+            contentApprovalId,
+            contentHash,
+            assetApprovalId,
+            assetManifestHash,
+            bundleUrl,
+          ] = params as string[];
+          const key = `${menuIdArg}:${menuRevisionId}`;
+          if (state.preparedMenus.has(key)) {
+            return { rows: [{ status: 'already_present' }] };
+          }
+          state.createdOrder += 1;
+          state.preparedMenus.set(key, {
+            tenant_id: venue,
+            menu_id: menuIdArg!,
+            menu_revision_id: menuRevisionId!,
+            content_approval_id: contentApprovalId!,
+            content_hash: contentHash!,
+            asset_approval_id: assetApprovalId!,
+            asset_manifest_hash: assetManifestHash!,
+            bundle_url: bundleUrl!,
+            created_at: state.createdOrder,
+          });
+          return { rows: [{ status: 'inserted' }] };
+        }
+        if (q.includes('SELECT subject.tenant_id AS "venueId"')) {
+          const rows = [...state.preparedMenus.values()]
+            .sort((a, b) => b.created_at - a.created_at)
+            .map((subject) => {
+              const review = state.menuReviewCurrent.get(subject.menu_id);
+              const pub = state.menuPublications.get(subject.menu_id);
+              const approved = pub ? state.menuApprovals.get(pub.approval_id) : undefined;
+              return {
+                venueId: subject.tenant_id,
+                menuId: subject.menu_id,
+                menuRevisionId: subject.menu_revision_id,
+                contentApprovalId: subject.content_approval_id,
+                assetApprovalId: subject.asset_approval_id,
+                contentHash: subject.content_hash,
+                assetManifestHash: subject.asset_manifest_hash,
+                bundleUrl: subject.bundle_url,
+                reviewVersion: review?.version ?? 0,
+                publicationVersion: pub?.version ?? 0,
+                publishedRevisionId:
+                  pub?.status === 'published' ? (approved?.menu_revision_id ?? null) : null,
+              };
+            });
+          return { rows };
+        }
+        if (q.includes('SELECT version FROM app_private.menu_review_current')) {
+          const found = state.menuReviewCurrent.get(String(params[1]));
+          return { rows: found ? [{ version: found.version }] : [] };
+        }
+        if (
+          q.includes(
+            'SELECT content_hash, asset_manifest_hash FROM app_private.menu_review_subject',
+          )
+        ) {
+          const found = state.preparedMenus.get(`${params[1]}:${params[2]}`);
+          if (
+            found &&
+            found.content_approval_id === params[3] &&
+            found.asset_approval_id === params[4]
+          ) {
+            return {
+              rows: [
+                {
+                  content_hash: found.content_hash,
+                  asset_manifest_hash: found.asset_manifest_hash,
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        }
+        if (q.includes('SELECT bundle_url FROM app_private.public_menu_bundle')) {
+          const found = state.preparedMenus.get(`${params[1]}:${params[2]}`);
+          return { rows: found ? [{ bundle_url: found.bundle_url }] : [] };
+        }
+        if (q.includes('SELECT p.dish_id, p.revision_id') && q.includes('AS ready')) {
+          return {
+            rows: state.dishDrafts.map((draft) => {
+              const current = state.dishCurrent.get(draft.published_dish_id);
+              return {
+                dish_id: current?.dish_id ?? null,
+                revision_id: current?.revision_id ?? null,
+                ready: Boolean(
+                  draft.verification_status === 'verified' &&
+                    draft.review_status === 'accepted' &&
+                    current?.revision_id,
+                ),
+              };
+            }),
+          };
+        }
+        if (q.startsWith('INSERT INTO app_private.menu_approval')) {
+          const approval: MenuApprovalState = {
+            tenant_id: String(params[0]),
+            approval_id: String(params[1]),
+            menu_id: String(params[2]),
+            review_version: Number(params[3]),
+            menu_revision_id: String(params[4]),
+            content_approval_id: String(params[5]),
+            content_hash: String(params[6]),
+            asset_approval_id: String(params[7]),
+            asset_manifest_hash: String(params[8]),
+            approved_by: String(params[9]),
+          };
+          state.menuApprovals.set(approval.approval_id, approval);
+          return { rows: [] };
+        }
+        if (q.startsWith('INSERT INTO app_private.menu_review_current')) {
+          state.menuReviewCurrent.set(String(params[1]), {
+            version: Number(params[2]),
+            approval_id: String(params[3]),
+          });
+          return { rows: [] };
+        }
+        if (
+          q.includes(
+            'SELECT version, availability_version FROM app_private.menu_publication_current',
+          )
+        ) {
+          const found = state.menuPublications.get(String(params[1]));
+          return {
+            rows: found
+              ? [{ version: found.version, availability_version: found.availability_version }]
+              : [],
+          };
+        }
+        if (
+          q.includes(
+            'SELECT approval_id, menu_revision_id, content_hash, asset_manifest_hash FROM app_private.menu_approval',
+          )
+        ) {
+          const found = state.menuApprovals.get(String(params[2]));
+          return { rows: found && found.menu_id === params[1] ? [found] : [] };
+        }
+        if (q.startsWith('INSERT INTO app_private.menu_publication_current')) {
+          state.menuPublications.set(String(params[1]), {
+            tenant_id: String(params[0]),
+            menu_id: String(params[1]),
+            version: Number(params[2]),
+            publication_id: String(params[3]),
+            approval_id: String(params[4]),
+            publication_hash: String(params[5]),
+            availability_version: Number(params[6]),
+            status: 'published',
+          });
+          return { rows: [] };
+        }
+        if (q.includes('SELECT slug FROM app_private.restaurant_menu_link')) {
+          const slug = state.restaurantLinks.get(String(params[1]));
+          return { rows: slug ? [{ slug }] : [] };
+        }
+        if (q.includes('SELECT name FROM app_private.venues WHERE id = $1')) {
+          return { rows: [{ name: 'Synthetic Cafe' }] };
+        }
+        if (q.startsWith('INSERT INTO app_private.restaurant_menu_link')) {
+          state.restaurantLinks.set(String(params[1]), String(params[2]));
+          return { rows: [{ slug: String(params[2]) }] };
+        }
+        throw new Error(`Unhandled SQL in stateful test client: ${q}`);
+      },
+    } as unknown as Client;
+
+    const setVerifiedDishRevision = (params: {
+      revisionId: string;
+      version: number;
+      photoId: string;
+      photoBytes: Uint8Array;
+      tiltDegrees?: 3 | 5;
+    }) => {
+      const photoHash = digest(params.photoBytes);
+      const storageKey = `menu-assets/${venue}/${params.photoId}/${photoHash}`;
+      objects.set(storageKey, params.photoBytes);
+      state.dishDraftPhotos.set(params.photoId, {
+        id: params.photoId,
+        draft_id: draftId,
+        source_hash: photoHash,
+        storage_key: storageKey,
+        content_type: 'image/jpeg',
+      });
+      state.dishCurrent.set(soupId, {
+        dish_id: soupId,
+        revision_id: params.revisionId,
+        version: params.version,
+        name: 'Fictional Lentil Soup',
+        description: 'Slow cooked lentils.',
+        approved_facts: {
+          category: 'Soups',
+          priceAmount: '9.50',
+          priceCurrency: 'CAD',
+          ingredients: ['lentils'],
+          allergens: ['milk'],
+          photoId: params.photoId,
+          servingCount: 2,
+        },
+      });
+      if (params.tiltDegrees === undefined)
+        return { photoHash, layers: [] as Array<{ name: string; sha256: string }> };
+      const key = previewKey(venue, draftId, params.photoId, photoHash);
+      const layers = [
+        { name: 'background.svg', depth: 0, bytes: Buffer.from('<svg/>') },
+        {
+          name: 'dish.webp',
+          depth: 1,
+          bytes: Buffer.from(`synthetic-foreground-${params.tiltDegrees}deg-${params.photoId}`),
+        },
+      ];
+      const privatePortion = PublicPortionSchema.parse({
+        schema_version: 1,
+        dish_id: draftId,
+        dish_revision_id: params.photoId,
+        width: 64,
+        height: 64,
+        motion: {
+          max_yaw_degrees: params.tiltDegrees,
+          max_pitch_degrees: params.tiltDegrees,
+        },
+        layers: layers.map((layer) => ({
+          url: `${origin}/portion_${params.tiltDegrees}deg/${layer.name}`,
+          depth: layer.depth,
+          sha256: digest(layer.bytes),
+          size_bytes: layer.bytes.length,
+        })),
+      });
+      putJson(`${key}/record.json`, {
+        status: 'needs_review',
+        photo_sha256: photoHash,
+        dish_id: draftId,
+        draft_revision_id: params.photoId,
+        portion: privatePortion,
+      });
+      putJson(`${key}/approval.json`, {
+        schema_version: 1,
+        status: 'approved',
+        source_sha256: photoHash,
+        portion_sha256: digest(Buffer.from(JSON.stringify(privatePortion))),
+        approved_by: actorId,
+        approved_at: '2026-12-20T10:00:00.000Z',
+      });
+      for (const layer of layers) {
+        objects.set(`${key}/${layer.name}`, Uint8Array.from(layer.bytes));
+      }
+      return {
+        photoHash,
+        key,
+        layers: layers.map((layer) => ({ name: layer.name, sha256: digest(layer.bytes) })),
+      };
+    };
+
+    const approveNoop = vi.fn(async () => {
+      throw new Error('approve callback should not run for already-accepted drafts');
     });
-    const photoDish = bundlePhotoOnly.bundle.categories[0]!.dishes[0]!;
-    expect(photoDish.complete && photoDish.portion).toBeUndefined();
-    expect(photoDish.complete && photoDish.images?.detail.url).toBe(photo().url);
+    const failFetch = (async () => {
+      throw new Error('must read prepared menu from own bucket');
+    }) as unknown as typeof fetch;
+
+    // Step 1 (Publish ±5°): prepare -> approve -> publish -> fetch and verify ±5° motion & layer assets.
+    const photo5Id = '33333333-3333-4333-8333-333333333351';
+    const rev5Id = '44444444-4444-4444-8444-444444444451';
+    const slot5 = setVerifiedDishRevision({
+      revisionId: rev5Id,
+      version: 1,
+      photoId: photo5Id,
+      photoBytes: makeJpeg(80, 60),
+      tiltDegrees: 5,
+    });
+    const prep5 = await prepareOwnerMenu(client, actorId, venue, origin, storage, approveNoop);
+    expect(prep5.status).toBe('inserted');
+    const menu5 = (await listPreparedMenus(client, actorId, venue)).find(
+      (m) => m.menuRevisionId === prep5.menuRevisionId,
+    )!;
+    expect(menu5).toBeDefined();
+    const approval5 = await approveMenuRevision(
+      client,
+      actorId,
+      venue,
+      {
+        commandId: '90000000-0000-4000-8000-000000000001',
+        menuId: menu5.menuId,
+        expectedVersion: 0,
+        menuRevisionId: menu5.menuRevisionId,
+        contentApprovalId: menu5.contentApprovalId,
+        assetApprovalId: menu5.assetApprovalId,
+      },
+      storage,
+    );
+    const pub5 = await publishMenu(
+      client,
+      actorId,
+      venue,
+      {
+        commandId: '90000000-0000-4000-8000-000000000002',
+        menuId: menu5.menuId,
+        expectedVersion: 0,
+        approvalId: approval5.approvalId,
+      },
+      storage,
+    );
+    expect(pub5.status).toBe('published');
+    expect(pub5.version).toBe(1);
+    const fetched5 = await fetchPreparedMenu(menu5, failFetch, ownHost);
+    const dish5 = fetched5.categories[0]!.dishes[0]!;
+    expect(dish5.complete).toBe(true);
+    if (!dish5.complete) throw new Error('expected complete dish');
+    expect(dish5.portion?.motion).toEqual({ max_yaw_degrees: 5, max_pitch_degrees: 5 });
+    for (const [index, layer] of slot5.layers.entries()) {
+      expect(objects.has(`${slot5.key}/${layer.name}`)).toBe(true);
+      expect(dish5.portion?.layers[index]?.sha256).toBe(layer.sha256);
+    }
+    expect(LegacyDevelopPublicMenuBundleSchema.safeParse(fetched5).success).toBe(false);
+
+    // Step 2 (Processor-only rollback retains ±5°): re-preparing unchanged dish/photo reuses the ±5° bundle.
+    const prep5Again = await prepareOwnerMenu(client, actorId, venue, origin, storage, approveNoop);
+    expect(prep5Again.status).toBe('already_present');
+    expect(prep5Again.menuRevisionId).toBe(prep5.menuRevisionId);
+
+    // Step 3 (Stale-approval safeguard): updating dish to a fresh verified photo-only revision blocks republishing the ±5° approval.
+    const photoOnlyId = '33333333-3333-4333-8333-333333333352';
+    const revPhotoOnlyId = '44444444-4444-4444-8444-444444444452';
+    const slotPhotoOnly = setVerifiedDishRevision({
+      revisionId: revPhotoOnlyId,
+      version: 2,
+      photoId: photoOnlyId,
+      photoBytes: makeJpeg(84, 62),
+    });
+    await expect(
+      publishMenu(
+        client,
+        actorId,
+        venue,
+        {
+          commandId: '90000000-0000-4000-8000-000000000003',
+          menuId: menu5.menuId,
+          expectedVersion: 1,
+          approvalId: approval5.approvalId,
+        },
+        storage,
+      ),
+    ).rejects.toMatchObject({
+      name: 'PublicationCommandError',
+      code: 'menu_not_verified',
+      status: 409,
+    });
+    await expect(
+      publishMenu(
+        client,
+        actorId,
+        venue,
+        {
+          commandId: '90000000-0000-4000-8000-000000000004',
+          menuId: menu5.menuId,
+          expectedVersion: 1,
+          approvalId: approval5.approvalId,
+        },
+        storage,
+      ),
+    ).rejects.toBeInstanceOf(PublicationCommandError);
+
+    // Step 4 (Real rollback to photo-only publication): prepare -> approve -> publish -> fetch.
+    const prepPhoto = await prepareOwnerMenu(client, actorId, venue, origin, storage, approveNoop);
+    expect(prepPhoto.status).toBe('inserted');
+    expect(prepPhoto.menuRevisionId).not.toBe(prep5.menuRevisionId);
+    const menuPhoto = (await listPreparedMenus(client, actorId, venue)).find(
+      (m) => m.menuRevisionId === prepPhoto.menuRevisionId,
+    )!;
+    const approvalPhoto = await approveMenuRevision(
+      client,
+      actorId,
+      venue,
+      {
+        commandId: '90000000-0000-4000-8000-000000000005',
+        menuId: menuPhoto.menuId,
+        expectedVersion: 1,
+        menuRevisionId: menuPhoto.menuRevisionId,
+        contentApprovalId: menuPhoto.contentApprovalId,
+        assetApprovalId: menuPhoto.assetApprovalId,
+      },
+      storage,
+    );
+    const pubPhoto = await publishMenu(
+      client,
+      actorId,
+      venue,
+      {
+        commandId: '90000000-0000-4000-8000-000000000006',
+        menuId: menuPhoto.menuId,
+        expectedVersion: 1,
+        approvalId: approvalPhoto.approvalId,
+      },
+      storage,
+    );
+    expect(pubPhoto.status).toBe('published');
+    expect(pubPhoto.version).toBe(2);
+    const fetchedPhoto = await fetchPreparedMenu(menuPhoto, failFetch, ownHost);
+    const dishPhoto = fetchedPhoto.categories[0]!.dishes[0]!;
+    expect(dishPhoto.complete).toBe(true);
+    if (!dishPhoto.complete) throw new Error('expected complete dish');
+    expect(dishPhoto.portion).toBeUndefined();
+    expect(dishPhoto.images?.detail.url).toBe(
+      assetUrl(origin, venue, photoOnlyId, slotPhotoOnly.photoHash),
+    );
+    expect(LegacyDevelopPublicMenuBundleSchema.safeParse(fetchedPhoto).success).toBe(true);
+
+    // Step 5 (Real rollback to ±3° publication): store approved 3° portion on a fresh verified dish photo revision -> prepare -> approve -> publish -> fetch.
+    const photo3Id = '33333333-3333-4333-8333-333333333353';
+    const rev3Id = '44444444-4444-4444-8444-444444444453';
+    const slot3 = setVerifiedDishRevision({
+      revisionId: rev3Id,
+      version: 3,
+      photoId: photo3Id,
+      photoBytes: makeJpeg(88, 64),
+      tiltDegrees: 3,
+    });
+    const prep3 = await prepareOwnerMenu(client, actorId, venue, origin, storage, approveNoop);
+    expect(prep3.status).toBe('inserted');
+    expect(prep3.menuRevisionId).not.toBe(prep5.menuRevisionId);
+    const menu3 = (await listPreparedMenus(client, actorId, venue)).find(
+      (m) => m.menuRevisionId === prep3.menuRevisionId,
+    )!;
+    const approval3 = await approveMenuRevision(
+      client,
+      actorId,
+      venue,
+      {
+        commandId: '90000000-0000-4000-8000-000000000007',
+        menuId: menu3.menuId,
+        expectedVersion: 2,
+        menuRevisionId: menu3.menuRevisionId,
+        contentApprovalId: menu3.contentApprovalId,
+        assetApprovalId: menu3.assetApprovalId,
+      },
+      storage,
+    );
+    const pub3 = await publishMenu(
+      client,
+      actorId,
+      venue,
+      {
+        commandId: '90000000-0000-4000-8000-000000000008',
+        menuId: menu3.menuId,
+        expectedVersion: 2,
+        approvalId: approval3.approvalId,
+      },
+      storage,
+    );
+    expect(pub3.status).toBe('published');
+    expect(pub3.version).toBe(3);
+    const fetched3 = await fetchPreparedMenu(menu3, failFetch, ownHost);
+    const dish3 = fetched3.categories[0]!.dishes[0]!;
+    expect(dish3.complete).toBe(true);
+    if (!dish3.complete) throw new Error('expected complete dish');
+    expect(dish3.portion?.motion).toEqual({ max_yaw_degrees: 3, max_pitch_degrees: 3 });
+    for (const [index, layer] of slot3.layers.entries()) {
+      expect(objects.has(`${slot3.key}/${layer.name}`)).toBe(true);
+      expect(dish3.portion?.layers[index]?.sha256).toBe(layer.sha256);
+    }
+    expect(LegacyDevelopPublicMenuBundleSchema.safeParse(fetched3).success).toBe(true);
+    expect(state.esEvents).toHaveLength(6);
   });
 });

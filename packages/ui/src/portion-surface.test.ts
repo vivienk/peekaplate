@@ -22,7 +22,12 @@ vi.mock('three', async (importOriginal) => {
   return { ...actual, WebGLRenderer: MockWebGLRenderer };
 });
 
-import { mountSurfaceReview, type PortionSurface, portionTiltCap } from './portion-surface';
+import {
+  mountSurfaceReview,
+  type PortionSurface,
+  portionTiltCap,
+  portionTiltStep,
+} from './portion-surface';
 
 const bgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>');
 const fgBytes = Buffer.from('synthetic-webp-layer');
@@ -199,5 +204,52 @@ describe('Screen 9 portion surface tilt cap', () => {
     expect(getGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(5));
 
     dispose();
+  });
+
+  it.each([2.5, 0.25])(
+    'keeps neutral 0° on-grid for fractional %s° Screen 9 tilt caps',
+    async (cap) => {
+      const { getGroup } = installDomMocks();
+      const host = new FakeElement('div');
+      const controller = new AbortController();
+
+      const dispose = await mountSurfaceReview(
+        host as unknown as HTMLElement,
+        makeSurface({ max_yaw_degrees: cap, max_pitch_degrees: cap }),
+        controller.signal,
+        vi.fn(),
+      );
+
+      const slider = host.children[1]!.children[0]!;
+      expect(slider.min).toBe(String(-cap));
+      expect(slider.max).toBe(String(cap));
+      expect(slider.value).toBe('0');
+      const step = Number(slider.step);
+      expect(Number.isFinite(step) && step > 0).toBe(true);
+      const zeroStepsFromMin = (0 - Number(slider.min)) / step;
+      const maxStepsFromMin = (Number(slider.max) - Number(slider.min)) / step;
+      expect(Math.abs(zeroStepsFromMin - Math.round(zeroStepsFromMin))).toBeLessThan(1e-9);
+      expect(Math.abs(maxStepsFromMin - Math.round(maxStepsFromMin))).toBeLessThan(1e-9);
+      expect(Math.round(maxStepsFromMin)).toBeGreaterThanOrEqual(2);
+
+      slider.value = String(cap);
+      slider.dispatch('input');
+      expect(slider.value).toBe(String(cap));
+      expect(getGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(cap));
+
+      slider.value = '0';
+      slider.dispatch('input');
+      expect(slider.value).toBe('0');
+      expect(getGroup()!.rotation.y).toBeCloseTo(0);
+
+      dispose();
+    },
+  );
+
+  it('falls back to step="any" for non-decimal fractional caps so 0° stays reachable', () => {
+    expect(portionTiltStep(1 / 3)).toBe('any');
+    expect(portionTiltStep(0.25)).toBe('0.25');
+    expect(portionTiltStep(2.5)).toBe('0.25');
+    expect(portionTiltStep(0)).toBe('1');
   });
 });

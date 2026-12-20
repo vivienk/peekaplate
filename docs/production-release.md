@@ -42,26 +42,29 @@ revision before reverting to code that predates the capture schema.
 
 ### Upgrading existing environments from ±3° to ±5° tilt
 
-Existing deployments must roll out readers before the portion container emits `±5°` artifacts:
+Existing deployments must roll out readers before enabling `±5°` artifact emission because of the verified `origin/develop` cached-diner incompatibility window:
+
+- **Verified `origin/develop` cached-diner window**: A cached `±3°` diner build enforces `PublicPortionSchema` with `max_yaw_degrees <= 3` and `max_pitch_degrees <= 3` inside the `z.strictObject` bundle schema (`verifyPublicMenuContentBytes`). A fresh load against a published `±5°` bundle fails whole-bundle validation with `PublicMenuIntegrityError('invalid_bundle')` (`status: 'error'`, with no per-dish photo fallback). An already-open `±3°` tab refreshing against a newly published `±5°` menu retains its previously loaded `±3°` menu (`createMenuRefresher` returns `'kept'`) until the tab reloads.
+- **Rollout/rollback knob**: The portion processor reads `PEEKAPLATE_PORTION_TILT_DEGREES` (`3` or `5`, default `5`). Deploying the new container with `PEEKAPLATE_PORTION_TILT_DEGREES=3` keeps `±3°` output and `±3°` recipe identity until readers have drained, then switching to `PEEKAPLATE_PORTION_TILT_DEGREES=5` enables `±5°` emission without rebuilding.
+
+Rollout order:
 
 1. Record the active deployment IDs for diner, owner console, API, and the portion container.
-2. Deploy the compatible diner and owner console readers first. Verify cached-diner behavior before publishing any `±5°` menu:
-   - A cached `±3°` diner bundle (`PublicPortionSchema` capped at `0–3°`) rejects any freshly loaded published menu bundle containing a `±5°` portion at whole-bundle schema validation (`verifyPublicMenuContentBytes` -> `status: 'error'`, no per-dish photo fallback).
-   - An already-open cached `±3°` tab that refreshes against a newly published `±5°` menu keeps its previously loaded `±3°` menu (`createMenuRefresher` returns `'kept'`) until the tab reloads.
-   - Ensure compatible diner and owner console builds are live (and cached tabs have drained or reloaded) before publishing `±5°` menus. Existing `±3°` previews keep their saved `±3°` slider caps in both Screen 9 and the diner camera view.
+2. Deploy the compatible diner and owner console readers first. Verify existing `±3°` publications still load with their saved `±3°` slider caps in both Screen 9 and the diner camera view, and allow cached `±3°` diner tabs to drain or reload before publishing any `±5°` menu.
 3. Deploy the compatible API accepting `0–5°` motion caps.
-4. Deploy the `±5°` portion container last.
+4. Deploy the portion container last (optionally staged with `PEEKAPLATE_PORTION_TILT_DEGREES=3`, then switched to `PEEKAPLATE_PORTION_TILT_DEGREES=5`).
 5. Verify a fresh QA preview through Screen 9 approval and Screen 13 publication, reload the published diner URL to confirm the `±5°` portion renders, and confirm existing `±3°` publications still load unchanged with their saved `±3°` caps.
 
-Rollback order (publication-level rollback required):
+Executable rollback steps (publication-level rollback required):
 
-1. Restore the `±3°` portion container first to stop new `±5°` artifact emission. Rolling back the processor container alone does **not** remove already-stored `±5°` previews or published menus—existing R2 preview slots and immutable published bundles remain in use.
-2. Keep the compatible `±5°` diner, owner console, and API readers deployed while any `±5°` previews or publications remain active.
-3. Perform a publication-level rollback for every affected menu before downgrading any reader:
-   - Republish a prior approved `±3°` menu revision (restoring `±3°` portions), **or**
-   - Republish a photo-only revision (omitting `±5°` portions so diners receive the approved dish photos).
-   - Verify that both current and cached `±3°` diners load the rolled-back publication cleanly.
-4. Never mutate immutable artifacts or signed publication bundles in place.
+1. **Stop new `±5°` emission first**: Set `PEEKAPLATE_PORTION_TILT_DEGREES=3` on the portion container (or restore the prior `±3°` container image). Rolling back the processor alone does **not** remove already-stored `±5°` previews or published menus: `processPrivateDishPhoto` returns existing R2 preview slots unchanged without calling the processor, and `prepareOwnerMenu` reuses any still-approved `±5°` portion on an unchanged dish photo (`status: 'already_present'`).
+2. **Keep compatible `±5°` readers live during rollback**: Do not downgrade the diner, owner console, or API until every affected menu has been republished without `±5°` portions.
+3. **Handle stale approvals (`menu_not_verified`)**: `publishMenu` and `approveMenuRevision` verify that the target prepared bundle matches the venue's current verified `dish_current` revisions (`assertCurrentOwnerSnapshot`). Attempting to republish an older approval after dish revisions have changed fails with `409 menu_not_verified`; always prepare, approve, and publish a fresh menu revision from the current dish revisions.
+4. **Republish every affected menu as photo-only or `±3°`**:
+   - **Photo-only rollback**: On each affected dish draft, create a new verified dish revision without an approved `±5°` portion (for example, by selecting a verified photo slot that has no approved `±5°` preview so `owner-prepare` does not reuse the `±5°` preview slot), run `prepareOwnerMenu` (`POST /venues/:venueId/prepared-menus/prepare`), then approve (`approveMenuRevision`) and publish (`publishMenu`) the new revision in Screen 13.
+   - **`±3°` rollback**: With `PEEKAPLATE_PORTION_TILT_DEGREES=3` active, generate and approve a `±3°` preview for a fresh verified dish photo revision (avoiding reuse of the stored `±5°` preview slot), verify the dish draft, run `prepareOwnerMenu`, and approve and publish the new revision in Screen 13.
+   - Verify that `fetchPreparedMenu` and both current and cached `±3°` diners load the rolled-back publication cleanly (passing legacy `max(3)` validation) before downgrading any reader.
+5. Never mutate immutable artifacts or signed publication bundles in place.
 
 ## Tracking and reporting boundary
 

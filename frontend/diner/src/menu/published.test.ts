@@ -1,4 +1,12 @@
-import { PublicMenuContentBundleSchema, sha256 } from '@peekaplate/contracts';
+import {
+  PublicMenuCategorySchema,
+  PublicMenuCompleteDishSchema,
+  PublicMenuContentBundleSchema,
+  PublicMenuIncompleteDishSchema,
+  PublicMenuIntegrityError,
+  PublicPortionSchema,
+  sha256,
+} from '@peekaplate/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createPublishedMenuSource,
@@ -415,40 +423,106 @@ describe('cached ±3° diner compatibility with ±5° published menus', () => {
     return { response, content, bytes };
   }
 
-  // Models the origin/develop (±3°) diner loader where PublicMenuContentBundleSchema enforces
-  // motion.max_yaw_degrees <= 3 and max_pitch_degrees <= 3 across the whole bundle.
+  // Real origin/develop (±3°) schema: z.strictObject PublicPortionSchema with motion capped at 0..3°
+  // nested inside the real PublicMenuContentBundleSchema.
+  const legacyMotionSchema = PublicPortionSchema.shape.motion.unwrap().safeExtend({
+    max_yaw_degrees: PublicPortionSchema.shape.motion.unwrap().shape.max_yaw_degrees.max(3),
+    max_pitch_degrees: PublicPortionSchema.shape.motion.unwrap().shape.max_pitch_degrees.max(3),
+  });
+  const legacyPublicPortionSchema = PublicPortionSchema.safeExtend({
+    motion: legacyMotionSchema.optional(),
+  });
+  const legacyCompleteDishSchema = PublicMenuCompleteDishSchema.safeExtend({
+    portion: legacyPublicPortionSchema.optional(),
+  });
+  const legacyDishUnionSchema = PublicMenuCategorySchema.shape.dishes.element.clone({
+    ...PublicMenuCategorySchema.shape.dishes.element.def,
+    options: [PublicMenuIncompleteDishSchema, legacyCompleteDishSchema],
+  });
+  const legacyCategorySchema = PublicMenuCategorySchema.safeExtend({
+    dishes: PublicMenuCategorySchema.shape.dishes.clone({
+      ...PublicMenuCategorySchema.shape.dishes.def,
+      element: legacyDishUnionSchema,
+    }),
+  });
+  const legacyPublicMenuContentBundleSchema = PublicMenuContentBundleSchema.safeExtend({
+    categories: PublicMenuContentBundleSchema.shape.categories.clone({
+      ...PublicMenuContentBundleSchema.shape.categories.def,
+      element: legacyCategorySchema,
+    }),
+  });
+
+  // Mirrors origin/develop verifyPublicMenuContentBytes against raw serialized publication bytes.
+  async function verifyAsLegacy3DegBundle(rawBytes: Uint8Array, expectedHash: string) {
+    if ((await sha256(rawBytes)) !== expectedHash) {
+      throw new PublicMenuIntegrityError(
+        'content_hash_mismatch',
+        'Bundle bytes do not match the published content hash',
+      );
+    }
+    const value: unknown = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rawBytes),
+    );
+    const parsed = legacyPublicMenuContentBundleSchema.safeParse(value);
+    if (!parsed.success) {
+      throw new PublicMenuIntegrityError('invalid_bundle', 'Bundle does not match the v1 schema');
+    }
+    return parsed.data;
+  }
+
   function loadAsCached3DegDiner(bytes: string, response: typeof validDelivery.response) {
     const onDelivery = vi.fn();
+    const rawBytes = new TextEncoder().encode(bytes);
     const load = async () => {
-      const parsed = PublicMenuContentBundleSchema.safeParse(JSON.parse(bytes));
-      if (!parsed.success) return { status: 'error' as const };
-      const exceeds3Deg = parsed.data.categories.some((category) =>
-        category.dishes.some(
-          (dish) =>
-            dish.complete &&
-            dish.portion?.motion &&
-            (dish.portion.motion.max_yaw_degrees > 3 || dish.portion.motion.max_pitch_degrees > 3),
-        ),
-      );
-      if (exceeds3Deg) return { status: 'error' as const };
-      const result = deliveryToMenu(parsePublishedDelivery({ response, content: parsed.data }));
-      if (result.status === 'ready') {
-        onDelivery({ publicationId: response.publicationId });
+      try {
+        const content = await verifyAsLegacy3DegBundle(rawBytes, response.bundle.contentHash);
+        const result = deliveryToMenu(parsePublishedDelivery({ response, content }));
+        if (result.status === 'ready') {
+          onDelivery({ publicationId: response.publicationId });
+        }
+        return result;
+      } catch {
+        return { status: 'error' as const };
       }
-      return result;
     };
     return { load, onDelivery };
   }
 
-  it('proves a cached ±3° diner rejects a ±5° menu bundle with error instead of photo fallback, while an open tab keeps its prior ±3° menu until reload', async () => {
+  it('proves origin/develop max(3) strictObject rejects 5° bytes with invalid_bundle while accepting 3° and photo-only, and upgraded diner accepts all three', async () => {
     const pub3 = await bundleWithTilt(3, '44444444-4444-4444-8444-444444444401');
     const pub5 = await bundleWithTilt(5, '44444444-4444-4444-8444-444444444402');
     const pubPhoto = await bundleWithTilt(null, '44444444-4444-4444-8444-444444444403');
 
-    // 1. Current (±5°) diner loads both ±3° and ±5° publications cleanly and preserves saved motion caps.
-    for (const [pub, expectedTilt] of [
-      [pub3, 3],
-      [pub5, 5],
+    // 1. Direct real-schema verification on serialized publication bundle bytes:
+    //    origin/develop max(3) strictObject rejects 5° with PublicMenuIntegrityError('invalid_bundle'),
+    //    and accepts both 3° and photo-only bundles cleanly.
+    await expect(
+      verifyAsLegacy3DegBundle(
+        new TextEncoder().encode(pub5.bytes),
+        pub5.response.bundle.contentHash,
+      ),
+    ).rejects.toMatchObject({ name: 'PublicMenuIntegrityError', code: 'invalid_bundle' });
+    const legacyParsed3 = await verifyAsLegacy3DegBundle(
+      new TextEncoder().encode(pub3.bytes),
+      pub3.response.bundle.contentHash,
+    );
+    const legacyDish3 = legacyParsed3.categories[0]!.dishes[1]!;
+    expect(legacyDish3.complete ? legacyDish3.portion?.motion : undefined).toEqual({
+      max_yaw_degrees: 3,
+      max_pitch_degrees: 3,
+    });
+    const legacyParsedPhoto = await verifyAsLegacy3DegBundle(
+      new TextEncoder().encode(pubPhoto.bytes),
+      pubPhoto.response.bundle.contentHash,
+    );
+    const legacyDishPhoto = legacyParsedPhoto.categories[0]!.dishes[1]!;
+    expect(legacyDishPhoto.complete ? legacyDishPhoto.portion : null).toBeUndefined();
+
+    // 2. Upgraded PR #374 diner accepts 5°, 3°, and photo-only bundles cleanly and respects each dish's saved cap.
+    for (const [pub, expectedMotion] of [
+      [pub3, { max_yaw_degrees: 3, max_pitch_degrees: 3 }],
+      [pub5, { max_yaw_degrees: 5, max_pitch_degrees: 5 }],
+      [pubPhoto, undefined],
     ] as const) {
       const source = createPublishedMenuSource({
         apiBase: 'https://api.example.test',
@@ -463,10 +537,7 @@ describe('cached ±3° diner compatibility with ±5° published menus', () => {
       expect(loaded.status).toBe('ready');
       if (loaded.status !== 'ready') throw new Error('expected ready');
       const dish = loaded.menu.categories[0]!.dishes[1]!;
-      expect(dish.kind === 'complete' ? dish.portion?.motion : undefined).toEqual({
-        max_yaw_degrees: expectedTilt,
-        max_pitch_degrees: expectedTilt,
-      });
+      expect(dish.kind === 'complete' ? dish.portion?.motion : null).toEqual(expectedMotion);
     }
 
     // 2. A fresh load by a cached ±3° diner against a ±5° publication fails whole-bundle validation

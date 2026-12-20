@@ -1,5 +1,9 @@
 import type { PublicPortion, PublicPortionModelV1 } from '@peekaplate/contracts';
-import { createPortionSurface, portionTiltCap } from '@peekaplate/ui/portion-surface';
+import {
+  createPortionSurface,
+  portionTiltCap,
+  portionTiltStep,
+} from '@peekaplate/ui/portion-surface';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { cameraGrabOffset, cameraPlacement, rotatedCameraBounds } from './portionPlacement';
@@ -50,6 +54,7 @@ export function bindPortionAR(
     const maxTilt = portionTiltCap(composition?.motion);
     const minTilt = maxTilt === 0 ? '0' : String(-maxTilt);
     const maxTiltAttr = String(maxTilt);
+    const tiltStep = portionTiltStep(maxTilt);
     const dialog = document.createElement('dialog');
     dialog.className = 'pp-ar';
     dialog.setAttribute('aria-label', 'Dish on your table');
@@ -68,7 +73,7 @@ export function bindPortionAR(
           <button type="button" data-action="reset" hidden>Reposition</button>
           <button type="button" data-action="mode" hidden>Show 3D</button>
         </div>
-        <label><span data-rotation-label>Tilt dish</span> <input aria-label="Tilt dish" type="range" min="${minTilt}" max="${maxTiltAttr}" value="0" disabled></label>
+        <label><span data-rotation-label>Tilt dish</span> <input aria-label="Tilt dish" type="range" min="${minTilt}" max="${maxTiltAttr}" step="${tiltStep}" value="0" disabled></label>
         <label>Visual size <input aria-label="Visual size" type="range" min="50" max="150" value="100" disabled></label>
       </div></details>`;
     if (sampleNotice) {
@@ -558,6 +563,7 @@ export function bindPortionAR(
       use3d = !use3d;
       rotation.min = use3d ? '-180' : minTilt;
       rotation.max = use3d ? '180' : maxTiltAttr;
+      rotation.step = use3d ? '1' : tiltStep;
       rotation.value = '0';
       rotation.setAttribute('aria-label', use3d ? 'Rotate dish' : 'Tilt dish');
       dialog.querySelector('[data-rotation-label]')!.textContent = use3d

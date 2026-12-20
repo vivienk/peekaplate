@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -21,6 +22,15 @@ from peekaplate_processing.spatial import open_layer_image
 RECIPE = 'photo-to-portion-v5-35-degree'
 TILT_DEGREES = 5
 MAX_BUDGET = 180_000
+
+
+def configured_tilt_degrees():
+    raw = os.environ.get('PEEKAPLATE_PORTION_TILT_DEGREES')
+    if raw is None:
+        return TILT_DEGREES
+    if raw not in ('3', '5'):
+        raise ExtractionError('PEEKAPLATE_PORTION_TILT_DEGREES must be 3 or 5.')
+    return int(raw)
 
 
 def digest(data):
@@ -41,6 +51,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
     Mask dimensions refer to the EXIF-oriented source, not a resized T0 variant.
     Callers retain tenant authorization; supplied IDs are validated, not authorized.
     """
+    tilt_degrees = configured_tilt_degrees()
     dish_id, revision_id = str(UUID(str(dish_id))), str(UUID(str(revision_id)))
     if (not isinstance(capture_evidence, str) or not capture_evidence.strip() or len(capture_evidence) > 4096
             or type(budget_bytes) is not int or not 0 < budget_bytes <= MAX_BUDGET):
@@ -188,13 +199,14 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                          if composition else '') + '</svg>').encode()
                     if len(foreground) + len(background) > budget_bytes:
                         continue
-                    identity['recipe'] = f'{recipe}-tilt-{TILT_DEGREES}deg'
+                    if tilt_degrees != 3:
+                        identity['recipe'] = f'{recipe}-tilt-{tilt_degrees}deg'
                     asset_id = asset_id_for(identity)
                     prefix = f'https://portion-ingestion.invalid/{asset_id}/'
                     files.update({'dish.webp': foreground, 'background.svg': background})
                     portion = {'schema_version': 1, 'dish_id': dish_id, 'dish_revision_id': revision_id,
                                'width': width, 'height': height,
-                               'motion': {'max_yaw_degrees': TILT_DEGREES, 'max_pitch_degrees': TILT_DEGREES},
+                               'motion': {'max_yaw_degrees': tilt_degrees, 'max_pitch_degrees': tilt_degrees},
                                'layers': [{'url': prefix + name, 'sha256': digest(files[name]),
                                            'size_bytes': len(files[name]), 'depth': depth}
                                           for name, depth in [('background.svg', 0), ('dish.webp', 1)]]}

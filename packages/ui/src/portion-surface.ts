@@ -64,6 +64,22 @@ export function portionTiltCap(motion?: PublicPortion['motion']): number {
   return Math.max(0, Math.min(DEFAULT_TILT_DEGREES, yaw));
 }
 
+/**
+ * Returns a native `<input type="range">` step attribute that keeps `-maxTilt`, neutral `0`, and
+ * `+maxTilt` on-grid. Because HTML range steps start from `min` (`-maxTilt`), a step must evenly
+ * divide `maxTilt` or fall back to `'any'`.
+ */
+export function portionTiltStep(maxTilt: number): string {
+  if (!Number.isFinite(maxTilt) || maxTilt <= 0) return '1';
+  for (const candidate of [0.25, 0.1, 0.05, 0.01]) {
+    const steps = maxTilt / candidate;
+    if (steps >= 1 - 1e-9 && Math.abs(steps - Math.round(steps)) < 1e-9) {
+      return String(candidate);
+    }
+  }
+  return 'any';
+}
+
 /** Private owner review uses the same geometry/materials as diner placement. */
 export async function mountSurfaceReview(
   host: HTMLElement,
@@ -114,7 +130,7 @@ export async function mountSurfaceReview(
   tilt.type = 'range';
   tilt.min = maxYaw === 0 ? '0' : String(-maxYaw);
   tilt.max = String(maxYaw);
-  tilt.step = '.25';
+  tilt.step = portionTiltStep(maxYaw);
   tilt.value = '0';
   tilt.setAttribute('aria-label', 'Tilt 2.5D review');
   label.append(tilt);

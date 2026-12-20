@@ -36,6 +36,7 @@ class FakeNode {
   type = '';
   min = '';
   max = '';
+  step = '';
   value = '';
   disabled = false;
   hidden = false;
@@ -75,7 +76,7 @@ class FakeNode {
   set innerHTML(html: string) {
     this._innerHTML = html;
     const tiltMatch = html.match(
-      /<input[^>]*aria-label="Tilt dish"[^>]*min="([^"]+)"[^>]*max="([^"]+)"[^>]*value="([^"]+)"/,
+      /<input[^>]*aria-label="Tilt dish"[^>]*min="([^"]+)"[^>]*max="([^"]+)"[^>]*step="([^"]+)"[^>]*value="([^"]+)"/,
     );
     const make = (tag: string, selector: string, init?: (node: FakeNode) => void) => {
       const node = new FakeNode(tag);
@@ -99,7 +100,8 @@ class FakeNode {
       n.type = 'range';
       n.min = tiltMatch?.[1] ?? '';
       n.max = tiltMatch?.[2] ?? '';
-      n.value = tiltMatch?.[3] ?? '0';
+      n.step = tiltMatch?.[3] ?? '';
+      n.value = tiltMatch?.[4] ?? '0';
       n.disabled = true;
       n.setAttribute('aria-label', 'Tilt dish');
     });
@@ -292,4 +294,56 @@ describe('camera AR tilt slider cap', () => {
 
     ar.dispose();
   });
+
+  it.each([2.5, 0.25])(
+    'keeps neutral 0° on-grid for fractional %s° camera tilt caps',
+    async (cap) => {
+      const env = installEnvironment();
+      const controls = new FakeNode('div');
+      const image = fakeImage();
+      const ar = bindPortionAR(
+        controls as unknown as HTMLElement,
+        () => image,
+        () => undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          layers: () => [{ image, depth: 1 }],
+          motion: { max_yaw_degrees: cap, max_pitch_degrees: cap },
+        },
+      );
+
+      ar.show();
+      await Promise.resolve();
+
+      const slider = env.getDialog().querySelector('[aria-label="Tilt dish"]')!;
+      expect(slider.min).toBe(String(-cap));
+      expect(slider.max).toBe(String(cap));
+      expect(slider.value).toBe('0');
+      const step = Number(slider.step);
+      expect(Number.isFinite(step) && step > 0).toBe(true);
+      // Native <input type="range"> steps start at min (-cap); neutral 0 and +cap must be on-grid.
+      const zeroStepsFromMin = (0 - Number(slider.min)) / step;
+      const maxStepsFromMin = (Number(slider.max) - Number(slider.min)) / step;
+      expect(Math.abs(zeroStepsFromMin - Math.round(zeroStepsFromMin))).toBeLessThan(1e-9);
+      expect(Math.abs(maxStepsFromMin - Math.round(maxStepsFromMin))).toBeLessThan(1e-9);
+      expect(Math.round(maxStepsFromMin)).toBeGreaterThanOrEqual(2);
+
+      slider.value = String(cap);
+      slider.dispatch('input');
+      expect(slider.value).toBe(String(cap));
+      expect(env.getContentGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(cap));
+
+      slider.value = '0';
+      slider.dispatch('input');
+      expect(slider.value).toBe('0');
+      expect(env.getContentGroup()!.rotation.y).toBeCloseTo(0);
+
+      ar.dispose();
+    },
+  );
 });
