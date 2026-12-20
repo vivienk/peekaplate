@@ -6868,3 +6868,122 @@ test('LT-05: explicit switch to a ready generated 2.5D preview clears alternateP
   await expect(card).toContainText('Approved for publication review');
   expect(approved).toBe(true);
 });
+
+test('LT-05: explicit switch remains available when a ready generated 2.5D preview is already approved while alternatePhoto is saved', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const altPhotoId = crypto.randomUUID();
+  const reviewToken = 'c'.repeat(64);
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.photos.set(altPhotoId, image);
+  const alternatePhoto = { photoId: altPhotoId, sourcePhotoId: photoId };
+  const fields: OwnerDishFields = {
+    name: 'Fictional Roasted Leeks',
+    category: 'Sides',
+    description: 'Charred leeks with vinaigrette.',
+    priceAmount: '11.00',
+    priceCurrency: 'USD',
+    servingSize: '1',
+    servingCount: 1,
+    ingredients: { status: 'confirmed', items: ['leeks', 'vinaigrette'] },
+    allergens: { status: 'confirmed', items: [] },
+    photoId,
+    alternatePhoto,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['leeks', 'vinaigrette'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/portion/image')) {
+        return route.fulfill({ status: 200, headers, contentType: 'image/webp', body: image });
+      }
+      const currentFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+      const isGenerated =
+        url.searchParams.get('reference') === 'generated' || !currentFields.alternatePhoto;
+      if (isGenerated) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            portionReview: {
+              status: 'needs_review',
+              dish_id: id,
+              draft_revision_id: photoId,
+              accepted_at: '2026-12-17T09:05:00.000Z',
+              updated_at: '2026-12-17T09:06:00.000Z',
+              reviewToken,
+              approved: true,
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404, headers, json: { error: 'not_found' } });
+    },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Roasted Leeks', exact: true }).click();
+  const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+  await expect(
+    card.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Roasted Leeks' }),
+  ).toBeVisible();
+  await expect(card).toContainText('Approved for publication review');
+  const switchButton = card.getByRole('button', {
+    name: 'Use generated 2.5D preview',
+    exact: true,
+  });
+  await expect(switchButton).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Approve 2.5D preview', exact: true })).toHaveCount(
+    0,
+  );
+
+  await switchButton.click();
+  await expect(switchButton).toHaveCount(0);
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Roasted Leeks', exact: true }),
+  ).toBeVisible();
+
+  const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+  expect(savedFields.alternatePhoto).toBeNull();
+
+  await page.getByRole('button', { name: 'Edit Fictional Roasted Leeks', exact: true }).click();
+  await expect(card).toContainText('Approved for publication review');
+  await expect(switchButton).toHaveCount(0);
+});

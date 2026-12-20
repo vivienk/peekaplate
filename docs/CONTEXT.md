@@ -530,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "850255696117a6df66c8b779d1059b1a98494ed448361381ece5e1caf541ec37"
+      "sourceFingerprint": "a8135a4e05eb1dc7094d3bdb32f4f079effcb5bf2b710cd1d8a778d7192b10ea"
     },
     {
       "id": "backend",
@@ -839,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "a61e953424a47a99d5ac16b91081541157bfa86360b21335d570c152635448cd"
+      "sourceFingerprint": "52551335475fc6d1f6dcd76ea7eb60a1b1176baa7bc68475fd67324ea1c50145"
     },
     {
       "id": "database",
@@ -1256,7 +1256,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "processing"
       ],
-      "sourceFingerprint": "8db6e60ef55d86f100b132662a9d9cb247de331dac79fe1ba4add2c4fe6b0a02"
+      "sourceFingerprint": "d3a6e6e1a19321f5130afacc85852c073391be2c7e9641442146236304309d4f"
     }
   ],
   "handoffs": [
@@ -1388,7 +1388,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, and executing leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (202 on confirmed queued/executing, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, preserves dispatch_id and accepted_at onto terminal records, starts the 360s execution lease at dequeue, retries pre-claim transient storage errors, and logs only allowlisted stage/reason/upstreamStatus fields. Console pollPortionReview forwards AbortSignal and remaining 340s budget to readDraftPortion, and reopen discovery is pure read-only (Promise.allSettled ordered by acceptedAt with updatedAt fallback) without auto-clearing saved alternatePhoto.",
+      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, and executing leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (202 on confirmed queued/executing, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, retries active-lease redeliveries with remaining-lease delay instead of ACKing early, re-claims expired executing leases via CAS, durably rejects expired queued/dispatching markers (matching readPortionState CAS expiry on GET), preserves dispatch_id/accepted_at, and logs only allowlisted fields. Console pollPortionReview forwards AbortSignal and 340s budget, reopen discovery is read-only without auto-clearing alternatePhoto, and Use generated 2.5D preview stays available for both unapproved and already-approved generated previews while alternatePhoto is saved.",
       "files": [
         "backend/src/index.ts",
         "backend/src/owner-menu-routes.ts",

@@ -18,6 +18,7 @@ import {
   privatePreviewImage,
   privatePreviewSurface,
   processPrivateDishPhoto,
+  QUEUED_PORTION_TTL_MS,
   readPortionState,
   readPrivatePortion,
   readPrivatePortionApproval,
@@ -1067,15 +1068,35 @@ describe('portion background queue', () => {
     await deliveries;
 
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(ack1).toHaveBeenCalledTimes(1);
-    expect(ack2).toHaveBeenCalledTimes(1);
-    expect(retry1).not.toHaveBeenCalled();
-    expect(retry2).not.toHaveBeenCalled();
+    // One delivery claimed execution and ACKed on completion; the losing delivery observed
+    // an active lease and scheduled a delayed retry instead of silently ACKing.
+    const ackCalls = ack1.mock.calls.length + ack2.mock.calls.length;
+    const retryCalls = retry1.mock.calls.length + retry2.mock.calls.length;
+    expect(ackCalls).toBe(1);
+    expect(retryCalls).toBe(1);
+    const retryCall = retry1.mock.calls[0] ?? retry2.mock.calls[0];
+    expect(retryCall?.[0]).toEqual({
+      delaySeconds: expect.any(Number),
+    });
     const stored = await readPrivatePortion(
       base.bucket,
       previewKey(id(1), id(2), id(3), sourceHash, {}),
     );
     expect(stored).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    // When the losing delivery's retry arrives after completion, it ACKs cleanly without re-running.
+    const ackRetry = vi.fn();
+    const retryAgain = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackRetry, retry: retryAgain }],
+      },
+      base.env,
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(ackRetry).toHaveBeenCalledTimes(1);
+    expect(retryAgain).not.toHaveBeenCalled();
   });
 
   it('rejects a second POST while the first dispatch send is still in flight and recovers after a stalled dispatch expires', async () => {
@@ -1445,12 +1466,12 @@ describe('portion background queue', () => {
 
     expect(ack3).toHaveBeenCalledTimes(1);
     expect(retry3).not.toHaveBeenCalled();
-    // Must not re-invoke the external processor when reconciling an expired executing marker.
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    // The orphaned executing marker is replaced in R2 with a persisted terminal failed record.
+    // After the execution lease expires, delayed redelivery atomically re-claims and
+    // runs to completion, persisting the durable terminal failure once storage is healthy.
+    expect(fetcher).toHaveBeenCalledTimes(3);
     expect(
       await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
-    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+    ).toMatchObject({ status: 'failed', failureReason: 'service_unavailable' });
   });
 
   it('retries when a transient storage read error occurs after losing the conditional execution-claim race', async () => {
@@ -1679,5 +1700,188 @@ describe('portion background queue', () => {
     });
     expect(body.portionReview.reviewToken).toMatch(/^[a-f0-9]{64}$/);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers when a worker stops after claiming execution: retries while lease is active, then re-claims and completes after lease expiry', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Simulate worker 1 atomically claiming executing, then stopping abruptly before processing starts.
+    const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+    const queuedSlot = await base.bucket.get!(slotKey);
+    const queuedRecord = JSON.parse(new TextDecoder().decode(await queuedSlot!.arrayBuffer()));
+    await base.bucket.put(
+      slotKey,
+      JSON.stringify({
+        ...queuedRecord,
+        phase: 'executing',
+        execution_started_at: new Date().toISOString(),
+        execution_attempt: 1,
+      }),
+      { onlyIf: { etagMatches: queuedSlot!.etag! } },
+    );
+
+    const worker = createWorker();
+
+    // Early redelivery while worker 1's lease is still active must NOT ACK and drop the job.
+    await vi.advanceTimersByTimeAsync(10_000);
+    const ackEarly = vi.fn();
+    const retryEarly = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackEarly, retry: retryEarly }],
+      },
+      base.env,
+    );
+    expect(ackEarly).not.toHaveBeenCalled();
+    expect(retryEarly).toHaveBeenCalledTimes(1);
+    const retryDelaySeconds = retryEarly.mock.calls[0]?.[0]?.delaySeconds;
+    expect(retryDelaySeconds).toBe(Math.ceil((PENDING_PORTION_TTL_MS - 10_000) / 1000));
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // After the scheduled retry delay, the lease has expired: redelivery re-claims via CAS and completes.
+    await vi.advanceTimersByTimeAsync(retryDelaySeconds * 1_000);
+    const ackRecovered = vi.fn();
+    const retryRecovered = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackRecovered, retry: retryRecovered }],
+      },
+      base.env,
+    );
+    expect(ackRecovered).toHaveBeenCalledTimes(1);
+    expect(retryRecovered).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    // A subsequent duplicate redelivery sees the terminal ready record and ACKs without re-running.
+    const ackDup = vi.fn();
+    const retryDup = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackDup, retry: retryDup }],
+      },
+      base.env,
+    );
+    expect(ackDup).toHaveBeenCalledTimes(1);
+    expect(retryDup).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents an expired queued job from restarting after GET reports failure', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Advance past the queued wait TTL so GET reports failure and durably marks the slot failed.
+    await vi.advanceTimersByTimeAsync(QUEUED_PORTION_TTL_MS);
+    const getRes = await app.request(url, { headers }, base.env as Bindings);
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toMatchObject({
+      portionReview: { status: 'failed', failureReason: 'processing_interrupted' },
+    });
+
+    // A late-arriving queue delivery must ACK cleanly without invoking the processor or overwriting failure.
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+  });
+
+  it('rejects an expired queued job atomically at dequeue even if GET never persisted the expiry', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(QUEUED_PORTION_TTL_MS);
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
   });
 });

@@ -292,13 +292,21 @@ without being cut off by `ctx.waitUntil`:
   dispatches expire after `DISPATCH_PORTION_TTL_MS` (30s).
 - **Consumer and polling:** `handlePortionQueueBatch` executes
   `processPrivateDishPhoto`, which atomically transitions `queued`/`dispatching` to
-  `executing` at dequeue, preserves `dispatch_id` and `accepted_at` onto terminal
-  records, and starts the `PENDING_PORTION_TTL_MS` (360s) execution lease from
-  `execution_started_at` (so queue delay does not count against processing).
-  Pre-claim storage errors call `msg.retry()`; completion, duplicate deliveries,
-  and post-claim failures call `msg.ack()` and log allowlisted
-  `stage`/`reason`/`upstreamStatus` fields only. The owner console polls
+  `executing` at dequeue (rejecting expired `queued`/`dispatching` markers via CAS
+  so jobs cannot restart after `GET` reports failure), preserves `dispatch_id` and
+  `accepted_at` onto terminal records, and starts the `PENDING_PORTION_TTL_MS`
+  (360s) execution lease from `execution_started_at` (so queue delay does not count
+  against processing). Redeliveries while an `executing` lease is still active
+  schedule a delayed `msg.retry({ delaySeconds })` for the remaining lease instead
+  of ACKing early; once an `executing` lease expires (e.g. worker stopped after
+  claim), redelivery atomically re-claims via CAS and runs to completion. Terminal
+  records (`needs_review`, `failed`, superseded `dispatch_id`) and post-claim
+  failures call `msg.ack()` and log allowlisted `stage`/`reason`/`upstreamStatus`
+  fields only. `readPortionState` also durably persists `processing_interrupted`
+  via CAS when `queued`/`dispatching` TTL expires. The owner console polls
   `GET .../portion` every 3s with forwarded `AbortSignal` and remaining
-  `PORTION_TIMEOUT_MS` budget (340s), and uses read-only dual-reference reopen
+  `PORTION_TIMEOUT_MS` budget (340s), uses read-only dual-reference reopen
   discovery (`Promise.allSettled`, ordered by `acceptedAt` with `updatedAt`
-  fallback) without mutating or auto-clearing a saved `alternatePhoto`.
+  fallback) without mutating or auto-clearing a saved `alternatePhoto`, and keeps
+  "Use generated 2.5D preview" available whenever a ready generated preview is
+  shown alongside a saved `alternatePhoto` (whether unapproved or already approved).

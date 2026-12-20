@@ -76,6 +76,7 @@ export type PortionProgress = {
   phase?: PortionProgressPhase;
   dispatch_id?: string;
   execution_started_at?: string;
+  execution_attempt?: number;
 };
 // Covers the 320s processor-stage deadline plus 40s headroom for R2 source reads and
 // post-processor writes. Starts when execution is claimed by the consumer (or inline runner).
@@ -128,14 +129,22 @@ function processingFresh(progress: PortionProgress) {
   return now - Date.parse(leaseStart) < PENDING_PORTION_TTL_MS;
 }
 
+function remainingExecutionLeaseSeconds(progress: PortionProgress): number {
+  const leaseStart = Date.parse(progress.execution_started_at ?? progress.started_at);
+  const elapsedMs = Math.max(0, Date.now() - leaseStart);
+  const remainingMs = Math.max(0, PENDING_PORTION_TTL_MS - elapsedMs);
+  return Math.max(1, Math.ceil(remainingMs / 1000));
+}
+
 export async function readPortionState(
-  bucket: Pick<Bucket, 'get'>,
+  bucket: Pick<Bucket, 'get'> & Partial<Pick<Bucket, 'put'>>,
   key: string,
 ): Promise<PrivatePreview | PortionProgress | null> {
-  const progress = (await readPreviewSlot(bucket, key))?.value;
+  const slot = await readPreviewSlot(bucket, key);
+  const progress = slot?.value;
   if (!progress || progress.status !== 'processing' || processingFresh(progress))
     return progress ?? null;
-  return {
+  const interrupted: PrivatePreview = {
     status: 'failed',
     photo_sha256: progress.photo_sha256,
     dish_id: progress.dish_id,
@@ -144,7 +153,28 @@ export async function readPortionState(
     accepted_at: progress.started_at,
     updated_at: progress.execution_started_at ?? progress.started_at,
     failureReason: 'processing_interrupted',
+    message: 'Processing failed; original photo retained.',
   };
+  if (
+    bucket.put &&
+    slot.etag &&
+    (progress.phase === 'queued' || progress.phase === 'dispatching')
+  ) {
+    try {
+      const finalized = await bucket.put(`${key}/record.json`, JSON.stringify(interrupted), {
+        onlyIf: { etagMatches: slot.etag },
+      });
+      if (finalized === null) {
+        const winner = (await readPreviewSlot(bucket, key))?.value;
+        if (winner && (winner.status !== 'processing' || processingFresh(winner))) {
+          return winner;
+        }
+      }
+    } catch {
+      // Best-effort durable expiry write on GET; consumer enforces the same TTL before claim.
+    }
+  }
+  return interrupted;
 }
 
 // At least 90s of busy backoff (±15% jitter so waiting callers spread out) inside the
@@ -206,7 +236,9 @@ async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
         !['dispatching', 'queued', 'executing'].includes(record.phase)) ||
       (record.dispatch_id !== undefined && !id.test(record.dispatch_id)) ||
       (record.execution_started_at !== undefined &&
-        !Number.isFinite(Date.parse(record.execution_started_at)))
+        !Number.isFinite(Date.parse(record.execution_started_at))) ||
+      (record.execution_attempt !== undefined &&
+        (!Number.isInteger(record.execution_attempt) || record.execution_attempt < 1))
     )
       throw new Error('invalid_record');
     return { value: record, etag: item.etag };
@@ -571,6 +603,50 @@ export async function processPrivateDishPhoto(input: {
         return classifyPreClaimReadError(readError);
       }
     };
+    const throwActiveLeaseRetry = (progress: PortionProgress): never => {
+      throw new PortionProcessingError(
+        'portion_execution_in_progress',
+        'service_unavailable',
+        'storage',
+        undefined,
+        true,
+        remainingExecutionLeaseSeconds(progress),
+      );
+    };
+    const failExpiredQueuedMarker = async (current: {
+      value: PortionProgress;
+      etag?: string;
+    }): Promise<PrivatePreview | PortionProgress> => {
+      if (!current.etag) {
+        throw new PortionProcessingError(
+          'storage_unavailable',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
+      const interrupted: PrivatePreview = {
+        status: 'failed',
+        ...identity,
+        ...(current.value.dispatch_id ? { dispatch_id: current.value.dispatch_id } : {}),
+        accepted_at: current.value.started_at,
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_interrupted',
+        message: 'Processing failed; original photo retained.',
+      };
+      try {
+        const finalized = await bucket.put(markerKey, JSON.stringify(interrupted), {
+          onlyIf: { etagMatches: current.etag },
+        });
+        if (finalized !== null) return interrupted;
+      } catch (putError) {
+        const code = putError instanceof Error ? putError.message : 'storage_unavailable';
+        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+      }
+      const winner = await readPreClaimState();
+      return winner?.status === 'needs_review' ? checkReady(winner) : (winner ?? interrupted);
+    };
     let claimedEtag: string | null = null;
     for (let claimAttempt = 0; claimAttempt < 2; claimAttempt += 1) {
       const current = await readPreClaimSlot();
@@ -587,48 +663,30 @@ export async function processPrivateDishPhoto(input: {
       if (input.dispatchId) {
         if (current.value.dispatch_id !== input.dispatchId) return current.value;
         if (current.value.phase === 'executing') {
-          if (processingFresh(current.value)) return current.value;
-          // Lease expired on an orphaned executing marker (e.g. delayed recovery after
-          // a terminal-write outage): persist a terminal failure without re-running the processor.
-          if (!current.etag) {
-            throw new PortionProcessingError(
-              'storage_unavailable',
-              'service_unavailable',
-              'storage',
-              undefined,
-              true,
-            );
+          if (processingFresh(current.value)) {
+            return throwActiveLeaseRetry(current.value);
           }
-          const interrupted: PrivatePreview = {
-            status: 'failed',
-            ...identity,
-            ...(current.value.dispatch_id ? { dispatch_id: current.value.dispatch_id } : {}),
-            accepted_at: current.value.started_at,
-            updated_at: new Date().toISOString(),
-            failureReason: 'processing_interrupted',
-            message: 'Processing failed; original photo retained.',
-          };
-          try {
-            const finalized = await bucket.put(markerKey, JSON.stringify(interrupted), {
-              onlyIf: { etagMatches: current.etag },
-            });
-            if (finalized !== null) return interrupted;
-          } catch (putError) {
-            const code = putError instanceof Error ? putError.message : 'storage_unavailable';
-            throw new PortionProcessingError(
-              code,
-              'service_unavailable',
-              'storage',
-              undefined,
-              true,
-            );
-          }
-          const winner = await readPreClaimState();
-          return winner?.status === 'needs_review' ? checkReady(winner) : (winner ?? interrupted);
+          // Execution lease expired (worker stopped after claim): fall through to atomically
+          // re-claim via CAS on current.etag and run processing to completion.
+        } else if (!processingFresh(current.value)) {
+          // Queued/dispatching TTL expired: durably mark failed via CAS and ACK without starting.
+          return await failExpiredQueuedMarker({
+            value: current.value,
+            ...(current.etag !== undefined ? { etag: current.etag } : {}),
+          });
         }
       } else if (input.claimEtag) {
-        if (current.etag !== input.claimEtag || current.value.phase === 'executing') {
+        if (current.value.phase === 'executing') {
+          if (processingFresh(current.value)) {
+            return throwActiveLeaseRetry(current.value);
+          }
+        } else if (current.etag !== input.claimEtag) {
           return current.value;
+        } else if (!processingFresh(current.value)) {
+          return await failExpiredQueuedMarker({
+            value: current.value,
+            ...(current.etag !== undefined ? { etag: current.etag } : {}),
+          });
         }
       }
       if (!current.etag) {
@@ -644,6 +702,7 @@ export async function processPrivateDishPhoto(input: {
         ...current.value,
         phase: 'executing',
         execution_started_at: new Date().toISOString(),
+        execution_attempt: (current.value.execution_attempt ?? 0) + 1,
       };
       let claimed: Awaited<ReturnType<Bucket['put']>>;
       try {
@@ -655,13 +714,22 @@ export async function processPrivateDishPhoto(input: {
         throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
       }
       if (claimed === null) {
-        // Either a concurrent delivery won the execution claim, or the producer just
-        // transitioned dispatching -> queued. Re-read once if we observed dispatching.
+        // Either a concurrent delivery won the execution claim, the producer just
+        // transitioned dispatching -> queued, or GET persisted an expired failure.
         if (input.dispatchId && current.value.phase === 'dispatching' && claimAttempt === 0) {
           continue;
         }
         const winner = await readPreClaimState();
-        return winner?.status === 'needs_review' ? checkReady(winner) : (winner ?? executing);
+        if (winner?.status === 'needs_review') return checkReady(winner);
+        if (
+          winner?.status === 'processing' &&
+          winner.phase === 'executing' &&
+          processingFresh(winner) &&
+          (!input.dispatchId || winner.dispatch_id === input.dispatchId)
+        ) {
+          return throwActiveLeaseRetry(winner);
+        }
+        return winner ?? executing;
       }
       if (
         !claimed ||

@@ -1682,7 +1682,6 @@ export function OwnerMenuWorkspace({
           }}
           {...(portionReview?.status === 'needs_review' &&
           portionReview.automaticReference === true &&
-          !portionReview.approved &&
           Boolean(editing.form.alternatePhoto)
             ? {
                 onUseGeneratedPortion: () => {

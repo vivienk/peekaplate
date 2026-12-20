@@ -452,8 +452,12 @@ export function DishFormView({
                 {portionReview?.approvalBlocked && portionReview.status === 'needs_review' && (
                   <p>
                     {onUseGeneratedPortion
-                      ? 'This dish still uses its saved alternate photo. Switch to this generated 2.5D preview, save the dish, then reopen to approve it.'
-                      : 'Continue to review saves this photo and all your dish edits. Then reopen the dish to approve its 2.5D preview.'}
+                      ? portionReview.approved
+                        ? 'This dish still uses its saved alternate photo. Switch to this generated 2.5D preview and save the dish to use it.'
+                        : 'This dish still uses its saved alternate photo. Switch to this generated 2.5D preview, save the dish, then reopen to approve it.'
+                      : portionReview.approved
+                        ? 'Continue to review saves this dish with the generated 2.5D preview.'
+                        : 'Continue to review saves this photo and all your dish edits. Then reopen the dish to approve its 2.5D preview.'}
                   </p>
                 )}
                 {portionReview?.status === 'needs_review' && portionReview.previewUrl ? (
@@ -477,7 +481,7 @@ export function DishFormView({
                       This generated image remains private until the menu is published with the
                       approved portion assets.
                     </p>
-                    {!portionReview.approved && onUseGeneratedPortion && (
+                    {onUseGeneratedPortion && (
                       <Btn
                         kind="outlined"
                         size="md"
