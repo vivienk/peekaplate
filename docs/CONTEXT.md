@@ -120,7 +120,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/ui/package.json",
         "packages/ui/src/index.ts",
         "packages/ui/src/components.css",
-        "packages/ui/src/portion-surface.ts"
+        "packages/ui/src/portion-surface.ts",
+        "packages/ui/src/portion-surface.test.ts"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md"
@@ -129,7 +130,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tokens",
         "contracts"
       ],
-      "sourceFingerprint": "89c82ec42112d728b28b67edeaa16a4adaf0a0f8d5a58914bd50e79fb0fab6d5"
+      "sourceFingerprint": "7bd5da2957e65ba9606c209baad6aaa6eb21cd235332b1024ecc5b3f18e20f25"
     },
     {
       "id": "diner",
@@ -245,6 +246,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/diner/src/menu/portionPreview.ts",
         "frontend/diner/src/menu/portion3d.ts",
         "frontend/diner/src/menu/portionAR.ts",
+        "frontend/diner/src/menu/portionAR.test.ts",
         "scripts/local-model-proxy.mjs",
         "scripts/local-model-proxy.test.mjs",
         "frontend/diner/src/menu/portionRenderer.ts",
@@ -306,7 +308,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "570c9e7a9ac36c62a5227ef1391249c9cd91af02662d240562890a455f5f2df3"
+      "sourceFingerprint": "0fd76a2f2c4188efdaa445f52aa5abd16121185de1f90d16886b40db1c80801a"
     },
     {
       "id": "console",
@@ -838,7 +840,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "3dd543c0c33eb55c7fe11ddf389a1705003128e05d62f23f5c977951b229075c"
+      "sourceFingerprint": "10ecebd6f4d41e5ddc11789ae3685ecaf411856e24247d1a60c376e9a49c463c"
     },
     {
       "id": "database",
@@ -1006,7 +1008,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "2093a48a05345288a2eec6367b1f6192d5ca1bdc1a32d27a19ed1e1adddc3da9"
+      "sourceFingerprint": "e9b48b0b671336562b964b5c0217d110dfc3a36adae31bbea28f6ea240dd7f64"
     },
     {
       "id": "agents",
@@ -1382,21 +1384,26 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
     },
     {
-      "date": "2026-12-19",
+      "date": "2026-12-20",
       "modules": [
-        "processing",
+        "ui",
         "diner",
+        "backend",
+        "processing",
         "delivery"
       ],
-      "summary": "Successful ±5° portion ingestion artifacts now append -tilt-5deg to their recipe so they receive distinct immutable asset IDs and coexist alongside retained ±3° artifacts, while fallback records keep unsuffixed recipes. Regenerated PR147 portion fixtures and documented reader-first ±3° to ±5° rollout and container-first rollback in docs/production-release.md.",
+      "summary": "Screen 9 (portion-surface) and diner camera (portionAR) tilt sliders now derive min/max and clamping from saved motion.max_yaw_degrees so saved ±3° previews stay capped at ±3° while ±5° previews allow ±5°. Added tests proving cached ±3° diner behavior against ±5° bundles and publication-level rollback to ±3° or photo-only revisions, and updated docs/production-release.md.",
       "files": [
-        "processing/src/peekaplate_processing/portion_ingestion.py",
-        "processing/tests/test_portion_ingestion.py",
-        "frontend/diner/src/menu/fixture-assets/portion-fixtures.json",
-        "processing/README.md",
+        "packages/ui/src/portion-surface.ts",
+        "packages/ui/src/portion-surface.test.ts",
+        "frontend/diner/src/menu/portionAR.ts",
+        "frontend/diner/src/menu/portionAR.test.ts",
+        "frontend/diner/src/menu/portionPreview.ts",
+        "frontend/diner/src/menu/published.test.ts",
+        "backend/src/owner-prepare.test.ts",
         "docs/production-release.md"
       ],
-      "next": "Await Astra review on PR #374 before pushing or merging feat/tilt-5-deg."
+      "next": "Await Sai re-review on PR #374 before pushing or merging feat/tilt-5-deg."
     }
   ]
 }

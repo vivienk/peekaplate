@@ -1,0 +1,203 @@
+import { createHash } from 'node:crypto';
+import type { PublicPortion } from '@peekaplate/contracts';
+import * as THREE from 'three';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const rendererState = vi.hoisted(() => ({
+  scene: undefined as THREE.Scene | undefined,
+  canvas: undefined as unknown,
+}));
+
+vi.mock('three', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('three')>();
+  class MockWebGLRenderer {
+    domElement = rendererState.canvas;
+    setPixelRatio = vi.fn();
+    setSize = vi.fn();
+    render = vi.fn((scene: THREE.Scene) => {
+      rendererState.scene = scene;
+    });
+    dispose = vi.fn();
+  }
+  return { ...actual, WebGLRenderer: MockWebGLRenderer };
+});
+
+import { mountSurfaceReview, type PortionSurface, portionTiltCap } from './portion-surface';
+
+const bgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>');
+const fgBytes = Buffer.from('synthetic-webp-layer');
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+type Listener = (event?: unknown) => void;
+
+class FakeElement {
+  tagName: string;
+  style: Record<string, string> = {};
+  attributes = new Map<string, string>();
+  listeners = new Map<string, Listener[]>();
+  children: FakeElement[] = [];
+  textContent = '';
+  type = '';
+  min = '';
+  max = '';
+  step = '';
+  value = '';
+  removed = false;
+
+  constructor(tagName: string) {
+    this.tagName = tagName.toUpperCase();
+  }
+
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
+  }
+
+  append(...nodes: FakeElement[]) {
+    this.children.push(...nodes);
+  }
+
+  addEventListener(name: string, listener: Listener) {
+    const list = this.listeners.get(name) ?? [];
+    list.push(listener);
+    this.listeners.set(name, list);
+  }
+
+  dispatch(name: string, event: unknown = {}) {
+    for (const listener of this.listeners.get(name) ?? []) listener(event);
+  }
+
+  remove() {
+    this.removed = true;
+  }
+}
+
+function makeSurface(motion?: PublicPortion['motion']): PortionSurface {
+  const portion: PublicPortion = {
+    schema_version: 1,
+    dish_id: '11111111-1111-4111-8111-111111111111',
+    dish_revision_id: '22222222-2222-4222-8222-222222222222',
+    width: 64,
+    height: 64,
+    ...(motion ? { motion } : {}),
+    layers: [
+      {
+        url: 'https://assets.example.test/bg.svg',
+        sha256: sha(bgBytes),
+        size_bytes: bgBytes.byteLength,
+        depth: 0,
+      },
+      {
+        url: 'https://assets.example.test/dish.webp',
+        sha256: sha(fgBytes),
+        size_bytes: fgBytes.byteLength,
+        depth: 1,
+      },
+    ],
+  };
+  return {
+    portion,
+    layers: [
+      `data:image/svg+xml;base64,${bgBytes.toString('base64')}`,
+      `data:image/webp;base64,${fgBytes.toString('base64')}`,
+    ],
+    reviewToken: 'a'.repeat(64),
+  };
+}
+
+function installDomMocks() {
+  rendererState.scene = undefined;
+  rendererState.canvas = new FakeElement('canvas');
+
+  class FakeImage {
+    src = '';
+    naturalWidth = 64;
+    naturalHeight = 64;
+    async decode() {}
+  }
+
+  vi.stubGlobal('devicePixelRatio', 1);
+  vi.stubGlobal('Image', FakeImage);
+  vi.stubGlobal('document', {
+    createElement: (tag: string) => new FakeElement(tag),
+  });
+
+  return {
+    getGroup: () => rendererState.scene?.children[0] as THREE.Group | undefined,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('Screen 9 portion surface tilt cap', () => {
+  it('derives the tilt cap from saved motion metadata with a 5° fallback', () => {
+    expect(portionTiltCap({ max_yaw_degrees: 3, max_pitch_degrees: 3 })).toBe(3);
+    expect(portionTiltCap({ max_yaw_degrees: 5, max_pitch_degrees: 5 })).toBe(5);
+    expect(portionTiltCap({ max_yaw_degrees: 0, max_pitch_degrees: 0 })).toBe(0);
+    expect(portionTiltCap(undefined)).toBe(5);
+  });
+
+  it('caps the Screen 9 slider to -3..3 and clamps 5 down to 3 for saved 3° previews', async () => {
+    const { getGroup } = installDomMocks();
+    const host = new FakeElement('div');
+    const controller = new AbortController();
+    const onReady = vi.fn();
+
+    const dispose = await mountSurfaceReview(
+      host as unknown as HTMLElement,
+      makeSurface({ max_yaw_degrees: 3, max_pitch_degrees: 3 }),
+      controller.signal,
+      onReady,
+    );
+
+    expect(onReady).toHaveBeenCalledWith(true);
+    const label = host.children[1]!;
+    const slider = label.children[0]!;
+    expect(slider.type).toBe('range');
+    expect(slider.min).toBe('-3');
+    expect(slider.max).toBe('3');
+    expect(slider.getAttribute('aria-label')).toBe('Tilt 2.5D review');
+
+    slider.value = '5';
+    slider.dispatch('input');
+    expect(slider.value).toBe('3');
+    expect(getGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(3));
+
+    slider.value = '-5';
+    slider.dispatch('input');
+    expect(slider.value).toBe('-3');
+    expect(getGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(-3));
+
+    dispose();
+  });
+
+  it('allows -5..5 on the Screen 9 slider for saved 5° previews', async () => {
+    const { getGroup } = installDomMocks();
+    const host = new FakeElement('div');
+    const controller = new AbortController();
+
+    const dispose = await mountSurfaceReview(
+      host as unknown as HTMLElement,
+      makeSurface({ max_yaw_degrees: 5, max_pitch_degrees: 5 }),
+      controller.signal,
+      vi.fn(),
+    );
+
+    const slider = host.children[1]!.children[0]!;
+    expect(slider.min).toBe('-5');
+    expect(slider.max).toBe('5');
+
+    slider.value = '5';
+    slider.dispatch('input');
+    expect(slider.value).toBe('5');
+    expect(getGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(5));
+
+    dispose();
+  });
+});

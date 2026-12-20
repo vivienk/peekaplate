@@ -56,6 +56,14 @@ export function createPortionSurface(
   return group;
 }
 
+export const DEFAULT_TILT_DEGREES = 5;
+
+export function portionTiltCap(motion?: PublicPortion['motion']): number {
+  const yaw = motion?.max_yaw_degrees;
+  if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return DEFAULT_TILT_DEGREES;
+  return Math.max(0, Math.min(DEFAULT_TILT_DEGREES, yaw));
+}
+
 /** Private owner review uses the same geometry/materials as diner placement. */
 export async function mountSurfaceReview(
   host: HTMLElement,
@@ -99,12 +107,13 @@ export async function mountSurfaceReview(
   );
   scene.add(group);
   const camera = createReviewCamera(0.3, (0.3 * surface.portion.height) / surface.portion.width);
+  const maxYaw = portionTiltCap(surface.portion.motion);
   const label = document.createElement('label');
   label.textContent = 'Tilt preview ';
   const tilt = document.createElement('input');
   tilt.type = 'range';
-  tilt.min = '-5';
-  tilt.max = '5';
+  tilt.min = maxYaw === 0 ? '0' : String(-maxYaw);
+  tilt.max = String(maxYaw);
   tilt.step = '.25';
   tilt.value = '0';
   tilt.setAttribute('aria-label', 'Tilt 2.5D review');
@@ -115,7 +124,9 @@ export async function mountSurfaceReview(
     if (!disposed) renderer.render(scene, camera);
   };
   tilt.addEventListener('input', () => {
-    group.rotation.y = (Number(tilt.value) * Math.PI) / 180;
+    const clamped = Math.max(-maxYaw, Math.min(maxYaw, Number(tilt.value) || 0)) || 0;
+    if (String(clamped) !== tilt.value) tilt.value = String(clamped);
+    group.rotation.y = (clamped * Math.PI) / 180;
     draw();
   });
   const dispose = () => {

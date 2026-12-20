@@ -45,16 +45,22 @@ revision before reverting to code that predates the capture schema.
 Existing deployments must roll out readers before the portion container emits `±5°` artifacts:
 
 1. Record the active deployment IDs for diner, owner console, API, and the portion container.
-2. Deploy the compatible diner and owner console readers first (accounting for cached open tabs that may still hold an older bundle).
+2. Deploy the compatible diner and owner console readers first. Verify cached-diner behavior before publishing any `±5°` menu:
+   - A cached `±3°` diner bundle (`PublicPortionSchema` capped at `0–3°`) rejects any freshly loaded published menu bundle containing a `±5°` portion at whole-bundle schema validation (`verifyPublicMenuContentBytes` -> `status: 'error'`, no per-dish photo fallback).
+   - An already-open cached `±3°` tab that refreshes against a newly published `±5°` menu keeps its previously loaded `±3°` menu (`createMenuRefresher` returns `'kept'`) until the tab reloads.
+   - Ensure compatible diner and owner console builds are live (and cached tabs have drained or reloaded) before publishing `±5°` menus. Existing `±3°` previews keep their saved `±3°` slider caps in both Screen 9 and the diner camera view.
 3. Deploy the compatible API accepting `0–5°` motion caps.
 4. Deploy the `±5°` portion container last.
-5. Verify a fresh QA preview through Screen 9 approval and Screen 13 publication, reload the published diner URL to confirm the `±5°` portion renders, and confirm existing `±3°` publications still load unchanged.
+5. Verify a fresh QA preview through Screen 9 approval and Screen 13 publication, reload the published diner URL to confirm the `±5°` portion renders, and confirm existing `±3°` publications still load unchanged with their saved `±3°` caps.
 
-Rollback order:
+Rollback order (publication-level rollback required):
 
-1. Restore the `±3°` portion container first to stop new `±5°` artifact emission.
+1. Restore the `±3°` portion container first to stop new `±5°` artifact emission. Rolling back the processor container alone does **not** remove already-stored `±5°` previews or published menus—existing R2 preview slots and immutable published bundles remain in use.
 2. Keep the compatible `±5°` diner, owner console, and API readers deployed while any `±5°` previews or publications remain active.
-3. Replace or republish affected dishes with compatible `±3°` revisions before downgrading any reader.
+3. Perform a publication-level rollback for every affected menu before downgrading any reader:
+   - Republish a prior approved `±3°` menu revision (restoring `±3°` portions), **or**
+   - Republish a photo-only revision (omitting `±5°` portions so diners receive the approved dish photos).
+   - Verify that both current and cached `±3°` diners load the rolled-back publication cleanly.
 4. Never mutate immutable artifacts or signed publication bundles in place.
 
 ## Tracking and reporting boundary

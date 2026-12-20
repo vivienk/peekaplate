@@ -1,4 +1,4 @@
-import { sha256 } from '@peekaplate/contracts';
+import { PublicMenuContentBundleSchema, sha256 } from '@peekaplate/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createPublishedMenuSource,
@@ -6,6 +6,7 @@ import {
   parsePublishedDelivery,
   publicBundleToWire,
 } from './published';
+import { createMenuRefresher } from './refresh';
 
 const validDelivery = {
   response: {
@@ -363,5 +364,139 @@ describe('published source (mocked fetch)', () => {
         publicationId: '44444444-4444-4444-8444-444444444444',
       },
     ]);
+  });
+});
+
+describe('cached ±3° diner compatibility with ±5° published menus', () => {
+  const V = validDelivery.response.venueId;
+  const M = validDelivery.response.menuId;
+  const dishId = '88888888-8888-4888-8888-888888888888';
+  const dishRevisionId = '99999999-9999-4999-8999-999999999999';
+
+  async function bundleWithTilt(tiltDegrees: number | null, publicationId: string) {
+    const content = structuredClone(validDelivery.content);
+    const dish = content.categories[0]!.dishes[1]!;
+    if (!dish.complete) throw new Error('expected complete dish');
+    if (tiltDegrees !== null) {
+      Object.assign(dish, {
+        portion: {
+          schema_version: 1,
+          dish_id: dishId,
+          dish_revision_id: dishRevisionId,
+          width: 64,
+          height: 64,
+          motion: { max_yaw_degrees: tiltDegrees, max_pitch_degrees: tiltDegrees },
+          layers: [
+            {
+              url: 'https://example.test/bg.svg',
+              sha256: 'a'.repeat(64),
+              size_bytes: 100,
+              depth: 0,
+            },
+            {
+              url: 'https://example.test/dish.webp',
+              sha256: 'b'.repeat(64),
+              size_bytes: 200,
+              depth: 1,
+            },
+          ],
+        },
+      });
+    }
+    const bytes = JSON.stringify(content);
+    const response = {
+      ...structuredClone(validDelivery.response),
+      publicationId,
+      bundle: {
+        ...validDelivery.response.bundle,
+        contentHash: await sha256(bytes),
+      },
+    };
+    return { response, content, bytes };
+  }
+
+  // Models the origin/develop (±3°) diner loader where PublicMenuContentBundleSchema enforces
+  // motion.max_yaw_degrees <= 3 and max_pitch_degrees <= 3 across the whole bundle.
+  function loadAsCached3DegDiner(bytes: string, response: typeof validDelivery.response) {
+    const onDelivery = vi.fn();
+    const load = async () => {
+      const parsed = PublicMenuContentBundleSchema.safeParse(JSON.parse(bytes));
+      if (!parsed.success) return { status: 'error' as const };
+      const exceeds3Deg = parsed.data.categories.some((category) =>
+        category.dishes.some(
+          (dish) =>
+            dish.complete &&
+            dish.portion?.motion &&
+            (dish.portion.motion.max_yaw_degrees > 3 || dish.portion.motion.max_pitch_degrees > 3),
+        ),
+      );
+      if (exceeds3Deg) return { status: 'error' as const };
+      const result = deliveryToMenu(parsePublishedDelivery({ response, content: parsed.data }));
+      if (result.status === 'ready') {
+        onDelivery({ publicationId: response.publicationId });
+      }
+      return result;
+    };
+    return { load, onDelivery };
+  }
+
+  it('proves a cached ±3° diner rejects a ±5° menu bundle with error instead of photo fallback, while an open tab keeps its prior ±3° menu until reload', async () => {
+    const pub3 = await bundleWithTilt(3, '44444444-4444-4444-8444-444444444401');
+    const pub5 = await bundleWithTilt(5, '44444444-4444-4444-8444-444444444402');
+    const pubPhoto = await bundleWithTilt(null, '44444444-4444-4444-8444-444444444403');
+
+    // 1. Current (±5°) diner loads both ±3° and ±5° publications cleanly and preserves saved motion caps.
+    for (const [pub, expectedTilt] of [
+      [pub3, 3],
+      [pub5, 5],
+    ] as const) {
+      const source = createPublishedMenuSource({
+        apiBase: 'https://api.example.test',
+        venueId: V,
+        menuId: M,
+        fetcher: (async (input: RequestInfo | URL) =>
+          String(input).includes('/public/venues/')
+            ? new Response(JSON.stringify(pub.response), { status: 200 })
+            : new Response(pub.bytes, { status: 200 })) as typeof fetch,
+      });
+      const loaded = await source.load();
+      expect(loaded.status).toBe('ready');
+      if (loaded.status !== 'ready') throw new Error('expected ready');
+      const dish = loaded.menu.categories[0]!.dishes[1]!;
+      expect(dish.kind === 'complete' ? dish.portion?.motion : undefined).toEqual({
+        max_yaw_degrees: expectedTilt,
+        max_pitch_degrees: expectedTilt,
+      });
+    }
+
+    // 2. A fresh load by a cached ±3° diner against a ±5° publication fails whole-bundle validation
+    //    with status 'error' (it does NOT fall back to the dish photo).
+    const cached5 = loadAsCached3DegDiner(pub5.bytes, pub5.response);
+    await expect(cached5.load()).resolves.toEqual({ status: 'error' });
+    expect(cached5.onDelivery).not.toHaveBeenCalled();
+
+    // 3. An already-open cached ±3° tab refreshing into a ±5° publication keeps its loaded ±3° menu.
+    const initial3 = await loadAsCached3DegDiner(pub3.bytes, pub3.response).load();
+    if (initial3.status !== 'ready') throw new Error('expected initial ±3° load to succeed');
+    const onSwap = vi.fn();
+    const onStop = vi.fn();
+    const refresher = createMenuRefresher({
+      source: { load: () => cached5.load() },
+      getCurrent: () => initial3.menu,
+      onSwap,
+      onStop,
+    });
+    await expect(refresher.refresh()).resolves.toBe('kept');
+    expect(onSwap).not.toHaveBeenCalled();
+    expect(onStop).not.toHaveBeenCalled();
+
+    // 4. Rolling back the publication to ±3° or photo-only restores clean loading for cached ±3° diners.
+    const rollback3 = await loadAsCached3DegDiner(pub3.bytes, pub3.response).load();
+    expect(rollback3.status).toBe('ready');
+    const rollbackPhoto = await loadAsCached3DegDiner(pubPhoto.bytes, pubPhoto.response).load();
+    expect(rollbackPhoto.status).toBe('ready');
+    if (rollbackPhoto.status !== 'ready') throw new Error('expected photo-only rollback ready');
+    const photoDish = rollbackPhoto.menu.categories[0]!.dishes[1]!;
+    expect(photoDish.kind === 'complete' ? photoDish.portion : null).toBeUndefined();
   });
 });

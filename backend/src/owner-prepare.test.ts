@@ -9,7 +9,7 @@ import {
   produceMenuBundle,
 } from './bundle-producer/produce';
 import { MenuBundleRequestSchema } from './bundle-producer/request';
-import { previewKey } from './owner-portion-preview';
+import { previewKey, processPrivateDishPhoto } from './owner-portion-preview';
 import {
   assetUrl,
   ownerMenuId,
@@ -19,6 +19,7 @@ import {
   selectApprovedPortionSource,
 } from './owner-prepare';
 import { fetchPreparedMenu } from './owner-publication';
+import { replayPublication } from './publication-command';
 
 const venue = '11111111-1111-4111-8111-111111111111';
 const origin = 'https://api.example.test';
@@ -645,5 +646,278 @@ describe('selectApprovedPortionSource', () => {
       composition: { reference_photo_id: altPhotoId },
       compositionVersion: 2,
     });
+  });
+});
+
+describe('±5° tilt rollback proof (processor-only vs publication-level)', () => {
+  const draftId = '66666666-6666-4666-8666-666666666667';
+  const actorId = '77777777-7777-4777-8777-777777777777';
+  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+  function makePortionFixture(tiltDegrees: 3 | 5) {
+    const layers = [
+      { name: 'background.svg', depth: 0, bytes: Buffer.from('<svg/>') },
+      {
+        name: 'dish.webp',
+        depth: 1,
+        bytes: Buffer.from(`synthetic-foreground-${tiltDegrees}deg`),
+      },
+    ];
+    const privatePortion = PublicPortionSchema.parse({
+      schema_version: 1,
+      dish_id: draftId,
+      dish_revision_id: photoId,
+      width: 64,
+      height: 64,
+      motion: { max_yaw_degrees: tiltDegrees, max_pitch_degrees: tiltDegrees },
+      layers: layers.map((layer) => ({
+        url: `https://portion-ingestion.invalid/portion_${tiltDegrees}deg/${layer.name}`,
+        depth: layer.depth,
+        sha256: digest(layer.bytes),
+        size_bytes: layer.bytes.length,
+      })),
+    });
+    const approval = {
+      schema_version: 1 as const,
+      status: 'approved' as const,
+      source_sha256: hash,
+      portion_sha256: digest(Buffer.from(JSON.stringify(privatePortion))),
+      approved_by: actorId,
+      approved_at: '2026-12-20T10:00:00.000Z',
+    };
+    const prepared = prepareApprovedPortion(
+      {
+        venueId: venue,
+        dishId: soupId,
+        dishRevisionId: soupRevision,
+        publicationEligible: false,
+        portion: privatePortion,
+        layers: layers.map((layer) => ({
+          name: layer.name,
+          sha256: digest(layer.bytes),
+          size_bytes: layer.bytes.length,
+          base64: layer.bytes.toString('base64'),
+        })),
+        approval,
+      },
+      {
+        venueId: venue,
+        dishId: soupId,
+        dishRevisionId: soupRevision,
+        draftId,
+        photoId,
+        sourceHash: hash,
+        assetBaseUrl: `${origin}${PREPARED_ASSET_PATH}`,
+      },
+    );
+    return { privatePortion, approval, prepared, layers };
+  }
+
+  it('proves rolling back only the processor container leaves an already-stored ±5° preview in use', async () => {
+    const fiveDeg = makePortionFixture(5);
+    const key = previewKey(venue, draftId, photoId, hash);
+    const recordBytes = new TextEncoder().encode(
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: hash,
+        dish_id: draftId,
+        draft_revision_id: photoId,
+        portion: fiveDeg.privatePortion,
+      }),
+    );
+    const bucketValues = new Map<string, Uint8Array>([[`${key}/record.json`, recordBytes]]);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      // Even after rolling back the processor container to ±3°, an already-stored ±5° preview slot
+      // is returned directly without invoking the processor, and remains the active preview.
+      const result = await processPrivateDishPhoto({
+        env: {
+          PORTION_SERVICE_URL: 'https://portions.example.test/',
+          PORTION_SERVICE_SECRET: 'synthetic-secret',
+        } as never,
+        bucket: {
+          get: async (k: string) => {
+            const bytes = bucketValues.get(k);
+            return bytes
+              ? {
+                  etag: digest(bytes),
+                  size: bytes.byteLength,
+                  arrayBuffer: async () => Uint8Array.from(bytes).buffer,
+                }
+              : null;
+          },
+          put: vi.fn(),
+          delete: vi.fn(),
+        } as never,
+        venueId: venue,
+        draftId,
+        photoId,
+        sourceKey: 'source',
+        sourceHash: hash,
+        sourceSize: 16,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(result.status).toBe('needs_review');
+      if (result.status !== 'needs_review') throw new Error('expected needs_review');
+      expect(result.portion?.motion).toEqual({ max_yaw_degrees: 5, max_pitch_degrees: 5 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('proves republishing to a prior ±3° publication or photo-only publication restores ±3° or photo-only cleanly', async () => {
+    const threeDeg = makePortionFixture(3);
+    const fiveDeg = makePortionFixture(5);
+    const approvedSources = new Map([[soupId, source()]]);
+    const ownerPhotos = new Map([[soupId, photo()]]);
+
+    // Build three immutable bundles: prior ±3°, rolled-out ±5°, and photo-only fallback.
+    const bundle3 = await produceMenuBundle(
+      await request([{ dish_id: soupId, portion: threeDeg.prepared.portion }]),
+      approvedSources,
+      new Map(),
+      { ownerPhotos, ownerPortions: new Map([[soupId, threeDeg.prepared]]) },
+    );
+    const bundle5 = await produceMenuBundle(
+      await request([{ dish_id: soupId, portion: fiveDeg.prepared.portion }]),
+      approvedSources,
+      new Map(),
+      { ownerPhotos, ownerPortions: new Map([[soupId, fiveDeg.prepared]]) },
+    );
+    const bundlePhotoOnly = await produceMenuBundle(
+      await request([{ dish_id: soupId }]),
+      approvedSources,
+      new Map(),
+      { ownerPhotos },
+    );
+
+    // Each bundle is immutable with distinct revision and hashes.
+    expect(bundle5.menuRevisionId).not.toBe(bundle3.menuRevisionId);
+    expect(bundle5.contentHash).not.toBe(bundle3.contentHash);
+    expect(bundlePhotoOnly.menuRevisionId).not.toBe(bundle5.menuRevisionId);
+
+    const menuId = await ownerMenuId(venue);
+    const approval3 = '10000000-0000-4000-8000-000000000001';
+    const approval5 = '10000000-0000-4000-8000-000000000002';
+    const approvalPhoto = '10000000-0000-4000-8000-000000000003';
+
+    // Publication-level rollback from ±5° back to prior ±3° approval.
+    const rolledBackTo3 = replayPublication([
+      {
+        tenantId: venue,
+        streamType: 'menu_publication',
+        streamId: menuId,
+        version: 1,
+        schemaVersion: 1,
+        eventType: 'menu.published',
+        payload: {
+          menuId,
+          publicationId: '20000000-0000-4000-8000-000000000001',
+          version: 1,
+          approvalId: approval3,
+          publicationHash: bundle3.contentHash,
+          availabilityVersion: 1,
+          status: 'published',
+        },
+        metadata: { actorId },
+      },
+      {
+        tenantId: venue,
+        streamType: 'menu_publication',
+        streamId: menuId,
+        version: 2,
+        schemaVersion: 1,
+        eventType: 'menu.published',
+        payload: {
+          menuId,
+          publicationId: '20000000-0000-4000-8000-000000000002',
+          version: 2,
+          approvalId: approval5,
+          publicationHash: bundle5.contentHash,
+          availabilityVersion: 2,
+          status: 'published',
+        },
+        metadata: { actorId },
+      },
+      {
+        tenantId: venue,
+        streamType: 'menu_publication',
+        streamId: menuId,
+        version: 3,
+        schemaVersion: 1,
+        eventType: 'menu.published',
+        payload: {
+          menuId,
+          publicationId: '20000000-0000-4000-8000-000000000003',
+          version: 3,
+          approvalId: approval3,
+          publicationHash: bundle3.contentHash,
+          availabilityVersion: 3,
+          status: 'published',
+        },
+        metadata: { actorId },
+      },
+    ]);
+    expect(rolledBackTo3).toMatchObject({
+      status: 'published',
+      approvalId: approval3,
+      publicationHash: bundle3.contentHash,
+      availabilityVersion: 3,
+    });
+    const dish3 = bundle3.bundle.categories[0]!.dishes[0]!;
+    expect(dish3.complete && dish3.portion?.motion).toEqual({
+      max_yaw_degrees: 3,
+      max_pitch_degrees: 3,
+    });
+
+    // Publication-level rollback from ±5° to a photo-only publication.
+    const rolledBackToPhoto = replayPublication([
+      {
+        tenantId: venue,
+        streamType: 'menu_publication',
+        streamId: menuId,
+        version: 1,
+        schemaVersion: 1,
+        eventType: 'menu.published',
+        payload: {
+          menuId,
+          publicationId: '20000000-0000-4000-8000-000000000002',
+          version: 1,
+          approvalId: approval5,
+          publicationHash: bundle5.contentHash,
+          availabilityVersion: 1,
+          status: 'published',
+        },
+        metadata: { actorId },
+      },
+      {
+        tenantId: venue,
+        streamType: 'menu_publication',
+        streamId: menuId,
+        version: 2,
+        schemaVersion: 1,
+        eventType: 'menu.published',
+        payload: {
+          menuId,
+          publicationId: '20000000-0000-4000-8000-000000000004',
+          version: 2,
+          approvalId: approvalPhoto,
+          publicationHash: bundlePhotoOnly.contentHash,
+          availabilityVersion: 2,
+          status: 'published',
+        },
+        metadata: { actorId },
+      },
+    ]);
+    expect(rolledBackToPhoto).toMatchObject({
+      status: 'published',
+      approvalId: approvalPhoto,
+      publicationHash: bundlePhotoOnly.contentHash,
+      availabilityVersion: 2,
+    });
+    const photoDish = bundlePhotoOnly.bundle.categories[0]!.dishes[0]!;
+    expect(photoDish.complete && photoDish.portion).toBeUndefined();
+    expect(photoDish.complete && photoDish.images?.detail.url).toBe(photo().url);
   });
 });
