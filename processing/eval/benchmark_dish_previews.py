@@ -155,15 +155,18 @@ def evaluate_container_checks(cgroup_after: dict, *, allow_unconstrained: bool =
     }
 
     events = cgroup_after.get("memory_events")
-    events_readable = (
-        isinstance(events, dict)
-        and isinstance(events.get("oom"), int)
-        and isinstance(events.get("oom_kill"), int)
+    oom_count = events.get("oom") if isinstance(events, dict) and isinstance(events.get("oom"), int) else None
+    oom_kill_count = (
+        events.get("oom_kill")
+        if isinstance(events, dict) and isinstance(events.get("oom_kill"), int)
+        else None
     )
-    oom_count = events.get("oom") if isinstance(events, dict) else None
-    oom_kill_count = events.get("oom_kill") if isinstance(events, dict) else None
+    events_readable = oom_count is not None and oom_kill_count is not None
+    observed_oom = (oom_count is not None and oom_count > 0) or (
+        oom_kill_count is not None and oom_kill_count > 0
+    )
     zero_oom = events_readable and oom_count == 0 and oom_kill_count == 0
-    oom_passed = zero_oom if (not allow_unconstrained or events_readable) else True
+    oom_passed = (not observed_oom) if allow_unconstrained else zero_oom
     oom_checks = {
         "enforced": not allow_unconstrained,
         "events_readable": events_readable,

@@ -612,7 +612,8 @@ def _preserve_border_contact_after_resize(source_mask, resized_mask, required_ed
     return Image.fromarray(out_arr, mode='L')
 
 
-def automatic_mask(image, *, timeout=180, model=None, refine=None):
+def automatic_mask(image, *, timeout=180, model=None, refine=None, preserve_border_contacts=None):
+    explicit_model = model is not None
     if model is None:
         model, default_refine = default_dish_cutout_config()
     else:
@@ -622,6 +623,11 @@ def automatic_mask(image, *, timeout=180, model=None, refine=None):
             raise ExtractionError('Experimental ISNet cutout is disabled in production.')
         default_refine = model == DISH_MODEL
     use_refinement = default_refine if refine is None else bool(refine)
+    use_border_guard = (
+        (not explicit_model or use_refinement or model == DISH_MODEL)
+        if preserve_border_contacts is None
+        else bool(preserve_border_contacts)
+    )
     with tempfile.TemporaryDirectory(prefix='peekaplate-cutout-') as directory:
         root = Path(directory)
         # Bound inference and its intermediate files while retaining source aspect ratio.
@@ -651,7 +657,7 @@ def automatic_mask(image, *, timeout=180, model=None, refine=None):
                     raise ValueError('No separated subject')
                 pre_resize_mask_edges = _border_contact_edges(mask)
                 full = _resize_mask_to_source(mask, image.size)
-                if use_refinement:
+                if use_border_guard:
                     clamped_full = _clamp_false_border_contact_after_resize(
                         full, pre_resize_mask_edges
                     )

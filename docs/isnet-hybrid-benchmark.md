@@ -41,10 +41,14 @@ and does **not** include `isnet-general-use.onnx`. Experimental benchmark
 builds opt in with `--build-arg INCLUDE_ISNET=1`, which downloads and
 `sha256sum -c -` verifies `/app/models/isnet-general-use.onnx`.
 
-Prior benchmark image built from `processing/Dockerfile` at commit `01d4d2101650559a31f87d3ca8cd5356a3f6269d` with `docker build -t peekaplate-processing:isnet-hybrid-final -f processing/Dockerfile processing/`:
+Built from `processing/Dockerfile` at commit `b35deba32500a6da07238e965768ab129b9f2b1d`:
 
-- **Image ID / Digest:** `sha256:427593d0951a60b1f8f558c308a8c97c1dc7fc9f6123342be33522504a481e73`
-- **Image Size:** `1,945,083,123` bytes (~`1.81 GiB`)
+- **Default production image (`INCLUDE_ISNET=0`, ISNet absent):**
+  - **Image ID / Digest:** `sha256:229eb05db8960643232417d10ae5558c1327f6415913baaf454d2fe8b602c187`
+  - **Image Size:** `1,590,264,314` bytes (~`1.48 GiB`)
+- **Opt-in evaluation image (`--build-arg INCLUDE_ISNET=1`):**
+  - **Image ID / Digest:** `sha256:ab6de8726ef9c14aa267b8f455cec4fcac5a25b8804fa9af15eac031c1d3cab6`
+  - **Image Size:** `1,945,010,648` bytes (~`1.81 GiB`)
 
 `processing/Dockerfile` fails closed during image build (`sha256sum -c -` and
 Python SHA-256 assertion for depth) if any baked model deviates from its pinned
@@ -96,10 +100,10 @@ Inputs (kept outside Git in private scratch storage):
 | Metric | Run 1 | Run 2 (diagnostic repeat) |
 | --- | --- | --- |
 | Concurrency | `2` (simultaneous full pipeline) | `2` (simultaneous full pipeline) |
-| Total wall time | `48.812 s` | `48.697 s` |
-| `wagyu-smash-burger.jpg` wall time | `48.811 s` | `48.696 s` |
-| `seared-salmon-risotto.jpg` wall time | `48.209 s` | `48.080 s` |
-| Peak cgroup memory (`memory.peak`) | `2,292,305,920 B` (`2,186.11 MiB` / `2.13 GiB`) | `2,338,557,952 B` (`2,230.22 MiB` / `2.18 GiB`) |
+| Total wall time | `50.281 s` | `51.225 s` |
+| `wagyu-smash-burger.jpg` wall time | `50.280 s` | `51.224 s` |
+| `seared-salmon-risotto.jpg` wall time | `49.688 s` | `51.008 s` |
+| Peak cgroup memory (`memory.peak`) | `2,316,943,360 B` (`2,209.61 MiB` / `2.16 GiB`) | `2,281,750,528 B` (`2,176.05 MiB` / `2.13 GiB`) |
 | Container memory limit (`memory.max`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) |
 | OOM / max events (`memory.events`) | `oom=0`, `oom_kill=0`, `max=0` | `oom=0`, `oom_kill=0`, `max=0` |
 | Exit code / preview status | Exit `0`; both `status="ready"` | Exit `0`; both `status="ready"` |
@@ -109,10 +113,12 @@ Inputs (kept outside Git in private scratch storage):
 
 ### Conclusion & Memory Headroom
 
-Both passes completed with **0 OOM kills** and **both previews `ready`**, peaking
-at `2,230.22 MiB` (~`2.18 GiB`, ~`54.45%` of the `4 GiB` `standard-1` ceiling,
-leaving ~`1.82 GiB` of headroom). Because two concurrent full-pipeline jobs fit
-comfortably within `4 GiB`, `PROCESSING_SLOTS = 2` remains valid without adding
+Both passes completed with **0 OOM kills**, `passed=true`, `limit_checks.passed=true`,
+`oom_checks.passed=true`, and **both previews `ready`** (while an unconstrained negative
+control correctly exited `1`), peaking at `2,209.61 MiB` (~`2.16 GiB`, ~`53.95%` of the
+`4 GiB` `standard-1` ceiling, leaving ~`1.84 GiB` of headroom). Because two concurrent
+full-pipeline jobs fit comfortably within `4 GiB`, `PROCESSING_SLOTS = 2` remains valid
+without adding
 an extra serialization semaphore in `cutout.py`.
 
 ## Reproducing Locally

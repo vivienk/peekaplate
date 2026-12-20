@@ -143,6 +143,16 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertTrue(summary["limit_checks"]["passed"])
         self.assertTrue(summary["oom_checks"]["passed"])
 
+    def test_allow_unconstrained_still_rejects_partial_nonzero_oom_events(self):
+        for partial_events in ({"oom": 1}, {"oom_kill": 1}, {"oom": 0, "oom_kill": 1}):
+            with self.subTest(memory_events=partial_events):
+                metrics = _valid_cgroup()
+                metrics["memory_events"] = partial_events
+                code, summary = self._run_main(metrics, extra_args=("--allow-unconstrained",))
+                self.assertEqual(code, 1)
+                self.assertFalse(summary["passed"])
+                self.assertFalse(summary["oom_checks"]["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -464,6 +464,52 @@ class PortionIngestionTests(unittest.TestCase):
             self.assertEqual(result['status'], 'fallback_retained')
             self.assertEqual(result['reason'], 'composition_subject_clipped')
 
+    def test_default_production_u2netp_dish_preserves_border_protection(self):
+        cases = [
+            ('overshoot_31', 31, False, 'ready', None),
+            ('single_32', 32, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('single_40', 40, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('wide_48', 48, True, 'fallback_retained', 'composition_subject_clipped'),
+            ('single_96', 96, False, 'fallback_retained', 'composition_subject_clipped'),
+        ]
+        for label, border_alpha, wide, expected_status, expected_reason in cases:
+            with self.subTest(case=label):
+                source_arr = np.zeros((768, 1024), dtype=np.uint8)
+                source_arr[200:767, 200:800] = 255
+                if wide:
+                    source_arr[767, 200:800] = border_alpha
+                else:
+                    source_arr[767, 500] = border_alpha
+                photo_path = self.root / f'prod-u2netp-{label}.png'
+                with Image.new('RGB', (2048, 1536), (205, 205, 205)) as photo:
+                    photo.save(photo_path, format='PNG')
+
+                def fake_worker(command, **kwargs):
+                    root = Path(command[-1])
+                    Image.fromarray(source_arr, mode='L').save(root / 'mask.png')
+                    (root / 'model.json').write_text(json.dumps({
+                        'engine': 'rembg-2.0.67',
+                        'model': 'u2netp',
+                        'refinement': 'none',
+                    }))
+                    return SimpleNamespace(returncode=0)
+
+                with patch.dict('os.environ', {'EXTRACTION_ENVIRONMENT': 'production'}, clear=True), \
+                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker), \
+                     patch('peekaplate_processing.portion_depth.estimate_relief', return_value=None):
+                    _, result = ingest_dish_photo(
+                        input_path=photo_path,
+                        output_root=self.root / f'out-prod-{label}',
+                        dish_id=DISH,
+                        revision_id=REVISION,
+                        capture_evidence='Synthetic production u2netp border check',
+                        normalize_angle=True,
+                        use_original_angle=True,
+                    )
+                self.assertEqual(result['status'], expected_status)
+                if expected_reason is not None:
+                    self.assertEqual(result['reason'], expected_reason)
+
 
 if __name__ == '__main__':
     unittest.main()

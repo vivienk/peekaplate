@@ -35,7 +35,9 @@ def generate_candidate(label, *, provider=None):
                 from .cutout import ICON_MODEL, automatic_mask
                 # The provider can take 120 s. Leave time within the API's 150 s deadline.
                 # Keep ingredient icons on the lightweight u2netp path (no dish-plate refinement).
-                mask_bytes, _ = automatic_mask(candidate, timeout=20, model=ICON_MODEL, refine=False)
+                mask_bytes, _ = automatic_mask(
+                    candidate, timeout=20, model=ICON_MODEL, refine=False, preserve_border_contacts=False
+                )
                 with Image.open(io.BytesIO(mask_bytes)) as mask:
                     candidate.putalpha(mask)
             with io.BytesIO() as output:
