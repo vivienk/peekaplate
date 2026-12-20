@@ -239,26 +239,8 @@ export async function pollPortionReview<T extends { status: string } | null>({
   now?: () => number;
 }): Promise<T> {
   const deadline = now() + limitMs;
-  let result: T;
-  if (first === undefined) {
-    const initialBudget = deadline - now();
-    if (signal.aborted || initialBudget <= 0) return null as T;
-    try {
-      result = await read({ signal, timeoutMs: initialBudget });
-    } catch (error) {
-      if (signal.aborted) return null as T;
-      throw error;
-    }
-  } else {
-    result = first;
-  }
-  while (result?.status === 'processing') {
-    if (signal.aborted) return result;
-    onProcessing?.();
-    const remaining = deadline - now();
-    if (remaining <= 0) return result;
-    const waitMs = Math.min(intervalMs, remaining);
-    await new Promise<void>((resolve) => {
+  const sleep = (waitMs: number) =>
+    new Promise<void>((resolve) => {
       const onAbort = () => {
         clearTimeout(timer);
         resolve();
@@ -269,6 +251,44 @@ export async function pollPortionReview<T extends { status: string } | null>({
       }, waitMs);
       signal.addEventListener('abort', onAbort, { once: true });
     });
+  let result: T;
+  if (first === undefined) {
+    let initial: T;
+    for (;;) {
+      const initialBudget = deadline - now();
+      if (signal.aborted || initialBudget <= 0) return null as T;
+      try {
+        initial = await read({ signal, timeoutMs: initialBudget });
+        break;
+      } catch (error) {
+        if (signal.aborted) return null as T;
+        if (
+          error instanceof OwnerMenuApiError &&
+          error.code === 'timeout' &&
+          deadline - now() <= 0
+        ) {
+          return null as T;
+        }
+        if (error instanceof OwnerMenuApiError && error.status === 503 && !error.failureReason) {
+          const remaining = deadline - now();
+          if (remaining <= 0) throw error;
+          await sleep(Math.min(intervalMs, remaining));
+          if (signal.aborted) return null as T;
+          continue;
+        }
+        throw error;
+      }
+    }
+    result = initial;
+  } else {
+    result = first;
+  }
+  while (result?.status === 'processing') {
+    if (signal.aborted) return result;
+    onProcessing?.();
+    const remaining = deadline - now();
+    if (remaining <= 0) return result;
+    await sleep(Math.min(intervalMs, remaining));
     if (signal.aborted) return result;
     const readBudget = deadline - now();
     if (readBudget <= 0) return result;

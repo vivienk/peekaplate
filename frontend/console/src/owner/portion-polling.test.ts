@@ -545,4 +545,31 @@ describe('portion 202 acceptance and polling', () => {
     expect(send).toHaveBeenCalledTimes(3);
     expect(finished).toMatchObject({ status: 'needs_review', reviewToken: REVIEW_TOKEN });
   });
+
+  it('retries transient 503 without failureReason during initial recovery GET when first is undefined', async () => {
+    vi.useFakeTimers();
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ error: 'portion_processing_unavailable' }, { status: 503 }),
+      )
+      .mockResolvedValueOnce(Response.json(portionBody('needs_review'), { status: 200 }));
+    const client = createOwnerMenuClient({
+      baseUrl: API_BASE,
+      getToken: async () => 'synthetic-token',
+      fetch: send,
+    });
+
+    const controller = new AbortController();
+    const pending = pollPortionReview({
+      first: undefined,
+      read: (options) => client.readDraftPortion(VENUE, DRAFT, PHOTO, true, options),
+      signal: controller.signal,
+    });
+
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    const finished = await pending;
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(finished).toMatchObject({ status: 'needs_review', reviewToken: REVIEW_TOKEN });
+  });
 });
