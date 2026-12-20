@@ -2407,4 +2407,111 @@ describe('portion background queue', () => {
       started_at: dispatchBStartedAt,
     });
   });
+
+  it.each(['executing', 'submitted'] as const)(
+    'does not let a stale execution attempt adopt a replacement attempt ETag and overwrite live %s state',
+    async (replacementPhase) => {
+      vi.useFakeTimers();
+      const app = portionApp();
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const queued: PortionQueueMessage[] = [];
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      base.env.PORTION_QUEUE = {
+        send: vi.fn(async (message: PortionQueueMessage) => {
+          queued.push(message);
+        }),
+      };
+      const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/bg.svg')) return new Response(bgBytes);
+        if (url.endsWith('/dish.webp')) return new Response(fgBytes);
+        return Response.json(readyPayload());
+      });
+      vi.stubGlobal('fetch', fetcher);
+
+      const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+      const headers = { Authorization: 'Bearer staff-token' };
+      const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+      expect(postRes.status).toBe(202);
+      expect(queued).toHaveLength(1);
+
+      const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+      const originalGet = base.bucket.get!;
+      const originalPut = base.bucket.put;
+      let releaseAttempt1SourceRead!: () => void;
+      let attempt1Paused!: () => void;
+      const attempt1PausedPromise = new Promise<void>((resolve) => {
+        attempt1Paused = resolve;
+      });
+      let failAttempt1SourceRead = true;
+      base.bucket.get = vi.fn(async (key: string) => {
+        if (failAttempt1SourceRead && key === queued[0]!.sourceKey) {
+          failAttempt1SourceRead = false;
+          attempt1Paused();
+          await new Promise<void>((resolve) => {
+            releaseAttempt1SourceRead = resolve;
+          });
+          throw new Error('stale_attempt_source_read_failed');
+        }
+        return originalGet(key);
+      });
+
+      const worker = createWorker();
+      const ack1 = vi.fn();
+      const retry1 = vi.fn();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let attempt1Run!: Promise<void>;
+      try {
+        attempt1Run = worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+          },
+          base.env,
+        );
+        await attempt1PausedPromise;
+
+        // Advance past execution lease expiry so attempt 2 reclaims the same dispatch_id.
+        await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+        const nowIso = new Date().toISOString();
+        await originalPut(
+          slotKey,
+          JSON.stringify({
+            status: 'processing',
+            photo_sha256: sourceHash,
+            dish_id: id(2),
+            draft_revision_id: id(3),
+            started_at: nowIso,
+            execution_started_at: nowIso,
+            execution_attempt: 2,
+            phase: replacementPhase,
+            ...(replacementPhase === 'submitted' ? { submitted_at: nowIso } : {}),
+            dispatch_id: queued[0]!.dispatchId,
+          }),
+        );
+
+        // Attempt 1 wakes up, fails its source read, and must NOT adopt attempt 2's ETag or overwrite it.
+        releaseAttempt1SourceRead();
+        await attempt1Run;
+      } finally {
+        errorSpy.mockRestore();
+      }
+
+      expect(ack1).toHaveBeenCalledTimes(1);
+      expect(retry1).not.toHaveBeenCalled();
+
+      const rawStored = await originalGet(slotKey);
+      const storedRecord = JSON.parse(new TextDecoder().decode(await rawStored!.arrayBuffer()));
+      expect(storedRecord).toMatchObject({
+        status: 'processing',
+        phase: replacementPhase,
+        execution_attempt: 2,
+        dispatch_id: queued[0]!.dispatchId,
+      });
+    },
+  );
 });

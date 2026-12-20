@@ -950,14 +950,14 @@ export async function processPrivateDishPhoto(input: {
           terminalWriteError = null;
           break;
         }
-        const sameDispatch = activeDispatchId
-          ? current.value.dispatch_id === activeDispatchId
-          : Boolean(
-              claimedProgress &&
-                current.value.execution_started_at === claimedProgress.execution_started_at &&
-                current.value.execution_attempt === claimedProgress.execution_attempt,
-            );
-        if (!sameDispatch) {
+        const sameExecution = Boolean(
+          claimedProgress &&
+            (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
+            current.value.execution_started_at === claimedProgress.execution_started_at &&
+            current.value.execution_attempt === claimedProgress.execution_attempt,
+        );
+        if (!sameExecution) {
+          if (activeDispatchId) return current.value;
           terminalWriteError = null;
           break;
         }
