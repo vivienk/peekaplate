@@ -206,12 +206,37 @@ class PortionIngestionTests(unittest.TestCase):
             )
             return SimpleNamespace(returncode=0)
 
-        with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
             directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
         self.assertEqual(result['status'], 'fallback_retained')
         self.assertEqual(result['reason'], 'composition_subject_clipped')
         self.assertIsNone(result['portion'])
         self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
+    def test_lanczos_overshoot_on_both_masks_does_not_trigger_false_subject_clipped(self):
+        with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
+            photo.save(self.source, format='PNG')
+
+        def fake_run(command, **kwargs):
+            root = Path(command[-1])
+            base_small = Image.new('L', (80, 60), 0)
+            base_small.paste(255, (15, 10, 78, 50))
+            base_small.paste(0, (78, 10, 79, 50))
+            base_small.paste(31, (79, 10, 80, 50))
+            base_small.save(root / 'seed_mask.png')
+            base_small.save(root / 'mask.png')
+            (root / 'model.json').write_text(
+                json.dumps({'model': 'isnet-general-use', 'refinement': 'isnet-hybrid-v1'})
+            )
+            return SimpleNamespace(returncode=0)
+
+        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+            _, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'ready')
+        self.assertIsNone(result['reason'])
+        self.assertIsNotNone(result['portion'])
 
     def test_angle_standard_identity_is_stable_and_separate_from_legacy(self):
         provider = Mock()
@@ -424,7 +449,8 @@ class PortionIngestionTests(unittest.TestCase):
                 }))
                 return SimpleNamespace(returncode=0)
 
-            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker), \
+            with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                 patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker), \
                  patch('peekaplate_processing.portion_depth.estimate_relief', return_value=None):
                 _, result = ingest_dish_photo(
                     input_path=photo_path,

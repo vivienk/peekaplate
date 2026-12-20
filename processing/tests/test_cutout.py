@@ -12,8 +12,11 @@ from PIL import Image, ImageDraw
 
 from peekaplate_processing.cutout import (
     DISH_MODEL,
+    EXPERIMENTAL_ISNET_ENV,
     ICON_MODEL,
     REFINEMENT_VERSION,
+    _border_contact_edges,
+    _resize_mask_to_source,
     automatic_mask,
     refine_dish_mask,
     worker,
@@ -68,7 +71,7 @@ class AutomaticMaskTests(unittest.TestCase):
         self.assertEqual(captured_env.get('NUMBA_DISABLE_JIT'), '1')
         self.assertEqual(captured_env.get('OMP_NUM_THREADS'), '1')
 
-    def test_dish_cutout_defaults_to_isnet_hybrid_and_icon_model_skips_refinement(self):
+    def test_dish_cutout_defaults_to_u2netp_and_isnet_requires_non_production_opt_in(self):
         commands = []
 
         def fake_run(command, **kwargs):
@@ -81,16 +84,49 @@ class AutomaticMaskTests(unittest.TestCase):
             return SimpleNamespace(returncode=0)
 
         with Image.new('RGB', (40, 30), 'orange') as photo:
-            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                _, dish_meta = automatic_mask(photo)
-                _, icon_meta = automatic_mask(photo, timeout=20, model=ICON_MODEL)
+            # Default (unset flag): uses u2netp without refinement
+            with patch.dict('os.environ', {}, clear=True), \
+                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                _, default_meta = automatic_mask(photo)
 
-        self.assertEqual(dish_meta['model'], DISH_MODEL)
+            # Opt-in flag in non-production: uses isnet-general-use with refinement
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                _, opt_in_meta = automatic_mask(photo)
+                # Explicit icon model stays pinned to u2netp even when opt-in is enabled
+                _, icon_meta = automatic_mask(photo, timeout=20, model=ICON_MODEL, refine=False)
+
+            # Opt-in flag in production (EXTRACTION_ENVIRONMENT or APP_ENV): stays on u2netp
+            for prod_env in (
+                {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'production'},
+                {EXPERIMENTAL_ISNET_ENV: '1', 'APP_ENV': 'production'},
+            ):
+                with patch.dict('os.environ', prod_env, clear=True), \
+                        patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                    _, prod_meta = automatic_mask(photo)
+                    self.assertEqual(prod_meta['model'], ICON_MODEL)
+                with patch.dict('os.environ', prod_env, clear=True), \
+                        patch('peekaplate_processing.cutout.subprocess.run') as runner:
+                    with self.assertRaises(ExtractionError):
+                        automatic_mask(photo, model=DISH_MODEL)
+                    runner.assert_not_called()
+
+        self.assertEqual(default_meta['model'], ICON_MODEL)
+        self.assertNotIn('--refine', commands[0])
+        self.assertEqual(commands[0][commands[0].index('--model') + 1], ICON_MODEL)
+
+        self.assertEqual(opt_in_meta['model'], DISH_MODEL)
+        self.assertIn('--refine', commands[1])
+        self.assertEqual(commands[1][commands[1].index('--model') + 1], DISH_MODEL)
+
         self.assertEqual(icon_meta['model'], ICON_MODEL)
-        self.assertIn('--refine', commands[0])
-        self.assertEqual(commands[0][commands[0].index('--model') + 1], DISH_MODEL)
-        self.assertNotIn('--refine', commands[1])
-        self.assertEqual(commands[1][commands[1].index('--model') + 1], ICON_MODEL)
+        self.assertNotIn('--refine', commands[2])
+        self.assertEqual(commands[2][commands[2].index('--model') + 1], ICON_MODEL)
+
+        self.assertNotIn('--refine', commands[3])
+        self.assertEqual(commands[3][commands[3].index('--model') + 1], ICON_MODEL)
+        self.assertNotIn('--refine', commands[4])
+        self.assertEqual(commands[4][commands[4].index('--model') + 1], ICON_MODEL)
 
         with Image.new('RGB', (40, 30), 'orange') as photo:
             with patch('peekaplate_processing.cutout.subprocess.run') as runner:
@@ -340,7 +376,7 @@ class HybridRefinementTests(unittest.TestCase):
                 self.assertLess(int(refined[:, 0].max()), 32)
                 self.assertLess(int(refined[:, w - 1].max()), 32)
 
-        # Verify automatic_mask full-res Lanczos resize falls back to seed when resize introduces edge contact
+        # Verify automatic_mask clamps Lanczos overshoot on non-touching edges for refined mask
         def fake_run(command, **kwargs):
             root = Path(command[-1])
             seed = Image.new('L', (80, 60), 0)
@@ -358,7 +394,7 @@ class HybridRefinementTests(unittest.TestCase):
 
         with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
             with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                mask_bytes, _ = automatic_mask(photo)
+                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             full_arr = np.asarray(full_mask)
             self.assertEqual(full_mask.size, (320, 240))
@@ -367,7 +403,6 @@ class HybridRefinementTests(unittest.TestCase):
             self.assertLess(int(full_arr[:, 0].max()), 32)
             self.assertLess(int(full_arr[:, -1].max()), 32)
             self.assertEqual(int(full_arr[120, 160]), 255)
-            self.assertEqual(int(full_arr[120, 310]), 0)
 
     def test_genuine_source_clipping_perimeter_pixels_are_not_cleared(self):
         img = Image.new('RGB', (320, 240), (218, 218, 218))
@@ -412,8 +447,63 @@ class HybridRefinementTests(unittest.TestCase):
 
         with Image.new('RGB', (2048, 1536), (218, 218, 218)) as photo:
             with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                mask_bytes, _ = automatic_mask(photo)
+                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             full_arr = np.asarray(full_mask)
             self.assertEqual(full_mask.size, (2048, 1536))
             self.assertGreaterEqual(int(full_arr[-1, :].max()), 32)
+
+    def test_lanczos_ringing_does_not_introduce_false_border_contact_when_both_masks_overshoot(self):
+        # Pinned Pillow regression: sharp opaque edge near border + 0 trough + 31 border
+        # causes raw Lanczos upscaling to overshoot >= 32 on BOTH seed and refined masks.
+        base_small = Image.new('L', (80, 60), 0)
+        base_small.paste(255, (15, 10, 78, 50))
+        base_small.paste(0, (78, 10, 79, 50))
+        base_small.paste(31, (79, 10, 80, 50))
+        self.assertEqual(_border_contact_edges(base_small), set())
+        with _resize_mask_to_source(base_small, (320, 240)) as raw_upscaled:
+            self.assertIn('right', _border_contact_edges(raw_upscaled))
+
+        def fake_run(command, **kwargs):
+            root = Path(command[-1])
+            base_small.save(root / 'seed_mask.png')
+            base_small.save(root / 'mask.png')
+            (root / 'model.json').write_text(
+                json.dumps({'model': DISH_MODEL, 'refinement': REFINEMENT_VERSION})
+            )
+            return SimpleNamespace(returncode=0)
+
+        with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
+            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
+        with Image.open(io.BytesIO(mask_bytes)) as full_mask:
+            self.assertEqual(_border_contact_edges(full_mask), set())
+            self.assertLess(int(np.asarray(full_mask)[:, -1].max()), 32)
+
+    def test_refine_false_icon_output_is_untouched_by_perimeter_restoration(self):
+        # Pinned Pillow regression: border-touching mask whose single-pixel border drops below 32
+        # under Lanczos must remain byte-identical to plain resize when refine=False (icons).
+        source_arr = np.zeros((768, 1024), dtype=np.uint8)
+        source_arr[200:767, 200:800] = 255
+        source_arr[767, 500] = 40
+        src_mask = Image.fromarray(source_arr, mode='L')
+        with _resize_mask_to_source(src_mask, (2048, 1536)) as expected_plain:
+            # Confirm raw Lanczos actually loses the single-pixel border contact on this Pillow build
+            self.assertEqual(_border_contact_edges(expected_plain), set())
+            expected_buf = io.BytesIO()
+            expected_plain.save(expected_buf, format='PNG')
+            expected_bytes = expected_buf.getvalue()
+
+        def fake_run(command, **kwargs):
+            root = Path(command[-1])
+            src_mask.save(root / 'mask.png')
+            (root / 'model.json').write_text(json.dumps({'model': ICON_MODEL}))
+            return SimpleNamespace(returncode=0)
+
+        with Image.new('RGB', (2048, 1536), (255, 255, 255)) as icon:
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1'}, clear=True), \
+                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                actual_bytes, meta = automatic_mask(icon, timeout=20, model=ICON_MODEL, refine=False)
+
+        self.assertEqual(meta['model'], ICON_MODEL)
+        self.assertEqual(actual_bytes, expected_bytes)

@@ -533,12 +533,17 @@ checks source hashes, processor fingerprint and provenance before building.
 ### Automatic photo cutout and local View Portion
 
 Install the pinned local CPU segmentation runtime with `uv sync --extra cutout --extra service`.
-Opaque dish photos now automatically run rembg `isnet-general-use` with guarded
-largest-connected-component and plate-preservation refinement (no supplied mask or
-paid API key); ingredient icon cutouts explicitly retain the lightweight `u2netp`
-model with a 20 s timeout. Both models are pre-baked and SHA-256 verified at build time in
-`processing/Dockerfile` for the `standard-1` (4 GiB RAM, 0.5 vCPU) container
-limit. See `docs/isnet-hybrid-benchmark.md`
+Opaque dish photos default to rembg `u2netp` (`refine=False`, no supplied mask or
+paid API key); experimental `isnet-general-use` with guarded
+largest-connected-component and plate-preservation refinement is opt-in only via
+`PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` in non-production environments
+(`EXTRACTION_ENVIRONMENT != production` and `APP_ENV != production`). Ingredient
+icon cutouts explicitly pin `u2netp` (`refine=False`) with a 20 s timeout.
+`processing/Dockerfile` defaults to `ARG INCLUDE_ISNET=0` so shared production
+images bake and SHA-256 verify only `u2netp.onnx` and
+`depth-anything-v2-small.onnx`; pass `--build-arg INCLUDE_ISNET=1` for
+experimental ISNet benchmark builds under the `standard-1` (4 GiB RAM, 0.5 vCPU)
+container limit. See `docs/isnet-hybrid-benchmark.md`
 for the 2-photo concurrent full-pipeline container benchmark
 (`processing/eval/benchmark_dish_previews.py`) and the ADR 0004 checkpoint
 licence blocker (`xuebinqin/DIS` `#150`).

@@ -1,8 +1,10 @@
 """Bounded local segmentation. Only alpha changes; RGB food pixels are retained.
 
 Inference runs in a disposable subprocess so hangs cannot occupy API workers forever.
-Dish cutouts default to ``isnet-general-use`` with guarded plate-preservation
-refinement; ingredient icons explicitly keep the lightweight ``u2netp`` path.
+Cutouts default to the lightweight ``u2netp`` path. Experimental ``isnet-general-use``
+with guarded plate-preservation refinement requires explicit non-production opt-in
+(``PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1``) and stays disabled in production.
+Ingredient icons explicitly pin ``u2netp`` with ``refine=False``.
 U2NET_HOME may point to a pre-provisioned cache; rembg downloads public weights on first use.
 """
 import argparse
@@ -20,10 +22,32 @@ from peekaplate_processing.errors import ExtractionError
 
 DISH_MODEL = 'isnet-general-use'
 ICON_MODEL = 'u2netp'
-MODEL = DISH_MODEL
+MODEL = ICON_MODEL
 SUPPORTED_MODELS = frozenset({DISH_MODEL, ICON_MODEL})
+EXPERIMENTAL_ISNET_ENV = 'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT'
 ENGINE = 'rembg-2.0.67'
 REFINEMENT_VERSION = 'isnet-hybrid-v1'
+
+
+def _is_production_env(env=None):
+    environ = os.environ if env is None else env
+    for key in ('EXTRACTION_ENVIRONMENT', 'APP_ENV'):
+        if environ.get(key, '').strip().lower() == 'production':
+            return True
+    return False
+
+
+def experimental_isnet_enabled(env=None):
+    environ = os.environ if env is None else env
+    if _is_production_env(environ):
+        return False
+    return environ.get(EXPERIMENTAL_ISNET_ENV, '').strip().lower() in {'1', 'true', 'yes'}
+
+
+def default_dish_cutout_config(env=None):
+    if experimental_isnet_enabled(env):
+        return DISH_MODEL, True
+    return ICON_MODEL, False
 
 
 def _fill_holes(mask_bool, cv2, np):
@@ -547,6 +571,26 @@ def _resize_mask_to_source(mask, size):
         return full.point(lambda x: 0 if x < 8 else 255 if x > 247 else x)
 
 
+def _clamp_false_border_contact_after_resize(resized_mask, allowed_edges, threshold=32):
+    """Clamp Lanczos overshoot on frame edges that had no >= threshold contact before resize."""
+    false_edges = _border_contact_edges(resized_mask, threshold=threshold) - allowed_edges
+    if not false_edges:
+        return resized_mask
+    import numpy as np
+
+    cap = threshold - 1
+    out_arr = np.asarray(resized_mask).copy()
+    if 'left' in false_edges:
+        out_arr[:, 0] = np.minimum(out_arr[:, 0], cap)
+    if 'top' in false_edges:
+        out_arr[0, :] = np.minimum(out_arr[0, :], cap)
+    if 'right' in false_edges:
+        out_arr[:, -1] = np.minimum(out_arr[:, -1], cap)
+    if 'bottom' in false_edges:
+        out_arr[-1, :] = np.minimum(out_arr[-1, :], cap)
+    return Image.fromarray(out_arr, mode='L')
+
+
 def _preserve_border_contact_after_resize(source_mask, resized_mask, required_edges):
     """Restore any genuine >=32 border contact lost to Lanczos downward ringing."""
     lost_edges = required_edges - _border_contact_edges(resized_mask)
@@ -568,10 +612,16 @@ def _preserve_border_contact_after_resize(source_mask, resized_mask, required_ed
     return Image.fromarray(out_arr, mode='L')
 
 
-def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
-    if model not in SUPPORTED_MODELS:
-        raise ExtractionError('Unsupported automatic cutout model.')
-    use_refinement = (model == DISH_MODEL) if refine is None else bool(refine)
+def automatic_mask(image, *, timeout=180, model=None, refine=None):
+    if model is None:
+        model, default_refine = default_dish_cutout_config()
+    else:
+        if model not in SUPPORTED_MODELS:
+            raise ExtractionError('Unsupported automatic cutout model.')
+        if model == DISH_MODEL and _is_production_env():
+            raise ExtractionError('Experimental ISNet cutout is disabled in production.')
+        default_refine = model == DISH_MODEL
+    use_refinement = default_refine if refine is None else bool(refine)
     with tempfile.TemporaryDirectory(prefix='peekaplate-cutout-') as directory:
         root = Path(directory)
         # Bound inference and its intermediate files while retaining source aspect ratio.
@@ -601,12 +651,19 @@ def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
                     raise ValueError('No separated subject')
                 pre_resize_mask_edges = _border_contact_edges(mask)
                 full = _resize_mask_to_source(mask, image.size)
-                preserved_from_mask = _preserve_border_contact_after_resize(
-                    mask, full, pre_resize_mask_edges
-                )
-                if preserved_from_mask is not full:
-                    full.close()
-                    full = preserved_from_mask
+                if use_refinement:
+                    clamped_full = _clamp_false_border_contact_after_resize(
+                        full, pre_resize_mask_edges
+                    )
+                    if clamped_full is not full:
+                        full.close()
+                        full = clamped_full
+                    preserved_from_mask = _preserve_border_contact_after_resize(
+                        mask, full, pre_resize_mask_edges
+                    )
+                    if preserved_from_mask is not full:
+                        full.close()
+                        full = preserved_from_mask
             try:
                 seed_path = root / 'seed_mask.png'
                 if use_refinement and seed_path.is_file():
@@ -616,6 +673,12 @@ def automatic_mask(image, *, timeout=180, model=DISH_MODEL, refine=None):
                             if seed_mask.getextrema()[0] <= 32 and seed_mask.getextrema()[1] >= 224:
                                 pre_resize_seed_edges = _border_contact_edges(seed_mask)
                                 full_seed = _resize_mask_to_source(seed_mask, image.size)
+                                clamped_seed = _clamp_false_border_contact_after_resize(
+                                    full_seed, pre_resize_seed_edges
+                                )
+                                if clamped_seed is not full_seed:
+                                    full_seed.close()
+                                    full_seed = clamped_seed
                                 preserved_seed = _preserve_border_contact_after_resize(
                                     seed_mask, full_seed, pre_resize_seed_edges
                                 )
@@ -657,9 +720,11 @@ def _download_model_path(model):
     raise ValueError(f'Unsupported cutout model: {model}')
 
 
-def worker(directory, *, model=DISH_MODEL, refine=False):
+def worker(directory, *, model=ICON_MODEL, refine=False):
     if model not in SUPPORTED_MODELS:
         raise ValueError(f'Unsupported cutout model: {model}')
+    if model == DISH_MODEL and _is_production_env():
+        raise ValueError('Experimental ISNet cutout is disabled in production.')
     os.environ.setdefault('OMP_NUM_THREADS', '1')
     os.environ.setdefault('NUMBA_DISABLE_JIT', '1')
     from rembg import new_session, remove
@@ -711,7 +776,7 @@ def worker(directory, *, model=DISH_MODEL, refine=False):
 
 def _main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', default=DISH_MODEL, choices=sorted(SUPPORTED_MODELS))
+    parser.add_argument('--model', default=ICON_MODEL, choices=sorted(SUPPORTED_MODELS))
     parser.add_argument('--refine', action='store_true')
     parser.add_argument('directory')
     args = parser.parse_args(argv)

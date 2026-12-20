@@ -16,8 +16,12 @@ import shutil
 import time
 import uuid
 
-from peekaplate_processing.cutout import DISH_MODEL, REFINEMENT_VERSION
+from peekaplate_processing.cutout import DISH_MODEL, EXPERIMENTAL_ISNET_ENV, REFINEMENT_VERSION
 from peekaplate_processing.portion_ingestion import ingest_dish_photo
+
+EXPECTED_CPU_MAX = "50000 100000"
+EXPECTED_MEMORY_MAX_BYTES = 4_294_967_296
+EXPECTED_MEMORY_SWAP_MAX_BYTES = 0
 
 
 def _read_text(path: Path) -> str | None:
@@ -124,6 +128,52 @@ def _run_one(index: int, photo_path: Path, output_root: Path, *, use_depth: bool
     return entry
 
 
+def evaluate_container_checks(cgroup_after: dict, *, allow_unconstrained: bool = False) -> tuple[dict, dict]:
+    """Verify standard-1 cgroup v2 limits and zero OOM events (fail-closed by default)."""
+    is_v2 = cgroup_after.get("cgroup_version") == 2
+    cpu_max_raw = cgroup_after.get("cpu_max_raw")
+    memory_max_bytes = cgroup_after.get("memory_max_bytes")
+    swap_max_bytes = _parse_int(cgroup_after.get("memory_swap_max_raw"))
+
+    cpu_ok = cpu_max_raw == EXPECTED_CPU_MAX
+    memory_ok = memory_max_bytes == EXPECTED_MEMORY_MAX_BYTES
+    swap_ok = swap_max_bytes == EXPECTED_MEMORY_SWAP_MAX_BYTES
+    limits_matched = is_v2 and cpu_ok and memory_ok and swap_ok
+    limit_checks = {
+        "enforced": not allow_unconstrained,
+        "cgroup_v2": is_v2,
+        "cpu_max_expected": EXPECTED_CPU_MAX,
+        "cpu_max_actual": cpu_max_raw,
+        "cpu_max_ok": cpu_ok,
+        "memory_max_expected_bytes": EXPECTED_MEMORY_MAX_BYTES,
+        "memory_max_actual_bytes": memory_max_bytes,
+        "memory_max_ok": memory_ok,
+        "memory_swap_max_expected_bytes": EXPECTED_MEMORY_SWAP_MAX_BYTES,
+        "memory_swap_max_actual_bytes": swap_max_bytes,
+        "memory_swap_max_ok": swap_ok,
+        "passed": True if allow_unconstrained else limits_matched,
+    }
+
+    events = cgroup_after.get("memory_events")
+    events_readable = (
+        isinstance(events, dict)
+        and isinstance(events.get("oom"), int)
+        and isinstance(events.get("oom_kill"), int)
+    )
+    oom_count = events.get("oom") if isinstance(events, dict) else None
+    oom_kill_count = events.get("oom_kill") if isinstance(events, dict) else None
+    zero_oom = events_readable and oom_count == 0 and oom_kill_count == 0
+    oom_passed = zero_oom if (not allow_unconstrained or events_readable) else True
+    oom_checks = {
+        "enforced": not allow_unconstrained,
+        "events_readable": events_readable,
+        "oom": oom_count,
+        "oom_kill": oom_kill_count,
+        "passed": oom_passed,
+    }
+    return limit_checks, oom_checks
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="+", type=Path, help="Input dish photo paths.")
@@ -131,7 +181,14 @@ def main(argv=None) -> int:
     parser.add_argument("--run-label", default="run", help="Label for this benchmark pass.")
     parser.add_argument("--concurrency", type=int, default=None, help="Thread count (default: number of inputs).")
     parser.add_argument("--skip-depth", action="store_true", help="Skip depth relief estimation (cutout + WebP only).")
+    parser.add_argument(
+        "--allow-unconstrained",
+        action="store_true",
+        help="Skip strict standard-1 cgroup v2 limit checks (local dev only; OOM events still fail if observed).",
+    )
     args = parser.parse_args(argv)
+
+    os.environ[EXPERIMENTAL_ISNET_ENV] = "1"
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     artifacts_root = args.output_dir / "artifacts"
@@ -160,16 +217,26 @@ def main(argv=None) -> int:
         and (not use_depth or item.get("has_depth_relief") is True)
         for item in results
     )
+    limit_checks, oom_checks = evaluate_container_checks(
+        cgroup_after, allow_unconstrained=args.allow_unconstrained
+    )
+    passed = all_ready and limit_checks["passed"] and oom_checks["passed"]
     summary = {
         "run_label": args.run_label,
         "concurrency": workers,
         "depth_enabled": use_depth,
         "total_wall_seconds": total_wall,
         "all_ready": all_ready,
+        "limit_checks": limit_checks,
+        "oom_checks": oom_checks,
+        "passed": passed,
         "env": {
             "U2NET_HOME": os.environ.get("U2NET_HOME"),
             "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
             "PORTION_DEPTH_MODEL": os.environ.get("PORTION_DEPTH_MODEL"),
+            EXPERIMENTAL_ISNET_ENV: os.environ.get(EXPERIMENTAL_ISNET_ENV),
+            "EXTRACTION_ENVIRONMENT": os.environ.get("EXTRACTION_ENVIRONMENT"),
+            "APP_ENV": os.environ.get("APP_ENV"),
         },
         "cgroup_before": cgroup_before,
         "cgroup_after": cgroup_after,
@@ -178,7 +245,7 @@ def main(argv=None) -> int:
     summary_path = args.output_dir / f"{args.run_label}-summary.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
-    return 0 if all_ready else 1
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

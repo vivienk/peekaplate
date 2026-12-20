@@ -8,14 +8,21 @@ limits (`0.5` vCPU, `4 GiB` RAM, no swap).
 ## Scope & Service Split
 
 - **Dish cutouts (`processing/src/peekaplate_processing/cutout.py`):**
-  Default to `isnet-general-use` (`rembg-2.0.67`) with guarded
+  Default to the lightweight `u2netp` (`refine=False`) path so production
+  builds and runtime stay off ISNet while ADR 0004 licence clearance is
+  pending. Experimental `isnet-general-use` (`rembg-2.0.67`) with guarded
   largest-connected-component cleanup and studio/tabletop plate-preservation
-  refinement (`refinement: "isnet-hybrid-v1"`), running in a disposable
-  subprocess (`OMP_NUM_THREADS=1`, `NUMBA_DISABLE_JIT=1`).
+  refinement (`refinement: "isnet-hybrid-v1"`) is enabled **only** when
+  `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` is explicitly set in a
+  non-production environment (`EXTRACTION_ENVIRONMENT != "production"` and
+  `APP_ENV != "production"`), running in a disposable subprocess
+  (`OMP_NUM_THREADS=1`, `NUMBA_DISABLE_JIT=1`). Production environments fail
+  closed and keep `u2netp` even if the flag is set.
 - **Ingredient icons (`processing/src/peekaplate_processing/ingredient_icon_service.py`):**
-  Relative to `origin/develop`, explicitly pins `model='u2netp'` (`ICON_MODEL`),
-  `timeout=20`, and `refine=False` so ingredient icons stay on the exact
-  existing `u2netp` path and remain fast within the 150 s API deadline.
+  Explicitly pins `model='u2netp'` (`ICON_MODEL`), `timeout=20`, and
+  `refine=False` regardless of `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT`, so
+  ingredient icons always stay on the exact existing `u2netp` path and remain
+  fast within the 150 s API deadline.
 
 ## Runner & Environment
 
@@ -28,7 +35,13 @@ limits (`0.5` vCPU, `4 GiB` RAM, no swap).
 
 ## Built Image & Verified Model Checksums
 
-Built from `processing/Dockerfile` at commit `01d4d2101650559a31f87d3ca8cd5356a3f6269d` with `docker build -t peekaplate-processing:isnet-hybrid-final -f processing/Dockerfile processing/`:
+`processing/Dockerfile` defaults to `ARG INCLUDE_ISNET=0`, so the shared
+production image bundles only `u2netp.onnx` and `depth-anything-v2-small.onnx`
+and does **not** include `isnet-general-use.onnx`. Experimental benchmark
+builds opt in with `--build-arg INCLUDE_ISNET=1`, which downloads and
+`sha256sum -c -` verifies `/app/models/isnet-general-use.onnx`.
+
+Prior benchmark image built from `processing/Dockerfile` at commit `01d4d2101650559a31f87d3ca8cd5356a3f6269d` with `docker build -t peekaplate-processing:isnet-hybrid-final -f processing/Dockerfile processing/`:
 
 - **Image ID / Digest:** `sha256:427593d0951a60b1f8f558c308a8c97c1dc7fc9f6123342be33522504a481e73`
 - **Image Size:** `1,945,083,123` bytes (~`1.81 GiB`)
@@ -104,10 +117,20 @@ an extra serialization semaphore in `cutout.py`.
 
 ## Reproducing Locally
 
+`processing/eval/benchmark_dish_previews.py` sets
+`PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` and fails closed (non-zero exit code)
+unless every photo reaches `status="ready"` with `isnet-general-use` +
+`isnet-hybrid-v1`, cgroup v2 limits match `standard-1`
+(`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
+`memory.swap.max == 0`), and `memory.events` is readable with `oom == 0` and
+`oom_kill == 0` (pass `--allow-unconstrained` only for local dev outside a
+bounded container; observed OOM events still fail).
+
 ```sh
-docker build -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/
+docker build --build-arg INCLUDE_ISNET=1 -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/
 docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 \
   -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
   -v "/abs/path/to/photo1.jpg:/inputs/photo1.jpg:ro" \
   -v "/abs/path/to/photo2.jpg:/inputs/photo2.jpg:ro" \
