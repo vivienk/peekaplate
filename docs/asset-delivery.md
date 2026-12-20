@@ -282,31 +282,45 @@ without being cut off by `ctx.waitUntil`:
   conditionally claims a short-TTL `dispatching` marker with a `dispatch_id` via
   `claimPrivateDishPhoto`, enqueues a `PortionQueueMessage` on `PORTION_QUEUE`,
   and reconciles the conditional `queued` acknowledgement via
-  `markPrivateDishPhotoQueued`: a confirmed `queued`/`executing` record for the
-  same `dispatch_id` returns `202`, a fast-consumer terminal record for the same
+  `markPrivateDishPhotoQueued`: if the `dispatching` TTL already elapsed before
+  promotion, `markPrivateDishPhotoQueued` refuses to promote to `queued` (marking
+  `processing_interrupted` via CAS or reconciling if superseded, and returning
+  `503`), preventing expired dispatches from being revived with a 900s queue TTL.
+  Otherwise a confirmed `queued`/`executing`/`submitted` record for the same
+  `dispatch_id` returns `202`, a fast-consumer terminal record for the same
   `dispatch_id` returns `200` with its actual `reviewToken` or failure, a thrown
-  conditional `put` while still `dispatching` retries once, and lost ownership or
-  unconfirmed storage returns `503` without resending or emitting `202`.
-  Concurrent POSTs while a dispatch is still in flight receive `503`, failed
-  sends mark `service_unavailable` via `failClaimedPrivateDishPhoto`, and stalled
-  dispatches expire after `DISPATCH_PORTION_TTL_MS` (30s).
+  conditional `put` while still fresh `dispatching` retries once, and lost
+  ownership or unconfirmed storage returns `503` without resending or emitting
+  `202`. Concurrent POSTs while a dispatch is still in flight receive `503`,
+  failed sends mark `service_unavailable` via `failClaimedPrivateDishPhoto`, and
+  stalled dispatches expire after `DISPATCH_PORTION_TTL_MS` (30s).
 - **Consumer and polling:** `handlePortionQueueBatch` executes
   `processPrivateDishPhoto`, which atomically transitions `queued`/`dispatching` to
   `executing` at dequeue (rejecting expired `queued`/`dispatching` markers via CAS
-  so jobs cannot restart after `GET` reports failure), preserves `dispatch_id` and
-  `accepted_at` onto terminal records, and starts the `PENDING_PORTION_TTL_MS`
-  (360s) execution lease from `execution_started_at` (so queue delay does not count
-  against processing). Redeliveries while an `executing` lease is still active
-  schedule a delayed `msg.retry({ delaySeconds })` for the remaining lease instead
-  of ACKing early; once an `executing` lease expires (e.g. worker stopped after
-  claim), redelivery atomically re-claims via CAS and runs to completion. Terminal
-  records (`needs_review`, `failed`, superseded `dispatch_id`) and post-claim
-  failures call `msg.ack()` and log allowlisted `stage`/`reason`/`upstreamStatus`
-  fields only. `readPortionState` also durably persists `processing_interrupted`
-  via CAS when `queued`/`dispatching` TTL expires. The owner console polls
-  `GET .../portion` every 3s with forwarded `AbortSignal` and remaining
-  `PORTION_TIMEOUT_MS` budget (340s), uses read-only dual-reference reopen
-  discovery (`Promise.allSettled`, ordered by `acceptedAt` with `updatedAt`
+  and re-entering the claim loop if expiry CAS loses to a live promotion for the
+  same `dispatch_id` so live jobs are never ACKed unprocessed), preserves
+  `dispatch_id` and `accepted_at` onto terminal records, and starts the
+  `PENDING_PORTION_TTL_MS` (360s) execution lease from `execution_started_at` (so
+  queue delay does not count against processing). Immediately before invoking the
+  external processor / paid angle provider, `processPrivateDishPhoto` atomically
+  transitions `executing` to `submitted` via CAS: redeliveries while an
+  `executing` or `submitted` lease is still active schedule a delayed
+  `msg.retry({ delaySeconds })` for the remaining lease instead of ACKing early;
+  if a pre-submission `executing` lease expires (worker stopped after claim before
+  invoking the processor), redelivery atomically re-claims via CAS and runs once;
+  if a post-submission `submitted` lease expires (worker stopped or hit a
+  terminal-write outage after invoking the processor/provider), redelivery never
+  re-invokes paid processing and instead transitions to terminal `failed`
+  (`processing_interrupted`) via CAS and ACKs cleanly. Terminal records
+  (`needs_review`, `failed`, superseded `dispatch_id`) and post-claim failures
+  call `msg.ack()` and log allowlisted `stage`/`reason`/`upstreamStatus` fields
+  only. `readPortionState` durably persists `processing_interrupted` via CAS when
+  `queued`/`dispatching`/`submitted` TTL expires, and propagates a `503` error
+  instead of reporting definitive `failed` if R2 cannot persist that expiry. The
+  owner console polls `GET .../portion` every 3s with forwarded `AbortSignal` and
+  remaining `PORTION_TIMEOUT_MS` budget (340s), uses read-only dual-reference
+  reopen discovery (`Promise.allSettled`, ordered by `acceptedAt` with `updatedAt`
   fallback) without mutating or auto-clearing a saved `alternatePhoto`, and keeps
   "Use generated 2.5D preview" available whenever a ready generated preview is
-  shown alongside a saved `alternatePhoto` (whether unapproved or already approved).
+  shown alongside a saved `alternatePhoto` (whether unapproved or already
+  approved).

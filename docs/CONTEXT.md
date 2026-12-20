@@ -839,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "52551335475fc6d1f6dcd76ea7eb60a1b1176baa7bc68475fd67324ea1c50145"
+      "sourceFingerprint": "1787a597e3cba98eedb32a651815eba774fe279759c9748b2dc687bc2036fb81"
     },
     {
       "id": "database",
@@ -1256,7 +1256,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "processing"
       ],
-      "sourceFingerprint": "d3a6e6e1a19321f5130afacc85852c073391be2c7e9641442146236304309d4f"
+      "sourceFingerprint": "e76366e2e27a54797356e5906b44cb8bb8c6ff2f88f77e0f2933c2fbae34e7fb"
     }
   ],
   "handoffs": [
@@ -1388,7 +1388,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, and executing leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (202 on confirmed queued/executing, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, retries active-lease redeliveries with remaining-lease delay instead of ACKing early, re-claims expired executing leases via CAS, durably rejects expired queued/dispatching markers (matching readPortionState CAS expiry on GET), preserves dispatch_id/accepted_at, and logs only allowlisted fields. Console pollPortionReview forwards AbortSignal and 340s budget, reopen discovery is read-only without auto-clearing alternatePhoto, and Use generated 2.5D preview stays available for both unapproved and already-approved generated previews while alternatePhoto is saved.",
+      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, executing, and submitted leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (refusing promotion if dispatching TTL expired, 202 on confirmed queued/executing/submitted, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, re-enters the claim loop on expiry CAS contention so live queued jobs are never ACKed unprocessed, transitions executing -> submitted via CAS immediately before invoking the processor/paid angle provider, retries active executing/submitted leases with remaining-lease delay, re-claims only expired pre-submission executing leases, and finalizes expired post-submission submitted leases as processing_interrupted without repeating paid work. readPortionState durably persists processing_interrupted via CAS on expired queued/dispatching/submitted markers and returns 503 instead of definitive failed if R2 cannot persist expiry. Console pollPortionReview forwards AbortSignal and 340s budget, reopen discovery is read-only without auto-clearing alternatePhoto, and Use generated 2.5D preview stays available for both unapproved and already-approved generated previews while alternatePhoto is saved.",
       "files": [
         "backend/src/index.ts",
         "backend/src/owner-menu-routes.ts",

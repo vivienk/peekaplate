@@ -519,8 +519,20 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
 
   app.get('/venues/:venueId/drafts/:draftId/photos/:photoId/portion', async (c) => {
     const scope = await portionScope(c);
-    const state = await readPortionState(scope.bucket, scope.key);
     c.header('Cache-Control', 'no-store');
+    let state: Awaited<ReturnType<typeof readPortionState>>;
+    try {
+      state = await readPortionState(scope.bucket, scope.key);
+    } catch (error) {
+      if (error instanceof PortionProcessingError) {
+        console.error(portionFailureLog(error, 'portion_read_failed'));
+        return c.json(
+          { error: 'portion_processing_unavailable', failureReason: error.reason },
+          503,
+        );
+      }
+      throw error;
+    }
     if (!state) return c.json({ error: 'not_found' }, 404);
     if (state.status === 'processing')
       return c.json({ portionReview: { ...state, reviewToken: null, approved: false } });
