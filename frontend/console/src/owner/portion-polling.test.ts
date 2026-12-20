@@ -514,4 +514,35 @@ describe('portion 202 acceptance and polling', () => {
       }),
     ).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
   });
+
+  it('continues polling through a transient GET 503 without failureReason and recovers cleanly', async () => {
+    vi.useFakeTimers();
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(portionBody('processing'), { status: 202 }))
+      .mockResolvedValueOnce(
+        Response.json({ error: 'portion_processing_unavailable' }, { status: 503 }),
+      )
+      .mockResolvedValueOnce(Response.json(portionBody('needs_review'), { status: 200 }));
+    const client = createOwnerMenuClient({
+      baseUrl: API_BASE,
+      getToken: async () => 'synthetic-token',
+      fetch: send,
+    });
+
+    const accepted = await client.generateDraftPortion(VENUE, DRAFT, PHOTO);
+    const controller = new AbortController();
+    const pending = pollPortionReview({
+      first: accepted,
+      read: (options) => client.readDraftPortion(VENUE, DRAFT, PHOTO, true, options),
+      signal: controller.signal,
+    });
+
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    expect(send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    const finished = await pending;
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(finished).toMatchObject({ status: 'needs_review', reviewToken: REVIEW_TOKEN });
+  });
 });

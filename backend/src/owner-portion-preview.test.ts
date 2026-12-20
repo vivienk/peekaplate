@@ -1,9 +1,20 @@
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, URL } from 'node:url';
 import { Hono } from 'hono';
 import type { Client } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unstable_dev } from 'wrangler';
+
+vi.mock('cloudflare:workers', () => ({
+  DurableObject: class {
+    constructor(
+      public ctx: unknown,
+      public env: unknown,
+    ) {}
+  },
+}));
+
 import { type Bindings, createWorker, queue as workerQueue } from './index';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
@@ -23,6 +34,7 @@ import {
   readPrivatePortion,
   readPrivatePortionApproval,
 } from './owner-portion-preview';
+import { type AngleEnv, angleRoute, PortionAngleGenerator } from './portion-angle-provider';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const source = new TextEncoder().encode('synthetic-source');
@@ -1375,12 +1387,70 @@ describe('portion background queue', () => {
         queued.push(message);
       }),
     };
-    let budgetReservations = 0;
-    const fetcher = vi.fn(async () => {
-      budgetReservations += 1;
+    const angleDb = new DatabaseSync(':memory:');
+    const angleStorage = {
+      sql: {
+        exec: (query: string, ...bindings: (string | number)[]) => {
+          const rows = angleDb.prepare(query).all(...bindings);
+          return { toArray: () => rows };
+        },
+      },
+      transactionSync: <T>(fn: () => T) => {
+        angleDb.exec('BEGIN');
+        try {
+          const value = fn();
+          angleDb.exec('COMMIT');
+          return value;
+        } catch (error) {
+          angleDb.exec('ROLLBACK');
+          throw error;
+        }
+      },
+      setAlarm: vi.fn(async () => {}),
+      getAlarm: vi.fn(async () => null),
+    };
+    const angleToken = 'synthetic-angle-token-'.repeat(4);
+    const angleEnv = {
+      OPENROUTER_API_KEY: 'synthetic-provider-key',
+      PORTION_ANGLE_SERVICE_TOKEN: angleToken,
+      PORTION_ANGLE_DAILY_LIMIT: '10',
+      ANGLE_CACHE_BUCKET: {
+        get: vi.fn(async () => null),
+        put: vi.fn(async () => {}),
+        delete: vi.fn(async () => {}),
+      },
+    } as unknown as AngleEnv;
+    const angleActor = new PortionAngleGenerator(
+      { storage: angleStorage } as unknown as DurableObjectState,
+      angleEnv,
+    );
+    angleEnv.ANGLE_GENERATOR = { getByName: () => angleActor };
+    const anglePng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const upstreamAngleProvider = vi.fn(async () => new Response('rate limited', { status: 429 }));
+    let angleAttempt = 0;
+    const processorFetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('openrouter.ai')) {
+        return upstreamAngleProvider();
+      }
+      angleAttempt += 1;
+      // Simulate the processor calling the real angle-provider reservation route before failing.
+      const angleReq = new Request('https://host.invalid/v1/portion-angles', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${angleToken}`,
+          'Idempotency-Key': `${'b'.repeat(63)}${angleAttempt}`,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: anglePng,
+      });
+      await angleRoute(angleReq, angleEnv);
       return new Response('upstream down', { status: 503 });
     });
-    vi.stubGlobal('fetch', fetcher);
+    vi.stubGlobal('fetch', processorFetcher);
 
     const postRes = await app.request(
       `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
@@ -1430,8 +1500,10 @@ describe('portion background queue', () => {
     );
     expect(postRes2.status).toBe(202);
     expect(queued).toHaveLength(2);
-    const callsBeforeJob2 = fetcher.mock.calls.length;
-    const reservationsBeforeJob2 = budgetReservations;
+    const providerCallsBeforeJob2 = upstreamAngleProvider.mock.calls.length;
+    const budgetUsedBeforeJob2 =
+      (angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+        ?.used ?? 0;
 
     base.bucket.put = vi.fn(async (key, value, options) => {
       if (typeof value === 'string' && value.includes('"status":"failed"')) {
@@ -1454,8 +1526,11 @@ describe('portion background queue', () => {
     expect(retry2).toHaveBeenCalledTimes(1);
     expect(retry2).toHaveBeenCalledWith({ delaySeconds: expectedDelaySeconds });
     expect(ack2).not.toHaveBeenCalled();
-    expect(fetcher.mock.calls.length - callsBeforeJob2).toBe(1);
-    expect(budgetReservations - reservationsBeforeJob2).toBe(1);
+    expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
+    expect(
+      ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+        ?.used ?? 0) - budgetUsedBeforeJob2,
+    ).toBe(1);
 
     // Outage clears and the delayed redelivery arrives after the submitted lease expires.
     base.bucket.put = originalPut;
@@ -1473,9 +1548,12 @@ describe('portion background queue', () => {
 
     expect(ack3).toHaveBeenCalledTimes(1);
     expect(retry3).not.toHaveBeenCalled();
-    // Post-submission redelivery MUST NOT invoke the processor/provider a second time.
-    expect(fetcher.mock.calls.length - callsBeforeJob2).toBe(1);
-    expect(budgetReservations - reservationsBeforeJob2).toBe(1);
+    // Post-submission redelivery MUST NOT invoke the processor/provider or spend daily budget a second time.
+    expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
+    expect(
+      ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+        ?.used ?? 0) - budgetUsedBeforeJob2,
+    ).toBe(1);
     expect(
       await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
     ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
@@ -2018,9 +2096,8 @@ describe('portion background queue', () => {
     try {
       const getRes = await app.request(url, { headers }, base.env as Bindings);
       expect(getRes.status).toBe(503);
-      expect(await getRes.json()).toMatchObject({
+      expect(await getRes.json()).toEqual({
         error: 'portion_processing_unavailable',
-        failureReason: 'service_unavailable',
       });
     } finally {
       errorSpy.mockRestore();

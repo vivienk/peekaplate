@@ -526,10 +526,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     } catch (error) {
       if (error instanceof PortionProcessingError) {
         console.error(portionFailureLog(error, 'portion_read_failed'));
-        return c.json(
-          { error: 'portion_processing_unavailable', failureReason: error.reason },
-          503,
-        );
+        return c.json({ error: 'portion_processing_unavailable' }, 503);
       }
       throw error;
     }

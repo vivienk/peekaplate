@@ -279,6 +279,9 @@ export async function pollPortionReview<T extends { status: string } | null>({
       if (error instanceof OwnerMenuApiError && error.code === 'timeout' && deadline - now() <= 0) {
         return result;
       }
+      if (error instanceof OwnerMenuApiError && error.status === 503 && !error.failureReason) {
+        continue;
+      }
       throw error;
     }
   }
