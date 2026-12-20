@@ -148,6 +148,17 @@ describe('Screen 9 portion surface tilt cap', () => {
     expect(portionTiltCap(undefined)).toBe(5);
   });
 
+  it('falls back to step="any" when high-precision fractional caps do not exactly align to a decimal step', () => {
+    expect(portionTiltStep(0.09999999999)).toBe('any');
+    expect(portionTiltStep(2.4999999999)).toBe('any');
+    expect(portionTiltStep(2.5000000001)).toBe('any');
+    expect(portionTiltStep(2.5)).toBe('0.25');
+    expect(portionTiltStep(0.25)).toBe('0.25');
+    expect(portionTiltStep(0.1)).toBe('0.1');
+    expect(portionTiltStep(3)).toBe('0.25');
+    expect(portionTiltStep(5)).toBe('0.25');
+  });
+
   it('caps the Screen 9 slider to -3..3 and clamps 5 down to 3 for saved 3° previews', async () => {
     const { getGroup } = installDomMocks();
     const host = new FakeElement('div');

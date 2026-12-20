@@ -71,10 +71,20 @@ export function portionTiltCap(motion?: PublicPortion['motion']): number {
  */
 export function portionTiltStep(maxTilt: number): string {
   if (!Number.isFinite(maxTilt) || maxTilt <= 0) return '1';
-  for (const candidate of [0.25, 0.1, 0.05, 0.01]) {
-    const steps = maxTilt / candidate;
-    if (steps >= 1 - 1e-9 && Math.abs(steps - Math.round(steps)) < 1e-9) {
-      return String(candidate);
+  const serialized = String(maxTilt);
+  if (/[eE]/.test(serialized)) return 'any';
+  const [intPart, fracPart = ''] = serialized.split('.');
+  if (fracPart.length > 2) return 'any';
+  const scaled = Number(intPart) * 100 + Number(fracPart.padEnd(2, '0'));
+  if (!Number.isSafeInteger(scaled) || scaled <= 0) return 'any';
+  for (const [candidate, scaledStep] of [
+    ['0.25', 25],
+    ['0.1', 10],
+    ['0.05', 5],
+    ['0.01', 1],
+  ] as const) {
+    if (scaled >= scaledStep && scaled % scaledStep === 0) {
+      return candidate;
     }
   }
   return 'any';

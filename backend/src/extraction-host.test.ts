@@ -1370,4 +1370,23 @@ describe('private ingredient generation bridge', () => {
     expect(response.status).toBe(404);
     expect(forward).not.toHaveBeenCalled();
   });
+
+  it('forwards PEEKAPLATE_PORTION_TILT_DEGREES to ExtractionContainer including invalid values for fail-closed rejection', () => {
+    const { env } = setup();
+    const ctx = { container: undefined } as unknown as DurableObjectState;
+
+    const unset = new ExtractionContainer(ctx, env);
+    expect('PEEKAPLATE_PORTION_TILT_DEGREES' in unset.envVars).toBe(false);
+
+    for (const value of ['3', '5', '4', '']) {
+      const container = new ExtractionContainer(ctx, {
+        ...env,
+        APP_ENV: 'production',
+        EXTRACTION_PRODUCTION_ENABLED: 'true',
+        EXTRACTION_PRODUCTION_PORTION_ONLY: 'true',
+        PEEKAPLATE_PORTION_TILT_DEGREES: value,
+      });
+      expect(container.envVars.PEEKAPLATE_PORTION_TILT_DEGREES).toBe(value);
+    }
+  });
 });
