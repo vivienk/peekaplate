@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -19,11 +20,25 @@ from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.spatial import open_layer_image
 
 RECIPE = 'photo-to-portion-v5-35-degree'
+TILT_DEGREES = 3
 MAX_BUDGET = 180_000
+
+
+def configured_tilt_degrees():
+    raw = os.environ.get('PEEKAPLATE_PORTION_TILT_DEGREES')
+    if raw is None:
+        return TILT_DEGREES
+    if raw not in ('3', '5'):
+        raise ExtractionError('PEEKAPLATE_PORTION_TILT_DEGREES must be 3 or 5.')
+    return int(raw)
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def asset_id_for(identity):
+    return 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
 
 
 def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
@@ -36,6 +51,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
     Mask dimensions refer to the EXIF-oriented source, not a resized T0 variant.
     Callers retain tenant authorization; supplied IDs are validated, not authorized.
     """
+    tilt_degrees = configured_tilt_degrees()
     dish_id, revision_id = str(UUID(str(dish_id))), str(UUID(str(revision_id)))
     if (not isinstance(capture_evidence, str) or not capture_evidence.strip() or len(capture_evidence) > 4096
             or type(budget_bytes) is not int or not 0 < budget_bytes <= MAX_BUDGET):
@@ -116,8 +132,6 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
     if normalization_failed and normalization_reason != 'angle_normalization_unavailable':
         # Distinct reasons need distinct immutable artifacts; existing identities are unchanged.
         identity['normalization_reason'] = normalization_reason
-    asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
-    prefix = f'https://portion-ingestion.invalid/{asset_id}/'
     files = {'photo.' + {'PNG': 'png', 'WEBP': 'webp', 'JPEG': 'jpg'}[source_format]: source_data}
     reason, portion = (normalization_reason if normalization_failed else
                        'automatic_cutout_unavailable' if segmentation_failed else None), None
@@ -161,8 +175,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                     reason = 'depth_estimation_unavailable'
             identity['relief'] = relief
             identity['depth_failed'] = reason == 'depth_estimation_unavailable'
-            asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
-            prefix = f'https://portion-ingestion.invalid/{asset_id}/'
+            asset_id = asset_id_for(identity)
             if reason is None:
                 # Reuse exact transparent WebP bytes if no orientation/resize/mask is needed.
                 def candidates():
@@ -186,10 +199,14 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                          if composition else '') + '</svg>').encode()
                     if len(foreground) + len(background) > budget_bytes:
                         continue
+                    if tilt_degrees != 3:
+                        identity['recipe'] = f'{recipe}-tilt-{tilt_degrees}deg'
+                    asset_id = asset_id_for(identity)
+                    prefix = f'https://portion-ingestion.invalid/{asset_id}/'
                     files.update({'dish.webp': foreground, 'background.svg': background})
                     portion = {'schema_version': 1, 'dish_id': dish_id, 'dish_revision_id': revision_id,
                                'width': width, 'height': height,
-                               'motion': {'max_yaw_degrees': 3, 'max_pitch_degrees': 3},
+                               'motion': {'max_yaw_degrees': tilt_degrees, 'max_pitch_degrees': tilt_degrees},
                                'layers': [{'url': prefix + name, 'sha256': digest(files[name]),
                                            'size_bytes': len(files[name]), 'depth': depth}
                                           for name, depth in [('background.svg', 0), ('dish.webp', 1)]]}

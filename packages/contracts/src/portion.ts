@@ -121,8 +121,8 @@ export const PublicPortionSchema = z
       .optional(),
     motion: z
       .strictObject({
-        max_yaw_degrees: z.number().min(0).max(3),
-        max_pitch_degrees: z.number().min(0).max(3),
+        max_yaw_degrees: z.number().min(0).max(5),
+        max_pitch_degrees: z.number().min(0).max(5),
       })
       .optional(),
     physical_size: z

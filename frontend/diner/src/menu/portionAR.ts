@@ -1,5 +1,9 @@
 import type { PublicPortion, PublicPortionModelV1 } from '@peekaplate/contracts';
-import { createPortionSurface } from '@peekaplate/ui/portion-surface';
+import {
+  createPortionSurface,
+  portionTiltCap,
+  portionTiltStep,
+} from '@peekaplate/ui/portion-surface';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { cameraGrabOffset, cameraPlacement, rotatedCameraBounds } from './portionPlacement';
@@ -29,6 +33,7 @@ export function bindPortionAR(
     onClose?: () => void;
     onUnavailable?: () => void;
     model?: PublicPortionModelV1;
+    motion?: PublicPortion['motion'];
   },
 ) {
   // Legacy/unbound calibration may still support local review, never measured live placement.
@@ -46,6 +51,10 @@ export function bindPortionAR(
     if (disposed || closeCurrent) return;
     const image = source();
     if (!image?.complete || !image.naturalWidth) return;
+    const maxTilt = portionTiltCap(composition?.motion);
+    const minTilt = maxTilt === 0 ? '0' : String(-maxTilt);
+    const maxTiltAttr = String(maxTilt);
+    const tiltStep = portionTiltStep(maxTilt);
     const dialog = document.createElement('dialog');
     dialog.className = 'pp-ar';
     dialog.setAttribute('aria-label', 'Dish on your table');
@@ -64,7 +73,7 @@ export function bindPortionAR(
           <button type="button" data-action="reset" hidden>Reposition</button>
           <button type="button" data-action="mode" hidden>Show 3D</button>
         </div>
-        <label><span data-rotation-label>Tilt dish</span> <input aria-label="Tilt dish" type="range" min="-3" max="3" value="0" disabled></label>
+        <label><span data-rotation-label>Tilt dish</span> <input aria-label="Tilt dish" type="range" min="${minTilt}" max="${maxTiltAttr}" step="${tiltStep}" value="0" disabled></label>
         <label>Visual size <input aria-label="Visual size" type="range" min="50" max="150" value="100" disabled></label>
       </div></details>`;
     if (sampleNotice) {
@@ -303,7 +312,8 @@ export function bindPortionAR(
           : 'Approximate preview · matching serving/plate measurements not supplied');
     };
     const changed = () => {
-      const tilt = Math.max(-3, Math.min(3, Number(rotation.value)));
+      const tilt = Math.max(-maxTilt, Math.min(maxTilt, Number(rotation.value) || 0)) || 0;
+      if (!use3d && String(tilt) !== rotation.value) rotation.value = String(tilt);
       content.rotation.y = THREE.MathUtils.degToRad(use3d ? Number(rotation.value) : tilt);
       if (model && modelDimensions) model.position.y = tracked ? modelDimensions.y / 2 : 0;
       if (!tracked) layoutCameraDish();
@@ -551,8 +561,9 @@ export function bindPortionAR(
     mode.addEventListener('click', () => {
       if (!model) return;
       use3d = !use3d;
-      rotation.min = use3d ? '-180' : '-3';
-      rotation.max = use3d ? '180' : '3';
+      rotation.min = use3d ? '-180' : minTilt;
+      rotation.max = use3d ? '180' : maxTiltAttr;
+      rotation.step = use3d ? '1' : tiltStep;
       rotation.value = '0';
       rotation.setAttribute('aria-label', use3d ? 'Rotate dish' : 'Tilt dish');
       dialog.querySelector('[data-rotation-label]')!.textContent = use3d
