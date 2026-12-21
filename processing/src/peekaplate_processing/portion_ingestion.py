@@ -20,7 +20,7 @@ from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.spatial import open_layer_image
 
 RECIPE = 'photo-to-portion-v5-35-degree'
-TILT_DEGREES = 5
+TILT_DEGREES = 3
 MAX_BUDGET = 180_000
 
 

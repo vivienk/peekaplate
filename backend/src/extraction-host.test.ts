@@ -1371,7 +1371,7 @@ describe('private ingredient generation bridge', () => {
     expect(forward).not.toHaveBeenCalled();
   });
 
-  it('forwards PEEKAPLATE_PORTION_TILT_DEGREES to ExtractionContainer including invalid values for fail-closed rejection', () => {
+  it('forwards PEEKAPLATE_PORTION_TILT_DEGREES to ExtractionContainer (unset defaults to 3° in container; invalid values forwarded for fail-closed rejection)', () => {
     const { env } = setup();
     const ctx = { container: undefined } as unknown as DurableObjectState;
 

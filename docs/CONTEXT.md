@@ -308,7 +308,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "36f67dee712dcebdd6889d051f8f7c1ffd64275462bbd956bdf8644df836ddda"
+      "sourceFingerprint": "2c2de7977d5bf895ff7173794b5f3d83fb596acb756e22db5d75662e492800bb"
     },
     {
       "id": "console",
@@ -840,7 +840,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "abab2193ffa18f8f9f75a71374816cdf4339d2515776e47923a127939c1b3aea"
+      "sourceFingerprint": "f873a885b965e12e5b4f158e061eb702fb76ab589b689ff7b4e8c3c552ea1be6"
     },
     {
       "id": "database",
@@ -1008,7 +1008,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "8ec3d45a93001acb36b20ed53371f4ab05396c801cb7a42856cbfd24669bdade"
+      "sourceFingerprint": "d3a3691527a7a5b836d0994fa5ea0476920fb72a27b846539f2de58678b16a09"
     },
     {
       "id": "agents",
@@ -1226,7 +1226,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "238f6a66cf1b77e92189c4297aa3238c0911cfa00af7f846e764d079e5d86969"
+      "sourceFingerprint": "3325c577f3678ad1fb6a9e9d0a2c2cf72d29032d2a6fdc217817279821f31c09"
     },
     {
       "id": "assets",
@@ -1392,16 +1392,16 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "delivery"
       ],
-      "summary": "Screen 9 (portion-surface) and diner camera (portionAR) tilt sliders now derive min/max and clamping from saved motion.max_yaw_degrees so saved ±3° previews stay capped at ±3° while ±5° previews allow ±5°. Added tests proving cached ±3° diner behavior against ±5° bundles and publication-level rollback to ±3° or photo-only revisions, and updated docs/production-release.md.",
+      "summary": "Defaulted unset PEEKAPLATE_PORTION_TILT_DEGREES to 3° (explicitly opt in to 5° after reader cutover; invalid values fail closed), updated fixture generation to explicitly pass 5°, expanded rollback tests to prove fresh 3° preview generation after container replacement and that the same public diner URL serves the replacement bundle, and updated docs/production-release.md and processing/README.md.",
       "files": [
-        "packages/ui/src/portion-surface.ts",
-        "packages/ui/src/portion-surface.test.ts",
-        "frontend/diner/src/menu/portionAR.ts",
-        "frontend/diner/src/menu/portionAR.test.ts",
-        "frontend/diner/src/menu/portionPreview.ts",
-        "frontend/diner/src/menu/published.test.ts",
+        "processing/src/peekaplate_processing/portion_ingestion.py",
+        "processing/tests/test_portion_ingestion.py",
+        "scripts/generate-fixture-portions.mjs",
+        "frontend/diner/src/menu/fixture-assets/portion-fixtures.json",
+        "backend/src/extraction-host.test.ts",
         "backend/src/owner-prepare.test.ts",
-        "docs/production-release.md"
+        "docs/production-release.md",
+        "processing/README.md"
       ],
       "next": "Await Sai re-review on PR #374 before pushing or merging feat/tilt-5-deg."
     }

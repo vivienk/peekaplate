@@ -19,10 +19,18 @@ import {
   PREPARED_BUNDLE_PATH,
   type PreparedStorage,
   prepareOwnerMenu,
+  readPreparedBundle,
   selectApprovedPortionSource,
 } from './owner-prepare';
 import { fetchPreparedMenu, listPreparedMenus } from './owner-publication';
-import { approveMenuRevision, PublicationCommandError, publishMenu } from './publication-command';
+import { readPublicMenu } from './public-menu';
+import {
+  approveMenuRevision,
+  PublicationCommandError,
+  publishMenu,
+  readDinerLink,
+} from './publication-command';
+import { resolveRestaurantLink } from './restaurant-link';
 
 const venue = '11111111-1111-4111-8111-111111111111';
 const origin = 'https://api.example.test';
@@ -764,6 +772,69 @@ describe('±5° tilt rollback proof (processor-only vs publication-level)', () =
       expect(result.status).toBe('needs_review');
       if (result.status !== 'needs_review') throw new Error('expected needs_review');
       expect(result.portion?.motion).toEqual({ max_yaw_degrees: 5, max_pitch_degrees: 5 });
+
+      // After replacing the container with a ±3° (unset or PEEKAPLATE_PORTION_TILT_DEGREES=3) runtime,
+      // a fresh preview for a new photo slot invokes the processor and produces a ±3° preview.
+      const freshPhotoId = '33333333-3333-4333-8333-333333333399';
+      const freshPhotoBytes = new TextEncoder().encode('fresh-photo-after-container-rollback');
+      const freshPhotoHash = digest(freshPhotoBytes);
+      const freshThreeDeg = makePortionFixture(3);
+      const freshPortion = { ...freshThreeDeg.privatePortion, dish_revision_id: freshPhotoId };
+      const freshLayers = Object.fromEntries(
+        freshPortion.layers.map((layer, index) => [
+          layer.url,
+          freshThreeDeg.layers[index]!.bytes.toString('base64'),
+        ]),
+      );
+      bucketValues.set('fresh-source', freshPhotoBytes);
+      const revertedFetch = vi.fn(async () =>
+        Response.json({
+          status: 'ready',
+          publication_eligible: false,
+          portion: freshPortion,
+          layers: freshLayers,
+        }),
+      );
+      vi.stubGlobal('fetch', revertedFetch);
+      const freshResult = await processPrivateDishPhoto({
+        env: {
+          PORTION_SERVICE_URL: 'https://portions.example.test/',
+          PORTION_SERVICE_SECRET: 'synthetic-secret',
+        } as never,
+        bucket: {
+          get: async (k: string) => {
+            const bytes = bucketValues.get(k);
+            return bytes
+              ? {
+                  etag: digest(bytes),
+                  size: bytes.byteLength,
+                  arrayBuffer: async () => Uint8Array.from(bytes).buffer,
+                }
+              : null;
+          },
+          put: async (k: string, value: string | ArrayBuffer | Uint8Array) => {
+            const bytes =
+              typeof value === 'string'
+                ? new TextEncoder().encode(value)
+                : value instanceof Uint8Array
+                  ? Uint8Array.from(value)
+                  : new Uint8Array(value);
+            bucketValues.set(k, bytes);
+            return { etag: digest(bytes) };
+          },
+          delete: vi.fn(),
+        } as never,
+        venueId: venue,
+        draftId,
+        photoId: freshPhotoId,
+        sourceKey: 'fresh-source',
+        sourceHash: freshPhotoHash,
+        sourceSize: freshPhotoBytes.byteLength,
+      });
+      expect(revertedFetch).toHaveBeenCalledTimes(1);
+      expect(freshResult.status).toBe('needs_review');
+      if (freshResult.status !== 'needs_review') throw new Error('expected needs_review');
+      expect(freshResult.portion?.motion).toEqual({ max_yaw_degrees: 3, max_pitch_degrees: 3 });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1237,6 +1308,52 @@ describe('±5° tilt rollback proof (processor-only vs publication-level)', () =
           state.restaurantLinks.set(String(params[1]), String(params[2]));
           return { rows: [{ slug: String(params[2]) }] };
         }
+        if (q.includes('SELECT link.slug FROM app_private.restaurant_menu_link link')) {
+          const menuIdArg = String(params[1]);
+          const pub = state.menuPublications.get(menuIdArg);
+          const slug = state.restaurantLinks.get(menuIdArg);
+          return { rows: pub?.status === 'published' && slug ? [{ slug }] : [] };
+        }
+        if (q.includes('SELECT * FROM app_private.resolve_restaurant_link($1)')) {
+          const slugArg = String(params[0]);
+          for (const [menuIdArg, slug] of state.restaurantLinks.entries()) {
+            const pub = state.menuPublications.get(menuIdArg);
+            if (slug === slugArg && pub?.status === 'published') {
+              return { rows: [{ venueId: pub.tenant_id, menuId: menuIdArg }] };
+            }
+          }
+          return { rows: [] };
+        }
+        if (q.includes('FROM app_private.menu_publication_current publication')) {
+          const menuIdArg = String(params[1]);
+          const pub = state.menuPublications.get(menuIdArg);
+          if (!pub || pub.tenant_id !== params[0] || pub.status !== 'published') {
+            return { rows: [] };
+          }
+          const approval = state.menuApprovals.get(pub.approval_id);
+          if (!approval) return { rows: [] };
+          const bundle = state.preparedMenus.get(`${menuIdArg}:${approval.menu_revision_id}`);
+          if (!bundle) return { rows: [] };
+          return {
+            rows: [
+              {
+                schemaVersion: 1,
+                venueId: pub.tenant_id,
+                menuId: pub.menu_id,
+                menuRevisionId: approval.menu_revision_id,
+                publicationId: pub.publication_id,
+                publicationHash: pub.publication_hash,
+                availabilityVersion: pub.availability_version,
+                tier: 'T0',
+                bundle: {
+                  url: bundle.bundle_url,
+                  contentHash: approval.content_hash,
+                  assetManifestHash: approval.asset_manifest_hash,
+                },
+              },
+            ],
+          };
+        }
         throw new Error(`Unhandled SQL in stateful test client: ${q}`);
       },
     } as unknown as Client;
@@ -1334,6 +1451,42 @@ describe('±5° tilt rollback proof (processor-only vs publication-level)', () =
       throw new Error('must read prepared menu from own bucket');
     }) as unknown as typeof fetch;
 
+    const { createApp } = await import('./index');
+    const publicApp = createApp({
+      verify: async () => actorId,
+      execute: vi.fn(),
+      resolveRestaurantLink: (slug) => resolveRestaurantLink(client, slug),
+      readPublicMenu: (v, m) => readPublicMenu(client, v, m),
+      issuePublicMenu: async (menu) => ({
+        ...menu,
+        menuToken: 'synthetic-menu-token',
+        tokenExpiresAt: '2026-12-21T00:00:00.000Z',
+      }),
+      readPreparedBundle: (v, m, r) => readPreparedBundle(client, storage, v, m, r),
+    });
+    const readPublishedViaPublicUrl = async (slug: string) => {
+      const resolvedRes = await publicApp.request(`/public/restaurants/${slug}`);
+      expect(resolvedRes.status).toBe(200);
+      const scope = (await resolvedRes.json()) as { venueId: string; menuId: string };
+      const menuRes = await publicApp.request(
+        `/public/venues/${scope.venueId}/menus/${scope.menuId}`,
+      );
+      expect(menuRes.status).toBe(200);
+      const envelope = (await menuRes.json()) as {
+        menuRevisionId: string;
+        bundle: { url: string; contentHash: string };
+      };
+      const bundlePath = new URL(envelope.bundle.url).pathname;
+      const bundleRes = await publicApp.request(bundlePath);
+      expect(bundleRes.status).toBe(200);
+      return {
+        scope,
+        envelope,
+        bundlePath,
+        bundle: await bundleRes.json(),
+      };
+    };
+
     // Step 1 (Publish ±5°): prepare -> approve -> publish -> fetch and verify ±5° motion & layer assets.
     const photo5Id = '33333333-3333-4333-8333-333333333351';
     const rev5Id = '44444444-4444-4444-8444-444444444451';
@@ -1388,6 +1541,12 @@ describe('±5° tilt rollback proof (processor-only vs publication-level)', () =
       expect(dish5.portion?.layers[index]?.sha256).toBe(layer.sha256);
     }
     expect(LegacyDevelopPublicMenuBundleSchema.safeParse(fetched5).success).toBe(false);
+    const dinerLink5 = await readDinerLink(client, actorId, venue, menu5.menuId);
+    expect(dinerLink5).toEqual({ path: '/diner/synthetic_cafe' });
+    const publicSlug = dinerLink5!.path.replace(/^\/diner\//, '');
+    const public5 = await readPublishedViaPublicUrl(publicSlug);
+    expect(public5.envelope.menuRevisionId).toBe(menu5.menuRevisionId);
+    expect(public5.bundle).toEqual(fetched5);
 
     // Step 2 (Processor-only rollback retains ±5°): re-preparing unchanged dish/photo reuses the ±5° bundle.
     const prep5Again = await prepareOwnerMenu(client, actorId, venue, origin, storage, approveNoop);
@@ -1480,6 +1639,12 @@ describe('±5° tilt rollback proof (processor-only vs publication-level)', () =
       assetUrl(origin, venue, photoOnlyId, slotPhotoOnly.photoHash),
     );
     expect(LegacyDevelopPublicMenuBundleSchema.safeParse(fetchedPhoto).success).toBe(true);
+    const dinerLinkPhoto = await readDinerLink(client, actorId, venue, menuPhoto.menuId);
+    expect(dinerLinkPhoto).toEqual(dinerLink5);
+    const publicPhoto = await readPublishedViaPublicUrl(publicSlug);
+    expect(publicPhoto.envelope.menuRevisionId).toBe(menuPhoto.menuRevisionId);
+    expect(publicPhoto.bundle).toEqual(fetchedPhoto);
+    expect((await publicApp.request(public5.bundlePath)).status).toBe(404);
 
     // Step 5 (Real rollback to ±3° publication): store approved 3° portion on a fresh verified dish photo revision -> prepare -> approve -> publish -> fetch.
     const photo3Id = '33333333-3333-4333-8333-333333333353';
@@ -1535,6 +1700,12 @@ describe('±5° tilt rollback proof (processor-only vs publication-level)', () =
       expect(dish3.portion?.layers[index]?.sha256).toBe(layer.sha256);
     }
     expect(LegacyDevelopPublicMenuBundleSchema.safeParse(fetched3).success).toBe(true);
+    const dinerLink3 = await readDinerLink(client, actorId, venue, menu3.menuId);
+    expect(dinerLink3).toEqual(dinerLink5);
+    const public3 = await readPublishedViaPublicUrl(publicSlug);
+    expect(public3.envelope.menuRevisionId).toBe(menu3.menuRevisionId);
+    expect(public3.bundle).toEqual(fetched3);
+    expect((await publicApp.request(public5.bundlePath)).status).toBe(404);
     expect(state.esEvents).toHaveLength(6);
   });
 });

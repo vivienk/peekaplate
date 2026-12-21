@@ -77,14 +77,16 @@ class PortionIngestionTests(unittest.TestCase):
                 altered.close()
         provider = Mock()
         provider.normalize.return_value = reference.read_bytes()
-        _, generated = self.ingest(normalize_angle=True, angle_provider=provider)
-        _, manual = self.ingest(normalize_angle=True, reference_path=reference, reference_photo_id=DISH)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('PEEKAPLATE_PORTION_TILT_DEGREES', None)
+            _, generated = self.ingest(normalize_angle=True, angle_provider=provider)
+            _, manual = self.ingest(normalize_angle=True, reference_path=reference, reference_photo_id=DISH)
         self.assertEqual(generated['status'], 'ready')
         self.assertEqual(manual['status'], 'ready')
-        self.assertEqual(generated['provenance']['recipe'], 'photo-to-portion-v6-45-degree-tilt-5deg')
-        self.assertEqual(manual['provenance']['recipe'], 'photo-to-portion-v5-35-degree-tilt-5deg')
-        self.assertEqual(generated['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
-        self.assertEqual(manual['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
+        self.assertEqual(generated['provenance']['recipe'], 'photo-to-portion-v6-45-degree')
+        self.assertEqual(manual['provenance']['recipe'], 'photo-to-portion-v5-35-degree')
+        self.assertEqual(generated['portion']['motion'], {'max_yaw_degrees': 3, 'max_pitch_degrees': 3})
+        self.assertEqual(manual['portion']['motion'], {'max_yaw_degrees': 3, 'max_pitch_degrees': 3})
         self.assertEqual(generated['portion']['layers'][0]['sha256'], manual['portion']['layers'][0]['sha256'])
         self.assertEqual(generated['portion']['layers'][1]['sha256'], manual['portion']['layers'][1]['sha256'])
         self.assertEqual(generated['portion']['composition']['normalization'], 'generated')
@@ -158,13 +160,15 @@ class PortionIngestionTests(unittest.TestCase):
             self.ingest()
 
     def test_tampered_motion_manifest_fails_integrity_check(self):
-        directory, _ = self.ingest()
-        manifest_path = directory / 'portion-ingestion.json'
-        tampered = json.loads(manifest_path.read_text())
-        tampered['portion']['motion'] = {'max_yaw_degrees': 3, 'max_pitch_degrees': 3}
-        manifest_path.write_text(json.dumps(tampered, indent=2) + '\n')
-        with self.assertRaises(ExtractionError):
-            self.ingest()
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('PEEKAPLATE_PORTION_TILT_DEGREES', None)
+            directory, _ = self.ingest()
+            manifest_path = directory / 'portion-ingestion.json'
+            tampered = json.loads(manifest_path.read_text())
+            tampered['portion']['motion'] = {'max_yaw_degrees': 5, 'max_pitch_degrees': 5}
+            manifest_path.write_text(json.dumps(tampered, indent=2) + '\n')
+            with self.assertRaises(ExtractionError):
+                self.ingest()
 
     def test_retained_three_degree_artifact_coexists_with_five_degree_retry(self):
         reference = self.root / 'reference-45.png'
@@ -272,35 +276,36 @@ class PortionIngestionTests(unittest.TestCase):
                     provider.normalize.return_value = reference_bytes
                     kwargs['angle_provider'] = provider
 
-                directory, result = ingest_dish_photo(
-                    input_path=self.source,
-                    dish_id=DISH,
-                    revision_id=REVISION,
-                    output_root=output_root,
-                    capture_evidence='Synthetic test photo',
-                    **kwargs,
-                )
-                self.assertEqual(result['status'], 'ready')
-                self.assertEqual(result['provenance']['recipe'], expected_recipe)
-                self.assertEqual(result['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
-                self.assertEqual({**result['provenance'], 'recipe': legacy_recipe}, legacy_identity)
-                self.assertNotEqual(result['asset_id'], legacy_asset_id)
-                self.assertNotEqual(directory, legacy_dir)
-                self.assertTrue(legacy_dir.is_dir())
-                self.assertTrue(directory.is_dir())
-                self.assertEqual(sorted(p.name for p in legacy_dir.iterdir()), sorted(legacy_files.keys()))
-                for fname, expected_bytes in legacy_files.items():
-                    self.assertEqual((legacy_dir / fname).read_bytes(), expected_bytes)
+                with patch.dict(os.environ, {'PEEKAPLATE_PORTION_TILT_DEGREES': '5'}, clear=False):
+                    directory, result = ingest_dish_photo(
+                        input_path=self.source,
+                        dish_id=DISH,
+                        revision_id=REVISION,
+                        output_root=output_root,
+                        capture_evidence='Synthetic test photo',
+                        **kwargs,
+                    )
+                    self.assertEqual(result['status'], 'ready')
+                    self.assertEqual(result['provenance']['recipe'], expected_recipe)
+                    self.assertEqual(result['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
+                    self.assertEqual({**result['provenance'], 'recipe': legacy_recipe}, legacy_identity)
+                    self.assertNotEqual(result['asset_id'], legacy_asset_id)
+                    self.assertNotEqual(directory, legacy_dir)
+                    self.assertTrue(legacy_dir.is_dir())
+                    self.assertTrue(directory.is_dir())
+                    self.assertEqual(sorted(p.name for p in legacy_dir.iterdir()), sorted(legacy_files.keys()))
+                    for fname, expected_bytes in legacy_files.items():
+                        self.assertEqual((legacy_dir / fname).read_bytes(), expected_bytes)
 
-                retry_dir, retry_result = ingest_dish_photo(
-                    input_path=self.source,
-                    dish_id=DISH,
-                    revision_id=REVISION,
-                    output_root=output_root,
-                    capture_evidence='Synthetic test photo',
-                    **kwargs,
-                )
-                self.assertEqual((retry_dir, retry_result), (directory, result))
+                    retry_dir, retry_result = ingest_dish_photo(
+                        input_path=self.source,
+                        dish_id=DISH,
+                        revision_id=REVISION,
+                        output_root=output_root,
+                        capture_evidence='Synthetic test photo',
+                        **kwargs,
+                    )
+                    self.assertEqual((retry_dir, retry_result), (directory, result))
 
     def test_tilt_env_switch_produces_unsuffixed_3deg_artifacts_and_fails_closed(self):
         reference = self.root / 'reference-env.png'
@@ -311,13 +316,24 @@ class PortionIngestionTests(unittest.TestCase):
             finally:
                 altered.close()
 
+        # Unset env defaults safely to 3° (unsuffixed recipe).
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('PEEKAPLATE_PORTION_TILT_DEGREES', None)
+            self.assertEqual(configured_tilt_degrees(), 3)
+            dir_unset, res_unset = self.ingest()
+            self.assertEqual(res_unset['status'], 'ready')
+            self.assertEqual(res_unset['provenance']['recipe'], 'photo-to-portion-v5-35-degree')
+            self.assertEqual(res_unset['portion']['motion'], {'max_yaw_degrees': 3, 'max_pitch_degrees': 3})
+            self.assertEqual(res_unset['asset_id'], asset_id_for(res_unset['provenance']))
+
         with patch.dict(os.environ, {'PEEKAPLATE_PORTION_TILT_DEGREES': '3'}, clear=False):
             self.assertEqual(configured_tilt_degrees(), 3)
             dir_35, res_35 = self.ingest()
             self.assertEqual(res_35['status'], 'ready')
             self.assertEqual(res_35['provenance']['recipe'], 'photo-to-portion-v5-35-degree')
             self.assertEqual(res_35['portion']['motion'], {'max_yaw_degrees': 3, 'max_pitch_degrees': 3})
-            self.assertEqual(res_35['asset_id'], asset_id_for(res_35['provenance']))
+            self.assertEqual(res_35['asset_id'], res_unset['asset_id'])
+            self.assertEqual(dir_35, dir_unset)
 
             provider = Mock()
             provider.normalize.return_value = reference.read_bytes()
@@ -335,6 +351,13 @@ class PortionIngestionTests(unittest.TestCase):
             self.assertEqual(res_5['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
             self.assertNotEqual(res_5['asset_id'], res_35['asset_id'])
             self.assertNotEqual(dir_5, dir_35)
+
+            provider5 = Mock()
+            provider5.normalize.return_value = reference.read_bytes()
+            _, res_45_5 = self.ingest(normalize_angle=True, angle_provider=provider5)
+            self.assertEqual(res_45_5['status'], 'ready')
+            self.assertEqual(res_45_5['provenance']['recipe'], 'photo-to-portion-v6-45-degree-tilt-5deg')
+            self.assertEqual(res_45_5['portion']['motion'], {'max_yaw_degrees': 5, 'max_pitch_degrees': 5})
 
         for invalid in ('', '0', '4', '6', ' 3 ', 'five'):
             with self.subTest(invalid=invalid):
