@@ -530,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "f6723aa4396af851e316cdb4557842a0d2b423512fbf6a2b3c42c052e0e54e51"
+      "sourceFingerprint": "8585191570bb3a4e964054b98b0e57e27567f1b598c520c78023935a743c60b3"
     },
     {
       "id": "backend",
@@ -839,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "3f8b06acbbd5222f414777d2459ac980fcebc72b226ba7d7a08cceb9a0adef8b"
+      "sourceFingerprint": "b14f54807263dedd456839e64d81392423d5256169b9bb7527e3e782ba8d8a46"
     },
     {
       "id": "database",
@@ -1388,7 +1388,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, executing, and submitted leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (refusing promotion if dispatching TTL expired, 202 on confirmed queued/executing/submitted, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, re-enters the claim loop on expiry CAS contention so live queued jobs are never ACKed unprocessed, transitions executing -> submitted via CAS immediately before invoking the processor/paid angle provider, retries active executing/submitted leases with remaining-lease delay, re-claims only expired pre-submission executing leases, and finalizes expired post-submission submitted leases as processing_interrupted without repeating paid work. readPortionState durably persists processing_interrupted via CAS on expired queued/dispatching/submitted markers and returns 503 instead of definitive failed if R2 cannot persist expiry. Console pollPortionReview forwards AbortSignal and 340s budget, reopen discovery is read-only without auto-clearing alternatePhoto, and Use generated 2.5D preview stays available for both unapproved and already-approved generated previews while alternatePhoto is saved.",
+      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, executing, and submitted leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (refusing promotion if dispatching TTL expired, 202 on confirmed queued/executing/submitted, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, re-enters the claim loop on expiry CAS contention so live queued jobs are never ACKed unprocessed, rechecks the execution lease immediately before the executing -> submitted CAS (routing expired pre-submission leases through reclaim/expiry without invoking the processor), persists a durable validated needs_review result keyed by (dispatch_id, execution_attempt) so redelivery or readPortionState recovers needs_review without repeating paid work even after lease expiry, retries active executing/submitted leases with remaining-lease delay, re-claims only expired pre-submission executing leases, and finalizes expired post-submission submitted leases as processing_interrupted when no durable result exists. readPortionState durably persists recovery or processing_interrupted via CAS on expired queued/dispatching/submitted markers and returns 503 instead of definitive failed if R2 cannot persist expiry. Console pollPortionReview and reopenAndPollPortionReview forward AbortSignal under one shared 340s deadline across discovery and polling (keeping a loaded saved alternate visible while continuing to poll an unresolved generated reference past transient 503s), reopen discovery is read-only without auto-clearing alternatePhoto, and Use generated 2.5D preview stays available for both unapproved and already-approved generated previews while alternatePhoto is saved.",
       "files": [
         "backend/src/index.ts",
         "backend/src/owner-menu-routes.ts",

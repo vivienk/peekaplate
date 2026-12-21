@@ -156,6 +156,104 @@ function remainingExecutionLeaseSeconds(progress: PortionProgress): number {
   return Math.max(1, Math.ceil(remainingMs / 1000));
 }
 
+function durableResultKey(
+  key: string,
+  progress: Pick<PortionProgress, 'dispatch_id' | 'execution_attempt'>,
+): string | null {
+  if (
+    !progress.execution_attempt ||
+    !Number.isInteger(progress.execution_attempt) ||
+    progress.execution_attempt < 1
+  ) {
+    return null;
+  }
+  if (progress.dispatch_id) {
+    if (!id.test(progress.dispatch_id)) return null;
+    return `${key}/results/${progress.dispatch_id}-${progress.execution_attempt}.json`;
+  }
+  return `${key}/results/attempt-${progress.execution_attempt}.json`;
+}
+
+async function readDurableValidatedResult(
+  bucket: Pick<Bucket, 'get'>,
+  key: string,
+  progress: PortionProgress,
+  composition?: PortionCompositionInput,
+): Promise<PrivatePreview | null> {
+  if (!bucket.get) return null;
+  const resultPath = durableResultKey(key, progress);
+  if (!resultPath) return null;
+  const item = await bucket.get(resultPath);
+  if (!item) return null;
+  const bytes = await item.arrayBuffer();
+  if (bytes.byteLength > 24_000) return null;
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+  if (!parsedJson || typeof parsedJson !== 'object') return null;
+  const record = parsedJson as PrivatePreview;
+  if (
+    record.status !== 'needs_review' ||
+    record.photo_sha256 !== progress.photo_sha256 ||
+    record.dish_id !== progress.dish_id ||
+    record.draft_revision_id !== progress.draft_revision_id ||
+    (progress.dispatch_id !== undefined && record.dispatch_id !== progress.dispatch_id) ||
+    (record.updated_at !== undefined && !Number.isFinite(Date.parse(record.updated_at))) ||
+    (record.accepted_at !== undefined && !Number.isFinite(Date.parse(record.accepted_at))) ||
+    !record.portion ||
+    typeof record.foreground_sha256 !== 'string' ||
+    typeof record.foreground_size !== 'number'
+  ) {
+    return null;
+  }
+  const parsedPortion = PublicPortionSchema.safeParse(record.portion);
+  if (
+    !parsedPortion.success ||
+    parsedPortion.data.dish_id !== record.dish_id ||
+    parsedPortion.data.dish_revision_id !== record.draft_revision_id ||
+    (parsedPortion.data.composition &&
+      parsedPortion.data.composition.source_sha256 !== record.photo_sha256)
+  ) {
+    return null;
+  }
+  if (composition) {
+    try {
+      checkReadyPortion(record, composition);
+    } catch {
+      return null;
+    }
+  }
+  let foregroundSha: string | null = null;
+  let foregroundSize: number | null = null;
+  for (const [index, layer] of parsedPortion.data.layers.entries()) {
+    const filename = portionLayerName(parsedPortion.data, index);
+    const layerObj = await bucket.get(`${key}/${filename}`);
+    let layerBytes: Uint8Array;
+    try {
+      layerBytes = await objectBytes(layerObj, layer.size_bytes, layer.sha256);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message === 'source_unavailable' || error.message === 'source_corrupt')
+      ) {
+        return null;
+      }
+      throw error;
+    }
+    if (layer.depth > 0) {
+      foregroundSha = hash(layerBytes);
+      foregroundSize = layerBytes.byteLength;
+    }
+  }
+  if (foregroundSha !== record.foreground_sha256 || foregroundSize !== record.foreground_size) {
+    return null;
+  }
+  return record;
+}
+
 export async function readPortionState(
   bucket: Pick<Bucket, 'get'> & Partial<Pick<Bucket, 'put'>>,
   key: string,
@@ -164,7 +262,16 @@ export async function readPortionState(
   const progress = slot?.value;
   if (!progress || progress.status !== 'processing' || processingActiveForCallers(progress))
     return progress ?? null;
-  const interrupted: PrivatePreview = {
+  let recovered: PrivatePreview | null = null;
+  if (progress.phase === 'submitted') {
+    try {
+      recovered = await readDurableValidatedResult(bucket, key, progress);
+    } catch (readError) {
+      const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+      throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+    }
+  }
+  const terminalRecord: PrivatePreview = recovered ?? {
     status: 'failed',
     photo_sha256: progress.photo_sha256,
     dish_id: progress.dish_id,
@@ -185,7 +292,7 @@ export async function readPortionState(
   ) {
     let finalized: Awaited<ReturnType<Bucket['put']>>;
     try {
-      finalized = await bucket.put(`${key}/record.json`, JSON.stringify(interrupted), {
+      finalized = await bucket.put(`${key}/record.json`, JSON.stringify(terminalRecord), {
         onlyIf: { etagMatches: slot.etag },
       });
     } catch (putError) {
@@ -200,7 +307,7 @@ export async function readPortionState(
       }
     }
   }
-  return interrupted;
+  return terminalRecord;
 }
 
 // At least 90s of busy backoff (±15% jitter so waiting callers spread out) inside the
@@ -717,6 +824,53 @@ export async function processPrivateDishPhoto(input: {
       }
       return { status: 'contended' };
     };
+    const recoverSubmittedResult = async (current: {
+      value: PortionProgress;
+      etag?: string;
+    }): Promise<
+      { status: 'none' } | { status: 'recovered'; record: PrivatePreview } | { status: 'contended' }
+    > => {
+      let recovered: PrivatePreview | null;
+      try {
+        recovered = await readDurableValidatedResult(bucket, key, current.value, composition);
+      } catch (readError) {
+        const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+      }
+      if (!recovered) return { status: 'none' };
+      if (!current.etag) {
+        throw new PortionProcessingError(
+          'storage_unavailable',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
+      try {
+        const promoted = await bucket.put(markerKey, JSON.stringify(recovered), {
+          onlyIf: { etagMatches: current.etag },
+        });
+        if (promoted !== null) return { status: 'recovered', record: checkReady(recovered) };
+        return { status: 'contended' };
+      } catch {
+        try {
+          const winner = (await readPreviewSlot(bucket, key))?.value;
+          if (winner?.status === 'needs_review') {
+            return { status: 'recovered', record: checkReady(winner) };
+          }
+        } catch {
+          // Retryable recovery error below.
+        }
+        throw new PortionProcessingError(
+          'needs_review_recovery_failed',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
+    };
     let claimedEtag: string | null = null;
     const maxClaimAttempts = 3;
     for (let claimAttempt = 0; claimAttempt < maxClaimAttempts; claimAttempt += 1) {
@@ -735,6 +889,12 @@ export async function processPrivateDishPhoto(input: {
       if (input.dispatchId) {
         if (current.value.dispatch_id !== input.dispatchId) return current.value;
         if (phase === 'submitted') {
+          const recovery = await recoverSubmittedResult({
+            value: current.value,
+            ...(current.etag !== undefined ? { etag: current.etag } : {}),
+          });
+          if (recovery.status === 'recovered') return recovery.record;
+          if (recovery.status === 'contended') continue;
           if (processingFresh(current.value)) {
             return throwActiveLeaseRetry(current.value);
           }
@@ -773,6 +933,12 @@ export async function processPrivateDishPhoto(input: {
         }
       } else if (input.claimEtag) {
         if (phase === 'submitted') {
+          const recovery = await recoverSubmittedResult({
+            value: current.value,
+            ...(current.etag !== undefined ? { etag: current.etag } : {}),
+          });
+          if (recovery.status === 'recovered') return recovery.record;
+          if (recovery.status === 'contended') continue;
           if (processingFresh(current.value)) {
             return throwActiveLeaseRetry(current.value);
           }
@@ -931,8 +1097,11 @@ export async function processPrivateDishPhoto(input: {
   try {
     return await generate();
   } catch (error) {
-    if (error instanceof PortionProcessingError && error.message === 'needs_review_write_failed') {
-      // Never overwrite a completed preview with terminal failed when R2 transiently fails.
+    if (
+      error instanceof PortionProcessingError &&
+      (error.message === 'needs_review_write_failed' || error.message === 'execution_lease_expired')
+    ) {
+      // Never overwrite a completed preview or a reclaimable expired lease with terminal failed.
       throw error;
     }
     const failure = failureFor(error, stage, controller.signal.aborted);
@@ -1000,7 +1169,7 @@ export async function processPrivateDishPhoto(input: {
     throw failure;
   }
 
-  async function generate(): Promise<PrivatePreview> {
+  async function generate(): Promise<PrivatePreview | PortionProgress> {
     const dedicated =
       env.PORTION_SERVICE_URL !== undefined || env.PORTION_SERVICE_SECRET !== undefined;
     const serviceUrl = dedicated ? env.PORTION_SERVICE_URL : env.EXTRACTION_SERVICE_URL;
@@ -1045,6 +1214,53 @@ export async function processPrivateDishPhoto(input: {
       : photo;
     stage = 'storage';
     if (isQueuedExecution && claimedProgress) {
+      if (!processingFresh(claimedProgress)) {
+        if (executingRecoverable(claimedProgress)) {
+          throw new PortionProcessingError(
+            'execution_lease_expired',
+            'service_unavailable',
+            'storage',
+            undefined,
+            true,
+          );
+        }
+        const interrupted: PrivatePreview = {
+          status: 'failed',
+          ...identity,
+          ...(activeDispatchId ? { dispatch_id: activeDispatchId } : {}),
+          ...(acceptedAt ? { accepted_at: acceptedAt } : {}),
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        };
+        let finalized: Awaited<ReturnType<Bucket['put']>>;
+        try {
+          finalized = await finish(JSON.stringify(interrupted));
+        } catch {
+          throw new PortionProcessingError(
+            'execution_lease_expired',
+            'service_unavailable',
+            'storage',
+            undefined,
+            true,
+          );
+        }
+        if (finalized !== null) return interrupted;
+        let winner: PrivatePreview | PortionProgress | undefined;
+        try {
+          winner = (await readPreviewSlot(bucket, key))?.value;
+        } catch {
+          throw new PortionProcessingError(
+            'execution_lease_expired',
+            'service_unavailable',
+            'storage',
+            undefined,
+            true,
+          );
+        }
+        if (winner?.status === 'needs_review') return checkReady(winner);
+        return winner ?? interrupted;
+      }
       // Durably mark submission before invoking the processor/paid angle provider so
       // post-submission crashes or terminal-write outages never re-invoke paid work.
       const submitted: PortionProgress = {
@@ -1250,6 +1466,23 @@ export async function processPrivateDishPhoto(input: {
     const serialized = JSON.stringify(record);
     if (new TextEncoder().encode(serialized).byteLength > 24_000) throw new Error('invalid_record');
     if (record.status === 'needs_review') {
+      let durableResultPersisted = false;
+      if (isQueuedExecution && claimedProgress) {
+        const resultPath = durableResultKey(key, claimedProgress);
+        if (resultPath) {
+          for (let resultAttempt = 0; resultAttempt < 3; resultAttempt += 1) {
+            try {
+              await bucket.put(resultPath, serialized, {
+                httpMetadata: { contentType: 'application/json' },
+              });
+              durableResultPersisted = true;
+              break;
+            } catch {
+              // Bounded best-effort persistence before attempting record.json promotion.
+            }
+          }
+        }
+      }
       let needsReviewWriteError: unknown = null;
       for (let writeAttempt = 0; writeAttempt < 3; writeAttempt += 1) {
         try {
@@ -1316,9 +1549,11 @@ export async function processPrivateDishPhoto(input: {
           'storage',
           undefined,
           true,
-          claimedProgress
-            ? remainingExecutionLeaseSeconds(claimedProgress)
-            : Math.ceil(PENDING_PORTION_TTL_MS / 1000),
+          durableResultPersisted
+            ? 5
+            : claimedProgress
+              ? remainingExecutionLeaseSeconds(claimedProgress)
+              : Math.ceil(PENDING_PORTION_TTL_MS / 1000),
         );
       }
     } else if ((await finish(serialized)) === null) {

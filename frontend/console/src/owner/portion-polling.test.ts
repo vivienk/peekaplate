@@ -4,6 +4,7 @@ import {
   PORTION_POLL_INTERVAL_MS,
   PORTION_POLL_LIMIT_MS,
   pollPortionReview,
+  reopenAndPollPortionReview,
   resolveReopenedPortionRead,
 } from './OwnerMenuWorkspace';
 
@@ -486,6 +487,7 @@ describe('portion 202 acceptance and polling', () => {
     expect(alternateFallback).toEqual({
       first: { status: 'needs_review', reviewToken: ALT_TOKEN },
       automaticReference: false,
+      unresolvedGenerated: true,
     });
 
     // Alternate read fails, generated succeeds -> returns generated.
@@ -650,5 +652,91 @@ describe('portion 202 acceptance and polling', () => {
     controller.abort();
     await expect(abortPending).rejects.toMatchObject({ code: 'aborted' });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps saved alternate visible through 3 transient 503s and switches on the 4th generated GET within one shared 340s deadline', async () => {
+    vi.useFakeTimers();
+    const ALT_TOKEN = 'a'.repeat(64);
+    const GEN_TOKEN = 'e'.repeat(64);
+    const startMs = Date.now();
+
+    let generatedCalls = 0;
+    let alternateCalls = 0;
+    const observedTimeouts: number[] = [];
+    const resolvedHistory: Array<{
+      status: string;
+      reviewToken?: string | null;
+      automaticReference: boolean;
+    }> = [];
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing' | 'failed';
+      reviewToken: string;
+      updatedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onResolved: (result, automaticReference) => {
+        if (result) {
+          resolvedHistory.push({
+            status: result.status,
+            reviewToken: result.reviewToken,
+            automaticReference,
+          });
+        }
+      },
+      read: async (automaticReference, options) => {
+        observedTimeouts.push(options.timeoutMs);
+        if (!automaticReference) {
+          alternateCalls += 1;
+          return {
+            status: 'needs_review' as const,
+            reviewToken: ALT_TOKEN,
+            updatedAt: '2026-12-17T09:00:00.000Z',
+          };
+        }
+        generatedCalls += 1;
+        if (generatedCalls <= 3) {
+          throw new OwnerMenuApiError(503, 'service_unavailable');
+        }
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          updatedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+
+    // Discovery exhausts 3 generated GETs (1 initial + 2 retries: 250ms + 500ms) while alternate resolves.
+    await vi.advanceTimersByTimeAsync(750);
+    expect(alternateCalls).toBe(1);
+    expect(generatedCalls).toBe(3);
+    // Saved alternate is already visible while the unresolved generated reference keeps polling.
+    expect(resolvedHistory).toEqual([
+      { status: 'needs_review', reviewToken: ALT_TOKEN, automaticReference: false },
+    ]);
+
+    // Next poll interval issues the 4th generated GET under the same 340s deadline and finds the newer result.
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    const finalResult = await pending;
+    expect(generatedCalls).toBe(4);
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        updatedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolvedHistory).toEqual([
+      { status: 'needs_review', reviewToken: ALT_TOKEN, automaticReference: false },
+      { status: 'needs_review', reviewToken: GEN_TOKEN, automaticReference: true },
+    ]);
+    // The 4th GET timeout reflects elapsed discovery + poll wait within one shared 340s deadline.
+    const elapsedMs = Date.now() - startMs;
+    expect(elapsedMs).toBe(750 + PORTION_POLL_INTERVAL_MS);
+    expect(observedTimeouts[observedTimeouts.length - 1]).toBe(PORTION_POLL_LIMIT_MS - elapsedMs);
   });
 });

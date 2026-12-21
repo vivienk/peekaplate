@@ -174,6 +174,26 @@ function portionOrderTimestamp(record: ReopenedPortionCandidate | null | undefin
   return raw ? Date.parse(raw) : Number.NaN;
 }
 
+function isTransientPortionReadError(error: unknown): boolean {
+  return error instanceof OwnerMenuApiError && error.status === 503 && !error.failureReason;
+}
+
+function isGeneratedPortionNewer(
+  generated: ReopenedPortionCandidate,
+  alternate: ReopenedPortionCandidate | null,
+): boolean {
+  if (!alternate) return true;
+  const generatedTs = portionOrderTimestamp(generated);
+  const alternateTs = portionOrderTimestamp(alternate);
+  const hasBothTimestamps = Number.isFinite(generatedTs) && Number.isFinite(alternateTs);
+  return hasBothTimestamps
+    ? generatedTs !== alternateTs
+      ? generatedTs > alternateTs
+      : generated.status === 'processing' && alternate.status !== 'processing'
+    : (generated.status === 'processing' && alternate.status !== 'processing') ||
+        (Number.isFinite(generatedTs) && !Number.isFinite(alternateTs));
+}
+
 function waitForReopenRetry(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(new OwnerMenuApiError(0, 'aborted'));
@@ -191,6 +211,21 @@ function waitForReopenRetry(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function sleepAbortable(waitMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, waitMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function resolveReopenedPortionRead<T extends ReopenedPortionCandidate | null>({
   savedAlternate,
   formAlternateCleared,
@@ -198,32 +233,48 @@ export async function resolveReopenedPortionRead<T extends ReopenedPortionCandid
   signal,
   maxRetries = 2,
   retryDelayMs = 250,
+  deadline,
+  limitMs = PORTION_POLL_LIMIT_MS,
+  now = Date.now,
 }: {
   savedAlternate: boolean;
   formAlternateCleared: boolean;
-  read: (automaticReference: boolean) => Promise<T>;
+  read: (
+    automaticReference: boolean,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ) => Promise<T>;
   signal?: AbortSignal;
   maxRetries?: number;
   retryDelayMs?: number;
-}): Promise<{ first: T; automaticReference: boolean }> {
+  deadline?: number;
+  limitMs?: number;
+  now?: () => number;
+}): Promise<{ first: T; automaticReference: boolean; unresolvedGenerated?: true }> {
+  const effectiveDeadline = deadline ?? now() + limitMs;
   const readWithRetry = async (automaticReference: boolean): Promise<T> => {
     for (let attempt = 0; ; attempt += 1) {
       if (signal?.aborted) {
         throw new OwnerMenuApiError(0, 'aborted');
       }
+      const remaining = effectiveDeadline - now();
+      if (remaining <= 0) {
+        throw new OwnerMenuApiError(0, 'timeout');
+      }
       try {
-        return await read(automaticReference);
+        return await read(automaticReference, {
+          ...(signal ? { signal } : {}),
+          timeoutMs: remaining,
+        });
       } catch (error) {
         if (signal?.aborted) {
           throw new OwnerMenuApiError(0, 'aborted');
         }
-        if (
-          attempt < maxRetries &&
-          error instanceof OwnerMenuApiError &&
-          error.status === 503 &&
-          !error.failureReason
-        ) {
-          await waitForReopenRetry(retryDelayMs * (attempt + 1), signal);
+        if (attempt < maxRetries && isTransientPortionReadError(error)) {
+          const waitRemaining = effectiveDeadline - now();
+          if (waitRemaining <= 0) {
+            throw error;
+          }
+          await waitForReopenRetry(Math.min(retryDelayMs * (attempt + 1), waitRemaining), signal);
           continue;
         }
         throw error;
@@ -249,24 +300,17 @@ export async function resolveReopenedPortionRead<T extends ReopenedPortionCandid
     if (alternateResult.status === 'rejected' && !generated) {
       throw alternateResult.reason;
     }
-    if (generated) {
-      if (!alternate) {
-        return { first: generated, automaticReference: true };
-      }
-      const generatedTs = portionOrderTimestamp(generated);
-      const alternateTs = portionOrderTimestamp(alternate);
-      const hasBothTimestamps = Number.isFinite(generatedTs) && Number.isFinite(alternateTs);
-      const generatedIsNewer = hasBothTimestamps
-        ? generatedTs !== alternateTs
-          ? generatedTs > alternateTs
-          : generated.status === 'processing' && alternate.status !== 'processing'
-        : (generated.status === 'processing' && alternate.status !== 'processing') ||
-          (Number.isFinite(generatedTs) && !Number.isFinite(alternateTs));
-      if (generatedIsNewer) {
-        return { first: generated, automaticReference: true };
-      }
+    if (generated && isGeneratedPortionNewer(generated, alternate)) {
+      return { first: generated, automaticReference: true };
     }
-    return { first: alternate as T, automaticReference: false };
+    return {
+      first: alternate as T,
+      automaticReference: false,
+      ...(generatedResult.status === 'rejected' &&
+      isTransientPortionReadError(generatedResult.reason)
+        ? { unresolvedGenerated: true as const }
+        : {}),
+    };
   }
   return { first: await readWithRetry(false), automaticReference: false };
 }
@@ -278,6 +322,7 @@ export async function pollPortionReview<T extends { status: string } | null>({
   signal,
   intervalMs = PORTION_POLL_INTERVAL_MS,
   limitMs = PORTION_POLL_LIMIT_MS,
+  deadline,
   now = Date.now,
 }: {
   first?: T | undefined;
@@ -286,26 +331,15 @@ export async function pollPortionReview<T extends { status: string } | null>({
   signal: AbortSignal;
   intervalMs?: number;
   limitMs?: number;
+  deadline?: number;
   now?: () => number;
 }): Promise<T> {
-  const deadline = now() + limitMs;
-  const sleep = (waitMs: number) =>
-    new Promise<void>((resolve) => {
-      const onAbort = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        signal.removeEventListener('abort', onAbort);
-        resolve();
-      }, waitMs);
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
+  const effectiveDeadline = deadline ?? now() + limitMs;
   let result: T;
   if (first === undefined) {
     let initial: T;
     for (;;) {
-      const initialBudget = deadline - now();
+      const initialBudget = effectiveDeadline - now();
       if (signal.aborted || initialBudget <= 0) return null as T;
       try {
         initial = await read({ signal, timeoutMs: initialBudget });
@@ -315,14 +349,14 @@ export async function pollPortionReview<T extends { status: string } | null>({
         if (
           error instanceof OwnerMenuApiError &&
           error.code === 'timeout' &&
-          deadline - now() <= 0
+          effectiveDeadline - now() <= 0
         ) {
           return null as T;
         }
-        if (error instanceof OwnerMenuApiError && error.status === 503 && !error.failureReason) {
-          const remaining = deadline - now();
+        if (isTransientPortionReadError(error)) {
+          const remaining = effectiveDeadline - now();
           if (remaining <= 0) throw error;
-          await sleep(Math.min(intervalMs, remaining));
+          await sleepAbortable(Math.min(intervalMs, remaining), signal);
           if (signal.aborted) return null as T;
           continue;
         }
@@ -336,26 +370,140 @@ export async function pollPortionReview<T extends { status: string } | null>({
   while (result?.status === 'processing') {
     if (signal.aborted) return result;
     onProcessing?.();
-    const remaining = deadline - now();
+    const remaining = effectiveDeadline - now();
     if (remaining <= 0) return result;
-    await sleep(Math.min(intervalMs, remaining));
+    await sleepAbortable(Math.min(intervalMs, remaining), signal);
     if (signal.aborted) return result;
-    const readBudget = deadline - now();
+    const readBudget = effectiveDeadline - now();
     if (readBudget <= 0) return result;
     try {
       result = await read({ signal, timeoutMs: readBudget });
     } catch (error) {
       if (signal.aborted) return result;
-      if (error instanceof OwnerMenuApiError && error.code === 'timeout' && deadline - now() <= 0) {
+      if (
+        error instanceof OwnerMenuApiError &&
+        error.code === 'timeout' &&
+        effectiveDeadline - now() <= 0
+      ) {
         return result;
       }
-      if (error instanceof OwnerMenuApiError && error.status === 503 && !error.failureReason) {
+      if (isTransientPortionReadError(error)) {
         continue;
       }
       throw error;
     }
   }
   return result;
+}
+
+export async function reopenAndPollPortionReview<T extends ReopenedPortionCandidate | null>({
+  savedAlternate,
+  formAlternateCleared,
+  read,
+  onResolved,
+  onProcessing,
+  signal,
+  intervalMs = PORTION_POLL_INTERVAL_MS,
+  limitMs = PORTION_POLL_LIMIT_MS,
+  maxRetries = 2,
+  retryDelayMs = 250,
+  now = Date.now,
+}: {
+  savedAlternate: boolean;
+  formAlternateCleared: boolean;
+  read: (
+    automaticReference: boolean,
+    options: { signal: AbortSignal; timeoutMs: number },
+  ) => Promise<T>;
+  onResolved?: (result: T, automaticReference: boolean) => void | Promise<void>;
+  onProcessing?: (automaticReference: boolean) => void;
+  signal: AbortSignal;
+  intervalMs?: number;
+  limitMs?: number;
+  maxRetries?: number;
+  retryDelayMs?: number;
+  now?: () => number;
+}): Promise<{ result: T; automaticReference: boolean }> {
+  const deadline = now() + limitMs;
+  const discovery = await resolveReopenedPortionRead({
+    savedAlternate,
+    formAlternateCleared,
+    signal,
+    maxRetries,
+    retryDelayMs,
+    deadline,
+    now,
+    read: (automaticReference, options) =>
+      read(automaticReference, {
+        signal,
+        timeoutMs: options?.timeoutMs ?? Math.max(1, deadline - now()),
+      }),
+  });
+  const primaryResult = await pollPortionReview({
+    first: discovery.first,
+    read: (pollOptions) => read(discovery.automaticReference, pollOptions),
+    onProcessing: () => onProcessing?.(discovery.automaticReference),
+    signal,
+    intervalMs,
+    deadline,
+    now,
+  });
+  await onResolved?.(primaryResult, discovery.automaticReference);
+  if (!discovery.unresolvedGenerated || signal.aborted) {
+    return { result: primaryResult, automaticReference: discovery.automaticReference };
+  }
+  // Keep the saved alternate visible while continuing to poll the unresolved generated
+  // reference within the same shared 340-second deadline.
+  let generated: T | null = null;
+  for (;;) {
+    if (signal.aborted) return { result: primaryResult, automaticReference: false };
+    const remaining = deadline - now();
+    if (remaining <= 0) return { result: primaryResult, automaticReference: false };
+    await sleepAbortable(Math.min(intervalMs, remaining), signal);
+    if (signal.aborted) return { result: primaryResult, automaticReference: false };
+    const readBudget = deadline - now();
+    if (readBudget <= 0) return { result: primaryResult, automaticReference: false };
+    try {
+      generated = await read(true, { signal, timeoutMs: readBudget });
+      break;
+    } catch (error) {
+      if (signal.aborted) return { result: primaryResult, automaticReference: false };
+      if (error instanceof OwnerMenuApiError && error.code === 'timeout' && deadline - now() <= 0) {
+        return { result: primaryResult, automaticReference: false };
+      }
+      if (isTransientPortionReadError(error)) {
+        continue;
+      }
+      return { result: primaryResult, automaticReference: false };
+    }
+  }
+  if (!generated || !isGeneratedPortionNewer(generated, primaryResult)) {
+    return { result: primaryResult, automaticReference: false };
+  }
+  let finalGenerated: T = generated;
+  if (generated.status === 'processing') {
+    try {
+      finalGenerated = await pollPortionReview({
+        first: generated,
+        read: (pollOptions) => read(true, pollOptions),
+        signal,
+        intervalMs,
+        deadline,
+        now,
+      });
+    } catch {
+      return { result: primaryResult, automaticReference: false };
+    }
+    if (
+      !finalGenerated ||
+      finalGenerated.status === 'processing' ||
+      !isGeneratedPortionNewer(finalGenerated, primaryResult)
+    ) {
+      return { result: primaryResult, automaticReference: false };
+    }
+  }
+  await onResolved?.(finalGenerated, true);
+  return { result: finalGenerated, automaticReference: true };
 }
 
 export function OwnerMenuWorkspace({
@@ -823,6 +971,61 @@ export function OwnerMenuWorkspace({
       );
     type Result = Awaited<ReturnType<typeof readWithReference>>;
     // A run may outlive this request or page (reload, another tab): follow the saved state.
+    const applyPortionResult = async (result: Result, useAutomaticReference: boolean) => {
+      if (disposed || !current(active)) return;
+      activeAutomaticReference = useAutomaticReference;
+      if (!result) {
+        setPortionReview(undefined);
+        return;
+      }
+      operation = 'load';
+      if (result.status === 'processing') {
+        setPortionReview({
+          status: 'unavailable',
+          automaticReference: useAutomaticReference,
+          message:
+            '2.5D generation is still running. Reopen this dish in a few minutes to see the preview.',
+        });
+        return;
+      }
+      if (result.status === 'failed') {
+        setPortionReview({
+          status: 'failed',
+          automaticReference: useAutomaticReference,
+          message: portionProcessingFailureMessage(result.failureReason),
+        });
+        return;
+      }
+      if (!result.reviewToken) throw new Error('portion_review_unavailable');
+      const blob = await active.client.readDraftPortionImage(
+        venueId,
+        draftId,
+        photoId,
+        result.reviewToken,
+        useAutomaticReference,
+      );
+      const surface = result.hasRelief
+        ? await active.client.readDraftPortionSurface(
+            venueId,
+            draftId,
+            photoId,
+            result.reviewToken,
+            useAutomaticReference,
+          )
+        : undefined;
+      if (disposed || !current(active)) return;
+      const nextPreviewUrl = URL.createObjectURL(blob);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = nextPreviewUrl;
+      setPortionReview({
+        status: 'needs_review',
+        previewUrl: nextPreviewUrl,
+        ...(surface ? { surface } : {}),
+        approved: result.approved,
+        reviewToken: result.reviewToken,
+        automaticReference: useAutomaticReference,
+      });
+    };
     const follow = (
       first?: Result,
       useAutomaticReference = activeAutomaticReference,
@@ -840,92 +1043,50 @@ export function OwnerMenuWorkspace({
         signal: pollController.signal,
       });
     const request = generate
-      ? active.client.generateDraftPortion(venueId, draftId, photoId).then(
-          (result) => follow(result, true),
-          (reason: unknown) => {
-            // The server persisted a reason; anything else may still be running or saved.
-            if (
-              reason instanceof OwnerMenuApiError &&
-              !reason.failureReason &&
-              reason.isRetryable &&
-              !disposed
-            )
-              return follow(undefined, true);
-            throw reason;
-          },
-        )
-      : resolveReopenedPortionRead({
+      ? active.client
+          .generateDraftPortion(venueId, draftId, photoId)
+          .then(
+            (result) => follow(result, true),
+            (reason: unknown) => {
+              // The server persisted a reason; anything else may still be running or saved.
+              if (
+                reason instanceof OwnerMenuApiError &&
+                !reason.failureReason &&
+                reason.isRetryable &&
+                !disposed
+              )
+                return follow(undefined, true);
+              throw reason;
+            },
+          )
+          .then((result) => applyPortionResult(result, true))
+      : reopenAndPollPortionReview({
           savedAlternate,
           formAlternateCleared,
           signal: pollController.signal,
-          read: (useAutomaticReference) =>
-            readWithReference(useAutomaticReference, { signal: pollController.signal }),
-        }).then(({ first, automaticReference }) => {
-          activeAutomaticReference = automaticReference;
-          return follow(first, automaticReference);
+          read: (useAutomaticReference, options) =>
+            readWithReference(useAutomaticReference, options),
+          onProcessing: (useAutomaticReference) => {
+            if (!disposed) {
+              activeAutomaticReference = useAutomaticReference;
+              setPortionReview({
+                status: 'processing',
+                automaticReference: useAutomaticReference,
+              });
+            }
+          },
+          onResolved: (result, useAutomaticReference) =>
+            applyPortionResult(result, useAutomaticReference),
         });
-    void request
-      .then(async (result) => {
-        if (disposed || !current(active)) return;
-        if (!result) {
-          setPortionReview(undefined);
-          return;
-        }
-        operation = 'load';
-        if (result.status === 'processing') {
-          setPortionReview({
-            status: 'unavailable',
-            automaticReference: activeAutomaticReference,
-            message:
-              '2.5D generation is still running. Reopen this dish in a few minutes to see the preview.',
-          });
-          return;
-        }
-        if (result.status === 'failed') {
-          setPortionReview({
-            status: 'failed',
-            automaticReference: activeAutomaticReference,
-            message: portionProcessingFailureMessage(result.failureReason),
-          });
-          return;
-        }
-        if (!result.reviewToken) throw new Error('portion_review_unavailable');
-        const blob = await active.client.readDraftPortionImage(
-          venueId,
-          draftId,
-          photoId,
-          result.reviewToken,
-          activeAutomaticReference,
+    void request.catch((reason: unknown) => {
+      if (!disposed && current(active)) {
+        setPortionReview(
+          reason instanceof OwnerMenuApiError && reason.failureReason
+            ? { status: 'failed', message: portionProcessingFailureMessage(reason.failureReason) }
+            : { status: 'unavailable', message: portionFailureMessage(reason, operation) },
         );
-        const surface = result.hasRelief
-          ? await active.client.readDraftPortionSurface(
-              venueId,
-              draftId,
-              photoId,
-              result.reviewToken,
-              activeAutomaticReference,
-            )
-          : undefined;
-        if (disposed || !current(active)) return;
-        previewUrl = URL.createObjectURL(blob);
-        setPortionReview({
-          status: 'needs_review',
-          previewUrl,
-          ...(surface ? { surface } : {}),
-          approved: result.approved,
-          reviewToken: result.reviewToken,
-          automaticReference: activeAutomaticReference,
-        });
-      })
-      .catch((reason: unknown) => {
-        if (!disposed && current(active)) {
-          setPortionReview(
-            reason instanceof OwnerMenuApiError && reason.failureReason
-              ? { status: 'failed', message: portionProcessingFailureMessage(reason.failureReason) }
-              : { status: 'unavailable', message: portionFailureMessage(reason, operation) },
-          );
-        }
-      });
+      }
+    });
     return () => {
       disposed = true;
       pollController.abort();

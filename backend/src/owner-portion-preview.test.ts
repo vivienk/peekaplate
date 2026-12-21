@@ -2767,4 +2767,255 @@ describe('portion background queue', () => {
       });
     },
   );
+
+  it('recovers a durable validated needs_review result on redelivery without repeating paid processing even after lease expiry', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const slotKey = `${baseKey}/record.json`;
+
+    for (const expireLeaseBeforeRedelivery of [false, true]) {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const queued: PortionQueueMessage[] = [];
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      base.env.PORTION_QUEUE = {
+        send: vi.fn(async (message: PortionQueueMessage) => {
+          queued.push(message);
+        }),
+      };
+      const fetcher = vi.fn(async () => Response.json(readyPayload()));
+      vi.stubGlobal('fetch', fetcher);
+
+      const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+      expect(postRes.status).toBe(202);
+      expect(queued).toHaveLength(1);
+
+      const originalPut = base.bucket.put;
+      let blockNeedsReviewRecordWrites = true;
+      let needsReviewWriteFailures = 0;
+      base.bucket.put = vi.fn(async (key, value, options) => {
+        if (
+          blockNeedsReviewRecordWrites &&
+          key === slotKey &&
+          typeof value === 'string' &&
+          value.includes('"status":"needs_review"')
+        ) {
+          needsReviewWriteFailures += 1;
+          throw new Error('r2_needs_review_outage');
+        }
+        return originalPut(key, value, options);
+      });
+
+      const worker = createWorker();
+      const ack1 = vi.fn();
+      const retry1 = vi.fn();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+          },
+          base.env,
+        );
+      } finally {
+        errorSpy.mockRestore();
+      }
+
+      expect(needsReviewWriteFailures).toBe(3);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(ack1).not.toHaveBeenCalled();
+      expect(retry1).toHaveBeenCalledWith({ delaySeconds: 5 });
+
+      // End the R2 outage and optionally advance past the full execution lease TTL.
+      blockNeedsReviewRecordWrites = false;
+      if (expireLeaseBeforeRedelivery) {
+        await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+      }
+
+      const ack2 = vi.fn();
+      const retry2 = vi.fn();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      );
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(ack2).toHaveBeenCalledTimes(1);
+      expect(retry2).not.toHaveBeenCalled();
+      expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        foreground_sha256: fgHash,
+        dispatch_id: queued[0]!.dispatchId,
+      });
+    }
+  });
+
+  it('rechecks execution lease before executing -> submitted CAS after a slow source read with no competing worker', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const slotKey = `${baseKey}/record.json`;
+
+    // (a) Slow source read expires execution lease within recovery window (no competing worker):
+    // do NOT invoke processor; route through reclaim so redelivery completes cleanly.
+    const base1 = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued1: PortionQueueMessage[] = [];
+    base1.env.INGESTION_REPORTS_BUCKET = base1.bucket;
+    base1.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued1.push(message);
+      }),
+    };
+    const fetcher1 = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher1);
+
+    expect(
+      (await app.request(url, { method: 'POST', headers }, base1.env as Bindings)).status,
+    ).toBe(202);
+    expect(queued1).toHaveLength(1);
+
+    const originalGet1 = base1.bucket.get!;
+    let delayFirstSourceRead = true;
+    let releaseSourceRead!: () => void;
+    let sourceReadPaused!: () => void;
+    const sourceReadPausedPromise = new Promise<void>((resolve) => {
+      sourceReadPaused = resolve;
+    });
+    base1.bucket.get = vi.fn(async (key: string) => {
+      if (delayFirstSourceRead && key === queued1[0]!.sourceKey) {
+        delayFirstSourceRead = false;
+        sourceReadPaused();
+        await new Promise<void>((resolve) => {
+          releaseSourceRead = resolve;
+        });
+      }
+      return originalGet1(key);
+    });
+
+    const worker = createWorker();
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const run1 = worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued1[0]!, ack: ack1, retry: retry1 }],
+        },
+        base1.env,
+      );
+      await sourceReadPausedPromise;
+      await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+      releaseSourceRead();
+      await run1;
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(fetcher1).not.toHaveBeenCalled();
+    expect(ack1).not.toHaveBeenCalled();
+    expect(retry1).toHaveBeenCalledTimes(1);
+    const midSlot = JSON.parse(
+      new TextDecoder().decode(await (await originalGet1(slotKey))!.arrayBuffer()),
+    );
+    expect(midSlot).toMatchObject({
+      status: 'processing',
+      phase: 'executing',
+      execution_attempt: 1,
+      dispatch_id: queued1[0]!.dispatchId,
+    });
+
+    // Redelivery reclaims the expired executing lease, invokes processor once, and finishes.
+    const ack1Reclaim = vi.fn();
+    const retry1Reclaim = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued1[0]!, ack: ack1Reclaim, retry: retry1Reclaim }],
+      },
+      base1.env,
+    );
+    expect(fetcher1).toHaveBeenCalledTimes(1);
+    expect(ack1Reclaim).toHaveBeenCalledTimes(1);
+    expect(retry1Reclaim).not.toHaveBeenCalled();
+    expect(await readPortionState(base1.bucket, baseKey)).toMatchObject({
+      status: 'needs_review',
+      foreground_sha256: fgHash,
+    });
+
+    // (b) Slow source read exceeds both execution lease and recovery window (no competing worker):
+    // do NOT invoke processor; finalize as processing_interrupted and ack.
+    const base2 = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued2: PortionQueueMessage[] = [];
+    base2.env.INGESTION_REPORTS_BUCKET = base2.bucket;
+    base2.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued2.push(message);
+      }),
+    };
+    const fetcher2 = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher2);
+
+    expect(
+      (await app.request(url, { method: 'POST', headers }, base2.env as Bindings)).status,
+    ).toBe(202);
+    expect(queued2).toHaveLength(1);
+
+    const originalGet2 = base2.bucket.get!;
+    let delaySecondSourceRead = true;
+    let releaseSourceRead2!: () => void;
+    let sourceReadPaused2!: () => void;
+    const sourceReadPausedPromise2 = new Promise<void>((resolve) => {
+      sourceReadPaused2 = resolve;
+    });
+    base2.bucket.get = vi.fn(async (key: string) => {
+      if (delaySecondSourceRead && key === queued2[0]!.sourceKey) {
+        delaySecondSourceRead = false;
+        sourceReadPaused2();
+        await new Promise<void>((resolve) => {
+          releaseSourceRead2 = resolve;
+        });
+      }
+      return originalGet2(key);
+    });
+
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    const run2 = worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued2[0]!, ack: ack2, retry: retry2 }],
+      },
+      base2.env,
+    );
+    await sourceReadPausedPromise2;
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + EXECUTING_RECOVERY_WINDOW_MS + 1);
+    releaseSourceRead2();
+    await run2;
+
+    expect(fetcher2).not.toHaveBeenCalled();
+    expect(ack2).toHaveBeenCalledTimes(1);
+    expect(retry2).not.toHaveBeenCalled();
+    expect(await readPortionState(base2.bucket, baseKey)).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+  });
 });
