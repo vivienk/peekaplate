@@ -143,7 +143,7 @@ body:has(.owner-root) {
   width: 100%;
   align-items: center;
   justify-content: space-between;
-  padding: 10px var(--pp-space-16) 10px 14px; /* Figma nav item padding: no spacing token */
+  padding: 10px var(--pp-space-16); /* Figma Menu tab: 16 at the sides; 10 top and bottom give the 44px height */
   border: 0;
   border-radius: var(--pp-radius-full);
   background: transparent;
@@ -428,7 +428,7 @@ body:has(.owner-root) {
   align-items: center;
   justify-content: space-between;
   gap: var(--pp-space-8);
-  min-height: var(--pp-space-32); /* the status label's full height, so every title starts level */
+  min-height: 1.75rem; /* Figma Step row is 28px high, so every title starts level */
 }
 .owner-step__number {
   white-space: nowrap;

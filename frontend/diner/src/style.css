@@ -197,8 +197,9 @@ p {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 45px;
-  height: 32px;
+  /* Figma Search icon is 40 x 40 with a 24px icon; 38 keeps the icon and fits the header. */
+  width: 38px;
+  height: 38px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -212,7 +213,8 @@ p {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 24px 0 0;
+  /* Figma Menu_Default: 24 above the chips (12 + 12) and 12 below, before the dish list's own 16. */
+  padding: 24px 0 12px;
 }
 
 .pp-tab {
@@ -475,6 +477,29 @@ img.pp-dish-image--cutout {
   justify-content: center;
   min-height: 60vh;
   gap: 12px;
+}
+
+/* Figma Menu_Error / Menu_Offline / Menu_Empty: the message is Inter Medium 18/28 in on-surface-variant,
+ * and Try again is a 40px-high button, 316 wide, 20 below the message (12 gap + 8). The illustration,
+ * header and skeleton loader are not built yet (interim states, DIN-03 open question 3). */
+.pp-menu--state .pp-state-text {
+  max-width: 273px;
+  margin: 0;
+  color: #a8a59e;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 28px;
+}
+
+.pp-menu--state .pp-button {
+  box-sizing: border-box;
+  width: min(316px, 100%);
+  height: 40px;
+  margin-top: 8px;
+  padding: 0 20px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 24px;
 }
 
 .pp-search-view .pp-header {
@@ -1327,7 +1352,9 @@ img.pp-dish-image--cutout {
    surface-container with an outline, placeholder Small/Regular 12/16. Typed text stays 16px so
    phones do not zoom the page when the field is focused. */
 .pp-picker__search {
-  margin: 0 0 16px;
+  /* Figma Compare_Picker: the Search frame has 16px padding inside the 16px section gap, so the field
+     sits 32px from the heading text above and 32px from the list below. */
+  margin: 16px 0 32px;
 }
 
 .pp-picker__search-icon {
@@ -1987,7 +2014,8 @@ img.pp-dish-image--cutout {
 .pp-detail[data-portion-state="ready"] .pp-portion__status {
   margin-top: 60px;
   color: #fafafa;
-  font-weight: 600;
+  /* Figma Preview_Ready: "Drag to tilt the plate" is Inter Bold 18/28. */
+  font-weight: 700;
 }
 .pp-detail[data-portion-state="ready"] .pp-portion__status::before {
   content: "";
@@ -2031,12 +2059,16 @@ img.pp-dish-image--cutout {
 }
 .pp-detail[data-portion-state="failed"] .pp-portion__status {
   margin-top: 32px;
+  /* Figma Preview_Failed: Inter Medium 18/28 in on-surface-variant. */
+  color: #a8a59e;
+  font-weight: 500;
 }
 .pp-portion__retry {
   display: block;
   width: calc(100% - 40px);
   height: 40px;
-  margin: 24px 20px 0;
+  /* Figma Preview_Failed: 48 between the message and Try again. */
+  margin: 48px 20px 0;
   border: 0;
   border-radius: 999px;
   background: #f89537;
@@ -2377,8 +2409,8 @@ img.pp-dish-image--cutout {
 
 .pp-search__icon {
   display: block;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
 }
 
 /* Figma DishDetail_OpenFailed: the dish name in the top bar, no heart; picture 150px, text 32px
