@@ -232,7 +232,8 @@ async function readDurableValidatedResult(
     record.dish_id !== progress.dish_id ||
     record.draft_revision_id !== progress.draft_revision_id ||
     (progress.dispatch_id !== undefined && record.dispatch_id !== progress.dispatch_id) ||
-    (record.dispatch_id !== undefined && !id.test(record.dispatch_id)) ||
+    (record.dispatch_id !== undefined &&
+      (typeof record.dispatch_id !== 'string' || !id.test(record.dispatch_id))) ||
     (record.execution_attempt !== undefined &&
       (!Number.isInteger(record.execution_attempt) ||
         record.execution_attempt < 1 ||
@@ -357,14 +358,43 @@ export async function readPortionState(
         throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
       }
     }
+    if (!recovered && progress.prior_interrupted_execution_attempt !== undefined) {
+      try {
+        recovered = await readDurableValidatedResult(
+          bucket,
+          key,
+          {
+            photo_sha256: progress.photo_sha256,
+            dish_id: progress.dish_id,
+            draft_revision_id: progress.draft_revision_id,
+            ...(progress.prior_interrupted_dispatch_id
+              ? { dispatch_id: progress.prior_interrupted_dispatch_id }
+              : {}),
+            execution_attempt: progress.prior_interrupted_execution_attempt,
+          },
+          recoveryComposition,
+        );
+      } catch (readError) {
+        const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+      }
+    }
+    const preservedDispatchId =
+      progress.phase === 'submitted'
+        ? progress.dispatch_id
+        : (progress.prior_interrupted_dispatch_id ?? progress.dispatch_id);
+    const preservedExecutionAttempt =
+      progress.phase === 'submitted'
+        ? progress.execution_attempt
+        : progress.prior_interrupted_execution_attempt;
     const terminalRecord: PrivatePreview = recovered ?? {
       status: 'failed',
       photo_sha256: progress.photo_sha256,
       dish_id: progress.dish_id,
       draft_revision_id: progress.draft_revision_id,
-      ...(progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {}),
-      ...(progress.phase === 'submitted' && progress.execution_attempt !== undefined
-        ? { execution_attempt: progress.execution_attempt }
+      ...(preservedDispatchId ? { dispatch_id: preservedDispatchId } : {}),
+      ...(preservedExecutionAttempt !== undefined
+        ? { execution_attempt: preservedExecutionAttempt }
         : {}),
       accepted_at: progress.started_at,
       updated_at: executionLeaseStart(progress),
@@ -1500,7 +1530,8 @@ export async function processPrivateDishPhoto(input: {
         })
       : photo;
     stage = 'storage';
-    if (priorInterruptedRef) {
+    const recoverPriorInterruptedResult = async (): Promise<PrivatePreview | null> => {
+      if (!priorInterruptedRef) return null;
       let recovered: PrivatePreview | null;
       try {
         recovered = await readDurableValidatedResult(
@@ -1524,43 +1555,44 @@ export async function processPrivateDishPhoto(input: {
           true,
         );
       }
-      if (recovered) {
-        let promoted: Awaited<ReturnType<Bucket['put']>>;
-        try {
-          promoted = await finish(JSON.stringify(recovered));
-        } catch {
-          let winner: PrivatePreview | PortionProgress | undefined;
-          try {
-            winner = (await readPreviewSlot(bucket, key))?.value;
-          } catch {
-            // Retryable recovery error below.
-          }
-          if (winner?.status === 'needs_review') return checkReady(winner);
-          throw new PortionProcessingError(
-            'prior_result_recovery_failed',
-            'service_unavailable',
-            'storage',
-            undefined,
-            true,
-          );
-        }
-        if (promoted !== null) return checkReady(recovered);
+      if (!recovered) return null;
+      let promoted: Awaited<ReturnType<Bucket['put']>>;
+      try {
+        promoted = await finish(JSON.stringify(recovered));
+      } catch {
         let winner: PrivatePreview | PortionProgress | undefined;
         try {
           winner = (await readPreviewSlot(bucket, key))?.value;
         } catch {
-          throw new PortionProcessingError(
-            'prior_result_recovery_failed',
-            'service_unavailable',
-            'storage',
-            undefined,
-            true,
-          );
+          // Retryable recovery error below.
         }
         if (winner?.status === 'needs_review') return checkReady(winner);
-        throw new Error('processing_interrupted');
+        throw new PortionProcessingError(
+          'prior_result_recovery_failed',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
       }
-    }
+      if (promoted !== null) return checkReady(recovered);
+      let winner: PrivatePreview | PortionProgress | undefined;
+      try {
+        winner = (await readPreviewSlot(bucket, key))?.value;
+      } catch {
+        throw new PortionProcessingError(
+          'prior_result_recovery_failed',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
+      if (winner?.status === 'needs_review') return checkReady(winner);
+      throw new Error('processing_interrupted');
+    };
+    const earlyPriorRecovered = await recoverPriorInterruptedResult();
+    if (earlyPriorRecovered) return earlyPriorRecovered;
     if (isQueuedExecution && claimedProgress) {
       if (!processingFresh(claimedProgress)) {
         if (executingRecoverable(claimedProgress)) {
@@ -1660,6 +1692,8 @@ export async function processPrivateDishPhoto(input: {
         claimedProgress = submitted;
       }
     }
+    const postSubmitPriorRecovered = await recoverPriorInterruptedResult();
+    if (postSubmitPriorRecovered) return postSubmitPriorRecovered;
     stage = 'processor';
     // Container startup, bounded normalization (90s), segmentation (180s), and delivery.
     const timeout = setTimeout(() => controller.abort(), 320_000);

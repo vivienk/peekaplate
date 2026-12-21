@@ -2823,12 +2823,16 @@ export async function handlePortionQueueBatch(
         dispatchId: body.dispatchId,
       });
     } catch (error) {
-      if (error instanceof PortionProcessingError && error.retryable) {
-        shouldRetry = true;
-        retryDelaySeconds = error.retryDelaySeconds;
+      if (error instanceof Error && error.message === 'another_angle_already_processed') {
+        // Expected terminal conflict when a queued message targets a slot already finalized for another angle.
+      } else {
+        if (error instanceof PortionProcessingError && error.retryable) {
+          shouldRetry = true;
+          retryDelaySeconds = error.retryDelaySeconds;
+        }
+        // Allowlisted labels only: no identities, URLs, provider text or raw error messages.
+        console.error(portionFailureLog(error, 'portion_queue_failed'));
       }
-      // Allowlisted labels only: no identities, URLs, provider text or raw error messages.
-      console.error(portionFailureLog(error, 'portion_queue_failed'));
     } finally {
       try {
         if (shouldRetry) {

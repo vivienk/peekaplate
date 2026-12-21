@@ -720,10 +720,12 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
         return null;
       }
       if (
-        fromContinuation &&
-        (finalGenerated.status === 'processing' ||
-          !isGeneratedPortionNewer(finalGenerated, latestAlternate))
+        finalGenerated.status === 'processing' &&
+        (fromContinuation || (alternateInitialSettled && latestAlternate))
       ) {
+        return null;
+      }
+      if (fromContinuation && !isGeneratedPortionNewer(finalGenerated, latestAlternate)) {
         return null;
       }
       if (
