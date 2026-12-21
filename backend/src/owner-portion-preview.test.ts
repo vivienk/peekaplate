@@ -15,11 +15,13 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
+import { portionLayerName } from '@peekaplate/contracts/portion';
 import { type Bindings, createWorker, queue as workerQueue } from './index';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
   approvePrivatePortion,
   busyRetrySchedule,
+  claimPrivateDishPhoto,
   DISPATCH_PORTION_TTL_MS,
   EXECUTING_RECOVERY_WINDOW_MS,
   exportApprovedPrivatePortion,
@@ -3309,6 +3311,77 @@ describe('portion background queue', () => {
     expect(await readPortionState(base.bucket, generatedKey)).toMatchObject({
       status: 'failed',
       failureReason: 'processing_interrupted',
+    });
+  });
+
+  it('recovers and promotes a generated durable result before rejecting a conflicting angle=original replacement claim with one processor call', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(98);
+    const expiredAt = new Date(Date.now() - PENDING_PORTION_TTL_MS - 1_000).toISOString();
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    const submittedMarker = {
+      status: 'processing' as const,
+      photo_sha256: sourceHash,
+      dish_id: id(2),
+      draft_revision_id: id(3),
+      started_at: expiredAt,
+      execution_started_at: expiredAt,
+      submitted_at: expiredAt,
+      phase: 'submitted' as const,
+      dispatch_id: dispatchId,
+      execution_attempt: 1,
+    };
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(`${slotPrefix}/record.json`, JSON.stringify(submittedMarker));
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+
+    // An explicit angle=original replacement claim sharing the v2 key must promote the valid
+    // generated durable result and then reject with another_angle_already_processed instead of
+    // overwriting the slot or invoking the processor again.
+    await expect(
+      claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: { useOriginalAngle: true },
+        phase: 'dispatching',
+      }),
+    ).rejects.toThrow('another_angle_already_processed');
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'needs_review',
+      dispatch_id: dispatchId,
+      foreground_sha256: fgHash,
     });
   });
 });

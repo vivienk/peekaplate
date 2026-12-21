@@ -567,9 +567,12 @@ export async function claimPrivateDishPhoto(input: {
     return { record: prior, claimEtag: null };
   }
   if (prior?.status === 'processing' && prior.phase === 'submitted') {
+    const slotComposition = composition
+      ? { ...composition, useOriginalAngle: false, requireGeneratedAngle: false }
+      : undefined;
     let recovered: PrivatePreview | null;
     try {
-      recovered = await readDurableValidatedResult(bucket, key, prior, composition);
+      recovered = await readDurableValidatedResult(bucket, key, prior, slotComposition);
     } catch (readError) {
       const code = readError instanceof Error ? readError.message : 'storage_unavailable';
       throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
@@ -596,7 +599,7 @@ export async function claimPrivateDishPhoto(input: {
       if (promoted !== null) {
         return { record: checkReadyPortion(recovered, composition), claimEtag: null };
       }
-      const winner = await readPortionState(bucket, key, composition);
+      const winner = await readPortionState(bucket, key, slotComposition);
       return {
         record:
           winner?.status === 'needs_review'
