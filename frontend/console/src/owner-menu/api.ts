@@ -707,13 +707,17 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       photoId: string,
       reviewToken: string,
       automaticReference = false,
+      requestOptions?: { signal?: AbortSignal },
     ): Promise<PortionSurface> {
       return request(
         venuePath(
           venueId,
           `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}&surface=1`,
         ),
-        { method: 'GET' },
+        {
+          method: 'GET',
+          ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+        },
         (body) => {
           const value = body as PortionSurface;
           const portion = PublicPortionSchema.parse(value?.portion);
@@ -741,13 +745,18 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       photoId: string,
       reviewToken: string,
       automaticReference = false,
+      requestOptions?: { signal?: AbortSignal },
     ): Promise<Blob> {
       return request(
         venuePath(
           venueId,
           `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}`,
         ),
-        { method: 'GET', blob: true },
+        {
+          method: 'GET',
+          blob: true,
+          ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+        },
         (body) => {
           if (
             !(body instanceof Blob) ||

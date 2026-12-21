@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createOwnerMenuClient, OwnerMenuApiError, PORTION_TIMEOUT_MS } from '../owner-menu/api';
 import {
+  applyPortionApprovalResult,
+  createPortionReviewApplier,
   PORTION_POLL_INTERVAL_MS,
   PORTION_POLL_LIMIT_MS,
   pollPortionReview,
@@ -1210,5 +1212,385 @@ describe('portion 202 acceptance and polling', () => {
     expect(observedSignals.every((s) => s.aborted)).toBe(true);
     expect(onResolved).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('re-emits the saved alternate via onResolved when a newer generated processing preview errors or 404s', async () => {
+    const ALT_TOKEN = '1'.repeat(64);
+    for (const mode of ['error', '404'] as const) {
+      vi.useFakeTimers();
+      let generatedReads = 0;
+      const events: Array<
+        | { kind: 'processing'; automaticReference: boolean }
+        | { kind: 'resolved'; reviewToken: string | null; automaticReference: boolean }
+      > = [];
+      const controller = new AbortController();
+      const pending = reopenAndPollPortionReview<{
+        status: 'needs_review' | 'processing';
+        reviewToken?: string;
+        acceptedAt: string;
+      } | null>({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        signal: controller.signal,
+        onProcessing: (automaticReference) => {
+          events.push({ kind: 'processing', automaticReference });
+        },
+        onResolved: (result, automaticReference) => {
+          events.push({
+            kind: 'resolved',
+            reviewToken: result?.reviewToken ?? null,
+            automaticReference,
+          });
+        },
+        read: async (automaticReference) => {
+          if (!automaticReference) {
+            return {
+              status: 'needs_review' as const,
+              reviewToken: ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            };
+          }
+          generatedReads += 1;
+          if (generatedReads === 1) {
+            return {
+              status: 'processing' as const,
+              acceptedAt: '2026-12-17T09:05:00.000Z',
+            };
+          }
+          if (mode === 'error') {
+            throw new OwnerMenuApiError(500, 'internal_error');
+          }
+          return null;
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+      const finalResult = await pending;
+      expect(finalResult).toEqual({
+        result: {
+          status: 'needs_review',
+          reviewToken: ALT_TOKEN,
+          acceptedAt: '2026-12-17T09:00:00.000Z',
+        },
+        automaticReference: false,
+      });
+      expect(events[events.length - 1]).toEqual({
+        kind: 'resolved',
+        reviewToken: ALT_TOKEN,
+        automaticReference: false,
+      });
+      expect(events).toContainEqual({ kind: 'processing', automaticReference: true });
+      expect(vi.getTimerCount()).toBe(0);
+      vi.useRealTimers();
+    }
+  });
+
+  it('emits the saved alternate via onResolved when continuation generated processing suppresses alternate emission and then times out', async () => {
+    vi.useFakeTimers();
+    const ALT_TOKEN = '2'.repeat(64);
+    let altCalls = 0;
+    let genCalls = 0;
+    const events: Array<
+      | { kind: 'processing'; automaticReference: boolean }
+      | { kind: 'resolved'; reviewToken: string | null; automaticReference: boolean }
+    > = [];
+    const controller = new AbortController();
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing';
+      reviewToken?: string;
+      acceptedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      limitMs: 12_000,
+      onProcessing: (automaticReference) => {
+        events.push({ kind: 'processing', automaticReference });
+      },
+      onResolved: (result, automaticReference) => {
+        events.push({
+          kind: 'resolved',
+          reviewToken: result?.reviewToken ?? null,
+          automaticReference,
+        });
+      },
+      read: async (automaticReference) => {
+        if (!automaticReference) {
+          altCalls += 1;
+          if (altCalls <= 2) {
+            return {
+              status: 'processing' as const,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            };
+          }
+          return {
+            status: 'needs_review' as const,
+            reviewToken: ALT_TOKEN,
+            acceptedAt: '2026-12-17T09:00:00.000Z',
+          };
+        }
+        genCalls += 1;
+        // Exhaust initial retries with 503 so generated enters continuation mode.
+        if (genCalls <= 3) {
+          throw new OwnerMenuApiError(503, 'service_unavailable');
+        }
+        // Then report newer processing until the shared deadline expires.
+        return {
+          status: 'processing' as const,
+          acceptedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    const finalResult = await pending;
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: ALT_TOKEN,
+        acceptedAt: '2026-12-17T09:00:00.000Z',
+      },
+      automaticReference: false,
+    });
+    expect(events[events.length - 1]).toEqual({
+      kind: 'resolved',
+      reviewToken: ALT_TOKEN,
+      automaticReference: false,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('re-emits the saved alternate via onResolved when equal-timestamp generated processing completes and tie-breaks back to alternate', async () => {
+    vi.useFakeTimers();
+    const ALT_TOKEN = '3'.repeat(64);
+    const GEN_TOKEN = '4'.repeat(64);
+    const SAME_TS = '2026-12-17T09:00:00.000Z';
+    let genCalls = 0;
+    const events: Array<
+      | { kind: 'processing'; automaticReference: boolean }
+      | { kind: 'resolved'; reviewToken: string | null; automaticReference: boolean }
+    > = [];
+    const controller = new AbortController();
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing';
+      reviewToken?: string;
+      acceptedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onProcessing: (automaticReference) => {
+        events.push({ kind: 'processing', automaticReference });
+      },
+      onResolved: (result, automaticReference) => {
+        events.push({
+          kind: 'resolved',
+          reviewToken: result?.reviewToken ?? null,
+          automaticReference,
+        });
+      },
+      read: async (automaticReference) => {
+        if (!automaticReference) {
+          return {
+            status: 'needs_review' as const,
+            reviewToken: ALT_TOKEN,
+            acceptedAt: SAME_TS,
+          };
+        }
+        genCalls += 1;
+        if (genCalls === 1) {
+          return {
+            status: 'processing' as const,
+            acceptedAt: SAME_TS,
+          };
+        }
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          acceptedAt: SAME_TS,
+        };
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    const finalResult = await pending;
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: ALT_TOKEN,
+        acceptedAt: SAME_TS,
+      },
+      automaticReference: false,
+    });
+    expect(events).toContainEqual({ kind: 'processing', automaticReference: true });
+    expect(events[events.length - 1]).toEqual({
+      kind: 'resolved',
+      reviewToken: ALT_TOKEN,
+      automaticReference: false,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('only marks the matching reviewToken and automaticReference approved when approvePortion resolves', () => {
+    const ALT_TOKEN = '5'.repeat(64);
+    const GEN_TOKEN = '6'.repeat(64);
+
+    // Alternate approval completes after a newer generated preview replaced it: must NOT mark generated approved.
+    const generatedState = {
+      status: 'needs_review' as const,
+      previewUrl: 'blob:generated',
+      reviewToken: GEN_TOKEN,
+      automaticReference: true,
+      approved: false,
+    };
+    expect(applyPortionApprovalResult(generatedState, ALT_TOKEN, false)).toBe(generatedState);
+    expect(applyPortionApprovalResult(generatedState, GEN_TOKEN, false)).toBe(generatedState);
+
+    // Matching token and automaticReference marks the preview approved.
+    expect(applyPortionApprovalResult(generatedState, GEN_TOKEN, true)).toEqual({
+      ...generatedState,
+      approved: true,
+    });
+  });
+
+  it('bumps latestApplyId in onProcessing and aborts in-flight image/surface fetches so stale assets cannot overwrite processing or start surface requests after abort', async () => {
+    const ALT_TOKEN = '7'.repeat(64);
+    const states: Array<Record<string, unknown> | undefined> = [];
+    const imageSignals: AbortSignal[] = [];
+    const readSurface = vi.fn();
+    let resolveImage!: (blob: Blob) => void;
+
+    const controller = new AbortController();
+    const applier = createPortionReviewApplier<{
+      status: 'processing' | 'needs_review' | 'failed';
+      approved: boolean;
+      hasRelief?: boolean;
+      reviewToken?: string;
+    } | null>({
+      signal: controller.signal,
+      isCurrent: () => true,
+      readImage: (_token, _autoRef, options) => {
+        imageSignals.push(options.signal);
+        return new Promise<Blob>((resolve) => {
+          resolveImage = resolve;
+        });
+      },
+      readSurface: (...args) => {
+        readSurface(...args);
+        return Promise.resolve({} as never);
+      },
+      setPortionReview: (next) => {
+        states.push(next as Record<string, unknown> | undefined);
+      },
+      createObjectURL: () => 'blob:stale-preview',
+      revokeObjectURL: () => {},
+    });
+
+    // Start applying a needs_review alternate result whose image fetch is slow.
+    const applyPromise = applier.apply(
+      {
+        status: 'needs_review',
+        approved: false,
+        hasRelief: true,
+        reviewToken: ALT_TOKEN,
+      },
+      false,
+    );
+    expect(imageSignals).toHaveLength(1);
+    expect(imageSignals[0]!.aborted).toBe(false);
+
+    // Newer generated lane transitions to processing before image resolves.
+    applier.onProcessing(true);
+    expect(imageSignals[0]!.aborted).toBe(true);
+    expect(states).toEqual([{ status: 'processing', automaticReference: true }]);
+
+    // Even if the stale image promise resolves late, surface must never be requested and processing must remain.
+    resolveImage(new Blob(['svg'], { type: 'image/svg+xml' }));
+    await applyPromise;
+    expect(readSurface).not.toHaveBeenCalled();
+    expect(states).toEqual([{ status: 'processing', automaticReference: true }]);
+
+    // Also verify parent abort prevents starting surface fetch when image resolves.
+    const controller2 = new AbortController();
+    const readSurface2 = vi.fn();
+    const imageSignals2: AbortSignal[] = [];
+    let resolveImage2!: (blob: Blob) => void;
+    const applier2 = createPortionReviewApplier<{
+      status: 'processing' | 'needs_review' | 'failed';
+      approved: boolean;
+      hasRelief?: boolean;
+      reviewToken?: string;
+    } | null>({
+      signal: controller2.signal,
+      isCurrent: () => true,
+      readImage: (_token, _autoRef, options) => {
+        imageSignals2.push(options.signal);
+        return new Promise<Blob>((resolve) => {
+          resolveImage2 = resolve;
+        });
+      },
+      readSurface: (...args) => {
+        readSurface2(...args);
+        return Promise.resolve({} as never);
+      },
+      setPortionReview: () => {},
+      createObjectURL: () => 'blob:aborted',
+      revokeObjectURL: () => {},
+    });
+    const applyPromise2 = applier2.apply(
+      {
+        status: 'needs_review',
+        approved: false,
+        hasRelief: true,
+        reviewToken: ALT_TOKEN,
+      },
+      false,
+    );
+    controller2.abort();
+    expect(imageSignals2[0]!.aborted).toBe(true);
+    resolveImage2(new Blob(['svg'], { type: 'image/svg+xml' }));
+    await applyPromise2;
+    expect(readSurface2).not.toHaveBeenCalled();
+  });
+
+  it('forwards AbortSignal to fetch for readDraftPortionImage and readDraftPortionSurface', async () => {
+    const receivedSignals: Array<AbortSignal | null | undefined> = [];
+    const send = vi.fn<typeof fetch>(async (_input, init) => {
+      receivedSignals.push(init?.signal);
+      return new Response('<svg/>', { status: 200, headers: { 'Content-Type': 'image/svg+xml' } });
+    });
+    const client = createOwnerMenuClient({
+      baseUrl: API_BASE,
+      getToken: async () => 'synthetic-token',
+      fetch: send,
+    });
+
+    const abortedImage = new AbortController();
+    abortedImage.abort();
+    await expect(
+      client.readDraftPortionImage(VENUE, DRAFT, PHOTO, REVIEW_TOKEN, false, {
+        signal: abortedImage.signal,
+      }),
+    ).rejects.toMatchObject({ code: 'aborted' });
+    expect(send).not.toHaveBeenCalled();
+
+    const abortedSurface = new AbortController();
+    abortedSurface.abort();
+    await expect(
+      client.readDraftPortionSurface(VENUE, DRAFT, PHOTO, REVIEW_TOKEN, false, {
+        signal: abortedSurface.signal,
+      }),
+    ).rejects.toMatchObject({ code: 'aborted' });
+    expect(send).not.toHaveBeenCalled();
+
+    const activeController = new AbortController();
+    await client.readDraftPortionImage(VENUE, DRAFT, PHOTO, REVIEW_TOKEN, false, {
+      signal: activeController.signal,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(receivedSignals[0]).toBeDefined();
+    expect(receivedSignals[0]!.aborted).toBe(false);
+    activeController.abort();
+    expect(receivedSignals[0]!.aborted).toBe(true);
   });
 });
