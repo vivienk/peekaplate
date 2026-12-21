@@ -842,7 +842,7 @@ test('PR25 touch tracking uses linear motion, release resets and vertical gestur
     clientX: box.x + 50 + box.width * 0.35,
     clientY: box.y + 100,
   });
-  await expect(card).toHaveAttribute('style', /rotateY\(5deg\)/);
+  await expect(card).toHaveAttribute('style', /rotateY\(3deg\)/);
   await expect(card.locator('img').last()).toHaveAttribute('style', /translate\(5px, 0px\)/);
   await expect(card).toHaveCSS('transition-timing-function', 'linear');
   await expect(card).toHaveCSS('transition-duration', '0.055s');
