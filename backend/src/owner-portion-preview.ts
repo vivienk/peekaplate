@@ -292,6 +292,46 @@ async function readDurableValidatedResult(
   return record;
 }
 
+function priorInterruptedLookup(progress: PortionProgress): {
+  photo_sha256: string;
+  dish_id: string;
+  draft_revision_id: string;
+  dispatch_id?: string;
+  execution_attempt: number;
+} | null {
+  if (progress.prior_interrupted_execution_attempt === undefined) return null;
+  return {
+    photo_sha256: progress.photo_sha256,
+    dish_id: progress.dish_id,
+    draft_revision_id: progress.draft_revision_id,
+    ...(progress.prior_interrupted_dispatch_id
+      ? { dispatch_id: progress.prior_interrupted_dispatch_id }
+      : {}),
+    execution_attempt: progress.prior_interrupted_execution_attempt,
+  };
+}
+
+function preservedInterruptedIdentity(progress: PortionProgress): {
+  dispatch_id?: string;
+  execution_attempt?: number;
+} {
+  if (progress.phase === 'submitted' && progress.execution_attempt !== undefined) {
+    return {
+      ...(progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {}),
+      execution_attempt: progress.execution_attempt,
+    };
+  }
+  if (progress.prior_interrupted_execution_attempt !== undefined) {
+    return {
+      ...(progress.prior_interrupted_dispatch_id
+        ? { dispatch_id: progress.prior_interrupted_dispatch_id }
+        : {}),
+      execution_attempt: progress.prior_interrupted_execution_attempt,
+    };
+  }
+  return progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {};
+}
+
 export async function readPortionState(
   bucket: Pick<Bucket, 'get'> & Partial<Pick<Bucket, 'put'>>,
   key: string,
@@ -358,44 +398,21 @@ export async function readPortionState(
         throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
       }
     }
-    if (!recovered && progress.prior_interrupted_execution_attempt !== undefined) {
+    const priorLookup = priorInterruptedLookup(progress);
+    if (!recovered && priorLookup) {
       try {
-        recovered = await readDurableValidatedResult(
-          bucket,
-          key,
-          {
-            photo_sha256: progress.photo_sha256,
-            dish_id: progress.dish_id,
-            draft_revision_id: progress.draft_revision_id,
-            ...(progress.prior_interrupted_dispatch_id
-              ? { dispatch_id: progress.prior_interrupted_dispatch_id }
-              : {}),
-            execution_attempt: progress.prior_interrupted_execution_attempt,
-          },
-          recoveryComposition,
-        );
+        recovered = await readDurableValidatedResult(bucket, key, priorLookup, recoveryComposition);
       } catch (readError) {
         const code = readError instanceof Error ? readError.message : 'storage_unavailable';
         throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
       }
     }
-    const preservedDispatchId =
-      progress.phase === 'submitted'
-        ? progress.dispatch_id
-        : (progress.prior_interrupted_dispatch_id ?? progress.dispatch_id);
-    const preservedExecutionAttempt =
-      progress.phase === 'submitted'
-        ? progress.execution_attempt
-        : progress.prior_interrupted_execution_attempt;
     const terminalRecord: PrivatePreview = recovered ?? {
       status: 'failed',
       photo_sha256: progress.photo_sha256,
       dish_id: progress.dish_id,
       draft_revision_id: progress.draft_revision_id,
-      ...(preservedDispatchId ? { dispatch_id: preservedDispatchId } : {}),
-      ...(preservedExecutionAttempt !== undefined
-        ? { execution_attempt: preservedExecutionAttempt }
-        : {}),
+      ...preservedInterruptedIdentity(progress),
       accepted_at: progress.started_at,
       updated_at: executionLeaseStart(progress),
       failureReason: 'processing_interrupted',
@@ -890,12 +907,30 @@ export async function markPrivateDishPhotoQueued(input: {
   // Never promote an expired dispatching marker into queued (which would extend its TTL
   // to QUEUED_PORTION_TTL_MS and allow a consumer to revive an expired dispatch).
   if (!processingFresh(input.progress)) {
-    const expired: PrivatePreview = {
+    const priorLookup = priorInterruptedLookup(input.progress);
+    let recovered: PrivatePreview | null = null;
+    if (priorLookup) {
+      try {
+        recovered = await readDurableValidatedResult(
+          input.bucket,
+          key,
+          priorLookup,
+          slotRecoveryComposition(input.composition),
+        );
+      } catch {
+        throw new PortionProcessingError(
+          'portion_dispatch_expired',
+          'service_unavailable',
+          'storage',
+        );
+      }
+    }
+    const terminal: PrivatePreview = recovered ?? {
       status: 'failed',
       photo_sha256: input.sourceHash,
       dish_id: input.draftId,
       draft_revision_id: input.photoId,
-      ...(expectedDispatchId ? { dispatch_id: expectedDispatchId } : {}),
+      ...preservedInterruptedIdentity(input.progress),
       accepted_at: input.progress.started_at,
       updated_at: new Date().toISOString(),
       failureReason: 'processing_interrupted',
@@ -903,7 +938,7 @@ export async function markPrivateDishPhotoQueued(input: {
     };
     let finalized: Awaited<ReturnType<Bucket['put']>>;
     try {
-      finalized = await input.bucket.put(markerKey, JSON.stringify(expired), {
+      finalized = await input.bucket.put(markerKey, JSON.stringify(terminal), {
         onlyIf: { etagMatches: input.claimEtag },
       });
     } catch {
@@ -914,6 +949,7 @@ export async function markPrivateDishPhotoQueued(input: {
       );
     }
     if (finalized !== null) {
+      if (recovered) return checkReadyPortion(recovered, input.composition);
       throw new PortionProcessingError(
         'portion_dispatch_expired',
         'service_unavailable',
@@ -943,6 +979,7 @@ export async function failClaimedPrivateDishPhoto(input: {
   reason: PortionFailureReason;
   dispatchId?: string | undefined;
   acceptedAt?: string | undefined;
+  progress?: PortionProgress | undefined;
 }): Promise<void> {
   const key = previewKey(
     input.venueId,
@@ -952,15 +989,21 @@ export async function failClaimedPrivateDishPhoto(input: {
     input.composition,
     input.composition?.requireGeneratedAngle ? 3 : 2,
   );
+  const preservesPriorInterrupted =
+    input.progress?.prior_interrupted_execution_attempt !== undefined;
   const failed: PrivatePreview = {
     status: 'failed',
     photo_sha256: input.sourceHash,
     dish_id: input.draftId,
     draft_revision_id: input.photoId,
-    ...(input.dispatchId ? { dispatch_id: input.dispatchId } : {}),
+    ...(preservesPriorInterrupted && input.progress
+      ? preservedInterruptedIdentity(input.progress)
+      : input.dispatchId
+        ? { dispatch_id: input.dispatchId }
+        : {}),
     ...(input.acceptedAt ? { accepted_at: input.acceptedAt } : {}),
     updated_at: new Date().toISOString(),
-    failureReason: input.reason,
+    failureReason: preservesPriorInterrupted ? 'processing_interrupted' : input.reason,
     message: 'Processing failed; original photo retained.',
   };
   await input.bucket.put(`${key}/record.json`, JSON.stringify(failed), {
@@ -1063,13 +1106,29 @@ export async function processPrivateDishPhoto(input: {
           true,
         );
       }
+      if (current.value.phase !== 'submitted') {
+        const priorLookup = priorInterruptedLookup(current.value);
+        if (priorLookup) {
+          const priorRecovery = await recoverSubmittedResult({
+            value: {
+              status: 'processing',
+              ...priorLookup,
+              started_at: current.value.started_at,
+            },
+            etag: current.etag,
+          });
+          if (priorRecovery.status === 'recovered') {
+            return { status: 'finalized', record: priorRecovery.record };
+          }
+          if (priorRecovery.status === 'contended') {
+            return { status: 'contended' };
+          }
+        }
+      }
       const interrupted: PrivatePreview = {
         status: 'failed',
         ...identity,
-        ...(current.value.dispatch_id ? { dispatch_id: current.value.dispatch_id } : {}),
-        ...(current.value.phase === 'submitted' && current.value.execution_attempt !== undefined
-          ? { execution_attempt: current.value.execution_attempt }
-          : {}),
+        ...preservedInterruptedIdentity(current.value),
         accepted_at: current.value.started_at,
         updated_at: new Date().toISOString(),
         failureReason: 'processing_interrupted',
@@ -1607,7 +1666,7 @@ export async function processPrivateDishPhoto(input: {
         const interrupted: PrivatePreview = {
           status: 'failed',
           ...identity,
-          ...(activeDispatchId ? { dispatch_id: activeDispatchId } : {}),
+          ...preservedInterruptedIdentity(claimedProgress),
           ...(acceptedAt ? { accepted_at: acceptedAt } : {}),
           updated_at: new Date().toISOString(),
           failureReason: 'processing_interrupted',

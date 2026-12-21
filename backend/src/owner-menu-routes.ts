@@ -445,6 +445,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
             reason: 'service_unavailable',
             dispatchId: claimed.dispatchId,
             acceptedAt: claimed.record.started_at,
+            ...(claimed.record.status === 'processing' ? { progress: claimed.record } : {}),
           }).catch(() => {});
           throw new PortionProcessingError(
             enqueueError instanceof Error ? enqueueError.message : 'portion_queue_unavailable',
