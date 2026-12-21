@@ -16,6 +16,7 @@ from peekaplate_processing.cutout import (
     ICON_MODEL,
     REFINEMENT_VERSION,
     _border_contact_edges,
+    _main,
     _resize_mask_to_source,
     automatic_mask,
     refine_dish_mask,
@@ -133,6 +134,29 @@ class AutomaticMaskTests(unittest.TestCase):
                 with self.assertRaises(ExtractionError):
                     automatic_mask(photo, model='unsupported-model')
         runner.assert_not_called()
+
+    def test_explicit_isnet_requires_opt_in_in_automatic_mask_and_worker(self):
+        with Image.new('RGB', (40, 30), 'orange') as photo:
+            for env in (
+                {},
+                {'EXTRACTION_ENVIRONMENT': 'staging'},
+                {'APP_ENV': 'development'},
+                {EXPERIMENTAL_ISNET_ENV: '0', 'EXTRACTION_ENVIRONMENT': 'staging'},
+                {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'production'},
+                {EXPERIMENTAL_ISNET_ENV: '1', 'APP_ENV': 'production'},
+            ):
+                with self.subTest(env=env):
+                    with patch.dict('os.environ', env, clear=True), \
+                            patch('peekaplate_processing.cutout.subprocess.run') as runner:
+                        with self.assertRaises(ExtractionError):
+                            automatic_mask(photo, model=DISH_MODEL)
+                        runner.assert_not_called()
+                    with tempfile.TemporaryDirectory() as tmp, \
+                            patch.dict('os.environ', env, clear=True):
+                        with self.assertRaises(ValueError):
+                            worker(tmp, model=DISH_MODEL, refine=True)
+                        with self.assertRaises(ValueError):
+                            _main(['--model', DISH_MODEL, tmp])
 
 
 class HybridRefinementTests(unittest.TestCase):
@@ -255,7 +279,8 @@ class HybridRefinementTests(unittest.TestCase):
                 new_session=lambda model, providers=None: object(),
                 remove=lambda source, session=None, only_mask=True: raw_mask.copy(),
             )
-            with patch.dict('sys.modules', {'rembg': fake_rembg}), \
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                    patch.dict('sys.modules', {'rembg': fake_rembg}), \
                     patch('peekaplate_processing.cutout._download_model_path', return_value=fake_model), \
                     patch('peekaplate_processing.cutout.refine_dish_mask', side_effect=RuntimeError('cv2 error')):
                 worker(str(root), model=DISH_MODEL, refine=True)
@@ -267,7 +292,8 @@ class HybridRefinementTests(unittest.TestCase):
                 self.assertTrue(np.array_equal(np.asarray(saved), np.asarray(raw_mask)))
 
             # And when refinement succeeds, metadata records the refinement version
-            with patch.dict('sys.modules', {'rembg': fake_rembg}), \
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                    patch.dict('sys.modules', {'rembg': fake_rembg}), \
                     patch('peekaplate_processing.cutout._download_model_path', return_value=fake_model), \
                     patch('peekaplate_processing.cutout.refine_dish_mask', return_value=np.asarray(raw_mask)):
                 worker(str(root), model=DISH_MODEL, refine=True)
@@ -393,7 +419,8 @@ class HybridRefinementTests(unittest.TestCase):
             return SimpleNamespace(returncode=0)
 
         with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
-            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
                 mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             full_arr = np.asarray(full_mask)
@@ -446,7 +473,8 @@ class HybridRefinementTests(unittest.TestCase):
             return SimpleNamespace(returncode=0)
 
         with Image.new('RGB', (2048, 1536), (218, 218, 218)) as photo:
-            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
                 mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             full_arr = np.asarray(full_mask)
@@ -474,7 +502,8 @@ class HybridRefinementTests(unittest.TestCase):
             return SimpleNamespace(returncode=0)
 
         with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
-            with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
                 mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             self.assertEqual(_border_contact_edges(full_mask), set())

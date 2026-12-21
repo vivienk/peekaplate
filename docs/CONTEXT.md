@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "88725c650ea1094de307b39488a13e36be0c3d472e12473d23b82d07a41b633b"
+      "sourceFingerprint": "e8488f063132cb48ffc562a324dd38dee24b3db20396143d7929c06ebdc12095"
     },
     {
       "id": "console",
@@ -1226,7 +1226,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "6f43e5470c1c322bfd6804dd25de86fe35b92b644616a2a040380e7cfad0a85a"
+      "sourceFingerprint": "155ce16ff53aab0c294a3b81a09bd8739989a441d5500527b8b82a9b2283129d"
     },
     {
       "id": "assets",
@@ -1324,7 +1324,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "diner"
       ],
-      "summary": "Gated experimental isnet-general-use dish cutouts behind non-production PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 and Dockerfile ARG INCLUDE_ISNET=0 (defaulting dish cutouts and shared builds to u2netp until ADR 0004 licence clearance; ingredient icons stay pinned to u2netp with refine=False). Fixed Lanczos resize border overshoot on both refined and seed masks, skipped perimeter restoration when refine=False, added pinned-Pillow regressions, and made benchmark_dish_previews.py fail closed on standard-1 cgroup v2 limits and OOM events.",
+      "summary": "Gated experimental isnet-general-use dish cutouts (including explicit model=DISH_MODEL and worker CLI calls) behind non-production PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 and Dockerfile ARG INCLUDE_ISNET=0 (defaulting dish cutouts and shared builds to u2netp until ADR 0004 licence clearance; ingredient icons stay pinned to u2netp with refine=False). Fixed Lanczos resize border overshoot on both refined and seed masks, tightened overshoot_31 regression to trigger raw overshoot >=32, made benchmark_dish_previews.py fail closed on standard-1 cgroup v2 limits, OOM events, and qualifying_checks (>=2 inputs, concurrency >=2, depth relief enabled and ready), and stabilized the reduced-motion Playwright test against async AR portal overlay.",
       "files": [
         "processing/src/peekaplate_processing/cutout.py",
         "processing/src/peekaplate_processing/portion_service.py",

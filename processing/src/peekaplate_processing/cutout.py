@@ -619,8 +619,11 @@ def automatic_mask(image, *, timeout=180, model=None, refine=None, preserve_bord
     else:
         if model not in SUPPORTED_MODELS:
             raise ExtractionError('Unsupported automatic cutout model.')
-        if model == DISH_MODEL and _is_production_env():
-            raise ExtractionError('Experimental ISNet cutout is disabled in production.')
+        if model == DISH_MODEL and not experimental_isnet_enabled():
+            raise ExtractionError(
+                'Experimental ISNet cutout requires non-production opt-in '
+                f'({EXPERIMENTAL_ISNET_ENV}=1).'
+            )
         default_refine = model == DISH_MODEL
     use_refinement = default_refine if refine is None else bool(refine)
     use_border_guard = (
@@ -729,8 +732,11 @@ def _download_model_path(model):
 def worker(directory, *, model=ICON_MODEL, refine=False):
     if model not in SUPPORTED_MODELS:
         raise ValueError(f'Unsupported cutout model: {model}')
-    if model == DISH_MODEL and _is_production_env():
-        raise ValueError('Experimental ISNet cutout is disabled in production.')
+    if model == DISH_MODEL and not experimental_isnet_enabled():
+        raise ValueError(
+            'Experimental ISNet cutout requires non-production opt-in '
+            f'({EXPERIMENTAL_ISNET_ENV}=1).'
+        )
     os.environ.setdefault('OMP_NUM_THREADS', '1')
     os.environ.setdefault('NUMBA_DISABLE_JIT', '1')
     from rembg import new_session, remove

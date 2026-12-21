@@ -465,21 +465,35 @@ class PortionIngestionTests(unittest.TestCase):
             self.assertEqual(result['reason'], 'composition_subject_clipped')
 
     def test_default_production_u2netp_dish_preserves_border_protection(self):
+        from peekaplate_processing.cutout import _border_contact_edges, _resize_mask_to_source
+
         cases = [
-            ('overshoot_31', 31, False, 'ready', None),
-            ('single_32', 32, False, 'fallback_retained', 'composition_subject_clipped'),
-            ('single_40', 40, False, 'fallback_retained', 'composition_subject_clipped'),
-            ('wide_48', 48, True, 'fallback_retained', 'composition_subject_clipped'),
-            ('single_96', 96, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('overshoot_31', 31, True, True, 'ready', None),
+            ('single_32', 32, False, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('single_40', 40, False, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('wide_48', 48, True, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('single_96', 96, False, False, 'fallback_retained', 'composition_subject_clipped'),
         ]
-        for label, border_alpha, wide, expected_status, expected_reason in cases:
+        for label, border_alpha, wide, with_trough, expected_status, expected_reason in cases:
             with self.subTest(case=label):
                 source_arr = np.zeros((768, 1024), dtype=np.uint8)
-                source_arr[200:767, 200:800] = 255
+                if with_trough:
+                    # Sharp opaque drop to 0 trough at row 766 + alpha=31 at row 767 triggers
+                    # raw Lanczos overshoot >= 32 on the bottom edge before clamping.
+                    source_arr[200:766, 200:800] = 255
+                    source_arr[766, 200:800] = 0
+                else:
+                    source_arr[200:767, 200:800] = 255
                 if wide:
                     source_arr[767, 200:800] = border_alpha
                 else:
                     source_arr[767, 500] = border_alpha
+                if with_trough:
+                    with Image.fromarray(source_arr, mode='L') as src_mask:
+                        self.assertEqual(_border_contact_edges(src_mask), set())
+                        with _resize_mask_to_source(src_mask, (2048, 1536)) as raw_upscaled:
+                            self.assertGreaterEqual(int(np.asarray(raw_upscaled)[-1, :].max()), 32)
+                            self.assertIn('bottom', _border_contact_edges(raw_upscaled))
                 photo_path = self.root / f'prod-u2netp-{label}.png'
                 with Image.new('RGB', (2048, 1536), (205, 205, 205)) as photo:
                     photo.save(photo_path, format='PNG')

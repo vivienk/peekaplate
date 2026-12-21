@@ -33,34 +33,38 @@ def _valid_cgroup() -> dict:
     }
 
 
-def _fake_ingest(input_path, dish_id, revision_id, output_root, **kwargs):
-    artifact_dir = Path(output_root) / "portion_fake"
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    (artifact_dir / "dish.webp").write_bytes(b"webp-bytes")
-    record = {
-        "asset_id": "portion_fake",
-        "status": "ready",
-        "reason": None,
-        "portion": {
-            "width": 640,
-            "height": 360,
-            "layers": [
-                {"depth": 0},
-                {
-                    "depth": 1,
-                    "relief": {"model": "depth-anything-v2-small", "grid_size": 33},
-                },
-            ],
-        },
-        "files": {"dish.webp": {"size_bytes": 10}},
-        "provenance": {
-            "segmentation": {
-                "model": DISH_MODEL,
-                "refinement": REFINEMENT_VERSION,
-            }
-        },
-    }
-    return artifact_dir, record
+def _make_fake_ingest(*, include_relief=True):
+    def _fake_ingest(input_path, dish_id, revision_id, output_root, **kwargs):
+        artifact_dir = Path(output_root) / f"portion_{Path(input_path).stem}"
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        (artifact_dir / "dish.webp").write_bytes(b"webp-bytes")
+        use_depth = kwargs.get("normalize_angle", True)
+        fg_layer = {"depth": 1}
+        if include_relief and use_depth:
+            fg_layer["relief"] = {"model": "depth-anything-v2-small", "grid_size": 33}
+        record = {
+            "asset_id": f"portion_{Path(input_path).stem}",
+            "status": "ready",
+            "reason": None,
+            "portion": {
+                "width": 640,
+                "height": 360,
+                "layers": [
+                    {"depth": 0},
+                    fg_layer,
+                ],
+            },
+            "files": {"dish.webp": {"size_bytes": 10}},
+            "provenance": {
+                "segmentation": {
+                    "model": DISH_MODEL,
+                    "refinement": REFINEMENT_VERSION,
+                }
+            },
+        }
+        return artifact_dir, record
+
+    return _fake_ingest
 
 
 class BenchmarkDishPreviewsTests(unittest.TestCase):
@@ -68,21 +72,28 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.photo = self.root / "burger.jpg"
+        self.photo2 = self.root / "salmon.jpg"
         with Image.new("RGB", (64, 48), (180, 120, 80)) as img:
             img.save(self.photo, format="JPEG")
+            img.save(self.photo2, format="JPEG")
         self.out_dir = self.root / "out"
 
     def tearDown(self):
         self.temp.cleanup()
 
-    def _run_main(self, cgroup_metrics, extra_args=()):
+    def _run_main(self, cgroup_metrics, extra_args=(), *, inputs=None, include_relief=True):
+        photo_args = [str(p) for p in (inputs if inputs is not None else [self.photo, self.photo2])]
         stdout = io.StringIO()
         with patch.dict(os.environ, {}, clear=False), \
                 patch.object(benchmark_dish_previews, "_read_cgroup_metrics", return_value=cgroup_metrics), \
-                patch.object(benchmark_dish_previews, "ingest_dish_photo", side_effect=_fake_ingest), \
+                patch.object(
+                    benchmark_dish_previews,
+                    "ingest_dish_photo",
+                    side_effect=_make_fake_ingest(include_relief=include_relief),
+                ), \
                 redirect_stdout(stdout):
             code = benchmark_dish_previews.main(
-                ["--run-label", "test", "--output-dir", str(self.out_dir), *extra_args, str(self.photo)]
+                ["--run-label", "test", "--output-dir", str(self.out_dir), *extra_args, *photo_args]
             )
         summary = json.loads((self.out_dir / "test-summary.json").read_text(encoding="utf-8"))
         return code, summary
@@ -94,6 +105,7 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertTrue(summary["all_ready"])
         self.assertTrue(summary["limit_checks"]["passed"])
         self.assertTrue(summary["oom_checks"]["passed"])
+        self.assertTrue(summary["qualifying_checks"]["passed"])
         self.assertEqual(summary["env"][EXPERIMENTAL_ISNET_ENV], "1")
 
     def test_fails_closed_when_container_limits_do_not_match(self):
@@ -152,6 +164,45 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertFalse(summary["passed"])
                 self.assertFalse(summary["oom_checks"]["passed"])
+
+    def test_qualifying_checks_fail_closed_on_single_input_low_concurrency_skip_depth_or_missing_relief(self):
+        # < 2 inputs
+        code, summary = self._run_main(_valid_cgroup(), inputs=[self.photo])
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["passed"])
+        self.assertFalse(summary["qualifying_checks"]["min_inputs_ok"])
+        self.assertFalse(summary["qualifying_checks"]["passed"])
+
+        # concurrency < 2
+        code, summary = self._run_main(_valid_cgroup(), extra_args=("--concurrency", "1"))
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["passed"])
+        self.assertFalse(summary["qualifying_checks"]["min_concurrency_ok"])
+        self.assertFalse(summary["qualifying_checks"]["passed"])
+
+        # --skip-depth
+        code, summary = self._run_main(_valid_cgroup(), extra_args=("--skip-depth",))
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["passed"])
+        self.assertFalse(summary["qualifying_checks"]["depth_enabled_ok"])
+        self.assertFalse(summary["qualifying_checks"]["all_jobs_ready_with_depth"])
+        self.assertFalse(summary["qualifying_checks"]["passed"])
+
+        # depth_relief == False even without --skip-depth
+        code, summary = self._run_main(_valid_cgroup(), include_relief=False)
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["passed"])
+        self.assertFalse(summary["qualifying_checks"]["all_jobs_ready_with_depth"])
+        self.assertFalse(summary["qualifying_checks"]["passed"])
+
+        # --allow-unconstrained bypasses qualifying_checks enforcement for local dev
+        code, summary = self._run_main(
+            {}, extra_args=("--allow-unconstrained", "--skip-depth"), inputs=[self.photo]
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["passed"])
+        self.assertFalse(summary["qualifying_checks"]["enforced"])
+        self.assertTrue(summary["qualifying_checks"]["passed"])
 
 
 if __name__ == "__main__":

@@ -22,6 +22,8 @@ from peekaplate_processing.portion_ingestion import ingest_dish_photo
 EXPECTED_CPU_MAX = "50000 100000"
 EXPECTED_MEMORY_MAX_BYTES = 4_294_967_296
 EXPECTED_MEMORY_SWAP_MAX_BYTES = 0
+EXPECTED_MIN_INPUTS = 2
+EXPECTED_MIN_CONCURRENCY = 2
 
 
 def _read_text(path: Path) -> str | None:
@@ -115,6 +117,7 @@ def _run_one(index: int, photo_path: Path, output_root: Path, *, use_depth: bool
                 "height": portion.get("height"),
                 "dish_webp_bytes": (record.get("files") or {}).get("dish.webp", {}).get("size_bytes"),
                 "has_depth_relief": relief is not None,
+                "depth_relief": relief is not None,
                 "depth_model": relief.get("model") if isinstance(relief, dict) else None,
                 "depth_grid_size": relief.get("grid_size") if isinstance(relief, dict) else None,
                 "segmentation": segmentation,
@@ -177,6 +180,44 @@ def evaluate_container_checks(cgroup_after: dict, *, allow_unconstrained: bool =
     return limit_checks, oom_checks
 
 
+def evaluate_qualifying_checks(
+    inputs_count: int,
+    concurrency: int,
+    *,
+    depth_enabled: bool,
+    results: list[dict],
+    allow_unconstrained: bool = False,
+) -> dict:
+    """Verify a qualifying benchmark exercises >=2 concurrent full-pipeline jobs with depth."""
+    min_inputs_ok = inputs_count >= EXPECTED_MIN_INPUTS
+    min_concurrency_ok = concurrency >= EXPECTED_MIN_CONCURRENCY
+    depth_enabled_ok = bool(depth_enabled)
+    all_jobs_ready_with_depth = bool(results) and all(
+        item.get("status") == "ready" and item.get("depth_relief") is True
+        for item in results
+    )
+    qualifying_matched = (
+        min_inputs_ok
+        and min_concurrency_ok
+        and depth_enabled_ok
+        and all_jobs_ready_with_depth
+    )
+    return {
+        "enforced": not allow_unconstrained,
+        "min_inputs_expected": EXPECTED_MIN_INPUTS,
+        "inputs_actual": inputs_count,
+        "min_inputs_ok": min_inputs_ok,
+        "min_concurrency_expected": EXPECTED_MIN_CONCURRENCY,
+        "concurrency_actual": concurrency,
+        "min_concurrency_ok": min_concurrency_ok,
+        "depth_enabled_expected": True,
+        "depth_enabled_actual": depth_enabled_ok,
+        "depth_enabled_ok": depth_enabled_ok,
+        "all_jobs_ready_with_depth": all_jobs_ready_with_depth,
+        "passed": True if allow_unconstrained else qualifying_matched,
+    }
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="+", type=Path, help="Input dish photo paths.")
@@ -223,7 +264,19 @@ def main(argv=None) -> int:
     limit_checks, oom_checks = evaluate_container_checks(
         cgroup_after, allow_unconstrained=args.allow_unconstrained
     )
-    passed = all_ready and limit_checks["passed"] and oom_checks["passed"]
+    qualifying_checks = evaluate_qualifying_checks(
+        len(args.inputs),
+        workers,
+        depth_enabled=use_depth,
+        results=results,
+        allow_unconstrained=args.allow_unconstrained,
+    )
+    passed = (
+        all_ready
+        and limit_checks["passed"]
+        and oom_checks["passed"]
+        and qualifying_checks["passed"]
+    )
     summary = {
         "run_label": args.run_label,
         "concurrency": workers,
@@ -232,6 +285,7 @@ def main(argv=None) -> int:
         "all_ready": all_ready,
         "limit_checks": limit_checks,
         "oom_checks": oom_checks,
+        "qualifying_checks": qualifying_checks,
         "passed": passed,
         "env": {
             "U2NET_HOME": os.environ.get("U2NET_HOME"),
