@@ -522,7 +522,15 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     c.header('Cache-Control', 'no-store');
     let state: Awaited<ReturnType<typeof readPortionState>>;
     try {
-      state = await readPortionState(scope.bucket, scope.key);
+      state = await readPortionState(
+        scope.bucket,
+        scope.key,
+        scope.key.includes('/composition-v3/')
+          ? { ...scope.composition, requireGeneratedAngle: true }
+          : scope.key.includes('/composition-v')
+            ? scope.composition
+            : undefined,
+      );
     } catch (error) {
       if (error instanceof PortionProcessingError) {
         console.error(portionFailureLog(error, 'portion_read_failed'));

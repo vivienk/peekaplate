@@ -219,9 +219,10 @@ async function readDurableValidatedResult(
   ) {
     return null;
   }
-  if (composition) {
+  const effectiveComposition = expectedCompositionForKey(key, composition);
+  if (effectiveComposition) {
     try {
-      checkReadyPortion(record, composition);
+      validateCompositionPortion(parsedPortion.data, record.photo_sha256, effectiveComposition);
     } catch {
       return null;
     }
@@ -257,6 +258,7 @@ async function readDurableValidatedResult(
 export async function readPortionState(
   bucket: Pick<Bucket, 'get'> & Partial<Pick<Bucket, 'put'>>,
   key: string,
+  composition?: PortionCompositionInput,
 ): Promise<PrivatePreview | PortionProgress | null> {
   const slot = await readPreviewSlot(bucket, key);
   const progress = slot?.value;
@@ -265,7 +267,7 @@ export async function readPortionState(
   let recovered: PrivatePreview | null = null;
   if (progress.phase === 'submitted') {
     try {
-      recovered = await readDurableValidatedResult(bucket, key, progress);
+      recovered = await readDurableValidatedResult(bucket, key, progress, composition);
     } catch (readError) {
       const code = readError instanceof Error ? readError.message : 'storage_unavailable';
       throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
@@ -482,6 +484,46 @@ export type PortionQueueMessage = {
   dispatchId?: string | undefined;
 };
 
+function expectedCompositionForKey(
+  key: string,
+  composition?: PortionCompositionInput,
+): PortionCompositionInput | undefined {
+  const match = /\/composition-v([123])\/([^/]+)$/.exec(key);
+  if (!match) return composition;
+  const version = match[1];
+  const slot = match[2];
+  const inferredReferencePhotoId = slot === 'generated' ? undefined : slot;
+  return {
+    ...composition,
+    ...(inferredReferencePhotoId !== undefined
+      ? { reference_photo_id: composition?.reference_photo_id ?? inferredReferencePhotoId }
+      : {}),
+    ...(version === '3' ? { requireGeneratedAngle: true } : {}),
+  };
+}
+
+function validateCompositionPortion(
+  portion: PublicPortion,
+  sourceHash: string,
+  composition?: PortionCompositionInput,
+): void {
+  if (!composition) return;
+  if (
+    !portion.composition ||
+    portion.composition.source_sha256 !== sourceHash ||
+    portion.composition.reference_photo_id !== composition.reference_photo_id ||
+    (composition.requireGeneratedAngle && portion.composition.normalization !== 'generated') ||
+    (composition.useOriginalAngle && portion.composition.normalization !== 'original') ||
+    (composition.referenceHash &&
+      portion.composition.reference_sha256 !== composition.referenceHash)
+  ) {
+    throw new Error('composition_provenance_mismatch');
+  }
+  if (!portion.layers.some((layer) => layer.relief)) {
+    throw new Error('composition_depth_unavailable');
+  }
+}
+
 function checkReadyPortion(prior: PrivatePreview, composition?: PortionCompositionInput) {
   if (composition?.useOriginalAngle && prior.portion?.composition?.normalization !== 'original')
     throw new Error('another_angle_already_processed');
@@ -515,6 +557,7 @@ export async function claimPrivateDishPhoto(input: {
     composition,
     composition?.requireGeneratedAngle ? 3 : 2,
   );
+  const markerKey = `${key}/record.json`;
   const previous = await readPreviewSlot(bucket, key);
   const prior = previous?.value;
   if (prior?.status === 'needs_review') {
@@ -523,8 +566,47 @@ export async function claimPrivateDishPhoto(input: {
   if (prior?.status === 'processing' && processingActiveForCallers(prior)) {
     return { record: prior, claimEtag: null };
   }
+  if (prior?.status === 'processing' && prior.phase === 'submitted') {
+    let recovered: PrivatePreview | null;
+    try {
+      recovered = await readDurableValidatedResult(bucket, key, prior, composition);
+    } catch (readError) {
+      const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+      throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+    }
+    if (recovered) {
+      if (!previous?.etag) {
+        throw new PortionProcessingError(
+          'storage_unavailable',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
+      let promoted: Awaited<ReturnType<Bucket['put']>>;
+      try {
+        promoted = await bucket.put(markerKey, JSON.stringify(recovered), {
+          onlyIf: { etagMatches: previous.etag },
+        });
+      } catch (putError) {
+        const code = putError instanceof Error ? putError.message : 'storage_unavailable';
+        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+      }
+      if (promoted !== null) {
+        return { record: checkReadyPortion(recovered, composition), claimEtag: null };
+      }
+      const winner = await readPortionState(bucket, key, composition);
+      return {
+        record:
+          winner?.status === 'needs_review'
+            ? checkReadyPortion(winner, composition)
+            : (winner ?? checkReadyPortion(recovered, composition)),
+        claimEtag: null,
+      };
+    }
+  }
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
-  const markerKey = `${key}/record.json`;
   const now = new Date().toISOString();
   const dispatchId = phase === 'dispatching' ? crypto.randomUUID() : undefined;
   const progress: PortionProgress = {
@@ -540,7 +622,7 @@ export async function claimPrivateDishPhoto(input: {
     onlyIf: previous?.etag ? { etagMatches: previous.etag } : { etagDoesNotMatch: '*' },
   });
   if (claim === null) {
-    const winner = await readPortionState(bucket, key);
+    const winner = await readPortionState(bucket, key, composition);
     return {
       record:
         winner?.status === 'needs_review'
@@ -889,21 +971,25 @@ export async function processPrivateDishPhoto(input: {
       if (input.dispatchId) {
         if (current.value.dispatch_id !== input.dispatchId) return current.value;
         if (phase === 'submitted') {
-          const recovery = await recoverSubmittedResult({
+          const submittedSlot = {
             value: current.value,
             ...(current.etag !== undefined ? { etag: current.etag } : {}),
-          });
+          };
+          const wasFreshBeforeRecovery = processingFresh(current.value);
+          const recovery = await recoverSubmittedResult(submittedSlot);
           if (recovery.status === 'recovered') return recovery.record;
           if (recovery.status === 'contended') continue;
           if (processingFresh(current.value)) {
             return throwActiveLeaseRetry(current.value);
           }
+          if (wasFreshBeforeRecovery) {
+            const postExpiryRecovery = await recoverSubmittedResult(submittedSlot);
+            if (postExpiryRecovery.status === 'recovered') return postExpiryRecovery.record;
+            if (postExpiryRecovery.status === 'contended') continue;
+          }
           // Processor/provider was already invoked before the worker stopped or hit a
           // terminal-write outage: never repeat paid processing; finalize as interrupted.
-          const expiry = await failExpiredMarker({
-            value: current.value,
-            ...(current.etag !== undefined ? { etag: current.etag } : {}),
-          });
+          const expiry = await failExpiredMarker(submittedSlot);
           if (expiry.status === 'finalized') return expiry.record;
           continue;
         }
@@ -933,19 +1019,23 @@ export async function processPrivateDishPhoto(input: {
         }
       } else if (input.claimEtag) {
         if (phase === 'submitted') {
-          const recovery = await recoverSubmittedResult({
+          const submittedSlot = {
             value: current.value,
             ...(current.etag !== undefined ? { etag: current.etag } : {}),
-          });
+          };
+          const wasFreshBeforeRecovery = processingFresh(current.value);
+          const recovery = await recoverSubmittedResult(submittedSlot);
           if (recovery.status === 'recovered') return recovery.record;
           if (recovery.status === 'contended') continue;
           if (processingFresh(current.value)) {
             return throwActiveLeaseRetry(current.value);
           }
-          const expiry = await failExpiredMarker({
-            value: current.value,
-            ...(current.etag !== undefined ? { etag: current.etag } : {}),
-          });
+          if (wasFreshBeforeRecovery) {
+            const postExpiryRecovery = await recoverSubmittedResult(submittedSlot);
+            if (postExpiryRecovery.status === 'recovered') return postExpiryRecovery.record;
+            if (postExpiryRecovery.status === 'contended') continue;
+          }
+          const expiry = await failExpiredMarker(submittedSlot);
           if (expiry.status === 'finalized') return expiry.record;
           continue;
         }
@@ -1390,21 +1480,9 @@ export async function processPrivateDishPhoto(input: {
     if (portion && (portion.dish_id !== draftId || portion.dish_revision_id !== photoId)) {
       throw new Error('portion_identity_mismatch');
     }
-    if (
-      portion &&
-      composition &&
-      (!portion.composition ||
-        portion.composition.source_sha256 !== sourceHash ||
-        portion.composition.reference_photo_id !== composition.reference_photo_id ||
-        (composition.requireGeneratedAngle && portion.composition.normalization !== 'generated') ||
-        (composition.useOriginalAngle && portion.composition.normalization !== 'original') ||
-        (composition.referenceHash &&
-          portion.composition.reference_sha256 !== composition.referenceHash))
-    ) {
-      throw new Error('composition_provenance_mismatch');
+    if (portion) {
+      validateCompositionPortion(portion, sourceHash, composition);
     }
-    if (portion && composition && !portion.layers.some((layer) => layer.relief))
-      throw new Error('composition_depth_unavailable');
     const layers = result.layers;
     if (portion && (!layers || typeof layers !== 'object')) throw new Error('missing_layers');
     let foreground: Uint8Array | null = null;

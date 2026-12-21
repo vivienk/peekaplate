@@ -739,4 +739,167 @@ describe('portion 202 acceptance and polling', () => {
     expect(elapsedMs).toBe(750 + PORTION_POLL_INTERVAL_MS);
     expect(observedTimeouts[observedTimeouts.length - 1]).toBe(PORTION_POLL_LIMIT_MS - elapsedMs);
   });
+
+  it('runs generated continuation independently when saved alternate stays processing', async () => {
+    vi.useFakeTimers();
+    const GEN_TOKEN = 'f'.repeat(64);
+    const startMs = Date.now();
+
+    let generatedCalls = 0;
+    let alternateCalls = 0;
+    const generatedTimeouts: number[] = [];
+    const processingEvents: boolean[] = [];
+    const resolvedHistory: Array<{
+      status: string;
+      reviewToken?: string | null;
+      automaticReference: boolean;
+    }> = [];
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing' | 'failed';
+      reviewToken?: string;
+      acceptedAt?: string;
+      updatedAt?: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onProcessing: (automaticReference) => {
+        processingEvents.push(automaticReference);
+      },
+      onResolved: (result, automaticReference) => {
+        if (result) {
+          resolvedHistory.push({
+            status: result.status,
+            reviewToken: result.reviewToken ?? null,
+            automaticReference,
+          });
+        }
+      },
+      read: async (automaticReference, options) => {
+        if (!automaticReference) {
+          alternateCalls += 1;
+          return {
+            status: 'processing' as const,
+            acceptedAt: '2026-12-17T09:00:00.000Z',
+          };
+        }
+        generatedTimeouts.push(options.timeoutMs);
+        generatedCalls += 1;
+        if (generatedCalls <= 3) {
+          throw new OwnerMenuApiError(503, 'service_unavailable');
+        }
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          acceptedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+
+    // Discovery exhausts 3 generated GETs (250ms + 500ms) while alternate reports processing.
+    await vi.advanceTimersByTimeAsync(750);
+    expect(alternateCalls).toBe(1);
+    expect(generatedCalls).toBe(3);
+    expect(processingEvents).toEqual([false]);
+
+    // Even though alternate remains processing, the 4th generated GET runs on the next interval
+    // within the shared 340s deadline and promotes the newer generated result.
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    const finalResult = await pending;
+    expect(generatedCalls).toBe(4);
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        acceptedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolvedHistory).toEqual([
+      { status: 'needs_review', reviewToken: GEN_TOKEN, automaticReference: true },
+    ]);
+    const elapsedMs = Date.now() - startMs;
+    expect(elapsedMs).toBe(750 + PORTION_POLL_INTERVAL_MS);
+    expect(generatedTimeouts[generatedTimeouts.length - 1]).toBe(PORTION_POLL_LIMIT_MS - elapsedMs);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not block generated continuation when onResolved rejects for the alternate', async () => {
+    vi.useFakeTimers();
+    const ALT_TOKEN = 'a'.repeat(64);
+    const GEN_TOKEN = 'b'.repeat(64);
+
+    let generatedCalls = 0;
+    let alternateOnResolvedCalls = 0;
+    const resolvedHistory: Array<{
+      status: string;
+      reviewToken?: string | null;
+      automaticReference: boolean;
+    }> = [];
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing' | 'failed';
+      reviewToken: string;
+      updatedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onResolved: async (result, automaticReference) => {
+        if (!automaticReference) {
+          alternateOnResolvedCalls += 1;
+          throw new Error('alternate_image_load_failed');
+        }
+        if (result) {
+          resolvedHistory.push({
+            status: result.status,
+            reviewToken: result.reviewToken,
+            automaticReference,
+          });
+        }
+      },
+      read: async (automaticReference) => {
+        if (!automaticReference) {
+          return {
+            status: 'needs_review' as const,
+            reviewToken: ALT_TOKEN,
+            updatedAt: '2026-12-17T09:00:00.000Z',
+          };
+        }
+        generatedCalls += 1;
+        if (generatedCalls <= 3) {
+          throw new OwnerMenuApiError(503, 'service_unavailable');
+        }
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          updatedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(750);
+    expect(generatedCalls).toBe(3);
+    expect(alternateOnResolvedCalls).toBe(1);
+
+    // Despite alternate onResolved rejecting, the 4th generated GET still runs and resolves.
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    const finalResult = await pending;
+    expect(generatedCalls).toBe(4);
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        updatedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolvedHistory).toEqual([
+      { status: 'needs_review', reviewToken: GEN_TOKEN, automaticReference: true },
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
