@@ -290,6 +290,25 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
             self.assertTrue(path.is_file(), f"Missing exported preview {path}")
         self.assertNotEqual(exported_paths[0].read_bytes(), exported_paths[1].read_bytes())
 
+    def test_unreadable_oom_counters_never_mark_strict_passed_even_with_allow_unconstrained(self):
+        cg = _valid_cgroup()
+        cg["memory_events"] = {"oom": 0}  # missing oom_kill -> events_readable=False
+        code, summary = self._run_main(cg, extra_args=("--allow-unconstrained",))
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["diagnostic_passed"])
+        self.assertFalse(summary["oom_checks"]["events_readable"])
+        self.assertFalse(summary["passed"])
+
+    def test_long_input_stem_exports_without_enametoolong(self):
+        long_photo = self.root / ("a" * 225 + ".jpg")
+        long_photo.write_bytes(self.photo.read_bytes())
+        code, summary = self._run_main(_valid_cgroup(), inputs=[long_photo, self.photo2])
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["passed"])
+        for job in summary["jobs"]:
+            self.assertLessEqual(len(job["exported_webp"]), 120)
+            self.assertTrue((self.out_dir / "artifacts" / job["exported_webp"]).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

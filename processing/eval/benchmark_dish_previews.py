@@ -110,6 +110,7 @@ def _run_one(
             revision_id=revision_id,
             output_root=output_root,
             capture_evidence=f"Benchmark photo {photo_path.name}; not for publication",
+            expected_sha256=input_sha256,
             normalize_angle=use_depth,
             use_original_angle=use_depth,
         )
@@ -149,7 +150,8 @@ def _run_one(
         )
         if artifact_dir is not None and (artifact_dir / "dish.webp").is_file():
             asset_id = record.get("asset_id") or f"job-{index:02d}"
-            exported = output_root / f"{index:02d}-{photo_path.stem}-{asset_id}.dish.webp"
+            safe_stem = photo_path.stem[:48]
+            exported = output_root / f"{index:02d}-{safe_stem}-{asset_id}.dish.webp"
             shutil.copy2(artifact_dir / "dish.webp", exported)
             entry["exported_webp"] = exported.name
     return entry
@@ -326,10 +328,15 @@ def main(argv=None) -> int:
         input_digests=[item["sha256"] for item in input_records],
         allow_unconstrained=args.allow_unconstrained,
     )
+    strict_oom_ok = (
+        oom_checks["events_readable"]
+        and oom_checks["oom"] == 0
+        and oom_checks["oom_kill"] == 0
+    )
     qualifying_passed = (
         all_ready
         and limit_checks["passed"]
-        and oom_checks["passed"]
+        and strict_oom_ok
         and qualifying_checks["passed"]
     )
     diagnostic_passed = all_ready and oom_checks["passed"]

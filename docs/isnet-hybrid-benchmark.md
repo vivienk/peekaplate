@@ -132,9 +132,13 @@ match `standard-1` (`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
 `memory.swap.max == 0`), and `memory.events` is readable with `oom == 0` and
 `oom_kill == 0`. Pass `--allow-unconstrained` only for local diagnostic runs
 outside a bounded container: `diagnostic_passed` is reported separately while
-`passed` and `qualifying_checks.passed` remain `false` whenever strict
-qualifying or container-limit criteria are not met (and observed OOM events
-still fail).
+top-level `passed` remains `false` whenever strict qualifying workload
+(`qualifying_checks.passed`), container-limit (`limit_checks.passed`), or
+readable zero-OOM (`oom_checks.events_readable && oom == 0 && oom_kill == 0`)
+criteria are not met (and observed OOM events still fail). Note that
+`qualifying_checks.passed` evaluates the workload shape (≥2 distinct inputs,
+`concurrency >= 2`, depth enabled), whereas `limit_checks.passed` evaluates
+the `standard-1` cgroup v2 ceiling independently.
 
 Because the harness derives deterministic `dish_id` and `revision_id` values
 (and therefore `asset_id`) from each input's basename and position, preserve
