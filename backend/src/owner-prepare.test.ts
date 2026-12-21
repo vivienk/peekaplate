@@ -12,6 +12,7 @@ import { MenuBundleRequestSchema } from './bundle-producer/request';
 import { previewKey } from './owner-portion-preview';
 import {
   assetUrl,
+  groupByMenuCategory,
   ownerMenuId,
   PREPARED_ASSET_PATH,
   PREPARED_BUNDLE_PATH,
@@ -272,6 +273,29 @@ describe('existing producer with owner-approved photos and the text-only fallbac
       { ownerPhotos: new Map([[soupId, photo()]]), missingPhoto: 'text_only' },
     );
     expect(produced.bundle.categories[0]!.dishes[0]).toMatchObject({ allergens: null });
+  });
+});
+
+describe('prepared menu categories (LT-13)', () => {
+  it('groups categories that differ only in case or spaces, keeping the first spelling and order', () => {
+    const dishes = [
+      { id: 'a', category: 'MAINS' },
+      { id: 'b', category: 'Soups' },
+      { id: 'c', category: 'Mains' },
+      { id: 'd', category: ' mains ' },
+      { id: 'e', category: null },
+      { id: 'f', category: '  ' },
+    ];
+    expect(
+      groupByMenuCategory(dishes, (dish) => dish.category).map(({ name, items }) => [
+        name,
+        items.map((dish) => dish.id),
+      ]),
+    ).toEqual([
+      ['MAINS', ['a', 'c', 'd']],
+      ['Soups', ['b']],
+      ['Menu', ['e', 'f']],
+    ]);
   });
 });
 
