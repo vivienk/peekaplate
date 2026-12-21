@@ -56,12 +56,13 @@ export function createPortionSurface(
   return group;
 }
 
-export const DEFAULT_TILT_DEGREES = 5;
+export const LEGACY_DEFAULT_TILT_DEGREES = 3;
+export const MAX_TILT_DEGREES = 5;
 
 export function portionTiltCap(motion?: PublicPortion['motion']): number {
   const yaw = motion?.max_yaw_degrees;
-  if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return DEFAULT_TILT_DEGREES;
-  return Math.max(0, Math.min(DEFAULT_TILT_DEGREES, yaw));
+  if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return LEGACY_DEFAULT_TILT_DEGREES;
+  return Math.max(0, Math.min(MAX_TILT_DEGREES, yaw));
 }
 
 /**

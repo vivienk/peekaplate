@@ -260,6 +260,46 @@ describe('camera AR tilt slider cap', () => {
     ar.dispose();
   });
 
+  it('caps the camera slider to -3..3 and clamps 5 down to 3 when motion is omitted on a legacy manifest', async () => {
+    const env = installEnvironment();
+    const controls = new FakeNode('div');
+    const image = fakeImage();
+    const ar = bindPortionAR(
+      controls as unknown as HTMLElement,
+      () => image,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        layers: () => [{ image, depth: 1 }],
+      },
+    );
+
+    ar.show();
+    await Promise.resolve();
+
+    const slider = env.getDialog().querySelector('[aria-label="Tilt dish"]')!;
+    expect(slider.min).toBe('-3');
+    expect(slider.max).toBe('3');
+    expect(slider.disabled).toBe(false);
+
+    slider.value = '5';
+    slider.dispatch('input');
+    expect(slider.value).toBe('3');
+    expect(env.getContentGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(3));
+
+    slider.value = '-5';
+    slider.dispatch('input');
+    expect(slider.value).toBe('-3');
+    expect(env.getContentGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(-3));
+
+    ar.dispose();
+  });
+
   it('allows -5..5 on the camera slider for saved 5° previews', async () => {
     const env = installEnvironment();
     const controls = new FakeNode('div');

@@ -141,11 +141,44 @@ afterEach(() => {
 });
 
 describe('Screen 9 portion surface tilt cap', () => {
-  it('derives the tilt cap from saved motion metadata with a 5° fallback', () => {
+  it('derives the tilt cap from saved motion metadata with a 3° legacy fallback and 5° upper bound', () => {
     expect(portionTiltCap({ max_yaw_degrees: 3, max_pitch_degrees: 3 })).toBe(3);
     expect(portionTiltCap({ max_yaw_degrees: 5, max_pitch_degrees: 5 })).toBe(5);
+    expect(portionTiltCap({ max_yaw_degrees: 7, max_pitch_degrees: 7 })).toBe(5);
     expect(portionTiltCap({ max_yaw_degrees: 0, max_pitch_degrees: 0 })).toBe(0);
-    expect(portionTiltCap(undefined)).toBe(5);
+    expect(portionTiltCap(undefined)).toBe(3);
+  });
+
+  it('caps the Screen 9 slider to -3..3 and clamps 5 down to 3 when motion is omitted on a legacy manifest', async () => {
+    const { getGroup } = installDomMocks();
+    const host = new FakeElement('div');
+    const controller = new AbortController();
+    const onReady = vi.fn();
+
+    const dispose = await mountSurfaceReview(
+      host as unknown as HTMLElement,
+      makeSurface(undefined),
+      controller.signal,
+      onReady,
+    );
+
+    expect(onReady).toHaveBeenCalledWith(true);
+    const slider = host.children[1]!.children[0]!;
+    expect(slider.type).toBe('range');
+    expect(slider.min).toBe('-3');
+    expect(slider.max).toBe('3');
+
+    slider.value = '5';
+    slider.dispatch('input');
+    expect(slider.value).toBe('3');
+    expect(getGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(3));
+
+    slider.value = '-5';
+    slider.dispatch('input');
+    expect(slider.value).toBe('-3');
+    expect(getGroup()!.rotation.y).toBeCloseTo(THREE.MathUtils.degToRad(-3));
+
+    dispose();
   });
 
   it('falls back to step="any" when high-precision fractional caps do not exactly align to a decimal step', () => {

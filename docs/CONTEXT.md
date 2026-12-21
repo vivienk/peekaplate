@@ -130,7 +130,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tokens",
         "contracts"
       ],
-      "sourceFingerprint": "57d7ae63f49acc8b0e298c10ca1c9a13a9bdef50b1f6aacc5eb22e7cbd58c195"
+      "sourceFingerprint": "d797c6ac38e856ee341f2aea60dff07f2a491e8c659a5009e334cbc06f685a61"
     },
     {
       "id": "diner",
@@ -308,7 +308,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "2c2de7977d5bf895ff7173794b5f3d83fb596acb756e22db5d75662e492800bb"
+      "sourceFingerprint": "48b4deaf6f87d7a4c40fdecf6cd6bde426a9111fe9037df8bc25559f9a4ef069"
     },
     {
       "id": "console",
@@ -840,7 +840,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "f873a885b965e12e5b4f158e061eb702fb76ab589b689ff7b4e8c3c552ea1be6"
+      "sourceFingerprint": "c4ad7c1b09d1f5a53c69f6b157ebe6c426729e56da50a240541adb0802a14e29"
     },
     {
       "id": "database",
@@ -1008,7 +1008,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "d3a3691527a7a5b836d0994fa5ea0476920fb72a27b846539f2de58678b16a09"
+      "sourceFingerprint": "03b3b61306cc195539d5d2aecc68aca7290d17f4712bf31f793dbc5f3517e289"
     },
     {
       "id": "agents",
@@ -1392,18 +1392,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "delivery"
       ],
-      "summary": "Defaulted unset PEEKAPLATE_PORTION_TILT_DEGREES to 3° (explicitly opt in to 5° after reader cutover; invalid values fail closed), updated fixture generation to explicitly pass 5°, expanded rollback tests to prove fresh 3° preview generation after container replacement and that the same public diner URL serves the replacement bundle, and updated docs/production-release.md and processing/README.md.",
+      "summary": "Defaulted legacy manifests with omitted motion to 3° in portionRenderer.ts and portionTiltCap (retaining 5° as the explicit upper bound) with diner card, camera, and Screen 9 tests; required warm-container drain/replacement and first-fresh-preview cap verification on both activation and rollback in docs/production-release.md; and added a warm 5° -> 3° ExtractionContainer replacement test.",
       "files": [
-        "processing/src/peekaplate_processing/portion_ingestion.py",
-        "processing/tests/test_portion_ingestion.py",
-        "scripts/generate-fixture-portions.mjs",
-        "frontend/diner/src/menu/fixture-assets/portion-fixtures.json",
+        "frontend/diner/src/menu/portionRenderer.ts",
+        "frontend/diner/src/menu/portionRenderer.test.ts",
+        "frontend/diner/src/menu/portionAR.test.ts",
+        "packages/ui/src/portion-surface.ts",
+        "packages/ui/src/portion-surface.test.ts",
         "backend/src/extraction-host.test.ts",
-        "backend/src/owner-prepare.test.ts",
-        "docs/production-release.md",
-        "processing/README.md"
+        "docs/diner-portion-preview.md",
+        "docs/production-release.md"
       ],
-      "next": "Await Sai re-review on PR #374 before pushing or merging feat/tilt-5-deg."
+      "next": "Await Astra 6.3 adversarial review of the local commit on PR #374 before pushing or merging feat/tilt-5-deg."
     }
   ]
 }

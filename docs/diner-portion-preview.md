@@ -89,7 +89,7 @@ No reviewer downloads or publication actions are exposed in the diner UI.
 The optional public `portion` field is revision-bound and validated by
 `PublicPortionSchema`. It contains width/height, two to six HTTPS layers with exact
 byte lengths, SHA-256 and depths, and optional PR25-shaped motion limits. Existing
-photo-only menus and manifests without motion remain compatible (default ±5°).
+photo-only menus and manifests without motion remain compatible (default ±3°).
 Exactly one layer has depth zero and at least one has positive depth. Dimensions
 are capped at 2048, combined layer bytes at 180 KB, and serialized manifest at 20 KB.
 The renderer verifies fetched lengths, hashes and decoded dimensions; it does not

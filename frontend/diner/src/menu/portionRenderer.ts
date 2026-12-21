@@ -127,8 +127,8 @@ export async function mount(
       if (disposed) return;
       const nx = Math.max(-1, Math.min(1, x));
       const ny = Math.max(-1, Math.min(1, y));
-      const yaw = manifest.motion?.max_yaw_degrees ?? 5;
-      const pitch = manifest.motion?.max_pitch_degrees ?? 5;
+      const yaw = Math.max(0, Math.min(5, manifest.motion?.max_yaw_degrees ?? 3));
+      const pitch = Math.max(0, Math.min(5, manifest.motion?.max_pitch_degrees ?? 3));
       const easing = durationMs === 55 ? 'linear' : 'ease-out';
       card.style.transition = `transform ${durationMs}ms ${easing}`;
       card.style.transform = `perspective(900px) rotateX(${-ny * pitch}deg) rotateY(${nx * yaw}deg)`;

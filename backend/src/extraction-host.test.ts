@@ -1389,4 +1389,101 @@ describe('private ingredient generation bridge', () => {
       expect(container.envVars.PEEKAPLATE_PORTION_TILT_DEGREES).toBe(value);
     }
   });
+
+  it('reused warm 5° container keeps 5° until drained/replaced, then first fresh preview emits 3°', async () => {
+    const baseEnv = {
+      ...setup().env,
+      APP_ENV: 'production',
+      EXTRACTION_PRODUCTION_ENABLED: 'true',
+      EXTRACTION_PRODUCTION_PORTION_ONLY: 'true',
+    };
+    // Simulate a Cloudflare Container VM that snapshots envVars on start() and only observes
+    // updated env bindings after the running instance is drained and replaced (restarted).
+    let runningEnv: Record<string, string> | undefined;
+    const containerFetch = vi.fn(async (input: string | Request) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.endsWith('/health')) return Response.json({ status: 'ok' });
+      const rawTilt = runningEnv?.PEEKAPLATE_PORTION_TILT_DEGREES;
+      const tilt = rawTilt === undefined ? 3 : Number(rawTilt);
+      return Response.json({
+        status: 'ready',
+        portion: {
+          motion: { max_yaw_degrees: tilt, max_pitch_degrees: tilt },
+        },
+      });
+    });
+    const container = {
+      running: false,
+      images: { base: 'registry.cloudflare.com/synthetic@sha256:abc' },
+      start: vi.fn((options: { env: Record<string, string> }) => {
+        runningEnv = { ...options.env };
+        container.running = true;
+      }),
+      setInactivityTimeout: vi.fn(async () => {}),
+      getTcpPort: vi.fn(() => ({ fetch: containerFetch })),
+    };
+    const ctx = {
+      container,
+      blockConcurrencyWhile: vi.fn(async (callback: () => Promise<void>) => callback()),
+    } as unknown as DurableObjectState;
+    const previewRequest = (rev: string) =>
+      new Request(`https://host.invalid/v1/portion-uploads/${job}/${rev}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${secret}` },
+        body: 'synthetic-photo',
+      });
+
+    // 1. Start warm container with PEEKAPLATE_PORTION_TILT_DEGREES=5.
+    const warmFiveActor = new ExtractionContainer(ctx, {
+      ...baseEnv,
+      PEEKAPLATE_PORTION_TILT_DEGREES: '5',
+    });
+    const firstFive = (await (
+      await warmFiveActor.fetch(previewRequest('00000000-0000-4000-8000-000000000011'))
+    ).json()) as { portion: { motion: { max_yaw_degrees: number; max_pitch_degrees: number } } };
+    expect(container.start).toHaveBeenCalledTimes(1);
+    expect(firstFive.portion.motion).toEqual({ max_yaw_degrees: 5, max_pitch_degrees: 5 });
+
+    // 2. Updating the Worker binding to 3 without draining/replacing the running warm container
+    //    still hits the reused 5° container process.
+    const reusedWarmActor = new ExtractionContainer(ctx, {
+      ...baseEnv,
+      PEEKAPLATE_PORTION_TILT_DEGREES: '3',
+    });
+    expect(container.running).toBe(true);
+    const stillFive = (await (
+      await reusedWarmActor.fetch(previewRequest('00000000-0000-4000-8000-000000000012'))
+    ).json()) as { portion: { motion: { max_yaw_degrees: number; max_pitch_degrees: number } } };
+    expect(container.start).toHaveBeenCalledTimes(1);
+    expect(stillFive.portion.motion).toEqual({ max_yaw_degrees: 5, max_pitch_degrees: 5 });
+
+    // 3. Drain and replace the running container instance; the first fresh preview after
+    //    replacement restarts with PEEKAPLATE_PORTION_TILT_DEGREES=3 and emits 3°.
+    container.running = false;
+    runningEnv = undefined;
+    const replacedThreeActor = new ExtractionContainer(ctx, {
+      ...baseEnv,
+      PEEKAPLATE_PORTION_TILT_DEGREES: '3',
+    });
+    const firstFreshThree = (await (
+      await replacedThreeActor.fetch(previewRequest('00000000-0000-4000-8000-000000000013'))
+    ).json()) as { portion: { motion: { max_yaw_degrees: number; max_pitch_degrees: number } } };
+    expect(container.start).toHaveBeenCalledTimes(2);
+    expect(container.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        env: expect.objectContaining({ PEEKAPLATE_PORTION_TILT_DEGREES: '3' }),
+      }),
+    );
+    expect(firstFreshThree.portion.motion).toEqual({ max_yaw_degrees: 3, max_pitch_degrees: 3 });
+
+    // 4. Replacing with PEEKAPLATE_PORTION_TILT_DEGREES unset also emits 3° on the first fresh preview.
+    container.running = false;
+    runningEnv = undefined;
+    const replacedUnsetActor = new ExtractionContainer(ctx, baseEnv);
+    const firstFreshUnset = (await (
+      await replacedUnsetActor.fetch(previewRequest('00000000-0000-4000-8000-000000000014'))
+    ).json()) as { portion: { motion: { max_yaw_degrees: number; max_pitch_degrees: number } } };
+    expect(container.start).toHaveBeenCalledTimes(3);
+    expect(firstFreshUnset.portion.motion).toEqual({ max_yaw_degrees: 3, max_pitch_degrees: 3 });
+  });
 });
