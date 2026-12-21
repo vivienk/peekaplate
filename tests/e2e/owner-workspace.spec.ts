@@ -6342,10 +6342,15 @@ for (const failure of [409, 503, 'surface'] as const) {
             },
           });
         requests++;
-        if (requests === 1 && failure !== 'surface') {
-          await new Promise<void>((resolve) => {
-            release = resolve;
-          });
+        if (
+          failure !== 'surface' &&
+          ((failure === 503 && requests <= 3) || (failure === 409 && requests === 1))
+        ) {
+          if (requests === 1) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          }
           return route.fulfill({
             status: failure,
             json: { error: failure === 409 ? 'version_conflict' : 'unavailable' },
@@ -6399,7 +6404,7 @@ for (const failure of [409, 503, 'surface'] as const) {
     expect(state.drafts[venue.venueId]![0]!.name).toBe('Fictional Lentil Soup');
     expect(state.drafts[venue.venueId]![0]!.draft_version).toBe(2);
     expect(writes).toBe(0);
-    expect(requests).toBe(2);
+    expect(requests).toBe(failure === 503 ? 4 : 2);
   });
 }
 
