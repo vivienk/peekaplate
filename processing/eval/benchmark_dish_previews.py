@@ -220,7 +220,7 @@ def evaluate_qualifying_checks(
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("inputs", nargs="+", type=Path, help="Input dish photo paths.")
+    parser.add_argument("inputs", nargs="*", type=Path, help="Input dish photo paths.")
     parser.add_argument("--output-dir", required=True, type=Path, help="Directory for outputs and JSON summary.")
     parser.add_argument("--run-label", default="run", help="Label for this benchmark pass.")
     parser.add_argument("--concurrency", type=int, default=None, help="Thread count (default: number of inputs).")
@@ -238,21 +238,24 @@ def main(argv=None) -> int:
     artifacts_root = args.output_dir / "artifacts"
     artifacts_root.mkdir(parents=True, exist_ok=True)
 
-    workers = args.concurrency or len(args.inputs)
+    workers = len(args.inputs) if args.concurrency is None else args.concurrency
     use_depth = not args.skip_depth
     cgroup_before = _read_cgroup_metrics()
 
     started = time.perf_counter()
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(_run_one, idx, path, artifacts_root, use_depth=use_depth)
-            for idx, path in enumerate(args.inputs)
-        ]
-        results = [future.result() for future in futures]
+    if workers < 1 or not args.inputs:
+        results = []
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(_run_one, idx, path, artifacts_root, use_depth=use_depth)
+                for idx, path in enumerate(args.inputs)
+            ]
+            results = [future.result() for future in futures]
     total_wall = round(time.perf_counter() - started, 3)
 
     cgroup_after = _read_cgroup_metrics()
-    all_ready = all(
+    all_ready = bool(results) and workers >= 1 and all(
         item.get("status") == "ready"
         and item.get("error") is None
         and isinstance(item.get("segmentation"), dict)

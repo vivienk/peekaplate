@@ -173,11 +173,22 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertFalse(summary["qualifying_checks"]["min_inputs_ok"])
         self.assertFalse(summary["qualifying_checks"]["passed"])
 
-        # concurrency < 2
-        code, summary = self._run_main(_valid_cgroup(), extra_args=("--concurrency", "1"))
+        # concurrency < 2 (1, 0, and negative all emit failed summary JSON with exit 1)
+        for bad_concurrency in ("1", "0", "-1"):
+            with self.subTest(concurrency=bad_concurrency):
+                code, summary = self._run_main(
+                    _valid_cgroup(), extra_args=("--concurrency", bad_concurrency)
+                )
+                self.assertEqual(code, 1)
+                self.assertFalse(summary["passed"])
+                self.assertFalse(summary["qualifying_checks"]["min_concurrency_ok"])
+                self.assertFalse(summary["qualifying_checks"]["passed"])
+
+        # 0 inputs emits failed summary JSON with exit 1
+        code, summary = self._run_main(_valid_cgroup(), inputs=[])
         self.assertEqual(code, 1)
         self.assertFalse(summary["passed"])
-        self.assertFalse(summary["qualifying_checks"]["min_concurrency_ok"])
+        self.assertFalse(summary["qualifying_checks"]["min_inputs_ok"])
         self.assertFalse(summary["qualifying_checks"]["passed"])
 
         # --skip-depth
