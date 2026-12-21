@@ -1226,7 +1226,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "7a59838a6f92066af1b4f249a3a15985a1ed26bdf01f6ad564fa9ccd2598de42"
+      "sourceFingerprint": "f1e4cd3201805b74dd22983db5dc6b6c601a123ceb1f61f5bfc893e90e87c965"
     },
     {
       "id": "assets",
@@ -1324,7 +1324,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "diner"
       ],
-      "summary": "Gated experimental isnet-general-use dish cutouts (including explicit model=DISH_MODEL and worker CLI calls) behind non-production PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 and Dockerfile ARG INCLUDE_ISNET=0 (defaulting dish cutouts and shared builds to u2netp until ADR 0004 licence clearance; ingredient icons stay pinned to u2netp with refine=False). Fixed Lanczos resize border overshoot on both refined and seed masks, tightened overshoot_31 regression to trigger raw overshoot >=32, made benchmark_dish_previews.py fail closed on standard-1 cgroup v2 limits, OOM events, and qualifying_checks (>=2 inputs, concurrency >=2, depth relief enabled and ready), and stabilized the reduced-motion Playwright test against async AR portal overlay.",
+      "summary": "Gated experimental isnet-general-use dish cutouts (including explicit model=DISH_MODEL and worker CLI calls) behind non-production PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 and Dockerfile ARG INCLUDE_ISNET=0 (defaulting dish cutouts and shared builds to u2netp until ADR 0004 licence clearance; ingredient icons stay pinned to u2netp with refine=False). Fixed Lanczos resize border overshoot on both refined and seed masks, tightened overshoot_31 regression to trigger raw overshoot >=32, hardened benchmark_dish_previews.py to enforce >=2 distinct SHA-256 input digests, separate diagnostic_passed from qualifying_checks.passed/passed under --allow-unconstrained, namespace exported WebPs by job index and asset_id to prevent same-stem collisions, updated docs/isnet-hybrid-benchmark.md replay commands to preserve original basenames/order and record input SHA-256 digests, and stabilized the reduced-motion Playwright test against async AR portal overlay.",
       "files": [
         "processing/src/peekaplate_processing/cutout.py",
         "processing/src/peekaplate_processing/portion_service.py",

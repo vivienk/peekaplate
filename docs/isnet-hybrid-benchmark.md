@@ -126,24 +126,57 @@ an extra serialization semaphore in `cutout.py`.
 `processing/eval/benchmark_dish_previews.py` sets
 `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` and fails closed (non-zero exit code)
 unless every photo reaches `status="ready"` with `isnet-general-use` +
-`isnet-hybrid-v1`, cgroup v2 limits match `standard-1`
-(`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
+`isnet-hybrid-v1`, at least 2 distinct input SHA-256 content digests run
+concurrently (`concurrency >= 2`) with depth relief enabled, cgroup v2 limits
+match `standard-1` (`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
 `memory.swap.max == 0`), and `memory.events` is readable with `oom == 0` and
-`oom_kill == 0` (pass `--allow-unconstrained` only for local dev outside a
-bounded container; observed OOM events still fail).
+`oom_kill == 0`. Pass `--allow-unconstrained` only for local diagnostic runs
+outside a bounded container: `diagnostic_passed` is reported separately while
+`passed` and `qualifying_checks.passed` remain `false` whenever strict
+qualifying or container-limit criteria are not met (and observed OOM events
+still fail).
+
+Because the harness derives deterministic `dish_id` and `revision_id` values
+(and therefore `asset_id`) from each input's basename and position, preserve
+the original basenames and argument order when mounting inputs. The script
+automatically records each input's `index`, `basename`, `input_bytes`, and
+`sha256` digest in the summary JSON (`inputs[]` and `jobs[].input_sha256`);
+record these input SHA-256 digests alongside the raw JSON summaries (and
+verify them with `sha256sum` before mounting).
+
+Primary burger + salmon replay (preserving original basenames and order):
 
 ```sh
+sha256sum /abs/path/to/wagyu-smash-burger.jpg /abs/path/to/seared-salmon-risotto.jpg
 docker build --build-arg INCLUDE_ISNET=1 -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/
 docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 \
   -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
-  -v "/abs/path/to/photo1.jpg:/inputs/photo1.jpg:ro" \
-  -v "/abs/path/to/photo2.jpg:/inputs/photo2.jpg:ro" \
+  -v "/abs/path/to/wagyu-smash-burger.jpg:/inputs/wagyu-smash-burger.jpg:ro" \
+  -v "/abs/path/to/seared-salmon-risotto.jpg:/inputs/seared-salmon-risotto.jpg:ro" \
   -v "/abs/path/to/output:/output" \
   --entrypoint /app/.venv/bin/python \
   peekaplate-processing:isnet-hybrid-bench \
   /bench/benchmark_dish_previews.py \
   --run-label run1 --output-dir /output \
-  /inputs/photo1.jpg /inputs/photo2.jpg
+  /inputs/wagyu-smash-burger.jpg /inputs/seared-salmon-risotto.jpg
+```
+
+Burger + ribeye replay (preserving original basenames and order):
+
+```sh
+sha256sum /abs/path/to/wagyu-smash-burger.jpg /abs/path/to/ribeye_2_input.webp
+docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
+  --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 \
+  -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
+  -v "/abs/path/to/wagyu-smash-burger.jpg:/inputs/wagyu-smash-burger.jpg:ro" \
+  -v "/abs/path/to/ribeye_2_input.webp:/inputs/ribeye_2_input.webp:ro" \
+  -v "/abs/path/to/output:/output" \
+  --entrypoint /app/.venv/bin/python \
+  peekaplate-processing:isnet-hybrid-bench \
+  /bench/benchmark_dish_previews.py \
+  --run-label burger-ribeye-run1 --output-dir /output \
+  /inputs/wagyu-smash-burger.jpg /inputs/ribeye_2_input.webp
 ```

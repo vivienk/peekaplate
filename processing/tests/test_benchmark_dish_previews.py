@@ -35,15 +35,17 @@ def _valid_cgroup() -> dict:
 
 def _make_fake_ingest(*, include_relief=True):
     def _fake_ingest(input_path, dish_id, revision_id, output_root, **kwargs):
-        artifact_dir = Path(output_root) / f"portion_{Path(input_path).stem}"
+        asset_id = f"portion_{dish_id.hex[:12]}"
+        artifact_dir = Path(output_root) / asset_id
         artifact_dir.mkdir(parents=True, exist_ok=True)
-        (artifact_dir / "dish.webp").write_bytes(b"webp-bytes")
+        payload = f"webp:{Path(input_path).parent.name}/{Path(input_path).name}:{dish_id.hex[:8]}".encode("utf-8")
+        (artifact_dir / "dish.webp").write_bytes(payload)
         use_depth = kwargs.get("normalize_angle", True)
         fg_layer = {"depth": 1}
         if include_relief and use_depth:
             fg_layer["relief"] = {"model": "depth-anything-v2-small", "grid_size": 33}
         record = {
-            "asset_id": f"portion_{Path(input_path).stem}",
+            "asset_id": asset_id,
             "status": "ready",
             "reason": None,
             "portion": {
@@ -75,7 +77,8 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.photo2 = self.root / "salmon.jpg"
         with Image.new("RGB", (64, 48), (180, 120, 80)) as img:
             img.save(self.photo, format="JPEG")
-            img.save(self.photo2, format="JPEG")
+        with Image.new("RGB", (64, 48), (60, 140, 200)) as img2:
+            img2.save(self.photo2, format="JPEG")
         self.out_dir = self.root / "out"
 
     def tearDown(self):
@@ -102,10 +105,19 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         code, summary = self._run_main(_valid_cgroup())
         self.assertEqual(code, 0)
         self.assertTrue(summary["passed"])
+        self.assertTrue(summary["diagnostic_passed"])
+        self.assertFalse(summary["diagnostic_run"])
         self.assertTrue(summary["all_ready"])
         self.assertTrue(summary["limit_checks"]["passed"])
         self.assertTrue(summary["oom_checks"]["passed"])
         self.assertTrue(summary["qualifying_checks"]["passed"])
+        self.assertTrue(summary["qualifying_checks"]["min_distinct_inputs_ok"])
+        self.assertEqual(summary["qualifying_checks"]["distinct_input_digests_actual"], 2)
+        self.assertEqual(len(summary["inputs"]), 2)
+        self.assertEqual([item["basename"] for item in summary["inputs"]], ["burger.jpg", "salmon.jpg"])
+        self.assertNotEqual(summary["inputs"][0]["sha256"], summary["inputs"][1]["sha256"])
+        self.assertEqual(summary["jobs"][0]["input_sha256"], summary["inputs"][0]["sha256"])
+        self.assertEqual(summary["jobs"][1]["input_sha256"], summary["inputs"][1]["sha256"])
         self.assertEqual(summary["env"][EXPERIMENTAL_ISNET_ENV], "1")
 
     def test_fails_closed_when_container_limits_do_not_match(self):
@@ -147,13 +159,16 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
                 self.assertFalse(summary_unconstrained["passed"])
                 self.assertFalse(summary_unconstrained["oom_checks"]["passed"])
 
-    def test_allow_unconstrained_permits_missing_limits_when_no_oom(self):
+    def test_allow_unconstrained_permits_diagnostic_success_without_marking_qualifying_passed(self):
         code, summary = self._run_main({}, extra_args=("--allow-unconstrained",))
         self.assertEqual(code, 0)
-        self.assertTrue(summary["passed"])
+        self.assertTrue(summary["diagnostic_run"])
+        self.assertTrue(summary["diagnostic_passed"])
+        self.assertFalse(summary["passed"])
         self.assertFalse(summary["limit_checks"]["enforced"])
-        self.assertTrue(summary["limit_checks"]["passed"])
+        self.assertFalse(summary["limit_checks"]["passed"])
         self.assertTrue(summary["oom_checks"]["passed"])
+        self.assertTrue(summary["qualifying_checks"]["passed"])
 
     def test_allow_unconstrained_still_rejects_partial_nonzero_oom_events(self):
         for partial_events in ({"oom": 1}, {"oom_kill": 1}, {"oom": 0, "oom_kill": 1}):
@@ -206,14 +221,74 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertFalse(summary["qualifying_checks"]["all_jobs_ready_with_depth"])
         self.assertFalse(summary["qualifying_checks"]["passed"])
 
-        # --allow-unconstrained bypasses qualifying_checks enforcement for local dev
-        code, summary = self._run_main(
-            {}, extra_args=("--allow-unconstrained", "--skip-depth"), inputs=[self.photo]
+        # --allow-unconstrained reports diagnostic success separately; qualifying_checks.passed stays False
+        for label, extra, input_list in (
+            ("single-photo", ("--allow-unconstrained",), [self.photo]),
+            ("skip-depth", ("--allow-unconstrained", "--skip-depth"), [self.photo, self.photo2]),
+            ("single-photo-skip-depth", ("--allow-unconstrained", "--skip-depth"), [self.photo]),
+        ):
+            with self.subTest(diagnostic_case=label):
+                code, summary = self._run_main({}, extra_args=extra, inputs=input_list)
+                self.assertEqual(code, 0)
+                self.assertTrue(summary["diagnostic_run"])
+                self.assertTrue(summary["diagnostic_passed"])
+                self.assertFalse(summary["passed"])
+                self.assertFalse(summary["qualifying_checks"]["enforced"])
+                self.assertFalse(summary["qualifying_checks"]["passed"])
+
+    def test_rejects_duplicate_content_inputs_in_strict_mode_and_non_qualifying_in_diagnostic_mode(self):
+        # Same file passed twice
+        code, summary = self._run_main(_valid_cgroup(), inputs=[self.photo, self.photo])
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["passed"])
+        self.assertFalse(summary["qualifying_checks"]["min_distinct_inputs_ok"])
+        self.assertEqual(summary["qualifying_checks"]["distinct_input_digests_actual"], 1)
+        self.assertFalse(summary["qualifying_checks"]["passed"])
+
+        # Two different filenames with identical bytes
+        duplicate_copy = self.root / "burger-copy.jpg"
+        duplicate_copy.write_bytes(self.photo.read_bytes())
+        code_copy, summary_copy = self._run_main(_valid_cgroup(), inputs=[self.photo, duplicate_copy])
+        self.assertEqual(code_copy, 1)
+        self.assertFalse(summary_copy["passed"])
+        self.assertFalse(summary_copy["qualifying_checks"]["min_distinct_inputs_ok"])
+        self.assertEqual(summary_copy["qualifying_checks"]["distinct_input_digests_actual"], 1)
+        self.assertFalse(summary_copy["qualifying_checks"]["passed"])
+
+        # Under --allow-unconstrained, duplicate inputs still cannot qualify
+        code_diag, summary_diag = self._run_main(
+            {}, extra_args=("--allow-unconstrained",), inputs=[self.photo, duplicate_copy]
         )
+        self.assertEqual(code_diag, 0)
+        self.assertTrue(summary_diag["diagnostic_passed"])
+        self.assertFalse(summary_diag["passed"])
+        self.assertFalse(summary_diag["qualifying_checks"]["min_distinct_inputs_ok"])
+        self.assertFalse(summary_diag["qualifying_checks"]["passed"])
+
+    def test_same_stem_distinct_inputs_export_distinct_webp_files(self):
+        dir_a = self.root / "dir_a"
+        dir_b = self.root / "dir_b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        photo_a = dir_a / "dish.jpg"
+        photo_b = dir_b / "dish.jpg"
+        photo_a.write_bytes(self.photo.read_bytes())
+        photo_b.write_bytes(self.photo2.read_bytes())
+
+        code, summary = self._run_main(_valid_cgroup(), inputs=[photo_a, photo_b])
         self.assertEqual(code, 0)
         self.assertTrue(summary["passed"])
-        self.assertFalse(summary["qualifying_checks"]["enforced"])
         self.assertTrue(summary["qualifying_checks"]["passed"])
+        self.assertEqual(len(summary["jobs"]), 2)
+
+        exported_names = [job["exported_webp"] for job in summary["jobs"]]
+        self.assertEqual(len(set(exported_names)), 2)
+
+        artifacts_root = self.out_dir / "artifacts"
+        exported_paths = [artifacts_root / name for name in exported_names]
+        for path in exported_paths:
+            self.assertTrue(path.is_file(), f"Missing exported preview {path}")
+        self.assertNotEqual(exported_paths[0].read_bytes(), exported_paths[1].read_bytes())
 
 
 if __name__ == "__main__":

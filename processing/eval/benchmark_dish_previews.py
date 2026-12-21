@@ -9,6 +9,7 @@ calling external angle-normalization APIs.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,19 @@ def _parse_int(value: str | None) -> int | None:
         return int(value)
     except ValueError:
         return None
+
+
+def _sha256_file(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def _read_cgroup_metrics() -> dict:
@@ -75,7 +89,14 @@ def _read_cgroup_metrics() -> dict:
     return metrics
 
 
-def _run_one(index: int, photo_path: Path, output_root: Path, *, use_depth: bool) -> dict:
+def _run_one(
+    index: int,
+    photo_path: Path,
+    output_root: Path,
+    *,
+    use_depth: bool,
+    input_sha256: str | None = None,
+) -> dict:
     dish_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-dish:{index}:{photo_path.name}")
     revision_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-rev:{index}:{photo_path.name}")
     started = time.perf_counter()
@@ -97,8 +118,10 @@ def _run_one(index: int, photo_path: Path, output_root: Path, *, use_depth: bool
     elapsed = round(time.perf_counter() - started, 3)
 
     entry: dict = {
+        "input_index": index,
         "input": photo_path.name,
         "input_bytes": photo_path.stat().st_size if photo_path.is_file() else None,
+        "input_sha256": input_sha256 if input_sha256 is not None else _sha256_file(photo_path),
         "wall_seconds": elapsed,
         "error": error_message,
     }
@@ -125,7 +148,8 @@ def _run_one(index: int, photo_path: Path, output_root: Path, *, use_depth: bool
             }
         )
         if artifact_dir is not None and (artifact_dir / "dish.webp").is_file():
-            exported = output_root / f"{photo_path.stem}.dish.webp"
+            asset_id = record.get("asset_id") or f"job-{index:02d}"
+            exported = output_root / f"{index:02d}-{photo_path.stem}-{asset_id}.dish.webp"
             shutil.copy2(artifact_dir / "dish.webp", exported)
             entry["exported_webp"] = exported.name
     return entry
@@ -154,7 +178,7 @@ def evaluate_container_checks(cgroup_after: dict, *, allow_unconstrained: bool =
         "memory_swap_max_expected_bytes": EXPECTED_MEMORY_SWAP_MAX_BYTES,
         "memory_swap_max_actual_bytes": swap_max_bytes,
         "memory_swap_max_ok": swap_ok,
-        "passed": True if allow_unconstrained else limits_matched,
+        "passed": limits_matched,
     }
 
     events = cgroup_after.get("memory_events")
@@ -186,10 +210,17 @@ def evaluate_qualifying_checks(
     *,
     depth_enabled: bool,
     results: list[dict],
+    input_digests: list[str | None] | None = None,
     allow_unconstrained: bool = False,
 ) -> dict:
-    """Verify a qualifying benchmark exercises >=2 concurrent full-pipeline jobs with depth."""
+    """Verify a qualifying benchmark exercises >=2 distinct concurrent full-pipeline jobs with depth."""
+    if input_digests is None:
+        digests = [item.get("input_sha256") for item in results]
+    else:
+        digests = list(input_digests)
+    distinct_digests = sorted({d for d in digests if isinstance(d, str) and d})
     min_inputs_ok = inputs_count >= EXPECTED_MIN_INPUTS
+    min_distinct_inputs_ok = len(distinct_digests) >= EXPECTED_MIN_INPUTS
     min_concurrency_ok = concurrency >= EXPECTED_MIN_CONCURRENCY
     depth_enabled_ok = bool(depth_enabled)
     all_jobs_ready_with_depth = bool(results) and all(
@@ -198,6 +229,7 @@ def evaluate_qualifying_checks(
     )
     qualifying_matched = (
         min_inputs_ok
+        and min_distinct_inputs_ok
         and min_concurrency_ok
         and depth_enabled_ok
         and all_jobs_ready_with_depth
@@ -207,6 +239,9 @@ def evaluate_qualifying_checks(
         "min_inputs_expected": EXPECTED_MIN_INPUTS,
         "inputs_actual": inputs_count,
         "min_inputs_ok": min_inputs_ok,
+        "min_distinct_inputs_expected": EXPECTED_MIN_INPUTS,
+        "distinct_input_digests_actual": len(distinct_digests),
+        "min_distinct_inputs_ok": min_distinct_inputs_ok,
         "min_concurrency_expected": EXPECTED_MIN_CONCURRENCY,
         "concurrency_actual": concurrency,
         "min_concurrency_ok": min_concurrency_ok,
@@ -214,7 +249,7 @@ def evaluate_qualifying_checks(
         "depth_enabled_actual": depth_enabled_ok,
         "depth_enabled_ok": depth_enabled_ok,
         "all_jobs_ready_with_depth": all_jobs_ready_with_depth,
-        "passed": True if allow_unconstrained else qualifying_matched,
+        "passed": qualifying_matched,
     }
 
 
@@ -241,6 +276,15 @@ def main(argv=None) -> int:
     workers = len(args.inputs) if args.concurrency is None else args.concurrency
     use_depth = not args.skip_depth
     cgroup_before = _read_cgroup_metrics()
+    input_records = [
+        {
+            "index": idx,
+            "basename": path.name,
+            "input_bytes": path.stat().st_size if path.is_file() else None,
+            "sha256": _sha256_file(path),
+        }
+        for idx, path in enumerate(args.inputs)
+    ]
 
     started = time.perf_counter()
     if workers < 1 or not args.inputs:
@@ -248,7 +292,14 @@ def main(argv=None) -> int:
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [
-                pool.submit(_run_one, idx, path, artifacts_root, use_depth=use_depth)
+                pool.submit(
+                    _run_one,
+                    idx,
+                    path,
+                    artifacts_root,
+                    use_depth=use_depth,
+                    input_sha256=input_records[idx]["sha256"],
+                )
                 for idx, path in enumerate(args.inputs)
             ]
             results = [future.result() for future in futures]
@@ -272,24 +323,30 @@ def main(argv=None) -> int:
         workers,
         depth_enabled=use_depth,
         results=results,
+        input_digests=[item["sha256"] for item in input_records],
         allow_unconstrained=args.allow_unconstrained,
     )
-    passed = (
+    qualifying_passed = (
         all_ready
         and limit_checks["passed"]
         and oom_checks["passed"]
         and qualifying_checks["passed"]
     )
+    diagnostic_passed = all_ready and oom_checks["passed"]
+    exit_ok = diagnostic_passed if args.allow_unconstrained else qualifying_passed
     summary = {
         "run_label": args.run_label,
+        "diagnostic_run": bool(args.allow_unconstrained),
         "concurrency": workers,
         "depth_enabled": use_depth,
         "total_wall_seconds": total_wall,
         "all_ready": all_ready,
+        "inputs": input_records,
         "limit_checks": limit_checks,
         "oom_checks": oom_checks,
         "qualifying_checks": qualifying_checks,
-        "passed": passed,
+        "diagnostic_passed": diagnostic_passed,
+        "passed": qualifying_passed,
         "env": {
             "U2NET_HOME": os.environ.get("U2NET_HOME"),
             "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
@@ -305,7 +362,7 @@ def main(argv=None) -> int:
     summary_path = args.output_dir / f"{args.run_label}-summary.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
-    return 0 if passed else 1
+    return 0 if exit_ok else 1
 
 
 if __name__ == "__main__":
