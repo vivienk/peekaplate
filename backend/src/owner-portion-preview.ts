@@ -122,6 +122,12 @@ export function portionFailureLog(error: unknown, event = 'portion_failed') {
 
 // A single conditional record holds the active claim or its result. An old worker
 // cannot delete or overwrite a replacement claim while completing its own run.
+function executionLeaseStart(progress: PortionProgress): string {
+  return progress.phase === 'submitted'
+    ? (progress.submitted_at ?? progress.execution_started_at ?? progress.started_at)
+    : (progress.execution_started_at ?? progress.started_at);
+}
+
 function processingFresh(progress: PortionProgress, now = Date.now()) {
   if (progress.phase === 'dispatching') {
     return now - Date.parse(progress.started_at) < DISPATCH_PORTION_TTL_MS;
@@ -129,7 +135,7 @@ function processingFresh(progress: PortionProgress, now = Date.now()) {
   if (progress.phase === 'queued') {
     return now - Date.parse(progress.started_at) < QUEUED_PORTION_TTL_MS;
   }
-  const leaseStart = progress.execution_started_at ?? progress.started_at;
+  const leaseStart = executionLeaseStart(progress);
   return now - Date.parse(leaseStart) < PENDING_PORTION_TTL_MS;
 }
 
@@ -144,7 +150,7 @@ function processingActiveForCallers(progress: PortionProgress, now = Date.now())
 }
 
 function remainingExecutionLeaseSeconds(progress: PortionProgress): number {
-  const leaseStart = Date.parse(progress.execution_started_at ?? progress.started_at);
+  const leaseStart = Date.parse(executionLeaseStart(progress));
   const elapsedMs = Math.max(0, Date.now() - leaseStart);
   const remainingMs = Math.max(0, PENDING_PORTION_TTL_MS - elapsedMs);
   return Math.max(1, Math.ceil(remainingMs / 1000));
@@ -165,7 +171,7 @@ export async function readPortionState(
     draft_revision_id: progress.draft_revision_id,
     ...(progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {}),
     accepted_at: progress.started_at,
-    updated_at: progress.execution_started_at ?? progress.started_at,
+    updated_at: executionLeaseStart(progress),
     failureReason: 'processing_interrupted',
     message: 'Processing failed; original photo retained.',
   };
@@ -925,6 +931,10 @@ export async function processPrivateDishPhoto(input: {
   try {
     return await generate();
   } catch (error) {
+    if (error instanceof PortionProcessingError && error.message === 'needs_review_write_failed') {
+      // Never overwrite a completed preview with terminal failed when R2 transiently fails.
+      throw error;
+    }
     const failure = failureFor(error, stage, controller.signal.aborted);
     // Persist the reason so a reopened editor can show it; never replace a ready preview.
     const failed: PrivatePreview = {
@@ -1042,7 +1052,8 @@ export async function processPrivateDishPhoto(input: {
         phase: 'submitted',
         submitted_at: new Date().toISOString(),
       };
-      let marked: Awaited<ReturnType<Bucket['put']>>;
+      let marked: Awaited<ReturnType<Bucket['put']>> | undefined;
+      let reconciledSubmitted = false;
       try {
         marked = await bucket.put(markerKey, JSON.stringify(submitted), {
           onlyIf: { etagMatches: claimEtag },
@@ -1055,28 +1066,32 @@ export async function processPrivateDishPhoto(input: {
             current.value.status === 'processing' &&
             current.value.phase === 'submitted' &&
             (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
-            current.value.execution_attempt === submitted.execution_attempt
+            current.value.execution_attempt === submitted.execution_attempt &&
+            current.value.execution_started_at === submitted.execution_started_at
           ) {
             claimEtag = current.etag;
             claimedProgress = current.value;
+            reconciledSubmitted = true;
           }
         } catch {
           // Leave claimEtag as-is; the failure catch path will reconcile or retry.
         }
-        throw putError;
+        if (!reconciledSubmitted) throw putError;
       }
-      if (marked === null) throw new Error('processing_interrupted');
-      if (
-        !marked ||
-        typeof marked !== 'object' ||
-        !('etag' in marked) ||
-        typeof marked.etag !== 'string' ||
-        !marked.etag
-      ) {
-        throw new PortionProcessingError('storage_unavailable', 'service_unavailable', 'storage');
+      if (!reconciledSubmitted) {
+        if (marked === null) throw new Error('processing_interrupted');
+        if (
+          !marked ||
+          typeof marked !== 'object' ||
+          !('etag' in marked) ||
+          typeof marked.etag !== 'string' ||
+          !marked.etag
+        ) {
+          throw new PortionProcessingError('storage_unavailable', 'service_unavailable', 'storage');
+        }
+        claimEtag = marked.etag;
+        claimedProgress = submitted;
       }
-      claimEtag = marked.etag;
-      claimedProgress = submitted;
     }
     stage = 'processor';
     // Container startup, bounded normalization (90s), segmentation (180s), and delivery.
@@ -1231,7 +1246,81 @@ export async function processPrivateDishPhoto(input: {
     }
     const serialized = JSON.stringify(record);
     if (new TextEncoder().encode(serialized).byteLength > 24_000) throw new Error('invalid_record');
-    if ((await finish(serialized)) === null) throw new Error('processing_interrupted');
+    if (record.status === 'needs_review') {
+      let needsReviewWriteError: unknown = null;
+      for (let writeAttempt = 0; writeAttempt < 3; writeAttempt += 1) {
+        try {
+          const stored = await finish(serialized);
+          if (stored !== null) return record;
+          const current = await readPreviewSlot(bucket, key);
+          if (current?.value.status === 'needs_review') {
+            return checkReady(current.value);
+          }
+          if (!current || current.value.status !== 'processing') {
+            throw new Error('processing_interrupted');
+          }
+          const sameExecution = Boolean(
+            claimedProgress &&
+              (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
+              current.value.execution_started_at === claimedProgress.execution_started_at &&
+              current.value.execution_attempt === claimedProgress.execution_attempt,
+          );
+          if (!sameExecution) {
+            throw new Error('processing_interrupted');
+          }
+          if (current.etag && current.etag !== claimEtag) {
+            claimEtag = current.etag;
+            claimedProgress = current.value;
+            needsReviewWriteError = new Error('needs_review_etag_mismatch');
+            continue;
+          }
+          throw new Error('processing_interrupted');
+        } catch (writeError) {
+          if (
+            writeError instanceof Error &&
+            (writeError.message === 'processing_interrupted' ||
+              writeError.message === 'another_angle_already_processed')
+          ) {
+            throw writeError;
+          }
+          needsReviewWriteError = writeError;
+          try {
+            const current = await readPreviewSlot(bucket, key);
+            if (current?.value.status === 'needs_review') {
+              return checkReady(current.value);
+            }
+            if (current?.value.status === 'processing') {
+              const sameExecution = Boolean(
+                claimedProgress &&
+                  (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
+                  current.value.execution_started_at === claimedProgress.execution_started_at &&
+                  current.value.execution_attempt === claimedProgress.execution_attempt,
+              );
+              if (sameExecution && current.etag && current.etag !== claimEtag) {
+                claimEtag = current.etag;
+                claimedProgress = current.value;
+              }
+            }
+          } catch {
+            // Keep retrying with the last known ETag until attempts are exhausted.
+          }
+        }
+      }
+      if (needsReviewWriteError) {
+        throw new PortionProcessingError(
+          'needs_review_write_failed',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+          claimedProgress
+            ? remainingExecutionLeaseSeconds(claimedProgress)
+            : Math.ceil(PENDING_PORTION_TTL_MS / 1000),
+        );
+      }
+    } else if ((await finish(serialized)) === null) {
+      throw new Error('processing_interrupted');
+    }
     return record;
   }
 }

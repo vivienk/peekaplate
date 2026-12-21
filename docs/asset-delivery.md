@@ -274,10 +274,15 @@ without being cut off by `ctx.waitUntil`:
   `backend/wrangler.jsonc`) and `peekaplate-production-portion-generation`
   (production, in `backend/wrangler.production.jsonc`).
 - **Consumer configuration:** `max_batch_size: 1`, `max_batch_timeout: 1`, and
-  `max_retries: 2`. Post-claim processing failures persist a typed terminal failure
-  record and acknowledge (`msg.ack()`), and duplicate deliveries are blocked by the
-  atomic dequeue execution claim, so retries only redeliver pre-claim transient
-  storage failures before the external processor is invoked.
+  `max_retries: 2`. Although Issue #354 originally specified `max_retries: 0` to
+  avoid repeating paid generation on retries, `max_retries: 2` is intentionally
+  configured here so Cloudflare Queues can redeliver pre-submission worker
+  crashes, transient storage/claim failures, and active-lease delayed
+  redeliveries (`msg.retry({ delaySeconds })`). Paid double-spend is prevented by
+  the durable CAS `executing` -> `submitted` transition before invoking the
+  external processor / paid angle provider, combined with the angle gateway's
+  idempotency key, so retries never repeat paid generation. Post-claim processing
+  failures persist a typed terminal failure record and acknowledge (`msg.ack()`).
 - **Request and claim flow:** `POST /venues/:venueId/drafts/:draftId/photos/:photoId/portion`
   conditionally claims a short-TTL `dispatching` marker with a `dispatch_id` via
   `claimPrivateDishPhoto`, enqueues a `PortionQueueMessage` on `PORTION_QUEUE`,
@@ -303,24 +308,33 @@ without being cut off by `ctx.waitUntil`:
   `PENDING_PORTION_TTL_MS` (360s) execution lease from `execution_started_at` (so
   queue delay does not count against processing). Immediately before invoking the
   external processor / paid angle provider, `processPrivateDishPhoto` atomically
-  transitions `executing` to `submitted` via CAS: redeliveries while an
-  `executing` or `submitted` lease is still active schedule a delayed
-  `msg.retry({ delaySeconds })` for the remaining lease instead of ACKing early;
-  if a pre-submission `executing` lease expires (worker stopped after claim before
-  invoking the processor), redelivery atomically re-claims via CAS and runs once;
-  if a post-submission `submitted` lease expires (worker stopped or hit a
-  terminal-write outage after invoking the processor/provider), redelivery never
-  re-invokes paid processing and instead transitions to terminal `failed`
-  (`processing_interrupted`) via CAS and ACKs cleanly. Terminal records
+  transitions `executing` to `submitted` via CAS and renews the
+  `PENDING_PORTION_TTL_MS` lease from `submitted_at` (so slow source reads before
+  submission do not truncate the post-submission lease). If the `submitted` write
+  commits in R2 and throws, the worker reconciles the committed `submitted` ETag
+  and proceeds directly to the processor call. Once the processor succeeds, the
+  `needs_review` conditional write retries up to 3 attempts with commit/ETag
+  reconciliation and never overwrites a completed preview with terminal `failed`
+  on transient R2 outages (throwing a retryable `PortionProcessingError` instead).
+  Redeliveries while an `executing` or `submitted` lease is still active schedule
+  a delayed `msg.retry({ delaySeconds })` for the remaining lease instead of
+  ACKing early; if a pre-submission `executing` lease expires (worker stopped
+  after claim before invoking the processor), redelivery atomically re-claims via
+  CAS and runs once; if a post-submission `submitted` lease expires (worker
+  stopped or hit a terminal-write outage after invoking the processor/provider),
+  redelivery never re-invokes paid processing and instead transitions to terminal
+  `failed` (`processing_interrupted`) via CAS and ACKs cleanly. Terminal records
   (`needs_review`, `failed`, superseded `dispatch_id`) and post-claim failures
   call `msg.ack()` and log allowlisted `stage`/`reason`/`upstreamStatus` fields
   only. `readPortionState` durably persists `processing_interrupted` via CAS when
   `queued`/`dispatching`/`submitted` TTL expires, and propagates a `503` error
   instead of reporting definitive `failed` if R2 cannot persist that expiry. The
   owner console polls `GET .../portion` every 3s with forwarded `AbortSignal` and
-  remaining `PORTION_TIMEOUT_MS` budget (340s), uses read-only dual-reference
-  reopen discovery (`Promise.allSettled`, ordered by `acceptedAt` with `updatedAt`
-  fallback) without mutating or auto-clearing a saved `alternatePhoto`, and keeps
+  remaining `PORTION_TIMEOUT_MS` budget (340s), retries transient initial `GET`
+  `503` responses (without `failureReason`) with abort support on reopen, uses
+  read-only dual-reference reopen discovery (`Promise.allSettled`, ordered by
+  `acceptedAt` with `updatedAt` fallback) without mutating or auto-clearing a
+  saved `alternatePhoto`, and keeps
   "Use generated 2.5D preview" available whenever a ready generated preview is
   shown alongside a saved `alternatePhoto` (whether unapproved or already
   approved).

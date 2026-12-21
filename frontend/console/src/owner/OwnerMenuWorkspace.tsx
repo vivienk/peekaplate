@@ -174,20 +174,70 @@ function portionOrderTimestamp(record: ReopenedPortionCandidate | null | undefin
   return raw ? Date.parse(raw) : Number.NaN;
 }
 
+function waitForReopenRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new OwnerMenuApiError(0, 'aborted'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new OwnerMenuApiError(0, 'aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function resolveReopenedPortionRead<T extends ReopenedPortionCandidate | null>({
   savedAlternate,
   formAlternateCleared,
   read,
+  signal,
+  maxRetries = 2,
+  retryDelayMs = 250,
 }: {
   savedAlternate: boolean;
   formAlternateCleared: boolean;
   read: (automaticReference: boolean) => Promise<T>;
+  signal?: AbortSignal;
+  maxRetries?: number;
+  retryDelayMs?: number;
 }): Promise<{ first: T; automaticReference: boolean }> {
+  const readWithRetry = async (automaticReference: boolean): Promise<T> => {
+    for (let attempt = 0; ; attempt += 1) {
+      if (signal?.aborted) {
+        throw new OwnerMenuApiError(0, 'aborted');
+      }
+      try {
+        return await read(automaticReference);
+      } catch (error) {
+        if (signal?.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        if (
+          attempt < maxRetries &&
+          error instanceof OwnerMenuApiError &&
+          error.status === 503 &&
+          !error.failureReason
+        ) {
+          await waitForReopenRetry(retryDelayMs * (attempt + 1), signal);
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
   if (savedAlternate && formAlternateCleared) {
-    return { first: await read(true), automaticReference: true };
+    return { first: await readWithRetry(true), automaticReference: true };
   }
   if (savedAlternate) {
-    const [generatedResult, alternateResult] = await Promise.allSettled([read(true), read(false)]);
+    const [generatedResult, alternateResult] = await Promise.allSettled([
+      readWithRetry(true),
+      readWithRetry(false),
+    ]);
     if (generatedResult.status === 'rejected' && alternateResult.status === 'rejected') {
       throw alternateResult.reason;
     }
@@ -218,7 +268,7 @@ export async function resolveReopenedPortionRead<T extends ReopenedPortionCandid
     }
     return { first: alternate as T, automaticReference: false };
   }
-  return { first: await read(false), automaticReference: false };
+  return { first: await readWithRetry(false), automaticReference: false };
 }
 
 export async function pollPortionReview<T extends { status: string } | null>({
@@ -807,6 +857,7 @@ export function OwnerMenuWorkspace({
       : resolveReopenedPortionRead({
           savedAlternate,
           formAlternateCleared,
+          signal: pollController.signal,
           read: (useAutomaticReference) =>
             readWithReference(useAutomaticReference, { signal: pollController.signal }),
         }).then(({ first, automaticReference }) => {

@@ -572,4 +572,83 @@ describe('portion 202 acceptance and polling', () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(finished).toMatchObject({ status: 'needs_review', reviewToken: REVIEW_TOKEN });
   });
+
+  it('retries a transient initial GET 503 on editor reopen (single-read and dual-reference paths)', async () => {
+    vi.useFakeTimers();
+    const GEN_TOKEN = 'c'.repeat(64);
+    const ALT_TOKEN = 'd'.repeat(64);
+
+    // Single-read reopen (no saved alternate): 503 on first GET, needs_review on retry.
+    let singleAttempts = 0;
+    const singlePending = resolveReopenedPortionRead({
+      savedAlternate: false,
+      formAlternateCleared: false,
+      read: async () => {
+        singleAttempts += 1;
+        if (singleAttempts === 1) throw new OwnerMenuApiError(503, 'service_unavailable');
+        return { status: 'needs_review', reviewToken: REVIEW_TOKEN };
+      },
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(singlePending).resolves.toEqual({
+      first: { status: 'needs_review', reviewToken: REVIEW_TOKEN },
+      automaticReference: false,
+    });
+    expect(singleAttempts).toBe(2);
+
+    // Dual-reference reopen (saved alternate): both initial GETs return 503, then recover on retry.
+    let genAttempts = 0;
+    let altAttempts = 0;
+    const dualPending = resolveReopenedPortionRead({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      read: async (automaticReference) => {
+        if (automaticReference) {
+          genAttempts += 1;
+          if (genAttempts === 1) throw new OwnerMenuApiError(503, 'service_unavailable');
+          return {
+            status: 'needs_review',
+            reviewToken: GEN_TOKEN,
+            acceptedAt: '2026-12-17T09:05:00.000Z',
+          };
+        }
+        altAttempts += 1;
+        if (altAttempts === 1) throw new OwnerMenuApiError(503, 'service_unavailable');
+        return {
+          status: 'needs_review',
+          reviewToken: ALT_TOKEN,
+          acceptedAt: '2026-12-17T09:00:00.000Z',
+        };
+      },
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(dualPending).resolves.toEqual({
+      first: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        acceptedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(genAttempts).toBe(2);
+    expect(altAttempts).toBe(2);
+
+    // Aborting during reopen 503 retry backoff rejects cleanly with aborted and clears timers.
+    const controller = new AbortController();
+    let abortAttempts = 0;
+    const abortPending = resolveReopenedPortionRead({
+      savedAlternate: false,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      read: async () => {
+        abortAttempts += 1;
+        throw new OwnerMenuApiError(503, 'service_unavailable');
+      },
+    });
+    await Promise.resolve();
+    expect(abortAttempts).toBe(1);
+    controller.abort();
+    await expect(abortPending).rejects.toMatchObject({ code: 'aborted' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
