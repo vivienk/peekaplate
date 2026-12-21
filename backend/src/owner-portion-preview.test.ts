@@ -2271,7 +2271,9 @@ describe('portion background queue', () => {
 
     const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
     const originalPut = base.bucket.put;
+    const originalGet = base.bucket.get!;
     let simulatedLostSubmittedAck = false;
+    let remainingReconcileReadFailures = 2;
     base.bucket.put = vi.fn(async (key, value, options) => {
       if (
         !simulatedLostSubmittedAck &&
@@ -2284,6 +2286,13 @@ describe('portion background queue', () => {
         throw new Error('r2_submitted_ack_lost');
       }
       return originalPut(key, value, options);
+    });
+    base.bucket.get = vi.fn(async (key: string) => {
+      if (simulatedLostSubmittedAck && key === slotKey && remainingReconcileReadFailures > 0) {
+        remainingReconcileReadFailures -= 1;
+        throw new Error('r2_transient_reconcile_get_error');
+      }
+      return originalGet(key);
     });
 
     const ack = vi.fn();

@@ -1059,22 +1059,25 @@ export async function processPrivateDishPhoto(input: {
           onlyIf: { etagMatches: claimEtag },
         });
       } catch (putError) {
-        try {
-          const current = await readPreviewSlot(bucket, key);
-          if (
-            current?.etag &&
-            current.value.status === 'processing' &&
-            current.value.phase === 'submitted' &&
-            (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
-            current.value.execution_attempt === submitted.execution_attempt &&
-            current.value.execution_started_at === submitted.execution_started_at
-          ) {
-            claimEtag = current.etag;
-            claimedProgress = current.value;
-            reconciledSubmitted = true;
+        for (let readAttempt = 0; readAttempt < 3; readAttempt += 1) {
+          try {
+            const current = await readPreviewSlot(bucket, key);
+            if (
+              current?.etag &&
+              current.value.status === 'processing' &&
+              current.value.phase === 'submitted' &&
+              (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
+              current.value.execution_attempt === submitted.execution_attempt &&
+              current.value.execution_started_at === submitted.execution_started_at
+            ) {
+              claimEtag = current.etag;
+              claimedProgress = current.value;
+              reconciledSubmitted = true;
+            }
+            break;
+          } catch {
+            // Retry transient reconciliation readback errors before entering failure handling.
           }
-        } catch {
-          // Leave claimEtag as-is; the failure catch path will reconcile or retry.
         }
         if (!reconciledSubmitted) throw putError;
       }
