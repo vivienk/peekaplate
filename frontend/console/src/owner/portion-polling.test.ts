@@ -902,4 +902,313 @@ describe('portion 202 acceptance and polling', () => {
     ]);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('displays saved alternate immediately before a slow generated GET finishes, then switches within the shared 340s deadline', async () => {
+    vi.useFakeTimers();
+    const ALT_TOKEN = 'a'.repeat(64);
+    const GEN_TOKEN = 'b'.repeat(64);
+    const startMs = Date.now();
+    const resolvedHistory: Array<{ reviewToken: string; automaticReference: boolean }> = [];
+    const generatedTimeouts: number[] = [];
+    let releaseGenerated!: () => void;
+    const generatedGate = new Promise<void>((resolve) => {
+      releaseGenerated = resolve;
+    });
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing' | 'failed';
+      reviewToken: string;
+      updatedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onResolved: (result, automaticReference) => {
+        if (result) {
+          resolvedHistory.push({ reviewToken: result.reviewToken, automaticReference });
+        }
+      },
+      read: async (automaticReference, options) => {
+        if (!automaticReference) {
+          return {
+            status: 'needs_review' as const,
+            reviewToken: ALT_TOKEN,
+            updatedAt: '2026-12-17T09:00:00.000Z',
+          };
+        }
+        generatedTimeouts.push(options.timeoutMs);
+        await generatedGate;
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          updatedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+
+    // Flush microtasks without advancing timers or releasing the slow generated GET.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolvedHistory).toEqual([{ reviewToken: ALT_TOKEN, automaticReference: false }]);
+
+    await vi.advanceTimersByTimeAsync(1_200);
+    releaseGenerated();
+    const finalResult = await pending;
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        updatedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolvedHistory).toEqual([
+      { reviewToken: ALT_TOKEN, automaticReference: false },
+      { reviewToken: GEN_TOKEN, automaticReference: true },
+    ]);
+    expect(generatedTimeouts[0]).toBe(PORTION_POLL_LIMIT_MS);
+    expect(Date.now() - startMs).toBe(1_200);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('never lets a slower alternate read overwrite a faster newer generated result', async () => {
+    const ALT_TOKEN = 'c'.repeat(64);
+    const GEN_TOKEN = 'd'.repeat(64);
+    const resolvedHistory: Array<{ reviewToken: string; automaticReference: boolean }> = [];
+    let releaseAlternate!: () => void;
+    const alternateGate = new Promise<void>((resolve) => {
+      releaseAlternate = resolve;
+    });
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing' | 'failed';
+      reviewToken: string;
+      updatedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onResolved: (result, automaticReference) => {
+        if (result) {
+          resolvedHistory.push({ reviewToken: result.reviewToken, automaticReference });
+        }
+      },
+      read: async (automaticReference) => {
+        if (automaticReference) {
+          return {
+            status: 'needs_review' as const,
+            reviewToken: GEN_TOKEN,
+            updatedAt: '2026-12-17T09:05:00.000Z',
+          };
+        }
+        await alternateGate;
+        return {
+          status: 'needs_review' as const,
+          reviewToken: ALT_TOKEN,
+          updatedAt: '2026-12-17T09:00:00.000Z',
+        };
+      },
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolvedHistory).toEqual([{ reviewToken: GEN_TOKEN, automaticReference: true }]);
+
+    releaseAlternate();
+    const finalResult = await pending;
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        updatedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolvedHistory).toEqual([{ reviewToken: GEN_TOKEN, automaticReference: true }]);
+  });
+
+  it('resolves generated cleanly when alternate returns 404 or 503 while generated is retrying', async () => {
+    vi.useFakeTimers();
+    const GEN_TOKEN = 'e'.repeat(64);
+
+    // Alternate 404 (null) while generated hits a transient 503 then succeeds.
+    let genAttempts404 = 0;
+    const resolved404: Array<{ reviewToken: string | null; automaticReference: boolean }> = [];
+    const controller404 = new AbortController();
+    const pending404 = reopenAndPollPortionReview<{
+      status: 'needs_review';
+      reviewToken: string;
+      updatedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller404.signal,
+      onResolved: (result, automaticReference) => {
+        resolved404.push({ reviewToken: result?.reviewToken ?? null, automaticReference });
+      },
+      read: async (automaticReference) => {
+        if (!automaticReference) return null;
+        genAttempts404 += 1;
+        if (genAttempts404 === 1) throw new OwnerMenuApiError(503, 'service_unavailable');
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          updatedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(pending404).resolves.toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        updatedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolved404).toEqual([{ reviewToken: GEN_TOKEN, automaticReference: true }]);
+
+    // Alternate exhausts 503 retries while generated succeeds on retry.
+    let genAttempts503 = 0;
+    const resolved503: Array<{ reviewToken: string | null; automaticReference: boolean }> = [];
+    const controller503 = new AbortController();
+    const pending503 = reopenAndPollPortionReview<{
+      status: 'needs_review';
+      reviewToken: string;
+      updatedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller503.signal,
+      onResolved: (result, automaticReference) => {
+        resolved503.push({ reviewToken: result?.reviewToken ?? null, automaticReference });
+      },
+      read: async (automaticReference) => {
+        if (!automaticReference) throw new OwnerMenuApiError(503, 'service_unavailable');
+        genAttempts503 += 1;
+        if (genAttempts503 === 1) throw new OwnerMenuApiError(503, 'service_unavailable');
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          updatedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+    await vi.advanceTimersByTimeAsync(750);
+    await expect(pending503).resolves.toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        updatedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolved503).toEqual([{ reviewToken: GEN_TOKEN, automaticReference: true }]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('aborts alternate processing polling when a newer generated result resolves', async () => {
+    vi.useFakeTimers();
+    const GEN_TOKEN = 'f'.repeat(64);
+    let alternateCalls = 0;
+    let releaseGenerated!: () => void;
+    const generatedGate = new Promise<void>((resolve) => {
+      releaseGenerated = resolve;
+    });
+    const processingEvents: boolean[] = [];
+    const resolvedHistory: Array<{ reviewToken: string | null; automaticReference: boolean }> = [];
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing';
+      reviewToken?: string;
+      acceptedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onProcessing: (automaticReference) => {
+        processingEvents.push(automaticReference);
+      },
+      onResolved: (result, automaticReference) => {
+        resolvedHistory.push({ reviewToken: result?.reviewToken ?? null, automaticReference });
+      },
+      read: async (automaticReference) => {
+        if (!automaticReference) {
+          alternateCalls += 1;
+          return {
+            status: 'processing' as const,
+            acceptedAt: '2026-12-17T09:00:00.000Z',
+          };
+        }
+        await generatedGate;
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          acceptedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(alternateCalls).toBe(1);
+    expect(processingEvents).toEqual([false]);
+
+    releaseGenerated();
+    const finalResult = await pending;
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        acceptedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolvedHistory).toEqual([{ reviewToken: GEN_TOKEN, automaticReference: true }]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(alternateCalls).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('aborts both concurrent reopen lanes cleanly without stray onResolved updates', async () => {
+    vi.useFakeTimers();
+    const observedSignals: AbortSignal[] = [];
+    const onResolved = vi.fn();
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review';
+      reviewToken: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onResolved,
+      read: (_automaticReference, options) => {
+        observedSignals.push(options.signal);
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () =>
+            reject(new OwnerMenuApiError(0, 'aborted')),
+          );
+        });
+      },
+    });
+
+    await Promise.resolve();
+    expect(observedSignals).toHaveLength(2);
+    expect(observedSignals.every((s) => !s.aborted)).toBe(true);
+
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'aborted' });
+    expect(observedSignals.every((s) => s.aborted)).toBe(true);
+    expect(onResolved).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

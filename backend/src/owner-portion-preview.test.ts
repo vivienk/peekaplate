@@ -25,8 +25,10 @@ import {
   DISPATCH_PORTION_TTL_MS,
   EXECUTING_RECOVERY_WINDOW_MS,
   exportApprovedPrivatePortion,
+  markPrivateDishPhotoQueued,
   PENDING_PORTION_TTL_MS,
   PortionProcessingError,
+  type PortionProgress,
   type PortionQueueMessage,
   previewKey,
   privatePreviewImage,
@@ -3383,5 +3385,392 @@ describe('portion background queue', () => {
       dispatch_id: dispatchId,
       foreground_sha256: fgHash,
     });
+  });
+
+  it('keeps durable result recoverable across the GET expiry race on subsequent GET, retry POST, and queue redelivery with 1 processor call', async () => {
+    vi.useFakeTimers();
+    const queued: PortionQueueMessage[] = [];
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+      PORTION_QUEUE: {
+        send: async (message: PortionQueueMessage) => {
+          queued.push(message);
+        },
+      },
+    });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const recordKey = `${baseKey}/record.json`;
+
+    let releaseProcessor!: () => void;
+    const processorPaused = new Promise<void>((resolve) => {
+      releaseProcessor = resolve;
+    });
+    let notifyProcessorEntered!: () => void;
+    const processorEntered = new Promise<void>((resolve) => {
+      notifyProcessorEntered = resolve;
+    });
+    const fetcher = vi.fn(async () => {
+      notifyProcessorEntered();
+      await processorPaused;
+      return Response.json(readyPayload());
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const claimed = await claimPrivateDishPhoto({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      phase: 'dispatching',
+    });
+    expect(claimed.claimEtag).toBeTruthy();
+    expect(claimed.dispatchId).toBeTruthy();
+    await base.env.PORTION_QUEUE!.send({
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceKey: base.sourceKey,
+      sourceHash,
+      sourceSize: base.sourceSize,
+      composition: {},
+      claimEtag: claimed.claimEtag!,
+      dispatchId: claimed.dispatchId!,
+    });
+    await markPrivateDishPhotoQueued({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      claimEtag: claimed.claimEtag!,
+      progress: claimed.record as PortionProgress,
+    });
+
+    let blockNeedsReviewRecordWrites = true;
+    let pauseInterruptedWrite = false;
+    let notifyGetPausedBeforeInterruptedPut!: () => void;
+    const getPausedBeforeInterruptedPut = new Promise<void>((resolve) => {
+      notifyGetPausedBeforeInterruptedPut = resolve;
+    });
+    let releaseGetInterruptedPut!: () => void;
+    const getInterruptedPutGate = new Promise<void>((resolve) => {
+      releaseGetInterruptedPut = resolve;
+    });
+    const origPut = base.bucket.put.bind(base.bucket);
+    base.bucket.put = (async (k: string, value: unknown, options?: unknown) => {
+      if (
+        k === recordKey &&
+        typeof value === 'string' &&
+        value.includes('"status":"needs_review"') &&
+        blockNeedsReviewRecordWrites
+      ) {
+        throw new Error('r2_transient_marker_outage');
+      }
+      if (
+        pauseInterruptedWrite &&
+        k === recordKey &&
+        typeof value === 'string' &&
+        value.includes('"failureReason":"processing_interrupted"')
+      ) {
+        pauseInterruptedWrite = false;
+        notifyGetPausedBeforeInterruptedPut();
+        await getInterruptedPutGate;
+      }
+      return origPut(k, value as ArrayBuffer | string, options as never);
+    }) as typeof base.bucket.put;
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const worker = createWorker();
+      const ack1 = vi.fn();
+      const retry1 = vi.fn();
+      const run1 = worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+        },
+        base.env,
+      );
+      await processorEntered;
+
+      // Expire the submitted lease while the processor is finishing.
+      await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1_000);
+
+      // GET reads the expired submitted marker and sees an empty durable result slot,
+      // then pauses right before writing processing_interrupted.
+      pauseInterruptedWrite = true;
+      const racedGet = readPortionState(base.bucket, baseKey, {});
+      await getPausedBeforeInterruptedPut;
+
+      // Worker finishes processor, saves durable result, and fails all 3 record.json writes.
+      releaseProcessor();
+      await run1;
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(retry1).toHaveBeenCalledWith({ delaySeconds: 5 });
+
+      // Raced GET now writes processing_interrupted (preserving dispatch_id & execution_attempt).
+      blockNeedsReviewRecordWrites = false;
+      releaseGetInterruptedPut();
+      const racedGetResult = await racedGet;
+      expect(racedGetResult).toMatchObject({
+        status: 'failed',
+        failureReason: 'processing_interrupted',
+        dispatch_id: claimed.dispatchId,
+        execution_attempt: 1,
+      });
+      const interruptedRaw = JSON.stringify(racedGetResult);
+
+      // (a) Subsequent GET recovers and promotes needs_review via CAS (still 1 processor call).
+      expect(await readPortionState(base.bucket, baseKey, {})).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        foreground_sha256: fgHash,
+      });
+      expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+      });
+
+      // (b) Subsequent retry POST recovers and promotes needs_review without re-dispatching.
+      await origPut(recordKey, interruptedRaw);
+      const retryClaim = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      expect(retryClaim.claimEtag).toBeNull();
+      expect(retryClaim.record).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        foreground_sha256: fgHash,
+      });
+      expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+      });
+
+      // (c) Queue redelivery recovers and promotes needs_review and acks with 1 processor call total.
+      await origPut(recordKey, interruptedRaw);
+      const ack2 = vi.fn();
+      const retry2 = vi.fn();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      );
+      expect(ack2).toHaveBeenCalledTimes(1);
+      expect(retry2).not.toHaveBeenCalled();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        foreground_sha256: fgHash,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('promotes needs_review and rejects conflicting angle=original retry POST against a raced processing_interrupted marker', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(97);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_interrupted',
+        message: 'Processing failed; original photo retained.',
+      }),
+    );
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(
+      claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: { useOriginalAngle: true },
+        phase: 'dispatching',
+      }),
+    ).rejects.toThrow('another_angle_already_processed');
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'needs_review',
+      dispatch_id: dispatchId,
+      foreground_sha256: fgHash,
+    });
+  });
+
+  it('fails closed with retryable 503 on transient R2 read error during processing_interrupted durable check without starting a second dispatch', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(96);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const resultPath = `${slotPrefix}/results/${dispatchId}-1.json`;
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_interrupted',
+        message: 'Processing failed; original photo retained.',
+      }),
+    );
+
+    const origGet = base.bucket.get!.bind(base.bucket);
+    base.bucket.get = async (k: string) => {
+      if (k === resultPath) throw new Error('r2_transient_read_error');
+      return origGet(k);
+    };
+
+    await expect(
+      claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      }),
+    ).rejects.toMatchObject({
+      reason: 'service_unavailable',
+      retryable: true,
+    });
+
+    await expect(readPortionState(base.bucket, slotPrefix, {})).rejects.toMatchObject({
+      reason: 'service_unavailable',
+      retryable: true,
+    });
+
+    // Marker must remain untouched (no new dispatching claim written).
+    base.bucket.get = origGet;
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+      dispatch_id: dispatchId,
+      execution_attempt: 1,
+    });
+  });
+
+  it('leaves non-interrupted failures retryable without promoting unrelated durable results', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(95);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_failed',
+        message: 'Processing failed; original photo retained.',
+      }),
+    );
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_failed',
+    });
+    const claimed = await claimPrivateDishPhoto({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      phase: 'dispatching',
+    });
+    expect(claimed.claimEtag).toBeTruthy();
+    expect(claimed.record).toMatchObject({ status: 'processing', phase: 'dispatching' });
   });
 });

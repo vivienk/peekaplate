@@ -54,6 +54,7 @@ export type PrivatePreview = {
   dish_id: string;
   draft_revision_id: string;
   dispatch_id?: string;
+  execution_attempt?: number;
   accepted_at?: string;
   updated_at?: string;
   foreground_sha256?: string;
@@ -174,10 +175,38 @@ function durableResultKey(
   return `${key}/results/attempt-${progress.execution_attempt}.json`;
 }
 
+function isRecoverableInterruptedMarker(
+  record: PrivatePreview | PortionProgress | null | undefined,
+): record is PrivatePreview & {
+  status: 'failed';
+  failureReason: 'processing_interrupted';
+  execution_attempt: number;
+} {
+  return Boolean(
+    record &&
+      record.status === 'failed' &&
+      record.failureReason === 'processing_interrupted' &&
+      typeof record.execution_attempt === 'number' &&
+      Number.isInteger(record.execution_attempt) &&
+      record.execution_attempt >= 1,
+  );
+}
+
+function slotRecoveryComposition(
+  composition?: PortionCompositionInput,
+): PortionCompositionInput | undefined {
+  return composition
+    ? { ...composition, useOriginalAngle: false, requireGeneratedAngle: false }
+    : undefined;
+}
+
 async function readDurableValidatedResult(
   bucket: Pick<Bucket, 'get'>,
   key: string,
-  progress: PortionProgress,
+  progress: Pick<
+    PortionProgress,
+    'photo_sha256' | 'dish_id' | 'draft_revision_id' | 'dispatch_id' | 'execution_attempt'
+  >,
   composition?: PortionCompositionInput,
 ): Promise<PrivatePreview | null> {
   if (!bucket.get) return null;
@@ -262,12 +291,53 @@ export async function readPortionState(
 ): Promise<PrivatePreview | PortionProgress | null> {
   const slot = await readPreviewSlot(bucket, key);
   const progress = slot?.value;
-  if (!progress || progress.status !== 'processing' || processingActiveForCallers(progress))
-    return progress ?? null;
+  if (!progress) return null;
+  const recoveryComposition = slotRecoveryComposition(composition);
+  if (isRecoverableInterruptedMarker(progress)) {
+    let recovered: PrivatePreview | null;
+    try {
+      recovered = await readDurableValidatedResult(bucket, key, progress, recoveryComposition);
+    } catch (readError) {
+      const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+      throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+    }
+    if (recovered) {
+      if (bucket.put && slot.etag) {
+        let promoted: Awaited<ReturnType<Bucket['put']>>;
+        try {
+          promoted = await bucket.put(`${key}/record.json`, JSON.stringify(recovered), {
+            onlyIf: { etagMatches: slot.etag },
+          });
+        } catch (putError) {
+          const code = putError instanceof Error ? putError.message : 'storage_unavailable';
+          throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+        }
+        if (promoted === null) {
+          let winner: PrivatePreview | PortionProgress | undefined;
+          try {
+            winner = (await readPreviewSlot(bucket, key))?.value;
+          } catch (readError) {
+            const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+            throw new PortionProcessingError(
+              code,
+              'service_unavailable',
+              'storage',
+              undefined,
+              true,
+            );
+          }
+          if (winner) return winner;
+        }
+      }
+      return recovered;
+    }
+    return progress;
+  }
+  if (progress.status !== 'processing' || processingActiveForCallers(progress)) return progress;
   let recovered: PrivatePreview | null = null;
   if (progress.phase === 'submitted') {
     try {
-      recovered = await readDurableValidatedResult(bucket, key, progress, composition);
+      recovered = await readDurableValidatedResult(bucket, key, progress, recoveryComposition);
     } catch (readError) {
       const code = readError instanceof Error ? readError.message : 'storage_unavailable';
       throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
@@ -279,6 +349,9 @@ export async function readPortionState(
     dish_id: progress.dish_id,
     draft_revision_id: progress.draft_revision_id,
     ...(progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {}),
+    ...(progress.phase === 'submitted' && progress.execution_attempt !== undefined
+      ? { execution_attempt: progress.execution_attempt }
+      : {}),
     accepted_at: progress.started_at,
     updated_at: executionLeaseStart(progress),
     failureReason: 'processing_interrupted',
@@ -382,7 +455,9 @@ async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
   if (
     (record.updated_at !== undefined && !Number.isFinite(Date.parse(record.updated_at))) ||
     (record.accepted_at !== undefined && !Number.isFinite(Date.parse(record.accepted_at))) ||
-    (record.dispatch_id !== undefined && !id.test(record.dispatch_id))
+    (record.dispatch_id !== undefined && !id.test(record.dispatch_id)) ||
+    (record.execution_attempt !== undefined &&
+      (!Number.isInteger(record.execution_attempt) || record.execution_attempt < 1))
   ) {
     throw new Error('invalid_record');
   }
@@ -566,10 +641,11 @@ export async function claimPrivateDishPhoto(input: {
   if (prior?.status === 'processing' && processingActiveForCallers(prior)) {
     return { record: prior, claimEtag: null };
   }
-  if (prior?.status === 'processing' && prior.phase === 'submitted') {
-    const slotComposition = composition
-      ? { ...composition, useOriginalAngle: false, requireGeneratedAngle: false }
-      : undefined;
+  if (
+    (prior?.status === 'processing' && prior.phase === 'submitted') ||
+    isRecoverableInterruptedMarker(prior)
+  ) {
+    const slotComposition = slotRecoveryComposition(composition);
     let recovered: PrivatePreview | null;
     try {
       recovered = await readDurableValidatedResult(bucket, key, prior, slotComposition);
@@ -893,6 +969,9 @@ export async function processPrivateDishPhoto(input: {
         status: 'failed',
         ...identity,
         ...(current.value.dispatch_id ? { dispatch_id: current.value.dispatch_id } : {}),
+        ...(current.value.phase === 'submitted' && current.value.execution_attempt !== undefined
+          ? { execution_attempt: current.value.execution_attempt }
+          : {}),
         accepted_at: current.value.started_at,
         updated_at: new Date().toISOString(),
         failureReason: 'processing_interrupted',
@@ -910,14 +989,19 @@ export async function processPrivateDishPhoto(input: {
       return { status: 'contended' };
     };
     const recoverSubmittedResult = async (current: {
-      value: PortionProgress;
+      value: PortionProgress | PrivatePreview;
       etag?: string;
     }): Promise<
       { status: 'none' } | { status: 'recovered'; record: PrivatePreview } | { status: 'contended' }
     > => {
       let recovered: PrivatePreview | null;
       try {
-        recovered = await readDurableValidatedResult(bucket, key, current.value, composition);
+        recovered = await readDurableValidatedResult(
+          bucket,
+          key,
+          current.value,
+          slotRecoveryComposition(composition),
+        );
       } catch (readError) {
         const code = readError instanceof Error ? readError.message : 'storage_unavailable';
         throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
@@ -961,6 +1045,15 @@ export async function processPrivateDishPhoto(input: {
     for (let claimAttempt = 0; claimAttempt < maxClaimAttempts; claimAttempt += 1) {
       const current = await readPreClaimSlot();
       if (current?.value.status === 'needs_review') return checkReady(current.value);
+      if (current && isRecoverableInterruptedMarker(current.value)) {
+        const recovery = await recoverSubmittedResult({
+          value: current.value,
+          ...(current.etag !== undefined ? { etag: current.etag } : {}),
+        });
+        if (recovery.status === 'recovered') return recovery.record;
+        if (recovery.status === 'contended') continue;
+        return current.value;
+      }
       if (!current || current.value.status !== 'processing') {
         return (
           current?.value ?? {

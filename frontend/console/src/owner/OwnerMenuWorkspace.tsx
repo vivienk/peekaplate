@@ -425,21 +425,21 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
   now?: () => number;
 }): Promise<{ result: T; automaticReference: boolean }> {
   const deadline = now() + limitMs;
-  const discovery = await resolveReopenedPortionRead({
-    savedAlternate,
-    formAlternateCleared,
-    signal,
-    maxRetries,
-    retryDelayMs,
-    deadline,
-    now,
-    read: (automaticReference, options) =>
-      read(automaticReference, {
-        signal,
-        timeoutMs: options?.timeoutMs ?? Math.max(1, deadline - now()),
-      }),
-  });
-  if (!discovery.unresolvedGenerated) {
+  if (!savedAlternate || formAlternateCleared) {
+    const discovery = await resolveReopenedPortionRead({
+      savedAlternate,
+      formAlternateCleared,
+      signal,
+      maxRetries,
+      retryDelayMs,
+      deadline,
+      now,
+      read: (automaticReference, options) =>
+        read(automaticReference, {
+          signal,
+          timeoutMs: options?.timeoutMs ?? Math.max(1, deadline - now()),
+        }),
+    });
     const primaryResult = await pollPortionReview({
       first: discovery.first,
       read: (pollOptions) => read(discovery.automaticReference, pollOptions),
@@ -452,25 +452,117 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
     await onResolved?.(primaryResult, discovery.automaticReference);
     return { result: primaryResult, automaticReference: discovery.automaticReference };
   }
-  if (signal.aborted) {
-    return { result: discovery.first, automaticReference: discovery.automaticReference };
-  }
-  // Keep the saved alternate visible (and polling if still processing) while running
-  // generated continuation independently within the same shared 340-second deadline.
+  // Start both the saved-alternate read and the generated read independently under one
+  // shared 340-second deadline so a slow or 503-retrying generated GET never delays
+  // displaying the saved alternate.
   const alternateController = new AbortController();
-  const abortAlternate = () => alternateController.abort();
-  signal.addEventListener('abort', abortAlternate, { once: true });
-  let latestAlternate: T = discovery.first;
-  let promotedGenerated = false;
+  const generatedController = new AbortController();
+  const abortBoth = () => {
+    alternateController.abort();
+    generatedController.abort();
+  };
+  if (signal.aborted) {
+    abortBoth();
+    throw new OwnerMenuApiError(0, 'aborted');
+  }
+  signal.addEventListener('abort', abortBoth, { once: true });
+
+  const readWithRetry = async (
+    automaticReference: boolean,
+    laneSignal: AbortSignal,
+  ): Promise<T> => {
+    for (let attempt = 0; ; attempt += 1) {
+      if (laneSignal.aborted) {
+        throw new OwnerMenuApiError(0, 'aborted');
+      }
+      const remaining = deadline - now();
+      if (remaining <= 0) {
+        throw new OwnerMenuApiError(0, 'timeout');
+      }
+      try {
+        return await read(automaticReference, {
+          signal: laneSignal,
+          timeoutMs: remaining,
+        });
+      } catch (error) {
+        if (laneSignal.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        if (attempt < maxRetries && isTransientPortionReadError(error)) {
+          const waitRemaining = deadline - now();
+          if (waitRemaining <= 0) {
+            throw error;
+          }
+          await waitForReopenRetry(
+            Math.min(retryDelayMs * (attempt + 1), waitRemaining),
+            laneSignal,
+          );
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
+
+  let latestAlternate: T | null = null;
+  let alternateInitialSettled = false;
+  let alternateInitialError: unknown;
+  let hasAlternateInitialError = false;
   let alternateError: unknown;
   let hasAlternateError = false;
+  let resolveAlternateInitial!: () => void;
+  const alternateInitialReady = new Promise<void>((resolve) => {
+    resolveAlternateInitial = resolve;
+  });
+
+  let latestGenerated: T | null = null;
+  let generatedEmitted = false;
+  let promotedGenerated = false;
+  let alternateSupersededGenerated = false;
+  let generatedInitialError: unknown;
+  let hasGeneratedInitialError = false;
+  let generatedOnResolvedError: unknown;
+  let hasGeneratedOnResolvedError = false;
+
   const alternateLane = (async () => {
+    let firstAlt: T;
+    try {
+      firstAlt = await readWithRetry(false, alternateController.signal);
+    } catch (error) {
+      if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+        hasAlternateInitialError = true;
+        alternateInitialError = error;
+      }
+      alternateInitialSettled = true;
+      resolveAlternateInitial();
+      return;
+    }
+    latestAlternate = firstAlt;
+    alternateInitialSettled = true;
+    resolveAlternateInitial();
+
+    if (promotedGenerated || signal.aborted || alternateController.signal.aborted) {
+      return;
+    }
+    if (!firstAlt) {
+      return;
+    }
+    // If generated already resolved faster with a newer/preferred result, never overwrite it.
+    if (latestGenerated && isGeneratedPortionNewer(latestGenerated, firstAlt)) {
+      promotedGenerated = true;
+      alternateController.abort();
+      return;
+    }
+    if (latestGenerated && !isGeneratedPortionNewer(latestGenerated, firstAlt)) {
+      alternateSupersededGenerated = true;
+      generatedController.abort();
+    }
     try {
       const alternateResult = await pollPortionReview({
-        first: discovery.first,
+        first: firstAlt,
         read: (pollOptions) => read(false, pollOptions),
         onProcessing: () => {
-          if (!promotedGenerated && !signal.aborted) {
+          if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
             onProcessing?.(false);
           }
         },
@@ -480,7 +572,12 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
         now,
       });
       latestAlternate = alternateResult;
-      if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+      if (
+        !promotedGenerated &&
+        !signal.aborted &&
+        !alternateController.signal.aborted &&
+        (!latestGenerated || !isGeneratedPortionNewer(latestGenerated, alternateResult))
+      ) {
         await onResolved?.(alternateResult, false);
       }
     } catch (error) {
@@ -490,77 +587,216 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       }
     }
   })();
+
   const generatedLane = (async (): Promise<T | null> => {
     let generated: T | null = null;
-    for (;;) {
-      if (signal.aborted) return null;
-      const remaining = deadline - now();
-      if (remaining <= 0) return null;
-      await sleepAbortable(Math.min(intervalMs, remaining), signal);
-      if (signal.aborted) return null;
-      const readBudget = deadline - now();
-      if (readBudget <= 0) return null;
-      try {
-        generated = await read(true, { signal, timeoutMs: readBudget });
-        break;
-      } catch (error) {
-        if (signal.aborted) return null;
-        if (
-          error instanceof OwnerMenuApiError &&
-          error.code === 'timeout' &&
-          deadline - now() <= 0
-        ) {
+    let fromContinuation = false;
+    try {
+      generated = await readWithRetry(true, generatedController.signal);
+    } catch (error) {
+      if (signal.aborted || generatedController.signal.aborted) return null;
+      if (isTransientPortionReadError(error)) {
+        await alternateInitialReady;
+        if (signal.aborted || generatedController.signal.aborted) return null;
+        if (!latestAlternate) {
+          hasGeneratedInitialError = true;
+          generatedInitialError = error;
           return null;
         }
-        if (isTransientPortionReadError(error)) {
-          continue;
+        fromContinuation = true;
+        for (;;) {
+          if (signal.aborted || generatedController.signal.aborted) return null;
+          const remaining = deadline - now();
+          if (remaining <= 0) return null;
+          await sleepAbortable(Math.min(intervalMs, remaining), generatedController.signal);
+          if (signal.aborted || generatedController.signal.aborted) return null;
+          const readBudget = deadline - now();
+          if (readBudget <= 0) return null;
+          try {
+            generated = await read(true, {
+              signal: generatedController.signal,
+              timeoutMs: readBudget,
+            });
+            break;
+          } catch (pollError) {
+            if (signal.aborted || generatedController.signal.aborted) return null;
+            if (
+              pollError instanceof OwnerMenuApiError &&
+              pollError.code === 'timeout' &&
+              deadline - now() <= 0
+            ) {
+              return null;
+            }
+            if (isTransientPortionReadError(pollError)) {
+              continue;
+            }
+            return null;
+          }
         }
+      } else {
+        hasGeneratedInitialError = true;
+        generatedInitialError = error;
         return null;
       }
     }
-    if (!generated || !isGeneratedPortionNewer(generated, latestAlternate)) {
+
+    if (signal.aborted || generatedController.signal.aborted || !generated) {
       return null;
     }
-    let finalGenerated: T = generated;
+    if (alternateInitialSettled && !isGeneratedPortionNewer(generated, latestAlternate)) {
+      return null;
+    }
+
+    latestGenerated = generated;
     if (generated.status === 'processing') {
+      if (alternateInitialSettled && latestAlternate && !fromContinuation) {
+        promotedGenerated = true;
+        alternateController.abort();
+      }
+      let finalGenerated: T;
       try {
         finalGenerated = await pollPortionReview({
           first: generated,
           read: (pollOptions) => read(true, pollOptions),
-          signal,
+          ...(fromContinuation && latestAlternate
+            ? {}
+            : {
+                onProcessing: () => {
+                  if (
+                    !alternateSupersededGenerated &&
+                    !signal.aborted &&
+                    !generatedController.signal.aborted
+                  ) {
+                    onProcessing?.(true);
+                  }
+                },
+              }),
+          signal: generatedController.signal,
           intervalMs,
           deadline,
           now,
         });
-      } catch {
+      } catch (error) {
+        if (fromContinuation) return null;
+        if (
+          !alternateSupersededGenerated &&
+          !signal.aborted &&
+          !generatedController.signal.aborted
+        ) {
+          hasGeneratedInitialError = true;
+          generatedInitialError = error;
+        }
+        return null;
+      }
+      if (signal.aborted || generatedController.signal.aborted || alternateSupersededGenerated) {
+        return null;
+      }
+      if (!finalGenerated) {
         return null;
       }
       if (
-        !finalGenerated ||
-        finalGenerated.status === 'processing' ||
+        fromContinuation &&
+        (finalGenerated.status === 'processing' ||
+          !isGeneratedPortionNewer(finalGenerated, latestAlternate))
+      ) {
+        return null;
+      }
+      if (
+        alternateInitialSettled &&
+        latestAlternate &&
         !isGeneratedPortionNewer(finalGenerated, latestAlternate)
       ) {
         return null;
       }
+      latestGenerated = finalGenerated;
+      if (alternateInitialSettled) {
+        promotedGenerated = true;
+        alternateController.abort();
+      }
+      try {
+        generatedEmitted = true;
+        await onResolved?.(finalGenerated, true);
+      } catch (error) {
+        if (!alternateSupersededGenerated && !signal.aborted) {
+          hasGeneratedOnResolvedError = true;
+          generatedOnResolvedError = error;
+        }
+      }
+      return finalGenerated;
     }
-    return finalGenerated;
-  })();
-  try {
-    const finalGenerated = await generatedLane;
-    if (finalGenerated && !signal.aborted) {
+
+    if (alternateInitialSettled) {
       promotedGenerated = true;
       alternateController.abort();
-      await onResolved?.(finalGenerated, true);
+    }
+    try {
+      generatedEmitted = true;
+      await onResolved?.(generated, true);
+    } catch (error) {
+      if (!alternateSupersededGenerated && !signal.aborted) {
+        hasGeneratedOnResolvedError = true;
+        generatedOnResolvedError = error;
+      }
+    }
+    return generated;
+  })();
+
+  try {
+    const finalGenerated = await generatedLane;
+    if (finalGenerated && !alternateSupersededGenerated && !signal.aborted) {
+      if (!alternateInitialSettled) {
+        await alternateInitialReady;
+        if (
+          !signal.aborted &&
+          latestAlternate &&
+          !isGeneratedPortionNewer(finalGenerated, latestAlternate)
+        ) {
+          await alternateLane;
+          if (hasAlternateError && !signal.aborted) throw alternateError;
+          return { result: latestAlternate as T, automaticReference: false };
+        }
+      }
+      promotedGenerated = true;
+      alternateController.abort();
+      await alternateLane;
+      if (hasGeneratedOnResolvedError && !signal.aborted) {
+        throw generatedOnResolvedError;
+      }
+      if (!generatedEmitted && !signal.aborted) {
+        await onResolved?.(finalGenerated, true);
+      }
       return { result: finalGenerated, automaticReference: true };
     }
     await alternateLane;
-    if (hasAlternateError && !signal.aborted) {
+    if (signal.aborted) {
+      if (latestAlternate !== null) {
+        return { result: latestAlternate as T, automaticReference: false };
+      }
+      if (latestGenerated !== null) {
+        return { result: latestGenerated as T, automaticReference: true };
+      }
+      throw new OwnerMenuApiError(0, 'aborted');
+    }
+    if (hasAlternateError) {
       throw alternateError;
     }
-    return { result: latestAlternate, automaticReference: false };
+    if (latestAlternate !== null) {
+      return { result: latestAlternate as T, automaticReference: false };
+    }
+    if (hasAlternateInitialError && hasGeneratedInitialError) {
+      throw alternateInitialError;
+    }
+    if (hasGeneratedInitialError) {
+      throw generatedInitialError;
+    }
+    if (hasAlternateInitialError) {
+      throw alternateInitialError;
+    }
+    await onResolved?.(null as T, false);
+    return { result: null as T, automaticReference: false };
   } finally {
-    alternateController.abort();
-    signal.removeEventListener('abort', abortAlternate);
+    abortBoth();
+    signal.removeEventListener('abort', abortBoth);
   }
 }
 
