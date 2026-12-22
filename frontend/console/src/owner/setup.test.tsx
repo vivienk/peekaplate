@@ -101,10 +101,65 @@ describe('owner onboarding setup rules', () => {
     };
     const steps = setupSteps(setup);
     expect(setupProgress(setup)).toMatchObject({ done: 3, next: null });
-    expect(steps[2]?.status).toBeNull();
+    expect(steps[2]?.status).toEqual({ text: 'Published', tone: 'success' });
     expect(steps.map((s) => s.action?.label ?? null)).toEqual(['Edit', 'Edit', null]);
     expect(isFirstTimeArrival(setup)).toBe(false);
     expect(canPublish(setup)).toBe(false);
+  });
+
+  // LT-10: step 3 text follows the publish state, so a published menu no longer reads
+  // "Available after…" next to "3 of 3 steps complete".
+  describe('step 3 description and status by state', () => {
+    const locked =
+      'Available after your details are verified and your menu is added. Nothing is published unless you choose to.';
+    const review = 'Ready to review your menu. Nothing is published unless you choose to.';
+    const publish = 'Ready to publish. Nothing is published unless you choose to.';
+    const open = { ...base, detailsStatus: 'verified' as const, menuAdded: true, published: false };
+    const cases: Array<
+      [string, OwnerSetup, string, string, { text: string; tone: string } | null]
+    > = [
+      [
+        'published',
+        { ...base, detailsStatus: 'verified', menuAdded: true, published: true },
+        'done',
+        'Your menu is published. Change it from the Menu page.',
+        { text: 'Published', tone: 'success' },
+      ],
+      // The Setup API reports menuVerified separately: only a verified menu is ready to publish.
+      // A saved but unverified draft is rejected by preparation (menu_not_verified).
+      [
+        'verified menu, ready to publish',
+        { ...open, menuVerified: true },
+        'current',
+        publish,
+        { text: 'Not published', tone: 'warning' },
+      ],
+      [
+        'saved but unverified menu',
+        { ...open, menuVerified: false },
+        'current',
+        review,
+        { text: 'Not published', tone: 'warning' },
+      ],
+      [
+        'menu verification unknown',
+        { ...open, menuVerified: null },
+        'current',
+        review,
+        { text: 'Not published', tone: 'warning' },
+      ],
+      ['locked', { ...base, detailsStatus: 'submitted', menuAdded: true }, 'locked', locked, null],
+      [
+        'unknown',
+        { ...base, detailsStatus: 'verified', menuAdded: true, published: null },
+        'unknown',
+        locked,
+        { text: 'Status unavailable', tone: 'neutral' },
+      ],
+    ];
+    it.each(cases)('%s', (_name, setup, state, description, status) => {
+      expect(setupSteps(setup)[2]).toMatchObject({ id: 'publish', state, description, status });
+    });
   });
 
   it('the sidebar is limited to Restaurant Setup until publication is confirmed', () => {
