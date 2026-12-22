@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "edf3f255ed6b57a5a5eed1edde63faa226e12a56fbaa66eb6707b6168f47b9ee"
     },
     {
       "id": "backend",
@@ -1260,21 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts"
-      ],
-      "next": "Check review suggestions and the saved dish after a pending phrase changes."
-    },
-    {
       "date": "2026-12-01",
       "modules": [
         "backend"
@@ -1401,6 +1386,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-21",
+      "modules": [
+        "console"
+      ],
+      "summary": "S10 Remove and Undo show at once: rows fade out (180 ms) and hide before the server answers, removal commands run one at a time in click order without blocking other clicks, and a refused removal puts the dish back with the reason. The Dish removed notice is a compact floating snackbar for 4 s, so the table no longer moves.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/review/MenuReview.tsx",
+        "frontend/console/src/owner/review/review.css",
+        "tests/e2e/owner-workspace.spec.ts",
+        "tests/e2e/menu-review.spec.ts"
+      ],
+      "next": "Check the snackbar position beside the owner shell on staging; OCR all-caps text is a separate change."
     }
   ]
 }

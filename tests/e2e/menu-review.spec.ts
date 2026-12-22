@@ -75,11 +75,33 @@ test('the Dish removed notice pauses for keyboard focus and hover before expirin
   await expect(notice).toBeVisible();
 
   await page.mouse.move(0, 0);
-  await page.clock.runFor(6_000 + 30);
+  await page.clock.runFor(4_000 + 30);
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
   await page.clock.runFor(240);
   await expect(notice).toHaveCount(0);
   await expect(page.getByText('Berry Pancake Stack')).toHaveCount(0);
+});
+
+test('Remove fades the row out and shows a small notice that does not move the table', async ({
+  page,
+}) => {
+  await page.goto(demo);
+  const table = page.locator('.review-table');
+  const before = await table.boundingBox();
+  const row = page.getByRole('row').filter({ hasText: 'Berry Pancake Stack' });
+  await page.getByRole('button', { name: 'Remove Berry Pancake Stack' }).click();
+  // The row fades out briefly before it leaves, instead of vanishing in one frame.
+  await expect(row).toHaveClass(/review-row--leaving/);
+  const notice = page.locator('.review-notice');
+  await expect(notice).toContainText('Dish removed.');
+  await expect(row).toHaveCount(0);
+  // The notice floats over the page: the table keeps its place.
+  expect((await table.boundingBox())!.y).toBeCloseTo(before!.y, 0);
+  // Compact: one line of body text, not a heading-sized banner.
+  const box = (await notice.boundingBox())!;
+  expect(box.height).toBeLessThanOrEqual(48);
+  expect(box.width).toBeLessThan(before!.width);
+  expect(await notice.evaluate((el) => getComputedStyle(el).fontSize)).toBe('16px');
 });
 
 test('removing the only dishes that need fixes (price, category, serving size) shows Complete verification, and Undo hides it', async ({

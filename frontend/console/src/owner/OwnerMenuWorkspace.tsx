@@ -287,10 +287,18 @@ export function OwnerMenuWorkspace({
   // S8: "Complete verification" shows the Menu verified pop-up; Go to dashboard leaves it.
   const [verified, setVerified] = useState(false);
   const [removed, setRemoved] = useState<{
-    draft: DishDraft;
+    /** The saved removed row; null while the removal is still on its way to the server. */
+    draft: DishDraft | null;
     dish: ReturnType<typeof draftToReviewDish>;
     index: number;
   } | null>(null);
+  // S10 Remove and Undo show at once (Sai, Dec 21): a dish is hidden (false) or shown (true) here
+  // until the server answers. The commands run one at a time in click order, without blocking
+  // other clicks; the last saved row for each dish supplies the next command's versions.
+  const [pendingShown, setPendingShown] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const removalQueue = useRef<Promise<void>>(Promise.resolve());
+  const removalsPending = useRef(0);
+  const removalRows = useRef(new Map<string, DishDraft>());
   const [dishRestored, setDishRestored] = useState(false);
   useEffect(() => {
     if (view === 'review') return;
@@ -765,6 +773,30 @@ export function OwnerMenuWorkspace({
     void load(active).catch((reason) => {
       if (current(active)) failure(reason);
     });
+  const showPending = (id: string, shown: boolean) =>
+    setPendingShown((value) => new Map(value).set(id, shown));
+  // Clears a dish's pending state only if no later click has replaced it.
+  const settlePending = (id: string, shown: boolean) =>
+    setPendingShown((value) => {
+      if (value.get(id) !== shown) return value;
+      const next = new Map(value);
+      next.delete(id);
+      return next;
+    });
+  const queueRemoval = (active: Active, work: () => Promise<void>) => {
+    removalsPending.current += 1;
+    removalQueue.current = removalQueue.current
+      .then(work)
+      .catch((reason) => {
+        if (current(active)) failure(reason);
+      })
+      .finally(() => {
+        removalsPending.current -= 1;
+        if (removalsPending.current > 0) return;
+        removalRows.current.clear();
+        if (current(active)) refreshLater(active);
+      });
+  };
   useEffect(() => {
     if (view !== 'processing') return;
     const active = runtime.current;
@@ -1136,7 +1168,9 @@ export function OwnerMenuWorkspace({
   }, [view, pendingPhoto, licenseChecked, busy]);
 
   const reviewDrafts = drafts.filter(
-    (draft) => !draft.removed_at && !['rejected', 'superseded'].includes(draft.review_status),
+    (draft) =>
+      !['rejected', 'superseded'].includes(draft.review_status) &&
+      (pendingShown.get(draft.id) ?? !draft.removed_at),
   );
   const reviewDishes = reviewDrafts.map((draft) => {
     const session = draft.job_id ? reviews[draft.job_id] : undefined;
@@ -1283,48 +1317,87 @@ export function OwnerMenuWorkspace({
             removed: removed ? { dish: removed.dish, index: removed.index } : null,
             notice: removed ? 'removed' : dishRestored ? 'restored' : null,
           }}
-          onRemoveDish={(id) =>
-            void run(async (active) => {
-              const draft = reviewDrafts.find((value) => value.id === id);
-              const dish = reviewDishes.find((value) => value.id === id);
-              if (!draft || !dish) return;
-              const input = {
-                expectedDraftVersion: draft.draft_version!,
-                expectedRemovalVersion: draft.removal_version ?? 0,
-                removed: true,
-              };
-              const saved = await active.client.setDraftRemoval(venueId, id, {
-                ...input,
-                commandId: command('remove', [id, input]),
-              });
-              if (!current(active)) return;
-              setDishRestored(false);
-              setRemoved({ draft: saved, dish, index: reviewDrafts.indexOf(draft) });
-              setVerified(false);
-              setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
-              refreshLater(active);
-            })
-          }
-          onUndoRemove={() =>
-            void run(async (active) => {
-              if (!removed) return;
-              const draft = removed.draft;
-              const input = {
-                expectedDraftVersion: draft.draft_version!,
-                expectedRemovalVersion: draft.removal_version!,
-                removed: false,
-              };
-              const saved = await active.client.setDraftRemoval(venueId, draft.id, {
-                ...input,
-                commandId: command('restore', [draft.id, input]),
-              });
-              if (!current(active)) return;
-              setRemoved(null);
-              setDishRestored(true);
-              setDrafts((rows) => rows.map((row) => (row.id === draft.id ? saved : row)));
-              refreshLater(active);
-            })
-          }
+          onRemoveDish={(id) => {
+            const active = runtime.current;
+            const draft = reviewDrafts.find((value) => value.id === id);
+            const dish = reviewDishes.find((value) => value.id === id);
+            if (!active || !draft || !dish) return;
+            setError(null);
+            setNotice('');
+            showPending(id, false);
+            setDishRestored(false);
+            setRemoved({ draft: null, dish, index: reviewDrafts.indexOf(draft) });
+            setVerified(false);
+            queueRemoval(active, async () => {
+              try {
+                const base = removalRows.current.get(id) ?? draft;
+                const input = {
+                  expectedDraftVersion: base.draft_version!,
+                  expectedRemovalVersion: base.removal_version ?? 0,
+                  removed: true,
+                };
+                const saved = await active.client.setDraftRemoval(venueId, id, {
+                  ...input,
+                  commandId: command('remove', [id, input]),
+                });
+                removalRows.current.set(id, saved);
+                if (!current(active)) return;
+                setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
+                setRemoved((value) =>
+                  value?.dish.id === id && value.draft === null
+                    ? { ...value, draft: saved }
+                    : value,
+                );
+                settlePending(id, false);
+              } catch (reason) {
+                // The dish comes back where it was; failure() says why.
+                if (current(active)) {
+                  settlePending(id, false);
+                  setRemoved((value) => (value?.dish.id === id ? null : value));
+                }
+                throw reason;
+              }
+            });
+          }}
+          onUndoRemove={() => {
+            const active = runtime.current;
+            const target = removed;
+            if (!active || !target) return;
+            const id = target.dish.id;
+            setError(null);
+            showPending(id, true);
+            setRemoved(null);
+            setDishRestored(true);
+            queueRemoval(active, async () => {
+              // Runs after the queued removal, so its saved row is known here.
+              const base = removalRows.current.get(id) ?? target.draft;
+              if (!base?.removed_at) {
+                settlePending(id, true);
+                return;
+              }
+              try {
+                const input = {
+                  expectedDraftVersion: base.draft_version!,
+                  expectedRemovalVersion: base.removal_version!,
+                  removed: false,
+                };
+                const saved = await active.client.setDraftRemoval(venueId, id, {
+                  ...input,
+                  commandId: command('restore', [id, input]),
+                });
+                removalRows.current.set(id, saved);
+                if (!current(active)) return;
+                setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
+                settlePending(id, true);
+              } catch (reason) {
+                if (current(active)) {
+                  settlePending(id, true);
+                  setDishRestored(false);
+                }
+                throw reason;
+              }
+            });
+          }}
           onDismissNotice={() => {
             setRemoved((active) => (active === removed ? null : active));
             setDishRestored(false);

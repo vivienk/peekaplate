@@ -141,6 +141,10 @@ async function fixture(context: BrowserContext, reportReady = false) {
     delayJobs: false,
     jobsReads: 0,
     releaseJobs: () => {},
+    delayRemoval: false,
+    removalRequests: 0,
+    removalStatus: 200,
+    releaseRemoval: () => {},
     delayReview: false,
     reviewStarted: false,
     reviewServiceStatus: 200,
@@ -516,6 +520,17 @@ async function fixture(context: BrowserContext, reportReady = false) {
       if (path === 'drafts')
         return route.fulfill({ json: { drafts: state.drafts[id] ?? [] }, headers });
       if (/^drafts\/[^/]+\/removal$/.test(path)) {
+        state.removalRequests++;
+        if (state.delayRemoval)
+          await new Promise<void>((resolve) => {
+            state.releaseRemoval = resolve;
+          });
+        if (state.removalStatus !== 200)
+          return route.fulfill({
+            status: state.removalStatus,
+            json: { error: 'version_conflict' },
+            headers,
+          });
         const input = request.postDataJSON();
         const draft = state.drafts[id]?.find((row) => row.id === path.split('/')[1]);
         if (
@@ -3736,6 +3751,89 @@ test('authored S10 verifies actual saved drafts without publication and preserve
   await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Menu verified' })).toHaveCount(0);
+});
+
+test('S10 Remove hides the dish at once, accepts the next Remove and Undo while the server is still answering', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const manual = (name: string): DishDraft => {
+    const id = crypto.randomUUID();
+    return {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 1,
+      name,
+      category: 'Soup',
+      description: 'Synthetic fixture dish.',
+      price_amount: '9.50',
+      price_currency: 'CAD',
+      ingredients: ['lentils'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: {
+        name,
+        category: 'Soup',
+        description: 'Synthetic fixture dish.',
+        priceAmount: '9.50',
+        priceCurrency: 'CAD',
+        servingSize: '1 bowl',
+        servingCount: 1,
+        ingredients: { status: 'confirmed', items: ['lentils'] },
+        allergens: { status: 'confirmed', items: [] },
+        photoId: null,
+      },
+    } as DishDraft;
+  };
+  const [soup, salad, bread] = ['Fictional Soup', 'Fictional Salad', 'Fictional Bread'].map(manual);
+  state.drafts[venue.venueId] = [soup!, salad!, bread!];
+  await signIn(page, undefined, false);
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'Add your menu' })
+    .getByRole('button', { name: 'Edit: Add your menu', exact: true })
+    .click();
+  await expect(page.locator('.review-table')).toBeVisible();
+  const removeButton = (name: string) =>
+    page.getByRole('button', { name: `Remove ${name}`, exact: true });
+
+  // The server holds the first removal; the screen must not wait for it.
+  state.delayRemoval = true;
+  await removeButton('Fictional Salad').click();
+  await expect(removeButton('Fictional Salad')).toHaveCount(0);
+  await expect(page.getByText('Dish removed.', { exact: true })).toBeVisible();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  // A second Remove while the first is still in flight is not silently ignored.
+  await removeButton('Fictional Bread').click();
+  await expect(removeButton('Fictional Bread')).toHaveCount(0);
+  // Undo for the latest removal works before the server has answered.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(removeButton('Fictional Bread')).toBeVisible();
+  await expect(page.getByText('Dish restored.', { exact: true })).toBeVisible();
+
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  // The commands reach the server in order: remove Salad, remove Bread, restore Bread.
+  await expect.poll(() => state.removalRequests).toBe(3);
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  await expect.poll(() => bread!.removal_version).toBe(2);
+  expect(bread!.removed_at).toBeNull();
+  await expect(removeButton('Fictional Salad')).toHaveCount(0);
+  await expect(removeButton('Fictional Bread')).toBeVisible();
+  await expect(removeButton('Fictional Soup')).toBeVisible();
+
+  // A refused removal puts the dish back and says why.
+  state.removalStatus = 409;
+  await removeButton('Fictional Soup').click();
+  await expect(page.getByRole('alert')).toContainText('Saved data changed');
+  await expect(removeButton('Fictional Soup')).toBeVisible();
+  await expect(page.getByText('Dish removed.', { exact: true })).toHaveCount(0);
+  expect(soup!.removed_at ?? null).toBeNull();
 });
 
 test('corrected extracted fields survive review return and a full reload', async ({

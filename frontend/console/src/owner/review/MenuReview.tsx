@@ -126,10 +126,14 @@ function TrashIcon() {
 
 const dishName = (dish: ReviewDish) => dish.name?.trim() || 'Unnamed dish';
 
-/** How long the Dish removed / Dish restored notice stays before it fades (Jeffin, Nov 30). */
-export const NOTICE_VISIBLE_MS = 6000;
+/** How long the Dish removed / Dish restored notice stays before it fades (Sai, Dec 21: 7 s was too long). */
+export const NOTICE_VISIBLE_MS = 4000;
 /** Matches --pp-motion-duration-item, the fade in review.css. */
 export const NOTICE_FADE_MS = 240;
+/** Matches --pp-motion-duration-category-exit, the removed row's fade in review.css. */
+export const ROW_EXIT_MS = 180;
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function ReviewDishes({
   restaurantName,
@@ -152,6 +156,36 @@ export function ReviewDishes({
   const undoRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const lastRemoved = useRef<string | null>(null);
+  // A removed row fades out briefly, then leaves; the parent hides it without waiting for the server.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
+  const exitTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  // The timer calls the latest handler: one captured at click time would act on an older list.
+  const removeRef = useRef(onRemoveDish);
+  removeRef.current = onRemoveDish;
+  useEffect(() => {
+    const timers = exitTimers.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, []);
+  const removeDish = (id: string) => {
+    if (!onRemoveDish || leaving.has(id)) return;
+    if (reducedMotion()) {
+      onRemoveDish(id);
+      return;
+    }
+    setLeaving((ids) => new Set(ids).add(id));
+    const timer = setTimeout(() => {
+      exitTimers.current.delete(timer);
+      setLeaving((ids) => {
+        const next = new Set(ids);
+        next.delete(id);
+        return next;
+      });
+      removeRef.current?.(id);
+    }, ROW_EXIT_MS);
+    exitTimers.current.add(timer);
+  };
   const removedId = state.removed?.dish.id ?? null;
   // The notice fades out after a short time instead of staying until the owner leaves the screen.
   // Hover or keyboard focus keeps Undo available; an expiring control gives focus back.
@@ -183,7 +217,7 @@ export function ReviewDishes({
         setHovered(false);
         dismissRef.current?.();
       },
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : NOTICE_FADE_MS,
+      reducedMotion() ? 0 : NOTICE_FADE_MS,
     );
     return () => clearTimeout(timer);
   }, [noticeKey, phase]);
@@ -290,8 +324,13 @@ export function ReviewDishes({
                   const status = dishStatus(dish);
                   const editLabel = status.ready ? 'Edit' : 'Review';
                   const name = dishName(dish);
+                  const exiting = leaving.has(dish.id);
                   return (
-                    <tr key={dish.id} data-dish-id={dish.id}>
+                    <tr
+                      key={dish.id}
+                      data-dish-id={dish.id}
+                      className={exiting ? 'review-row--leaving' : undefined}
+                    >
                       <th scope="row" className="review-dish">
                         <span className="review-dish__name">{name}</span>
                         <span className="review-dish__meta">{dishMeta(dish)}</span>
@@ -318,9 +357,9 @@ export function ReviewDishes({
                             <button
                               type="button"
                               className="review-trash"
-                              disabled={completing}
+                              disabled={completing || exiting}
                               aria-label={`Remove ${name}`}
-                              onClick={() => onRemoveDish(dish.id)}
+                              onClick={() => removeDish(dish.id)}
                             >
                               <TrashIcon />
                             </button>

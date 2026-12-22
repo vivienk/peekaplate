@@ -81,7 +81,17 @@
   font-weight: var(--pp-font-weight-semibold);
 }
 
-/* Remove / restore notice (Figma "Dish removed." and "Dish restored.") */
+/* Remove / restore notice (Figma "Dish removed." and "Dish restored.").
+   A compact snackbar that floats over the page, so showing and hiding it never moves the table. */
+.review-notice-area {
+  position: fixed;
+  left: 50%;
+  bottom: var(--pp-space-24);
+  z-index: 20;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--pp-space-16));
+}
 .review-notice-area:empty {
   display: none;
 }
@@ -89,15 +99,31 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--pp-space-16);
-  padding: var(--pp-space-16) var(--pp-space-20);
+  gap: var(--pp-space-12);
+  padding: var(--pp-space-8) var(--pp-space-8) var(--pp-space-8) var(--pp-space-16);
   border-radius: var(--pp-radius-12);
-  font-size: var(--pp-font-size-h5);
-  line-height: var(--pp-line-height-h5);
+  box-shadow: var(--pp-shadow-medium);
+  font-size: var(--pp-font-size-paragraph-1);
+  line-height: var(--pp-line-height-paragraph-1);
+}
+.review-notice--restored {
+  padding-right: var(--pp-space-16);
+}
+/* A removed row fades before it leaves, instead of vanishing in one frame. */
+.review-table tbody tr {
+  transition: opacity var(--pp-motion-duration-category-exit) var(--pp-motion-ease-out);
+}
+.review-table tbody tr.review-row--leaving {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-table tbody tr {
+    transition: none;
+  }
 }
 .review-notice--leaving {
   opacity: 0;
-  transform: translateY(calc(-1 * var(--pp-space-8)));
+  transform: translateY(var(--pp-space-8));
   transition:
     opacity var(--pp-motion-duration-item) var(--pp-motion-ease-out),
     transform var(--pp-motion-duration-item) var(--pp-motion-ease-out);
