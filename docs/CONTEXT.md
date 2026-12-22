@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "9abeda544d1c2f40330d75e55dc2ea8b38120d96f0d6588d188281d59ac9db5a"
     },
     {
       "id": "backend",
@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "951fcea479844360abe0ef14b001ab110cd58cbcbf0e1e518fdc05265ddf0ca8"
     },
     {
       "id": "database",
@@ -1260,21 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts"
-      ],
-      "next": "Check review suggestions and the saved dish after a pending phrase changes."
-    },
-    {
       "date": "2026-12-01",
       "modules": [
         "backend"
@@ -1401,6 +1386,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-21",
+      "modules": [
+        "backend",
+        "console"
+      ],
+      "summary": "LT-08: the venue drafts list returns saved name/category/price/currency review corrections from the job's active extraction. Overview and Setup show them without opening review sessions; only the Menu list, review, edit and publish views open one session per eligible job. Verification still counts unreviewable jobs.",
+      "files": [
+        "backend/src/ingestion/repository.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/menu-snapshot.ts",
+        "frontend/console/src/owner-menu/api.ts",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Entering Menu opens sessions for the loaded drafts behind the existing loading state; confirm on staging that cold Overview matches Menu values."
     }
   ]
 }

@@ -1310,6 +1310,26 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
         [venue, job.id, candidateId],
       )
     ).rows[0]!;
+    // LT-08: the drafts list carries the same saved display corrections as the Menu review session,
+    // so Overview can show them without opening a review session.
+    const listed = await app.request(
+      `https://test/venues/${venue}/drafts`,
+      { headers: { Authorization: 'Bearer synthetic' } },
+      env,
+    );
+    expect(listed.status).toBe(200);
+    const { drafts: listedDrafts } = (await listed.json()) as {
+      drafts: { id: string; job_id: string; review_corrections?: unknown }[];
+    };
+    const jobDrafts = listedDrafts.filter((draft) => draft.job_id === job.id);
+    expect(jobDrafts.find((draft) => draft.id === row.id)?.review_corrections).toEqual({
+      name: 'Owner verified fictional soup',
+      category: 'Soups',
+      price_amount: '9.00',
+    });
+    expect(
+      jobDrafts.filter((draft) => draft.id !== row.id).map((draft) => draft.review_corrections),
+    ).toEqual(jobDrafts.slice(1).map(() => null));
     const verificationCommand = crypto.randomUUID();
     await verifyOwnerDish(
       runtime,

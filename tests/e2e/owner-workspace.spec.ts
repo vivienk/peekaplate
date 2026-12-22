@@ -6511,3 +6511,113 @@ test('Suggest removes replaced pending sources and preserves other support', asy
   await expect(allergens).toContainText('crustacean shellfish');
   await expect(allergens).not.toContainText('Suggested');
 });
+
+test('LT-08: cold Overview shows saved corrections with no review session; Menu opens one per eligible job', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const secondJob = '22222222-3333-4444-8555-666666666666';
+  const failedJob = '33333333-4444-4555-8666-777777777777';
+  const job = (id: string, status: MenuJob['status']): MenuJob => ({
+    id,
+    source_type: 'pdf',
+    status,
+    attempt_count: 1,
+    max_attempts: 3,
+    error_code: null,
+    draft_count: 1,
+    created_at: '2026-11-15T00:00:00Z',
+    started_at: null,
+    finished_at: null,
+  });
+  const extracted = (jobId: string, fields: Partial<DishDraft>): DishDraft => {
+    const id = crypto.randomUUID();
+    return {
+      id,
+      draft_id: id,
+      job_id: jobId,
+      candidate_id: item.candidate.candidate_id,
+      origin: 'extracted',
+      draft_version: 1,
+      name: null,
+      category: null,
+      description: null,
+      price_amount: null,
+      price_currency: null,
+      ingredients: null,
+      source_text: 'Synthetic source',
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'verified',
+      review_corrections: null,
+      ...fields,
+    };
+  };
+  state.jobs[venue.venueId] = [
+    job(JOB, 'complete'),
+    job(secondJob, 'incomplete'),
+    job(failedJob, 'failed'),
+  ];
+  state.drafts[venue.venueId] = [
+    // Stored as extracted; the owner's saved Menu correction is sent alongside it.
+    extracted(JOB, {
+      name: 'EXTRACTED SOUP',
+      category: 'STARTERS',
+      price_amount: '7.00',
+      price_currency: 'USD',
+      review_corrections: {
+        name: 'Owner corrected soup',
+        category: 'Soups',
+        price_amount: '9.00',
+        price_currency: 'USD',
+      },
+    }),
+    extracted(secondJob, {
+      name: 'Plain bread',
+      category: 'Breads',
+      price_amount: '4.00',
+      price_currency: 'USD',
+    }),
+    // A rejected dish needs no review session, so its job is not opened.
+    extracted(failedJob, { name: 'Rejected salad', review_status: 'rejected' }),
+  ];
+  const sessionJobs: string[] = [];
+  page.on('request', (request) => {
+    const match = /\/menus\/jobs\/([^/]+)\/review-session$/.exec(new URL(request.url()).pathname);
+    if (match) sessionJobs.push(match[1]!);
+  });
+
+  // Any review session would stay open, so corrected values can only come from the drafts list.
+  state.delayReview = true;
+  await signIn(page, 'owner@example.test', false);
+  // Sign-in opens Restaurant Setup (details are missing), then Overview.
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  const corrected = page.getByRole('button', { name: 'Owner corrected soup', exact: true });
+  await expect(corrected).toBeVisible();
+  await expect(corrected).toContainText('Soups · $9.00');
+  await expect(page.getByRole('button', { name: 'EXTRACTED SOUP', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Plain bread', exact: true })).toContainText(
+    'Breads · $4.00',
+  );
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(sessionJobs).toEqual([]);
+
+  state.delayReview = false;
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  // Menu reads names from the opened sessions (the mock returns one session for every job).
+  await expect(
+    page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true }),
+  ).toHaveCount(2);
+  await page.waitForLoadState('networkidle');
+  // One session per complete/incomplete job with reviewable extracted dishes.
+  expect([...sessionJobs].sort()).toEqual([JOB, secondJob].sort());
+});
