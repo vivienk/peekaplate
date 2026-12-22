@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -521,6 +522,52 @@ export function ScatterChart({
   points: ScatterPoint[];
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const measurementRef = useRef<SVGGElement>(null);
+  const [labelBounds, setLabelBounds] = useState<
+    Record<string, { x: number; y: number; width: number; height: number }>
+  >({});
+
+  const measurementKey = JSON.stringify(points.map((point) => [point.id, point.label]));
+
+  useLayoutEffect(() => {
+    let disposed = false;
+
+    const measure = () => {
+      if (disposed) return;
+
+      const bounds: Record<string, { x: number; y: number; width: number; height: number }> = {};
+
+      measurementRef.current?.querySelectorAll<SVGTextElement>('text').forEach((element) => {
+        const id = element.dataset.labelId;
+        if (!id) return;
+
+        const box = element.getBBox();
+
+        if (box.width > 0 && box.height > 0) {
+          bounds[id] = {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: box.height,
+          };
+        }
+      });
+
+      setLabelBounds(bounds);
+    };
+
+    measure();
+
+    window.addEventListener('resize', measure);
+    document.fonts?.addEventListener('loadingdone', measure);
+    void document.fonts?.ready.then(measure);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('resize', measure);
+      document.fonts?.removeEventListener('loadingdone', measure);
+    };
+  }, [measurementKey]);
 
   const valid = points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
 
@@ -570,8 +617,11 @@ export function ScatterChart({
   }[] = [];
 
   for (const point of valid) {
-    const width = point.label.length * 8 + 4;
-    const height = 17;
+    const measured = labelBounds[point.id];
+    if (!measured) continue;
+
+    const width = measured.width + 4;
+    const height = measured.height + 4;
     const cx = px(point.x);
     const cy = py(point.y);
 
@@ -679,8 +729,27 @@ export function ScatterChart({
               {yAxis.label} ({unit(yAxis)})
             </text>
 
+            <g ref={measurementRef} visibility="hidden" aria-hidden="true" pointerEvents="none">
+              {points.map((point) => (
+                <text
+                  key={point.id}
+                  data-label-id={point.id}
+                  x={0}
+                  y={0}
+                  className="scatter-label-measure"
+                >
+                  {point.label}
+                </text>
+              ))}
+            </g>
+
             {labels.map((label) => (
-              <text key={label.id} x={label.x} y={label.y + 13} className="scatter-label">
+              <text
+                key={label.id}
+                x={label.x + 2 - labelBounds[label.id]!.x}
+                y={label.y + 2 - labelBounds[label.id]!.y}
+                className="scatter-label"
+              >
                 {label.text}
               </text>
             ))}
@@ -694,11 +763,34 @@ export function ScatterChart({
                 cy={py(point.y)}
                 r={selected === point.id ? 7 : 5}
                 fill="var(--pp-color-orange-800)"
-                onMouseEnter={() => setSelected(point.id)}
+                onPointerDown={(event) => {
+                  if (event.pointerType === 'touch') {
+                    event.preventDefault();
+                  }
+                }}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === 'mouse') {
+                    setSelected(point.id);
+                  }
+                }}
                 onClick={() => {
-                  const overlapping = valid.filter(
-                    (other) => other.x === point.x && other.y === point.y,
-                  );
+                  const cluster = new Set([point.id]);
+                  const pending = [point];
+
+                  while (pending.length > 0) {
+                    const member = pending.pop()!;
+                    for (const other of valid) {
+                      if (
+                        !cluster.has(other.id) &&
+                        Math.hypot(px(other.x) - px(member.x), py(other.y) - py(member.y)) <= 14
+                      ) {
+                        cluster.add(other.id);
+                        pending.push(other);
+                      }
+                    }
+                  }
+
+                  const overlapping = valid.filter((other) => cluster.has(other.id));
                   setSelected((current) => {
                     const index = overlapping.findIndex((other) => other.id === current);
                     return overlapping[(index + 1) % overlapping.length]?.id ?? point.id;

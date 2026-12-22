@@ -6597,3 +6597,240 @@ test('Suggest removes replaced pending sources and preserves other support', asy
   await expect(allergens).toContainText('crustacean shellfish');
   await expect(allergens).not.toContainText('Suggested');
 });
+
+test.describe('Scatter chart touch accessibility', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('touch taps inspect distinct nearly overlapping dishes', async ({ context, page }) => {
+    const state = await fixture(context, true);
+    state.published = () => true;
+
+    const report = {
+      ...UNEEZA_REPORT,
+      venue_id: venue.venueId,
+      dishes: UNEEZA_REPORT.dishes.map((dish) =>
+        dish.name === 'Salad'
+          ? {
+              ...dish,
+              metrics: {
+                ...dish.metrics,
+                active_sessions: { status: 'NORMAL', value: 301 },
+              },
+            }
+          : dish,
+      ),
+    };
+
+    await context.route(`${api}/api/v1/venues/${venue.venueId}/analytics/dishes*`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            json: report,
+            headers: { 'Access-Control-Allow-Origin': origin },
+          })
+        : route.fallback(),
+    );
+
+    await signIn(page);
+    await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+
+    const dots = page.locator('.scatter-dot');
+    await expect(dots).toHaveCount(3);
+
+    const soup = dots.filter({ has: page.locator('title', { hasText: 'Soup:' }) });
+    const salad = dots.filter({ has: page.locator('title', { hasText: 'Salad:' }) });
+
+    await expect(soup).toHaveCount(1);
+    await expect(salad).toHaveCount(1);
+
+    await salad.scrollIntoViewIfNeeded();
+
+    const soupBox = (await soup.boundingBox())!;
+    const saladBox = (await salad.boundingBox())!;
+
+    const soupX = soupBox.x + soupBox.width / 2;
+    const soupY = soupBox.y + soupBox.height / 2;
+    const saladX = saladBox.x + saladBox.width / 2;
+    const saladY = saladBox.y + saladBox.height / 2;
+
+    const distance = Math.hypot(soupX - saladX, soupY - saladY);
+
+    expect(distance).toBeGreaterThan(0);
+    expect(distance).toBeLessThan(Math.min(soupBox.width, saladBox.width) / 2);
+
+    const detail = page.locator('.scatter-detail');
+    const selections = new Set<string>();
+
+    for (let index = 0; index < 4; index++) {
+      await salad.tap();
+      selections.add(await detail.innerText());
+    }
+
+    expect([...selections].some((text) => text.includes('Soup'))).toBe(true);
+    expect([...selections].some((text) => text.includes('Salad'))).toBe(true);
+  });
+});
+
+test('selected scatter metric definitions remain visible in chart and table views', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  state.published = () => true;
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+
+  const card = page.locator('.card').filter({
+    has: page.getByRole('heading', { name: 'Dish performance', exact: true }),
+  });
+
+  const subtitle = card.locator('.sub');
+
+  await expect(subtitle).toContainText('Sessions with an eligible dish card exposure.');
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+
+  await page.getByLabel('X-axis', { exact: true }).selectOption('engagement_rate');
+
+  await expect(subtitle).toContainText(
+    'Share of eligible opening sessions that engaged with this dish.',
+  );
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+
+  await expect(subtitle).not.toContainText('Sessions with an eligible dish card exposure.');
+
+  await card.getByRole('button', { name: 'View as table' }).click();
+
+  await expect(card.getByRole('table')).toBeVisible();
+
+  await expect(subtitle).toContainText(
+    'Share of eligible opening sessions that engaged with this dish.',
+  );
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+
+  await card.getByRole('button', { name: 'Show chart' }).click();
+
+  await expect(card.locator('.scatter-svg')).toBeVisible();
+
+  await expect(subtitle).toContainText(
+    'Share of eligible opening sessions that engaged with this dish.',
+  );
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+});
+
+test.describe('Scatter chart wide label accessibility', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('wide glyph dish labels stay within the scatter plot', async ({ context, page }) => {
+    const state = await fixture(context, true);
+    state.published = () => true;
+
+    const wideName = '\u6599'.repeat(28);
+
+    const report = {
+      ...UNEEZA_REPORT,
+      venue_id: venue.venueId,
+      dishes: UNEEZA_REPORT.dishes.map((dish) =>
+        dish.name === 'Soup'
+          ? {
+              ...dish,
+              name: wideName,
+              metrics: {
+                ...dish.metrics,
+                active_sessions: { status: 'NORMAL', value: 250 },
+              },
+            }
+          : dish,
+      ),
+    };
+
+    await context.route(`${api}/api/v1/venues/${venue.venueId}/analytics/dishes*`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            json: report,
+            headers: { 'Access-Control-Allow-Origin': origin },
+          })
+        : route.fallback(),
+    );
+
+    await signIn(page);
+    await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+
+    const scatter = page.locator('.scatter-svg');
+    await expect(scatter).toBeVisible();
+    await expect(scatter.locator('.scatter-dot')).toHaveCount(3);
+
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+
+    const labels = scatter.locator('.scatter-label');
+    expect(await labels.count()).toBeGreaterThan(0);
+
+    const bounds = await labels.evaluateAll((elements) =>
+      elements.map((element) => {
+        const box = (element as SVGGraphicsElement).getBBox();
+
+        return {
+          text: element.textContent,
+          left: box.x,
+          right: box.x + box.width,
+          top: box.y,
+          bottom: box.y + box.height,
+        };
+      }),
+    );
+
+    for (const label of bounds) {
+      expect(label.left, `${label.text}: left boundary`).toBeGreaterThanOrEqual(58);
+      expect(label.right, `${label.text}: right boundary`).toBeLessThanOrEqual(320);
+      expect(label.top, `${label.text}: top boundary`).toBeGreaterThanOrEqual(24);
+      expect(label.bottom, `${label.text}: bottom boundary`).toBeLessThanOrEqual(248);
+    }
+
+    const wideDot = scatter.locator('.scatter-dot').filter({
+      has: page.locator('title', { hasText: wideName }),
+    });
+
+    await expect(wideDot).toHaveCount(1);
+    await wideDot.tap();
+
+    await expect(page.locator('.scatter-detail')).toContainText(wideName);
+
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+
+      await expect
+        .poll(async () =>
+          labels.evaluateAll(
+            (elements) =>
+              elements.length > 0 &&
+              elements.every((element) => {
+                const box = (element as SVGGraphicsElement).getBBox();
+
+                return (
+                  box.x >= 58 &&
+                  box.x + box.width <= 320 &&
+                  box.y >= 24 &&
+                  box.y + box.height <= 248
+                );
+              }),
+          ),
+        )
+        .toBe(true);
+
+      await expect(scatter.locator('.scatter-dot')).toHaveCount(3);
+    }
+  });
+});

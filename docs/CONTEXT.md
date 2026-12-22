@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses authentication, owner shell, S05-S13 onboarding and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and venue. Chat preserves validated values, gaps and retry dates. KPIs preserve gaps. Live dish scatter supports two axes, keyboard access and tables. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner links and QR codes and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks active runs and last failure. Generate shows a photo-rights hint. Continue saves edits; reopen to approve photo-bound previews.",
+      "summary": "Console reuses auth, owner shell, S05-S13 onboarding and dashboards. Signed owner checks share requests and confirmed tokens for five minutes. Analytics shares owner/venue date ranges. Chat preserves validated values, gaps and retry dates. KPIs preserve gaps. Dish scatter has two axes, keyboard/touch, fitted labels, definitions and tables. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner links and QR codes and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks active runs and last failure. Generate shows a photo-rights hint. Continue saves edits; reopen to approve photo-bound previews.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -530,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "7245b9392e89fb531c9ede0c0bc6d765192cb220e413d155291d3164f388250b"
+      "sourceFingerprint": "e8490d8dc24424311a5a775055208cd837acf898433d7b52f0a14d46c185ed7f"
     },
     {
       "id": "backend",
@@ -1383,22 +1383,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
     },
     {
-      "date": "2026-12-17",
+      "date": "2026-12-22",
       "modules": [
         "console"
       ],
-      "summary": "Live dish performance replaces single-metric bars with a two-axis scatter chart, preserving measured values, valid zero and unavailable statuses. Native selectors, keyboard inspection, table view and improved chart contrast are covered by regression tests.",
+      "summary": "Issue #363 / PR #376: scatter touch inspection cycles overlapping rendered marks, selected metric definitions remain visible in chart and table views, and measured SVG labels stay within plot bounds. Regression tests cover distinct overlapping values, wide Japanese glyphs and viewport resizing.",
       "files": [
-        "frontend/console/src/owner-dashboard/pages.tsx",
         "frontend/console/src/owner-dashboard/ui.tsx",
+        "frontend/console/src/owner-dashboard/pages.tsx",
         "frontend/console/src/owner-dashboard/performance.css",
-        "frontend/console/src/owner-dashboard/owner-dashboard.css",
-        "frontend/console/src/owner-dashboard/performance-report.test.tsx",
-        "frontend/console/src/owner-dashboard/hbars-accessibility.test.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "tests/e2e/owner-auth-provider.spec.ts"
+        "tests/e2e/owner-workspace.spec.ts"
       ],
-      "next": "Review synthetic screenshot evidence and final CI. Targeted owner browser tests passed; full local checks have outstanding failures. Production acceptance remains unverified."
+      "next": "Review correction diff and final CI. Targeted browser tests, 15 focused unit tests, typecheck and lint passed. Independent re-review and production acceptance remain pending."
     }
   ]
 }

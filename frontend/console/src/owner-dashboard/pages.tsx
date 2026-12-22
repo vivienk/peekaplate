@@ -1498,6 +1498,19 @@ export function LivePerf({
     metrics.find(([key]) => key === yMetric && key !== xColumn[0]) ??
     metrics.find(([key]) => key !== xColumn[0])!;
 
+  const metricCopy: Record<Metric, string> = {
+    active_sessions: 'Sessions with an eligible dish card exposure.',
+    open_rate: 'Share of exposed visits that opened this dish.',
+    avg_interaction_time_seconds: 'Average active seconds from completed timed openings.',
+    timing_coverage: 'Share of dish openings with usable timing.',
+    save_rate: 'Share of exposed visits that directly saved this dish.',
+    engagement_rate: 'Share of eligible opening sessions that engaged with this dish.',
+    portion_previews_shown:
+      'Actual 2.5D previews that rendered; photo and camera fallbacks are excluded.',
+    comparisons_started:
+      'Rendered comparison starts involving this dish. Replacing a dish keeps the same comparison.',
+  };
+
   const missing = { value: null, status: 'MISSING' } as const;
 
   const cellFor = (dish: Dish, key: Metric) =>
@@ -1595,7 +1608,7 @@ export function LivePerf({
       {axisControls}
       <ChartCard
         title="Dish performance"
-        sub={`${xColumn[1]} versus ${yColumn[1]}`}
+        sub={`${xColumn[1]}: ${metricCopy[xColumn[0]]} ${yColumn[1]}: ${metricCopy[yColumn[0]]}`}
         head={['Dish', xColumn[1], yColumn[1]]}
         rows={entries.map(({ dish, x, y }) => [
           dish.name,

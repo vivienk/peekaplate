@@ -7006,3 +7006,48 @@ Production acceptance remains unverified.
 - Final lint, context freshness and documentation checks passed.
 - Regression coverage: tests/e2e/owner-auth-provider.spec.ts.
 - Final GitHub CI confirmation remains pending.
+
+### 2026-12-22 - Multivariate scatter chart review corrections
+
+- Issue: #363
+- Pull request: #376
+- Branch: fix/owner-dashboard-multivariate
+- Reviewed commit: 12c4700a
+
+#### Observed failures and corrections
+
+- P2: Touch inspection previously grouped only points with identical data values. Distinct but nearly overlapping rendered marks could prevent selection of a covered dish. Replaced exact-value grouping with rendered-distance clustering while preserving original data coordinates.
+- P3: Selected metric definitions were missing from the chart subtitle. Restored all eight original definitions and display the selected definitions in both chart and table views.
+- P3: Fixed character-width estimation allowed a 28-character Japanese dish label to extend to SVG coordinate 466.93, beyond the plot boundary of 320. Replaced estimated dimensions with actual SVG getBBox measurements, including responsive font measurement and safe omission of labels that cannot fit.
+- During wide-label verification, the first touch selected Bowl instead of the intended dish. Preventing default touch pointer-down behavior on scatter marks resolved the observed regression. The underlying browser focus mechanism was not independently isolated.
+
+#### Regression evidence
+
+- Distinct nearly overlapping touch targets: reproduced failure before correction; passed after correction using ordinary, unforced touch taps.
+- Selected metric definitions: reproduced missing subtitle definitions before correction; passed after correction in chart and table views.
+- Wide Japanese labels: reproduced plot-boundary failure before correction; passed after correction, including touch inspection.
+- Dynamic viewport resizing: passed at 390px, 1440px and back to 390px.
+- Focused Vitest: 2 files passed, 15 tests passed.
+- Workspace TypeScript verification: passed.
+- Combined browser regression: 5 tests passed in 38.3 seconds.
+- Extended wide-label regression: 1 test passed in 11.2 seconds.
+- Repository lint: 893 files checked, no fixes required.
+- Git diff whitespace check: passed.
+
+#### Prevention and remaining verification
+
+- Regression coverage is recorded in tests/e2e/owner-workspace.spec.ts.
+- Use rendered mark distances for overlapping touch inspection and actual text bounds for label placement.
+- Preserve metric definitions and denominator distinctions across chart and table views.
+- No backend, API, database or metric calculation changes.
+- Full post-correction CI and independent human re-review remain pending.
+- Synthetic browser evidence does not establish production acceptance.
+
+#### Final local verification
+
+- pnpm.cmd verify build: PASS, exit code 0.
+- Build emitted deprecation, dynamic import and chunk size warnings.
+- pnpm.cmd context:check: PASS, 13 modules and 10 handoffs.
+- pnpm.cmd docs:check: PASS, 121 Markdown files checked.
+- git diff --check: PASS; Windows line-ending warnings only.
+- Full pnpm check and verify test:e2e suites were not rerun after the review corrections. Targeted regression tests passed; full CI remains pending.
