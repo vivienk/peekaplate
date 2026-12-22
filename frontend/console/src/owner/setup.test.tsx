@@ -112,14 +112,9 @@ describe('owner onboarding setup rules', () => {
   describe('step 3 description and status by state', () => {
     const locked =
       'Available after your details are verified and your menu is added. Nothing is published unless you choose to.';
-    const ready = 'Ready to review your menu. Nothing is published unless you choose to.';
-    const savedUnverified = {
-      ...base,
-      detailsStatus: 'verified' as const,
-      menuAdded: true,
-      menuVerified: false,
-      published: false,
-    };
+    const review = 'Ready to review your menu. Nothing is published unless you choose to.';
+    const publish = 'Ready to publish. Nothing is published unless you choose to.';
+    const open = { ...base, detailsStatus: 'verified' as const, menuAdded: true, published: false };
     const cases: Array<
       [string, OwnerSetup, string, string, { text: string; tone: string } | null]
     > = [
@@ -130,21 +125,27 @@ describe('owner onboarding setup rules', () => {
         'Your menu is published. Change it from the Menu page.',
         { text: 'Published', tone: 'success' },
       ],
+      // The Setup API reports menuVerified separately: only a verified menu is ready to publish.
+      // A saved but unverified draft is rejected by preparation (menu_not_verified).
       [
-        'ready to review',
-        { ...base, detailsStatus: 'verified', menuAdded: true, published: false },
+        'verified menu, ready to publish',
+        { ...open, menuVerified: true },
         'current',
-        ready,
+        publish,
         { text: 'Not published', tone: 'warning' },
       ],
-      // The Setup API reports menuVerified separately; a saved but unverified draft still reaches
-      // this step, and preparation rejects it (menu_not_verified), so the text must not promise
-      // publishing.
       [
         'saved but unverified menu',
-        savedUnverified,
+        { ...open, menuVerified: false },
         'current',
-        ready,
+        review,
+        { text: 'Not published', tone: 'warning' },
+      ],
+      [
+        'menu verification unknown',
+        { ...open, menuVerified: null },
+        'current',
+        review,
         { text: 'Not published', tone: 'warning' },
       ],
       ['locked', { ...base, detailsStatus: 'submitted', menuAdded: true }, 'locked', locked, null],
