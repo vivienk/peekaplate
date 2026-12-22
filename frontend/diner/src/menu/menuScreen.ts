@@ -23,12 +23,14 @@ import {
   toastAreaMarkup,
 } from '../save/screens';
 import {
+  enableLiveTracking,
   isLiveTracking,
   isTrackingAllowed,
   newComparisonId,
   newExposureId,
   newOpeningId,
   onTrackingAllowedChange,
+  setTrackingAllowed,
   startOpeningClock,
   suspendLiveTracking,
   track,
@@ -1023,77 +1025,76 @@ export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource
     const delayMs = delayFromQuery();
 
     // Fixture mode calls load() synchronously, exactly as before. Live mode loads the published
-    // adapter on demand (dynamic import), so fixture builds do not carry or run it.
+    // adapter on demand (dynamic import), so fixture builds do not carry or run it. Tracking is
+    // already in the entry chunk (main.ts imports it statically), so it is used directly here.
     const loading: Promise<MenuLoadResult> = draftSource
       ? draftSource.load(controller.signal)
       : mode === 'live'
-        ? Promise.all([
-            import('./published'),
-            import('../tracking'),
-            import('../tracking/delivery'),
-          ]).then(async ([published, tracking, delivery]): Promise<MenuLoadResult> => {
-            const apiBase = import.meta.env.VITE_PUBLIC_API_URL;
-            if (!apiBase) return { status: 'error' };
-            const route = await resolveMenuRoute(window.location.pathname, {
-              apiBase,
-              signal: controller.signal,
-            });
-            controller.signal.throwIfAborted();
-            if (!route) return { status: 'unavailable' };
-            const source = published.createPublishedMenuSource({
-              apiBase,
-              ...route,
-              onDelivery: (info) => {
-                if (controller.signal.aborted) return;
-                menuToken = {
-                  value: info.token,
-                  expiresAt: info.expiresAt,
-                  publicationRevisionId: info.publicationId,
-                };
-                // Every verified load, first or re-read, re-arms the timer for the new expiry.
-                activeRefresher?.schedule(info.expiresAt);
-                // The owner’s post-publish phone preview loads this URL in an iframe.
-                if (
-                  liveTrackingOn ||
-                  (production &&
-                    (location.origin !== PRODUCTION_DINER_ORIGIN || window.top !== window))
-                ) {
-                  return;
-                }
-                liveTrackingOn = true;
-                tracking.enableLiveTracking(
-                  delivery.createLiveDeliver({
-                    endpoint: `${apiBase.replace(/\/+$/, '')}/observations`,
-                    fetch: (input, init) => fetch(input, init),
-                    now: () => Date.now(),
-                    token: () => menuToken,
-                    canSend: () => !controller.signal.aborted && tracking.isLiveTracking(),
-                  }),
-                  () =>
-                    menuToken && !controller.signal.aborted
-                      ? {
-                          venueId: route.venueId,
-                          publicationRevisionId: menuToken.publicationRevisionId,
-                        }
-                      : undefined,
-                );
-                if (production) tracking.setTrackingAllowed(true);
-              },
-            });
-            activeRefresher = createMenuRefresher({
-              source: { load: () => source.load(controller.signal) },
-              getCurrent: () => currentMenu,
-              onSwap: swapMenu,
-              // The publication is gone. The menu on screen stays, but nothing more is delivered.
-              onStop: () => {
-                menuToken = null;
-                controller.abort();
-                liveTrackingOn = false;
-                void tracking.suspendLiveTracking();
-              },
-            });
-            return source.load(controller.signal);
-          })
+        ? Promise.all([import('./published'), import('../tracking/delivery')]).then(
+            async ([published, delivery]): Promise<MenuLoadResult> => {
+              const apiBase = import.meta.env.VITE_PUBLIC_API_URL;
+              if (!apiBase) return { status: 'error' };
+              const route = await resolveMenuRoute(window.location.pathname, {
+                apiBase,
+                signal: controller.signal,
+              });
+              controller.signal.throwIfAborted();
+              if (!route) return { status: 'unavailable' };
+              const source = published.createPublishedMenuSource({
+                apiBase,
+                ...route,
+                onDelivery: (info) => {
+                  if (controller.signal.aborted) return;
+                  menuToken = {
+                    value: info.token,
+                    expiresAt: info.expiresAt,
+                    publicationRevisionId: info.publicationId,
+                  };
+                  // Every verified load, first or re-read, re-arms the timer for the new expiry.
+                  activeRefresher?.schedule(info.expiresAt);
+                  // The owner’s post-publish phone preview loads this URL in an iframe.
+                  if (
+                    liveTrackingOn ||
+                    (production &&
+                      (location.origin !== PRODUCTION_DINER_ORIGIN || window.top !== window))
+                  ) {
+                    return;
+                  }
+                  liveTrackingOn = true;
+                  enableLiveTracking(
+                    delivery.createLiveDeliver({
+                      endpoint: `${apiBase.replace(/\/+$/, '')}/observations`,
+                      fetch: (input, init) => fetch(input, init),
+                      now: () => Date.now(),
+                      token: () => menuToken,
+                      canSend: () => !controller.signal.aborted && isLiveTracking(),
+                    }),
+                    () =>
+                      menuToken && !controller.signal.aborted
+                        ? {
+                            venueId: route.venueId,
+                            publicationRevisionId: menuToken.publicationRevisionId,
+                          }
+                        : undefined,
+                  );
+                  if (production) setTrackingAllowed(true);
+                },
+              });
+              activeRefresher = createMenuRefresher({
+                source: { load: () => source.load(controller.signal) },
+                getCurrent: () => currentMenu,
+                onSwap: swapMenu,
+                // The publication is gone. The menu on screen stays, but nothing more is delivered.
+                onStop: () => {
+                  menuToken = null;
+                  controller.abort();
+                  liveTrackingOn = false;
+                  void suspendLiveTracking();
+                },
+              });
+              return source.load(controller.signal);
+            },
+          )
         : createFixtureMenuSource(scenario, delayMs === undefined ? {} : { delayMs }).load();
 
     const handleRetry = () => {

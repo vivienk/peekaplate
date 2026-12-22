@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "dea1bc0173ffea15373efd44dc5a8a867710fc2904f99782d2005df3e8ce54e5"
+      "sourceFingerprint": "25ea34368e55b5f2141a070d874e7ae44c8c5886607d6e165d87bdeb9568ad3a"
     },
     {
       "id": "console",
@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "2b129d12344890a26f699faeea98ae8c15a7ba909f36d98cc82dc2ec008bfa5f"
     },
     {
       "id": "backend",
@@ -1260,21 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts"
-      ],
-      "next": "Check review suggestions and the saved dish after a pending phrase changes."
-    },
-    {
       "date": "2026-12-01",
       "modules": [
         "backend"
@@ -1401,6 +1386,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "diner",
+        "console"
+      ],
+      "summary": "LT-17: diner live load uses the already-static tracking import instead of an ineffective dynamic one; diner and console set chunkSizeWarningLimit 750 for the lazy AR-only three.js chunk. pnpm verify build prints neither warning.",
+      "files": [
+        "frontend/diner/src/menu/menuScreen.ts",
+        "frontend/diner/vite.config.ts",
+        "frontend/console/vite.config.ts"
+      ],
+      "next": "Run the diner e2e specs on a machine with ports 5173/5174 free."
     }
   ]
 }
