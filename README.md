@@ -51,7 +51,7 @@ Detailed boundaries, failure handling and deferred capabilities are documented i
 
 The backend can include both TypeScript and Python. The existing TypeScript/Hono API owns staff authentication, restaurant permissions and application commands. Python is an accepted option for a concrete processing or analysis job, such as checking supplied photos, validating an import or preparing an analytical result. Adding Python does not require rewriting the API or replacing Supabase.
 
-The existing Python component uses an isolated `uv` environment, a frozen lockfile and `unittest` regression tests. Install and test its HTTP service with `uv run --project processing --extra service --frozen python -m unittest discover -s processing/tests`; CI runs that suite and builds the package. Python and TypeScript communicate through validated JSON contracts. Job requests must carry backend-authorized restaurant and input references; returned results must be checked against that job before any application change. Use the established command path for business changes rather than writing around permissions, event history or approval rules.
+The existing Python component uses an isolated `uv` environment, a frozen lockfile and `unittest` regression tests. Install and test its HTTP service with `uv run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests`; CI runs that suite and builds the package. Python and TypeScript communicate through validated JSON contracts. Job requests must carry backend-authorized restaurant and input references; returned results must be checked against that job before any application change. Use the established command path for business changes rather than writing around permissions, event history or approval rules.
 
 VIS-01 has a deployed Cloudflare Containers host and bounded HTTP wrapper for the native PyMuPDF pipeline. Workers Paid is active; internal credentials and the API service URL are configured. Hosted health, authorization and signed private R2 source checks passed. On October 28, the OCR.space key was stored in GitHub's protected staging environment and the extraction Worker; a fresh OCR-only provider call read three synthetic dish names and prices in 4.654 seconds. The [service handoff](docs/menu-ingestion-infrastructure.md#ocr-credential-and-provider-check--october-28-2026) records that OCR-only checkpoint. The current [workspace acceptance](docs/owner-menu-workspace.md#acceptance-record) verifies authenticated upload/review persistence using retained genuine extraction output; no new model call or complete owner-screen acceptance is claimed. No key belongs in frontend configuration or source control.
 
@@ -161,8 +161,8 @@ Each contributor installs and authenticates their own Claude or Codex client and
 
 See [PostHog setup and evidence limits](docs/posthog.md) for consent, staging/production configuration, taxonomy and validation. Diner menu/detail and Save controls use the shared consent gate for independent PostHog and canonical dispatch. The [diner tracking staging release](docs/diner-tracking-staging.md) promotes the reviewed PR78 triggers; real destination readback and report reconciliation remain separate acceptance work. Owner-report events are not implied by this diner release.
 
-Python processing uses `uv sync --project processing --extra service --frozen` and
-`uv run --project processing --extra service --frozen python -m unittest discover -s processing/tests`.
+Python processing uses `uv sync --project processing --extra service --extra cutout --frozen` and
+`uv run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests`.
 The local package and review boundaries are described in the
 [processing guide](processing/README.md), [delivery handoff](docs/ocr-delivery.md) and
 [T0/2.5D/presentation asset preparation](docs/asset-delivery.md).

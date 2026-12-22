@@ -541,11 +541,18 @@ Provider/model selection and reasoning configuration are unchanged from develop;
 separate private experiments do not authorize provider-specific tuning here. The
 input-mode default is deliberately OCR plus image; it is independent of those settings.
 
-Run deterministic checks without live provider calls:
+Run deterministic checks without live provider calls. The `service` and `cutout`
+extras are needed for the HTTP boundary and portion depth (OpenCV) tests. From `processing/`:
 
 ```sh
-uv run --frozen python -m unittest discover -s tests
+uv run --extra service --extra cutout --frozen python -m unittest discover -s tests
 uv build --no-sources
+```
+
+From the repository root:
+
+```sh
+uv run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests
 ```
 
 Speed is measured before setting an acceptance target. More concurrency or larger

@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "c4419616a6a8efa840ae848f41c63de237693926fc1b664a4d2dbe0d066a96e8"
     },
     {
       "id": "database",
@@ -1006,7 +1006,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "e4744064c79ae7419535941764c3b31ffa2844017ebbad565e3d7a1e56320918"
+      "sourceFingerprint": "92fe2ae385ca6f8d89e1691dad5fa8349e88f0d55cfec137eafa9b3ab012f38c"
     },
     {
       "id": "agents",
@@ -1224,7 +1224,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "26ce91d8495a39c19d7dcae90725ff4b18d21255043e2de2d3aa90c9a9206bd6"
+      "sourceFingerprint": "88000a1e4c106bd1650223cb53cf87ae03b5341a7ea8d5cb19bf6374d58c27a6"
     },
     {
       "id": "assets",
@@ -1259,21 +1259,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts"
-      ],
-      "next": "Check review suggestions and the saved dish after a pending phrase changes."
-    },
     {
       "date": "2026-12-01",
       "modules": [
@@ -1401,6 +1386,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "processing",
+        "delivery"
+      ],
+      "summary": "LT-16: documented Python test commands add --extra cutout, matching CI, so the portion depth tests (OpenCV) run. Past-run records (qa02 EVIDENCE, provider-call-budget) are unchanged.",
+      "files": [
+        "README.md",
+        "processing/README.md",
+        "docs/menu-ingestion-infrastructure.md"
+      ],
+      "next": "The CI uv sync line still omits cutout while its run line adds it; aligning CI is a separate change."
     }
   ]
 }

@@ -7,9 +7,10 @@ Its integrity checks are separate from menu accuracy and independent acceptance.
 The optional staging HTTP service wraps this same pipeline; it does not replace
 the CLI. See [VIS-01 infrastructure and service handoff](../docs/menu-ingestion-infrastructure.md)
 for the request contract, Docker commands, secrets, limits and activation gates.
-Install `uv sync --project processing --extra service --frozen` before running
-the complete test suite, including HTTP boundary tests. CLI-only use does not
-need the service extra. No hosted service is implied by this package.
+From the repository root, install `uv sync --project processing --extra service --extra cutout --frozen` before running
+the complete test suite, including HTTP boundary tests and the portion depth
+tests (OpenCV comes from the `cutout` extra). CLI-only use does not need the
+service extra. No hosted service is implied by this package.
 
 Local PDF/image acquisition plus your LangGraph orchestrator/worker pattern.
 OCR.space code and the existing dish/source schema are retained. The old custom
@@ -311,10 +312,17 @@ no model requests. The PDF's text is readable through the web reader; local
 PyMuPDF verification of that external file is pending a download because the
 agent terminal cannot resolve its host.
 
-Run the focused suite:
+Run the full suite. The `service` and `cutout` extras are needed for the HTTP
+boundary and portion depth (OpenCV) tests. From `processing/`:
 
 ```sh
-uv run --frozen python -m unittest discover -s tests
+uv run --extra service --extra cutout --frozen python -m unittest discover -s tests
+```
+
+From the repository root:
+
+```sh
+uv run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests
 ```
 
 The inherited schema remains a Python draft contract; final TypeScript/backend
