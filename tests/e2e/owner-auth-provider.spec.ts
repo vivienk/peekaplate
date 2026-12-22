@@ -143,6 +143,10 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
     releaseVenues = resolve;
   });
   let holdVenues = false;
+  let venuesRequested: () => void = () => {};
+  const venuesPending = new Promise<void>((resolve) => {
+    venuesRequested = resolve;
+  });
   await page.route('https://api.peekaplate.app/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const headers = {
@@ -151,7 +155,10 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
     };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (pathname === '/staff/venues') {
-      if (holdVenues) await venuesHeld;
+      if (holdVenues) {
+        venuesRequested();
+        await venuesHeld;
+      }
       return route.fulfill({ headers, json: { actorId: user.id, venues: [venue] } });
     }
     if (pathname.endsWith('/setup'))
@@ -211,13 +218,9 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
   await firstScript;
   await expect(page).toHaveTitle('PeekaPlate');
   releaseScripts();
-  await expect(
-    page
-      .getByRole('status')
-      .filter({ hasText: /Checking|Loading/ })
-      .first(),
-  ).toBeVisible();
-  await expect(page).not.toHaveTitle('PeekaPlate · Owner sign in');
+  // Only once the workspace's own venue lookup is held is the page past the earlier session screen.
+  await venuesPending;
+  await expect(page).toHaveTitle('PeekaPlate · Loading');
   releaseVenues();
   await expect(page).toHaveTitle('PeekaPlate · Overview');
   const titles = await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles);
