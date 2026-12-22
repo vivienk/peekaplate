@@ -1630,6 +1630,12 @@ img.pp-dish-image--cutout {
   }
 }
 
+/* Tabbing to a dish scrolls it into view above the pinned Compare footer (the button and its notice
+   take about 108px), not behind it. */
+:root:has(.pp-picker) {
+  scroll-padding-bottom: 7rem;
+}
+
 /* The Compare action stays in the picker's column, pinned to the bottom of the viewport while the
    list scrolls, and never covers content outside the picker. */
 .pp-picker__footer {
@@ -2077,6 +2083,29 @@ img.pp-dish-image--cutout {
     14px "PeekaPlate Preview Inter",
     sans-serif;
   cursor: pointer;
+}
+
+/* Short screens (a phone on its side): the failed preview tightens its gaps and shrinks the picture
+   so the message and Try again stay above the fold. Taller screens keep the Figma spacing above. */
+@media (max-height: 480px) {
+  .pp-detail[data-portion-state="failed"] {
+    padding-bottom: 16px;
+  }
+  .pp-detail[data-portion-state="failed"] .pp-detail__image-wrap {
+    height: 96px;
+    margin-top: 8px;
+  }
+  .pp-detail[data-portion-state="failed"] .pp-detail__image-wrap::after {
+    width: 96px;
+    height: 96px;
+    background-size: contain;
+  }
+  .pp-detail[data-portion-state="failed"] .pp-portion__status {
+    margin-top: 12px;
+  }
+  .pp-detail[data-portion-state="failed"] .pp-portion__retry {
+    margin-top: 16px;
+  }
 }
 .pp-portion__controls {
   margin-top: max(80px, calc(50svh - 190px));
