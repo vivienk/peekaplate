@@ -1846,7 +1846,54 @@ for (const width of [1440, 390]) {
     expect(state.apiCalls.some((call) => /publications|\/approvals$/.test(call.path))).toBe(false);
     await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
     await expect(page.getByRole('table')).toBeVisible();
+
+    const scatter = page.locator('.scatter-svg');
+    await expect(scatter).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'X-axis', exact: true })).toHaveValue(
+      'active_sessions',
+    );
+    await expect(page.getByRole('combobox', { name: 'Y-axis', exact: true })).toHaveValue(
+      'open_rate',
+    );
+
+    await scatter.focus();
+    await expect(scatter).toBeFocused();
+    await expect(page.locator('.scatter-detail')).toContainText('Open rate');
+
+    await scatter.press('ArrowRight');
+    await expect(page.locator('.scatter-detail')).toContainText('Visits');
+
+    const detail = page.locator('.scatter-detail');
+    const beforeNavigation = await detail.innerText();
+
+    await scatter.press('ArrowRight');
+    await expect(detail).not.toHaveText(beforeNavigation);
+
+    const dots = scatter.locator('.scatter-dot');
+    await expect(dots).toHaveCount(3);
+
+    const overlapping = dots.last();
+    const cx = await overlapping.getAttribute('cx');
+    const cy = await overlapping.getAttribute('cy');
+
+    const samePosition = scatter.locator(`.scatter-dot[cx="${cx}"][cy="${cy}"]`);
+    await expect(samePosition).toHaveCount(2);
+
+    await samePosition.last().click({ force: true });
+    const firstSelection = await detail.innerText();
+
+    await samePosition.last().click({ force: true });
+    await expect(detail).not.toHaveText(firstSelection);
+    await expect(detail).toContainText('Open rate 50%');
+
     await capture('owner-report');
+
+    await page.getByRole('button', { name: 'View as table', exact: true }).click();
+    await expect(scatter).toHaveCount(0);
+    await capture('owner-report-table');
+
+    await page.getByRole('button', { name: 'Show chart', exact: true }).click();
+    await expect(scatter).toBeVisible();
     if (process.env.PEEKAPLATE_TEST_OWNER_AI !== 'false') {
       if (width <= 900) await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
       const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
@@ -2953,7 +3000,13 @@ test('the AI answer and requested chart use the displayed report values, includi
     ['Soup', '50%'],
     ['Salad', '50%'],
   ]) {
-    await expect(page.getByRole('row', { name: `${dish} ${value}`, exact: true })).toBeVisible();
+    const reportRow = page
+      .locator('section.card')
+      .filter({ has: page.getByRole('heading', { name: 'Dish performance', exact: true }) })
+      .getByRole('row')
+      .filter({ has: page.getByRole('cell', { name: dish, exact: true }) });
+
+    await expect(reportRow.getByRole('cell').nth(2)).toHaveText(value);
     const item = chart.getByRole('listitem').filter({ hasText: dish });
     await expect(item.getByText(dish, { exact: true })).toBeVisible();
     await expect(item.getByText(value, { exact: true })).toBeVisible();
@@ -3019,7 +3072,13 @@ test('the AI chart shows recorded dish values with unknown freshness and rejects
   await askReportQuestion(panel, chartQuestion);
   const chart = panel.getByRole('figure', { name: 'Open rate chart', exact: true });
   await expect(chart.getByRole('listitem').filter({ hasText: 'Bowl' })).toContainText('0%');
-  await expect(page.getByRole('row', { name: 'Bowl 0%', exact: true })).toBeVisible();
+  const bowlRow = page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'Dish performance', exact: true }) })
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: 'Bowl', exact: true }) });
+
+  await expect(bowlRow.getByRole('cell').nth(2)).toHaveText('0%');
   await expect(
     panel.getByText(
       'These values were recorded in this report. Report freshness hasn’t been verified.',
@@ -5570,24 +5629,51 @@ test('analytics screens share the confirmed UTC range and drop a delayed superse
     await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
     const averageValue = '<0.01 s';
     await expect(dishRow.getByRole('cell', { name: averageValue, exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Avg time', exact: true }).click();
-    const barName = `${historicalDishName}: Avg time ${averageValue}`;
-    const bar = page.getByRole('img', { name: barName, exact: true }).getByTitle(barName);
-    await expect(bar).toBeVisible();
-    const barWidth = await bar.evaluate((element: HTMLElement) =>
-      Number.parseFloat(element.style.width),
-    );
-    expect(barWidth).toBeCloseTo((100 * historicalAverage) / 12, 7);
+    const xAxis = page.getByRole('combobox', { name: 'X-axis', exact: true });
+    const yAxis = page.getByRole('combobox', { name: 'Y-axis', exact: true });
+
+    await expect(xAxis).toHaveValue('active_sessions');
+    await expect(xAxis.locator('option[value="portion_previews_shown"]')).toHaveCount(0);
+    await expect(yAxis.locator('option[value="comparisons_started"]')).toHaveCount(0);
+
+    await yAxis.selectOption('avg_interaction_time_seconds');
+
+    const scatter = page.locator('.scatter-svg');
+    await expect(scatter).toBeVisible();
+
+    const point = scatter.locator('.scatter-dot').filter({
+      has: page.locator('title').filter({ hasText: historicalDishName }),
+    });
+
+    await expect(point).toHaveCount(1);
+    await expect(point.locator('title')).toContainText(`Avg time ${averageValue}`);
+
+    const position = await point.evaluate((element) => ({
+      x: Number(element.getAttribute('cx')),
+      y: Number(element.getAttribute('cy')),
+    }));
+
+    expect(Number.isFinite(position.x)).toBe(true);
+    expect(Number.isFinite(position.y)).toBe(true);
+    expect(position.y).toBeLessThan(248);
+
+    await point.click();
+    await expect(page.locator('.scatter-detail')).toContainText(historicalDishName);
+    await expect(page.locator('.scatter-detail')).toContainText(averageValue);
+
     await page.getByRole('button', { name: 'View as table', exact: true }).click();
+
     const timeChart = page
       .locator('section.card')
-      .filter({ has: page.getByRole('heading', { name: 'Avg time', exact: true }) });
+      .filter({ has: page.getByRole('heading', { name: 'Dish performance', exact: true }) });
+
     await expect(
       timeChart.getByRole('row').filter({ hasText: historicalDishName }).getByRole('cell', {
         name: averageValue,
         exact: true,
       }),
     ).toBeVisible();
+
     await askReportQuestion(panel, averageQuestion);
     await expect(panel.getByRole('listitem').filter({ hasText: historicalDishName })).toContainText(
       averageValue,
@@ -6510,4 +6596,311 @@ test('Suggest removes replaced pending sources and preserves other support', asy
   await page.locator('#f-ing').fill('Rice');
   await expect(allergens).toContainText('crustacean shellfish');
   await expect(allergens).not.toContainText('Suggested');
+});
+
+test.describe('Scatter chart touch accessibility', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('touch taps inspect distinct nearly overlapping dishes', async ({ context, page }) => {
+    const state = await fixture(context, true);
+    state.published = () => true;
+
+    const report = {
+      ...UNEEZA_REPORT,
+      venue_id: venue.venueId,
+      dishes: UNEEZA_REPORT.dishes.map((dish) =>
+        dish.name === 'Salad'
+          ? {
+              ...dish,
+              metrics: {
+                ...dish.metrics,
+                active_sessions: { status: 'NORMAL', value: 301 },
+              },
+            }
+          : dish,
+      ),
+    };
+
+    await context.route(`${api}/api/v1/venues/${venue.venueId}/analytics/dishes*`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            json: report,
+            headers: { 'Access-Control-Allow-Origin': origin },
+          })
+        : route.fallback(),
+    );
+
+    await signIn(page);
+    await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+
+    const dots = page.locator('.scatter-dot');
+    await expect(dots).toHaveCount(3);
+
+    const soup = dots.filter({ has: page.locator('title', { hasText: 'Soup:' }) });
+    const salad = dots.filter({ has: page.locator('title', { hasText: 'Salad:' }) });
+
+    await expect(soup).toHaveCount(1);
+    await expect(salad).toHaveCount(1);
+
+    await salad.scrollIntoViewIfNeeded();
+
+    const soupBox = (await soup.boundingBox())!;
+    const saladBox = (await salad.boundingBox())!;
+
+    const soupX = soupBox.x + soupBox.width / 2;
+    const soupY = soupBox.y + soupBox.height / 2;
+    const saladX = saladBox.x + saladBox.width / 2;
+    const saladY = saladBox.y + saladBox.height / 2;
+
+    const distance = Math.hypot(soupX - saladX, soupY - saladY);
+
+    expect(distance).toBeGreaterThan(0);
+    expect(distance).toBeLessThan(Math.min(soupBox.width, saladBox.width) / 2);
+
+    const detail = page.locator('.scatter-detail');
+    const selections = new Set<string>();
+
+    for (let index = 0; index < 4; index++) {
+      await salad.tap();
+      selections.add(await detail.innerText());
+    }
+
+    expect([...selections].some((text) => text.includes('Soup'))).toBe(true);
+    expect([...selections].some((text) => text.includes('Salad'))).toBe(true);
+  });
+
+  test('first touch selects the intended visibly separate dish', async ({ context, page }) => {
+    const state = await fixture(context, true);
+    state.published = () => true;
+
+    const report = {
+      ...UNEEZA_REPORT,
+      venue_id: venue.venueId,
+      dishes: UNEEZA_REPORT.dishes.map((dish) =>
+        dish.name === 'Salad'
+          ? {
+              ...dish,
+              metrics: {
+                ...dish.metrics,
+                active_sessions: { status: 'NORMAL', value: 325 },
+              },
+            }
+          : dish,
+      ),
+    };
+
+    await context.route(`${api}/api/v1/venues/${venue.venueId}/analytics/dishes*`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            json: report,
+            headers: { 'Access-Control-Allow-Origin': origin },
+          })
+        : route.fallback(),
+    );
+
+    await signIn(page);
+    await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+
+    const dots = page.locator('.scatter-dot');
+    await expect(dots).toHaveCount(3);
+
+    const soup = dots.filter({ has: page.locator('title', { hasText: 'Soup:' }) });
+    const salad = dots.filter({ has: page.locator('title', { hasText: 'Salad:' }) });
+
+    await expect(soup).toHaveCount(1);
+    await expect(salad).toHaveCount(1);
+
+    await salad.scrollIntoViewIfNeeded();
+
+    const soupBox = (await soup.boundingBox())!;
+    const saladBox = (await salad.boundingBox())!;
+
+    const soupX = soupBox.x + soupBox.width / 2;
+    const soupY = soupBox.y + soupBox.height / 2;
+    const saladX = saladBox.x + saladBox.width / 2;
+    const saladY = saladBox.y + saladBox.height / 2;
+
+    const distance = Math.hypot(soupX - saladX, soupY - saladY);
+
+    expect(distance).toBeGreaterThan((soupBox.width + saladBox.width) / 2);
+
+    const detail = page.locator('.scatter-detail');
+
+    await salad.tap();
+    await expect(detail).toContainText('Salad');
+
+    await salad.tap();
+    await expect(detail).toContainText('Salad');
+
+    await soup.tap();
+    await expect(detail).toContainText('Soup');
+
+    await salad.tap();
+    await expect(detail).toContainText('Salad');
+  });
+});
+
+test('selected scatter metric definitions remain visible in chart and table views', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context, true);
+  state.published = () => true;
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+
+  const card = page.locator('.card').filter({
+    has: page.getByRole('heading', { name: 'Dish performance', exact: true }),
+  });
+
+  const subtitle = card.locator('.sub');
+
+  await expect(subtitle).toContainText('Sessions with an eligible dish card exposure.');
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+
+  await page.getByLabel('X-axis', { exact: true }).selectOption('engagement_rate');
+
+  await expect(subtitle).toContainText(
+    'Share of eligible opening sessions with at least 10 active seconds or a qualifying comparison.',
+  );
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+
+  await expect(subtitle).not.toContainText('Sessions with an eligible dish card exposure.');
+
+  await card.getByRole('button', { name: 'View as table' }).click();
+
+  await expect(card.getByRole('table')).toBeVisible();
+
+  await expect(subtitle).toContainText(
+    'Share of eligible opening sessions with at least 10 active seconds or a qualifying comparison.',
+  );
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+
+  await card.getByRole('button', { name: 'Show chart' }).click();
+
+  await expect(card.locator('.scatter-svg')).toBeVisible();
+
+  await expect(subtitle).toContainText(
+    'Share of eligible opening sessions with at least 10 active seconds or a qualifying comparison.',
+  );
+
+  await expect(subtitle).toContainText('Share of exposed visits that opened this dish.');
+});
+
+test.describe('Scatter chart wide label accessibility', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('wide glyph dish labels stay within the scatter plot', async ({ context, page }) => {
+    const state = await fixture(context, true);
+    state.published = () => true;
+
+    const wideName = '\u6599'.repeat(28);
+
+    const report = {
+      ...UNEEZA_REPORT,
+      venue_id: venue.venueId,
+      dishes: UNEEZA_REPORT.dishes.map((dish) =>
+        dish.name === 'Soup'
+          ? {
+              ...dish,
+              name: wideName,
+              metrics: {
+                ...dish.metrics,
+                active_sessions: { status: 'NORMAL', value: 250 },
+              },
+            }
+          : dish,
+      ),
+    };
+
+    await context.route(`${api}/api/v1/venues/${venue.venueId}/analytics/dishes*`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            json: report,
+            headers: { 'Access-Control-Allow-Origin': origin },
+          })
+        : route.fallback(),
+    );
+
+    await signIn(page);
+    await page.getByRole('button', { name: 'Dish performance', exact: true }).click();
+
+    const scatter = page.locator('.scatter-svg');
+    await expect(scatter).toBeVisible();
+    await expect(scatter.locator('.scatter-dot')).toHaveCount(3);
+
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+
+    const labels = scatter.locator('.scatter-label');
+    expect(await labels.count()).toBeGreaterThan(0);
+
+    const bounds = await labels.evaluateAll((elements) =>
+      elements.map((element) => {
+        const box = (element as SVGGraphicsElement).getBBox();
+
+        return {
+          text: element.textContent,
+          left: box.x,
+          right: box.x + box.width,
+          top: box.y,
+          bottom: box.y + box.height,
+        };
+      }),
+    );
+
+    for (const label of bounds) {
+      expect(label.left, `${label.text}: left boundary`).toBeGreaterThanOrEqual(58);
+      expect(label.right, `${label.text}: right boundary`).toBeLessThanOrEqual(320);
+      expect(label.top, `${label.text}: top boundary`).toBeGreaterThanOrEqual(24);
+      expect(label.bottom, `${label.text}: bottom boundary`).toBeLessThanOrEqual(248);
+    }
+
+    const wideDot = scatter.locator('.scatter-dot').filter({
+      has: page.locator('title', { hasText: wideName }),
+    });
+
+    await expect(wideDot).toHaveCount(1);
+    await wideDot.tap();
+
+    await expect(page.locator('.scatter-detail')).toContainText(wideName);
+
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+
+      await expect
+        .poll(async () =>
+          labels.evaluateAll(
+            (elements) =>
+              elements.length > 0 &&
+              elements.every((element) => {
+                const box = (element as SVGGraphicsElement).getBBox();
+
+                return (
+                  box.x >= 58 &&
+                  box.x + box.width <= 320 &&
+                  box.y >= 24 &&
+                  box.y + box.height <= 248
+                );
+              }),
+          ),
+        )
+        .toBe(true);
+
+      await expect(scatter.locator('.scatter-dot')).toHaveCount(3);
+    }
+  });
 });

@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks in-flight runs and shows last failure reason. Visible hint explains photo-rights gate on Generate. Continue saves edits; reopen to approve photo-bound preview.",
+      "summary": "Console reuses auth, owner shell, S05-S13 onboarding and dashboards. Signed owner checks share requests and confirmed tokens for five minutes. Analytics shares owner/venue date ranges. Chat preserves validated values, gaps and retry dates. KPIs preserve gaps. Dish scatter has two axes, keyboard/touch, fitted labels, definitions and tables. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner links and QR codes and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks active runs and last failure. Generate shows a photo-rights hint. Continue saves edits; reopen to approve photo-bound previews.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -518,7 +518,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner/workspace-load.test.ts",
         "frontend/console/src/owner/review/priceOptions.test.ts",
         "frontend/console/src/owner-menu/pillTone.ts",
-        "frontend/console/src/owner-menu/pillTone.test.ts"
+        "frontend/console/src/owner-menu/pillTone.test.ts",
+        "frontend/console/src/owner-dashboard/hbars-accessibility.test.tsx"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -529,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "e168698153ce3d582bd80391d81c7c4241db0e10b4dd1a3a6de5b6510d93eb5d"
     },
     {
       "id": "backend",
@@ -1317,27 +1318,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     },
     {
-      "date": "2026-11-30",
-      "modules": [
-        "backend",
-        "delivery"
-      ],
-      "summary": "Canonical production owner reports now read exclusively from authoritative PostgreSQL observations and verified R2 menu publications across batch, sf-day, sf-today, and explicit UTC range windows. Removed TODAY_REPORT_EVIDENCE, posthog_today CTE, readTodayEvents, and POSTHOG_OWNER_REPORT_READ_KEY wiring from owner reporting while keeping PostHog intact for product/team analytics and standalone reconciliation tests.",
-      "files": [
-        "backend/src/owner-report-evidence.ts",
-        "backend/src/owner-report-publications.ts",
-        "backend/src/owner-report-display-actions.ts",
-        "backend/src/owner-report-summary.ts",
-        "backend/src/owner-report.ts",
-        "backend/src/index.ts",
-        "backend/src/owner-report.data17.test.ts",
-        "backend/src/owner-report-summary.test.ts",
-        "backend/src/owner-production-report.integration.ts",
-        "docs/production-release.md"
-      ],
-      "next": "Run PostgreSQL integration suite in CI (owner-production-report.integration.ts) and review PR before merging to develop."
-    },
-    {
       "date": "2026-12-11",
       "modules": [
         "diner"
@@ -1401,6 +1381,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-22",
+      "modules": [
+        "console"
+      ],
+      "summary": "Issue #363 / PR #376: scatter selects the intended dish on unambiguous taps and cycles on repeated ambiguous clicks using actual SVG hit boundaries. Engagement defines 10 active seconds or a qualifying comparison in chart and table views. Open rate remains descriptive. Regression coverage preserves overlapping marks, separate first taps, measured labels and responsive layouts.",
+      "files": [
+        "frontend/console/src/owner-dashboard/ui.tsx",
+        "frontend/console/src/owner-dashboard/pages.tsx",
+        "frontend/console/src/owner-dashboard/performance.css",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Second review corrections: 6 browser tests, 15 focused unit tests, typecheck, lint and build passed. Full local suites were not rerun. Final CI, independent approval and production acceptance remain pending."
     }
   ]
 }

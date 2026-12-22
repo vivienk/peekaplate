@@ -248,16 +248,32 @@ test('production deep links resume after sign-in and keep orientation through br
   };
   await askAboutSoup();
   expect(analysisRequests).toBe(1);
-  await page.getByRole('button', { name: '2.5D previews', exact: true }).click();
+  const xAxis = page.getByRole('combobox', { name: 'X-axis', exact: true });
+  const yAxis = page.getByRole('combobox', { name: 'Y-axis', exact: true });
+
+  await expect(xAxis).toHaveValue('active_sessions');
+  await expect(yAxis).toHaveValue('open_rate');
+
+  await expect(xAxis.locator('option[value="open_rate"]')).toHaveJSProperty('disabled', true);
+  await expect(yAxis.locator('option[value="active_sessions"]')).toHaveJSProperty('disabled', true);
+
+  await xAxis.selectOption('portion_previews_shown');
+  await yAxis.selectOption('comparisons_started');
+
+  await expect(page.locator('.scatter-svg')).toBeVisible();
+
   await page.getByRole('button', { name: 'View as table', exact: true }).click();
+
   await expect(
-    page.getByRole('row', { name: 'Fixture lentil soup 12', exact: true }),
+    page.getByRole('row', { name: 'Fixture lentil soup 12 10', exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Comparisons started', exact: true }).click();
-  await expect(
-    page.getByRole('row', { name: 'Fixture lentil soup 10', exact: true }),
-  ).toBeVisible();
+
   await page.getByRole('button', { name: 'Show chart', exact: true }).click();
+  await expect(page.locator('.scatter-svg')).toBeVisible();
+
+  await xAxis.selectOption('active_sessions');
+  await yAxis.selectOption('open_rate');
+
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const visit = async (label: string, path: string, heading: string) => {
     await nav.getByRole('button', { name: label, exact: true }).click();

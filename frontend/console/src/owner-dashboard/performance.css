@@ -438,4 +438,156 @@
   .dtable .tbl td:first-child .row {
     gap: 4px;
   }
+
+  /* Multivariate dish performance */
+  .scatter-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .scatter-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--pp-color-gray-900);
+  }
+
+  .scatter-controls select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid var(--pp-color-gray-500);
+    border-radius: 12px;
+    background: var(--pp-color-white);
+    color: var(--pp-color-gray-900);
+    font: inherit;
+  }
+
+  .scatter-controls select:focus-visible,
+  .scatter-svg:focus-visible {
+    outline: 3px solid var(--pp-role-on-surface);
+    outline-offset: 3px;
+  }
+
+  .scatter-chart {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .scatter-svg {
+    display: block;
+    width: 100%;
+    max-width: 680px;
+    height: auto;
+    margin-inline: auto;
+    overflow: visible;
+  }
+
+  .scatter-grid {
+    stroke: var(--pp-role-outline);
+    stroke-width: 0.6;
+  }
+
+  .scatter-axis {
+    stroke: var(--pp-color-gray-500);
+    stroke-width: 1;
+  }
+
+  .scatter-tick {
+    fill: var(--pp-color-gray-700);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scatter-axis-title {
+    fill: var(--pp-color-gray-900);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .scatter-dot {
+    cursor: pointer;
+    stroke: var(--pp-color-white);
+    stroke-width: 1;
+  }
+
+  .scatter-label,
+  .scatter-label-measure {
+    fill: var(--pp-color-gray-900);
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  .scatter-detail {
+    min-height: 44px;
+    padding: 12px;
+    margin-top: 8px;
+    border-radius: 12px;
+    background: var(--pp-color-orange-100);
+    color: var(--pp-color-gray-900);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .scatter-chart .rpt-note {
+    margin-top: 12px;
+    color: var(--pp-color-gray-700);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .scatter-unavailable {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--pp-role-outline);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .scatter-unavailable h4 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .scatter-unavailable ul {
+    margin: 0;
+    padding-inline-start: 20px;
+  }
+
+  .scatter-unavailable li + li {
+    margin-top: 6px;
+  }
+
+  @media (max-width: 480px) {
+    .scatter-controls {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .scatter-svg {
+      max-width: 100%;
+    }
+
+    .scatter-tick {
+      font-size: 14px;
+    }
+
+    .scatter-axis-title {
+      font-size: 14px;
+    }
+
+    .scatter-label,
+    .scatter-label-measure {
+      font-size: 14px;
+    }
+  }
 }

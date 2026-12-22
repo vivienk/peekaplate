@@ -6921,3 +6921,164 @@ The real database lane passed all 246 integration tests and its local smoke chec
 ### 2026-12-11 — PR #285 review regression (resolved)
 
 The range test reproduced an export ignoring invalid dates. The export now uses the same reader and validation as the report. A dropped response body and a hidden CSV retry warning were reproduced in report-refresh.test.ts and owner-auth-provider.spec.ts. The focused suites pass after separating read errors from invalid JSON and separating the two status messages.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-15T11:57:20.573Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-15T12:01:41.883Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"test:e2e","timestamp":"2026-12-17T10:11:54.783Z","exitCode":1}
+```
+
+
+### 2026-12-17 - Owner dashboard multivariate verification
+
+Branch: fix/owner-dashboard-multivariate
+
+- Vitest startup failed because Vite's misc/true.js contained
+  null bytes. The origin of the file corruption is unknown.
+  A fresh dependency installation restored the Vitest config
+  import. Focused regression tests subsequently passed.
+- Initial lint failures were formatting and import-order
+  violations. Biome corrected the affected files, and the
+  subsequent check progressed through lint and typecheck.
+- The Vitest suite passed 2989 tests with 5 skipped.
+- Three Node script tests in scripts/playwright-summary.test.mjs
+  failed because Windows path separators differed from expected
+  forward slashes. The affected script and tests are unchanged
+  from origin/develop. A standalone rerun reproduced the failures.
+  Baseline execution has not been independently verified.
+- Full browser verification failed in portion and tracking tests.
+  These failures remain unresolved and outside the scatter-chart
+  change scope. Their root causes have not been confirmed.
+- Targeted owner workspace and authentication browser verification
+  passed all 115 tests, including responsive scatter-chart coverage.
+- Context validation and documentation link checks passed.
+
+Prevention and follow-up:
+Use a fresh dependency installation when package corruption is
+confirmed. Run Biome before full verification. Retain the unrelated
+test failures as outstanding verification findings and require final CI and human review before merge.
+
+Regression references:
+- frontend/console/src/owner-dashboard/performance-report.test.tsx
+- frontend/console/src/owner-dashboard/hbars-accessibility.test.tsx
+- tests/e2e/owner-workspace.spec.ts
+- tests/e2e/owner-auth-provider.spec.ts
+
+Production acceptance remains unverified.
+
+### 2026-12-17 - Multivariate post-merge verification
+
+- Merged latest develop and resolved conflicts in docs/CONTEXT.md and errors.md.
+- Context and documentation validation passed.
+- Focused unit tests: 15 passed.
+- Workspace typecheck passed.
+- Lint passed: 893 files checked.
+- Responsive browser verification: desktop passed; mobile initially exceeded the 60-second timeout during screenshot capture. Both tests passed on rerun in 26.6 seconds.
+- Mobile timeout root cause remains unconfirmed. No implementation change was required for the successful rerun.
+- Console and diner builds completed. Backend build completion was not visible in the captured output.
+- Earlier full-suite failures remain unresolved.
+- Final CI, independent review, Overview visual evidence and production acceptance remain pending.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-17T14:03:34.064Z","exitCode":1}
+```
+
+### 2026-12-17 - Multivariate browser-flows CI correction
+
+- PR #376 quality check passed after correcting the PR description to match the required Markdown template.
+- Browser-flows CI failed in owner-auth-provider.spec.ts because toBeDisabled() reported a native option as enabled despite the rendered disabled attribute.
+- Replaced both native option assertions with toHaveJSProperty('disabled', true), preserving the regression requirement.
+- No application code or CI workflow changes were made.
+- Local authentication suite: 19 passed, 1 timed out at a later navigation assertion.
+- Individual deep-link regression test passed in 29.9 seconds with one worker.
+- The local timeout root cause remains unconfirmed. Existing timeout was preserved.
+- Initial formatting failure resolved using Biome.
+- Final lint, context freshness and documentation checks passed.
+- Regression coverage: tests/e2e/owner-auth-provider.spec.ts.
+- Final GitHub CI confirmation remains pending.
+
+### 2026-12-22 - Multivariate scatter chart review corrections
+
+- Issue: #363
+- Pull request: #376
+- Branch: fix/owner-dashboard-multivariate
+- Reviewed commit: 12c4700a
+
+#### Observed failures and corrections
+
+- P2: Touch inspection previously grouped only points with identical data values. Distinct but nearly overlapping rendered marks could prevent selection of a covered dish. Replaced exact-value grouping with rendered-distance clustering while preserving original data coordinates.
+- P3: Selected metric definitions were missing from the chart subtitle. Restored all eight original definitions and display the selected definitions in both chart and table views.
+- P3: Fixed character-width estimation allowed a 28-character Japanese dish label to extend to SVG coordinate 466.93, beyond the plot boundary of 320. Replaced estimated dimensions with actual SVG getBBox measurements, including responsive font measurement and safe omission of labels that cannot fit.
+- During wide-label verification, the first touch selected Bowl instead of the intended dish. Preventing default touch pointer-down behavior on scatter marks resolved the observed regression. The underlying browser focus mechanism was not independently isolated.
+
+#### Regression evidence
+
+- Distinct nearly overlapping touch targets: reproduced failure before correction; passed after correction using ordinary, unforced touch taps.
+- Selected metric definitions: reproduced missing subtitle definitions before correction; passed after correction in chart and table views.
+- Wide Japanese labels: reproduced plot-boundary failure before correction; passed after correction, including touch inspection.
+- Dynamic viewport resizing: passed at 390px, 1440px and back to 390px.
+- Focused Vitest: 2 files passed, 15 tests passed.
+- Workspace TypeScript verification: passed.
+- Combined browser regression: 5 tests passed in 38.3 seconds.
+- Extended wide-label regression: 1 test passed in 11.2 seconds.
+- Repository lint: 893 files checked, no fixes required.
+- Git diff whitespace check: passed.
+
+#### Prevention and remaining verification
+
+- Regression coverage is recorded in tests/e2e/owner-workspace.spec.ts.
+- Use rendered mark distances for overlapping touch inspection and actual text bounds for label placement.
+- Preserve metric definitions and denominator distinctions across chart and table views.
+- No backend, API, database or metric calculation changes.
+- Full post-correction CI and independent human re-review remain pending.
+- Synthetic browser evidence does not establish production acceptance.
+
+#### Final local verification
+
+- pnpm.cmd verify build: PASS, exit code 0.
+- Build emitted deprecation, dynamic import and chunk size warnings.
+- pnpm.cmd context:check: PASS, 13 modules and 10 handoffs.
+- pnpm.cmd docs:check: PASS, 121 Markdown files checked.
+- git diff --check: PASS; Windows line-ending warnings only.
+- Full pnpm check and verify test:e2e suites were not rerun after the review corrections. Targeted regression tests passed; full CI remains pending.
+
+### 2026-12-22 - Multivariate scatter second review corrections
+
+- Issue: #363
+- Pull request: #376
+- Reviewed commit: f0a5e3cf
+
+#### Observed failures and corrections
+
+- At 390px, tapping a visibly separate Salad mark incorrectly selected Soup because the fixed-distance cluster included both marks.
+- Replaced fixed-distance clustering with actual SVG tap coordinates and rendered circle hit boundaries.
+- Unambiguous taps select the tapped dish directly. Repeated ambiguous clicks allow cycling between overlapping marks.
+- Restored the Engagement definition to include at least 10 active seconds or a qualifying comparison in both chart and table views.
+- Preserved the descriptive Open rate definition and existing metric calculations.
+
+#### Regression evidence
+
+- Both new regression tests failed before correction and passed afterward.
+- Final browser verification: 6 tests passed in 41.7 seconds, including 390px and 1440px compatibility, separate and overlapping touch targets, metric definitions and wide labels.
+- Focused Vitest: 2 files passed, 15 tests passed.
+- Workspace typecheck: PASS.
+- Repository lint: PASS, 893 files checked.
+- Build verification: PASS, exit code 0.
+- Build emitted non-blocking deprecation, CSS, dynamic import and chunk size warnings.
+
+#### Remaining verification
+
+- The specific ambiguous first tap following keyboard selection was not independently tested.
+- Full pnpm check and verify test:e2e suites were not rerun.
+- No backend, API, database or metric calculation changes.
+- Final GitHub CI, independent human approval and production acceptance remain pending.
