@@ -530,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "e8490d8dc24424311a5a775055208cd837acf898433d7b52f0a14d46c185ed7f"
+      "sourceFingerprint": "e168698153ce3d582bd80391d81c7c4241db0e10b4dd1a3a6de5b6510d93eb5d"
     },
     {
       "id": "backend",
@@ -1387,14 +1387,14 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "Issue #363 / PR #376: scatter touch inspection cycles overlapping rendered marks, selected metric definitions remain visible in chart and table views, and measured SVG labels stay within plot bounds. Regression tests cover distinct overlapping values, wide Japanese glyphs and viewport resizing.",
+      "summary": "Issue #363 / PR #376: scatter selects the intended dish on unambiguous taps and cycles on repeated ambiguous clicks using actual SVG hit boundaries. Engagement defines 10 active seconds or a qualifying comparison in chart and table views. Open rate remains descriptive. Regression coverage preserves overlapping marks, separate first taps, measured labels and responsive layouts.",
       "files": [
         "frontend/console/src/owner-dashboard/ui.tsx",
         "frontend/console/src/owner-dashboard/pages.tsx",
         "frontend/console/src/owner-dashboard/performance.css",
         "tests/e2e/owner-workspace.spec.ts"
       ],
-      "next": "Review correction diff and final CI. Targeted browser tests, 15 focused unit tests, typecheck and lint passed. Independent re-review and production acceptance remain pending."
+      "next": "Second review corrections: 6 browser tests, 15 focused unit tests, typecheck, lint and build passed. Full local suites were not rerun. Final CI, independent approval and production acceptance remain pending."
     }
   ]
 }

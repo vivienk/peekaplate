@@ -1504,7 +1504,8 @@ export function LivePerf({
     avg_interaction_time_seconds: 'Average active seconds from completed timed openings.',
     timing_coverage: 'Share of dish openings with usable timing.',
     save_rate: 'Share of exposed visits that directly saved this dish.',
-    engagement_rate: 'Share of eligible opening sessions that engaged with this dish.',
+    engagement_rate:
+      'Share of eligible opening sessions with at least 10 active seconds or a qualifying comparison.',
     portion_previews_shown:
       'Actual 2.5D previews that rendered; photo and camera fallbacks are excluded.',
     comparisons_started:

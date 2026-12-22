@@ -522,6 +522,7 @@ export function ScatterChart({
   points: ScatterPoint[];
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const lastAmbiguousClick = useRef<string | null>(null);
   const measurementRef = useRef<SVGGElement>(null);
   const [labelBounds, setLabelBounds] = useState<
     Record<string, { x: number; y: number; width: number; height: number }>
@@ -683,6 +684,7 @@ export function ScatterChart({
               if (!forward && !backward) return;
 
               event.preventDefault();
+              lastAmbiguousClick.current = null;
 
               const index = valid.findIndex((point) => point.id === selected);
               const next =
@@ -773,26 +775,46 @@ export function ScatterChart({
                     setSelected(point.id);
                   }
                 }}
-                onClick={() => {
-                  const cluster = new Set([point.id]);
-                  const pending = [point];
+                onClick={(event) => {
+                  const svg = event.currentTarget.ownerSVGElement;
+                  const matrix = svg?.getScreenCTM();
 
-                  while (pending.length > 0) {
-                    const member = pending.pop()!;
-                    for (const other of valid) {
-                      if (
-                        !cluster.has(other.id) &&
-                        Math.hypot(px(other.x) - px(member.x), py(other.y) - py(member.y)) <= 14
-                      ) {
-                        cluster.add(other.id);
-                        pending.push(other);
-                      }
-                    }
+                  if (!svg || !matrix) {
+                    setSelected(point.id);
+                    return;
                   }
 
-                  const overlapping = valid.filter((other) => cluster.has(other.id));
+                  const position = svg.createSVGPoint();
+                  position.x = event.clientX;
+                  position.y = event.clientY;
+
+                  const tap = position.matrixTransform(matrix.inverse());
+
+                  const overlapping = valid.filter((other) => {
+                    const radius = other.id === selected ? 7.5 : 5.5;
+                    return (
+                      other.id === point.id ||
+                      Math.hypot(px(other.x) - tap.x, py(other.y) - tap.y) <= radius
+                    );
+                  });
+
+                  const ambiguityKey =
+                    overlapping.length > 1
+                      ? JSON.stringify(overlapping.map((other) => other.id))
+                      : null;
+
+                  const repeat =
+                    ambiguityKey !== null && lastAmbiguousClick.current === ambiguityKey;
+
+                  lastAmbiguousClick.current = ambiguityKey;
+
                   setSelected((current) => {
+                    if (!repeat) return point.id;
+
                     const index = overlapping.findIndex((other) => other.id === current);
+
+                    if (index < 0) return point.id;
+
                     return overlapping[(index + 1) % overlapping.length]?.id ?? point.id;
                   });
                 }}

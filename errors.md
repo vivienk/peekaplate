@@ -7051,3 +7051,34 @@ Production acceptance remains unverified.
 - pnpm.cmd docs:check: PASS, 121 Markdown files checked.
 - git diff --check: PASS; Windows line-ending warnings only.
 - Full pnpm check and verify test:e2e suites were not rerun after the review corrections. Targeted regression tests passed; full CI remains pending.
+
+### 2026-12-22 - Multivariate scatter second review corrections
+
+- Issue: #363
+- Pull request: #376
+- Reviewed commit: f0a5e3cf
+
+#### Observed failures and corrections
+
+- At 390px, tapping a visibly separate Salad mark incorrectly selected Soup because the fixed-distance cluster included both marks.
+- Replaced fixed-distance clustering with actual SVG tap coordinates and rendered circle hit boundaries.
+- Unambiguous taps select the tapped dish directly. Repeated ambiguous clicks allow cycling between overlapping marks.
+- Restored the Engagement definition to include at least 10 active seconds or a qualifying comparison in both chart and table views.
+- Preserved the descriptive Open rate definition and existing metric calculations.
+
+#### Regression evidence
+
+- Both new regression tests failed before correction and passed afterward.
+- Final browser verification: 6 tests passed in 41.7 seconds, including 390px and 1440px compatibility, separate and overlapping touch targets, metric definitions and wide labels.
+- Focused Vitest: 2 files passed, 15 tests passed.
+- Workspace typecheck: PASS.
+- Repository lint: PASS, 893 files checked.
+- Build verification: PASS, exit code 0.
+- Build emitted non-blocking deprecation, CSS, dynamic import and chunk size warnings.
+
+#### Remaining verification
+
+- The specific ambiguous first tap following keyboard selection was not independently tested.
+- Full pnpm check and verify test:e2e suites were not rerun.
+- No backend, API, database or metric calculation changes.
+- Final GitHub CI, independent human approval and production acceptance remain pending.
