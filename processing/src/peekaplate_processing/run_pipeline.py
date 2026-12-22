@@ -24,6 +24,7 @@ from peekaplate_processing.storage import save_json
 from peekaplate_processing.ingredient_intelligence import build_review_handoff
 from peekaplate_processing.workflow import INPUT_MODES, page_batches, request_failure, run_menu_graph
 from peekaplate_processing.sources import read_file, detect_kind
+from peekaplate_processing.text_case import tidy_all_caps
 from peekaplate_processing.timing import measure
 from peekaplate_processing.vision import image_source, normalize_page_selection, page_images
 from peekaplate_processing.preflight import assess_image
@@ -347,6 +348,10 @@ def run_pipeline(source, run_dir, *, llm=None, ocr_api_key=None, cache_dir="work
                     segment=by_page[item["page_number"]]
                     try:
                         draft_fields = {key:value for key,value in item.items() if key not in {"page_number", "review_warnings", "box_evidence"}}
+                        # Printed capitals stay in source_text and evidence; stored labels read normally.
+                        for field in ("name", "category", "subcategory"):
+                            if field in draft_fields:
+                                draft_fields[field] = tidy_all_caps(draft_fields[field])
                         draft=DishDraft(**draft_fields, source_id=report.source.source_id, source_text=segment.text.strip(), review_warnings=["Page-level evidence; dish/price association needs human verification.", *item.get("review_warnings", [])])
                         index=len(report.drafts)
                         draft_id="draft:"+hashlib.sha256(f"{report.source.sha256}:{index}:{draft.model_dump_json()}".encode()).hexdigest()[:32]

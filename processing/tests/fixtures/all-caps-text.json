@@ -1,0 +1,24 @@
+{
+  "description": "Shared vectors for tidy_all_caps (processing) and tidyAllCaps (backend). Only text with no lowercase letters changes.",
+  "cases": [
+    ["STARTERS", "Starters"],
+    ["MAIN DISHES", "Main Dishes"],
+    ["LEMON PEA SOUP", "Lemon Pea Soup"],
+    ["MAC AND CHEESE", "Mac and Cheese"],
+    ["SOUP OF THE DAY", "Soup of the Day"],
+    ["AND MORE", "And More"],
+    ["BBQ CHICKEN WINGS", "BBQ Chicken Wings"],
+    ["CLASSIC BLT", "Classic BLT"],
+    ["CHEF'S SPECIAL", "Chef's Special"],
+    ["STIR-FRY NOODLES", "Stir-Fry Noodles"],
+    ["GARDEN SALAD (V)", "Garden Salad (V)"],
+    ["CAFÉ AU LAIT", "Café au Lait"],
+    ["  SPICY   RAMEN ", "  Spicy   Ramen "],
+    ["7UP", "7UP"],
+    ["A", "A"],
+    ["QA Lemon Pea Soup", "QA Lemon Pea Soup"],
+    ["Main Dishes", "Main Dishes"],
+    ["iPad SPECIAL", "iPad SPECIAL"],
+    ["", ""]
+  ]
+}

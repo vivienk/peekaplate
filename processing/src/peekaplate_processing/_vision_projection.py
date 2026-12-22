@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
+from peekaplate_processing.text_case import tidy_all_caps
 from peekaplate_processing.product_validation import (
     MINIMUM_PRICE_WARNING,
     NON_FOOD_ERROR,
@@ -353,10 +354,11 @@ def build_v4_result(
             spans.append(SourceSpan(segment_id=seg.segment_id, start=desc_start, end=desc_end))
             source_text += "\n" + seg.text[desc_start:desc_end]
         try:
+            # Printed capitals stay in source_text and box evidence; stored labels read normally.
             draft = DishDraft(
-                name=clean_name,
+                name=tidy_all_caps(clean_name),
                 description=clean_description,
-                category=d.category.strip()[:160] if d.category and d.category.strip() else None,
+                category=tidy_all_caps(d.category.strip()[:160]) if d.category and d.category.strip() else None,
                 category_page_number=p_num,
                 price_text=clean_price_text,
                 price_amount=single_price_amount(clean_price_text, price_amount),

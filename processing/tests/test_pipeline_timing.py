@@ -55,7 +55,8 @@ class PipelineTimingTests(unittest.TestCase):
                 with patch("peekaplate_processing.run_pipeline.extract_source", return_value=acquired):
                     report=run_pipeline(path, Path(folder)/"run", llm=client, cache_dir=None, llm_cache_dir=None,input_mode="ocr")
                 self.assertEqual([(d.name,d.model_dump(mode="json")["price_amount"],d.price_text) for d in report.drafts],
-                    [("WINGS",None,"495 / 795"),("FRIES","295","295"),("NOODLES","445","445")])
+                    # Stored names read normally; the printed capitals stay in the segment text.
+                    [("Wings",None,"495 / 795"),("Fries","295","295"),("Noodles","445","445")])
                 self.assertEqual(report.segments[0].text, text)
                 self.assertEqual(json.dumps(report.segments[0].metadata, sort_keys=True), before)
                 self.assertEqual(client.calls, [[{"page_number":1,"text":text}]])

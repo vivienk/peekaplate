@@ -129,6 +129,32 @@ class InputModeTests(unittest.TestCase):
             span=result.evidence[0].spans[0]
             self.assertEqual(result.segments[0].text[span.start:span.end],result.drafts[0].source_text)
 
+    def test_all_caps_menu_text_is_stored_in_readable_case_with_exact_evidence(self):
+        class CapsLLM(RecordingLLM):
+            async def ainvoke(self, messages):
+                self.messages.append(copy.deepcopy(messages))
+                content=messages[1][1]
+                request=json.loads(content if isinstance(content,str) else content[0]["text"])
+                dishes=[ExtractedDish(page_number=page["page_number"],name="LEMON PEA SOUP",description=None,
+                    category="STARTERS",price_amount="8.50",price_currency=None,ingredients=None) for page in request["pages"]]
+                sections=[PageSection(page_number=page["page_number"],category="STARTERS",continues_previous=False) for page in request["pages"]]
+                return {"raw":SimpleNamespace(content=DishBatch(dishes=dishes,sections=sections).model_dump_json(),
+                                             response_metadata={"finish_reason":"stop"})}
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            path=root/"menu.pdf"
+            path.write_bytes(make_pdf([{"text":"STARTERS\nLEMON PEA SOUP 8.50\nSeasonal peas and lemon"}]))
+            result=run_pipeline(path,root/"run",llm=CapsLLM(),input_mode="ocr",llm_cache_dir=None)
+            self.assertEqual(len(result.drafts),1)
+            draft=result.drafts[0]
+            self.assertEqual((draft.name,draft.category),("Lemon Pea Soup","Starters"))
+            original=prepare_review_candidates(result).candidates[0].original
+            self.assertEqual((original.name,original.category),("Lemon Pea Soup","Starters"))
+            # The printed source text and its evidence span stay exactly as printed.
+            self.assertIn("LEMON PEA SOUP",draft.source_text)
+            span=result.evidence[0].spans[0]
+            self.assertEqual(result.segments[0].text[span.start:span.end],draft.source_text)
+
     def test_default_sends_source_image_and_keeps_unsupported_price_private(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);llm=RecordingLLM(price="99")
