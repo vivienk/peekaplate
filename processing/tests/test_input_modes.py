@@ -52,6 +52,18 @@ def photo(path, size=(48,32)):
         image.save(path,format="PNG")
 
 
+
+class CapsLLM(RecordingLLM):
+    async def ainvoke(self, messages):
+        self.messages.append(copy.deepcopy(messages))
+        content=messages[1][1]
+        request=json.loads(content if isinstance(content,str) else content[0]["text"])
+        dishes=[ExtractedDish(page_number=page["page_number"],name="LEMON PEA SOUP",description=None,
+            category="STARTERS",price_amount="8.50",price_currency=None,ingredients=None) for page in request["pages"]]
+        sections=[PageSection(page_number=page["page_number"],category="STARTERS",continues_previous=False) for page in request["pages"]]
+        return {"raw":SimpleNamespace(content=DishBatch(dishes=dishes,sections=sections).model_dump_json(),
+                                     response_metadata={"finish_reason":"stop"})}
+
 class InputModeTests(unittest.TestCase):
     def source(self, root):
         path=root/"menu.pdf"
@@ -128,6 +140,46 @@ class InputModeTests(unittest.TestCase):
             self.assertEqual(prepare_review_candidates(result).candidates[0].original.status,"needs_review")
             span=result.evidence[0].spans[0]
             self.assertEqual(result.segments[0].text[span.start:span.end],result.drafts[0].source_text)
+
+    def test_all_caps_menu_text_is_stored_in_readable_case_with_exact_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            path=root/"menu.pdf"
+            path.write_bytes(make_pdf([{"text":"STARTERS\nLEMON PEA SOUP 8.50\nSeasonal peas and lemon"}]))
+            result=run_pipeline(path,root/"run",llm=CapsLLM(),input_mode="ocr",llm_cache_dir=None)
+            self.assertEqual(len(result.drafts),1)
+            draft=result.drafts[0]
+            self.assertEqual((draft.name,draft.category),("Lemon Pea Soup","Starters"))
+            original=prepare_review_candidates(result).candidates[0].original
+            self.assertEqual((original.name,original.category),("Lemon Pea Soup","Starters"))
+            # The printed source text and its evidence span stay exactly as printed.
+            self.assertIn("LEMON PEA SOUP",draft.source_text)
+            span=result.evidence[0].spans[0]
+            self.assertEqual(result.segments[0].text[span.start:span.end],draft.source_text)
+
+    def test_retry_of_pre_rollout_incomplete_all_caps_extraction_keeps_candidate_ids(self):
+        long_name="ẞ"+"A"*159  # lowercasing ẞ gives ß and title case gives SS: 161 characters
+        def graph_with_extra_rows(*args,**kwargs):
+            result=run_menu_graph(*args,**kwargs)
+            first=result["dishes"][0]
+            # A row at the 160-character limit, then an invalid row that makes the run incomplete.
+            result["dishes"]+=[{**first,"name":long_name,"box_evidence":[]},{**first,"name":"","box_evidence":[]}]
+            return result
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            (root/"menu.pdf").write_bytes(make_pdf([{"text":"STARTERS\nLEMON PEA SOUP 8.50\nSeasonal peas and lemon"}]))
+            with patch("peekaplate_processing.run_pipeline.run_menu_graph",side_effect=graph_with_extra_rows):
+                result=run_pipeline(root/"menu.pdf",root/"run",llm=CapsLLM(),input_mode="ocr",llm_cache_dir=None)
+            self.assertEqual(result.status,"incomplete")
+            self.assertEqual([d.name for d in result.drafts],["Lemon Pea Soup",long_name])
+            self.assertEqual(result.drafts[0].category,"Starters")
+            # Before readable labels, the stored draft (and the owner's accepted row) kept the
+            # printed capitals and its ID hashed them. A retry must produce the same IDs.
+            printed=[d.model_copy(update={"name":name,"category":"STARTERS"}) for d,name in zip(result.drafts,["LEMON PEA SOUP",long_name])]
+            pre_rollout=["draft:"+hashlib.sha256(f"{result.source.sha256}:{i}:{d.model_dump_json()}".encode()).hexdigest()[:32]
+                         for i,d in enumerate(printed)]
+            self.assertEqual([e.draft_id for e in result.evidence],pre_rollout)
+            self.assertEqual([c.candidate_id for c in prepare_review_candidates(result).candidates],pre_rollout)
 
     def test_default_sends_source_image_and_keeps_unsupported_price_private(self):
         with tempfile.TemporaryDirectory() as folder:

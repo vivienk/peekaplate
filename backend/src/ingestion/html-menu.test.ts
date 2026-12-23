@@ -221,6 +221,29 @@ describe('HTML MenuItem URL ingestion', () => {
     ]);
   });
 
+  it('stores all-capital website dish names in readable case and keeps the printed evidence', async () => {
+    const caps = `<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Menu","hasMenuItem":[
+ {"@type":"MenuItem","name":"MISO RAMEN","offers":{"price":"18.50","priceCurrency":"USD"}},
+ {"@type":"MenuItem","name":"BBQ Pork Bun"}]}
+</script>`;
+    vi.mocked(safeFetch).mockResolvedValueOnce(source(caps));
+    const found = await retrieveStructuredHtmlMenu(website);
+    expect(found.items.map((item) => item.name)).toEqual(['Miso Ramen', 'BBQ Pork Bun']);
+    expect(found.items[0]!.sourceText).toContain('MISO RAMEN');
+  });
+
+  it('keeps a 160-character capital name as printed when readable case would make it longer', async () => {
+    const longName = `ẞ${'A'.repeat(159)}`; // title case turns ẞ into SS: 161 characters
+    const caps = `<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Menu","hasMenuItem":[{"@type":"MenuItem","name":"${longName}"}]}
+</script>`;
+    vi.mocked(safeFetch).mockResolvedValueOnce(source(caps));
+    const found = await retrieveStructuredHtmlMenu(website);
+    expect(found.items.map((item) => item.name)).toEqual([longName]);
+    expect(Array.from(found.items[0]!.name)).toHaveLength(160);
+  });
+
   it('keeps Schema.org evidence and linked files ahead of inline content', async () => {
     const inline = `<script>${menu}</script>`;
     vi.mocked(safeFetch).mockResolvedValueOnce(source(inline + html));

@@ -208,7 +208,7 @@ class EntryFieldSupportTests(unittest.TestCase):
             self.assertIsNone(soup_draft.ingredients)
             self.assertIsNone(soup_draft.price_currency)
             self.assertEqual(str(soup_draft.price_amount), "8.50")
-            self.assertEqual(soup_draft.category, "DRINKS")
+            self.assertEqual(soup_draft.category, "Drinks")  # printed "DRINKS"
 
             self.assertEqual(coffee_draft.name, "Coffee")
             self.assertEqual(coffee_draft.description, "Rich roast with milk")
