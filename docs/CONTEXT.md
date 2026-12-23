@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "edf3f255ed6b57a5a5eed1edde63faa226e12a56fbaa66eb6707b6168f47b9ee"
+      "sourceFingerprint": "4fef6ca43074b95703da7ba5ab4839447cc1db78695f175249e6cafd1de398f5"
     },
     {
       "id": "backend",
@@ -1392,7 +1392,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "S10 Remove and Undo show at once: rows fade out (180 ms) and hide before the server answers, removal commands run one at a time in click order without blocking other clicks, and a refused removal puts the dish back with the reason. The Dish removed notice is a compact floating snackbar for 4 s, so the table no longer moves.",
+      "summary": "S10 Remove and Undo show at once: Remove is queued on click and the row fades out (180 ms); commands run one at a time in click order, and only each dish's latest click settles its display. Verification waits for the queue and a confirming read. A failed command reads the server row, so a saved Remove with a lost response is still undone, and a failed restore keeps Undo. The Dish removed notice is a compact floating snackbar for 4 s, so the table no longer moves.",
       "files": [
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
         "frontend/console/src/owner/review/MenuReview.tsx",

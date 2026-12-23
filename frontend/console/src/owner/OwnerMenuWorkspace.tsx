@@ -291,6 +291,8 @@ export function OwnerMenuWorkspace({
     draft: DishDraft | null;
     dish: ReturnType<typeof draftToReviewDish>;
     index: number;
+    /** The Remove click that showed this notice. */
+    operation: number;
   } | null>(null);
   // S10 Remove and Undo show at once (Sai, Dec 21): a dish is hidden (false) or shown (true) here
   // until the server answers. The commands run one at a time in click order, without blocking
@@ -299,6 +301,13 @@ export function OwnerMenuWorkspace({
   const removalQueue = useRef<Promise<void>>(Promise.resolve());
   const removalsPending = useRef(0);
   const removalRows = useRef(new Map<string, DishDraft>());
+  // Each Remove/Undo click gets an operation number; only a dish's latest one settles its display
+  // and notice, so an older response cannot clear a newer click.
+  const operations = useRef(0);
+  const latestOperation = useRef(new Map<string, number>());
+  // True from the first queued Remove/Undo until the confirmed rows are read after the queue
+  // drains. Complete verification waits for it.
+  const [mutating, setMutating] = useState(false);
   const [dishRestored, setDishRestored] = useState(false);
   useEffect(() => {
     if (view === 'review') return;
@@ -765,26 +774,32 @@ export function OwnerMenuWorkspace({
     void run(async (active) => {
       if (await load(active)) setThumbnailReload((version) => version + 1);
     });
-  // Adam's staging test: waiting for the full reload after each remove made deletes take 5-7 s and
-  // silently ignored the next click. The removal response already carries the saved row, so the
-  // list updates at once and the rest refreshes in the background. A later command supersedes this
-  // read (readGeneration), and the server still rejects stale versions.
-  const refreshLater = (active: Active) =>
-    void load(active).catch((reason) => {
-      if (current(active)) failure(reason);
-    });
-  const showPending = (id: string, shown: boolean) =>
+  const beginOperation = (id: string, shown: boolean) => {
+    const operation = ++operations.current;
+    latestOperation.current.set(id, operation);
     setPendingShown((value) => new Map(value).set(id, shown));
+    return operation;
+  };
+  const isLatest = (id: string, operation: number) => latestOperation.current.get(id) === operation;
   // Clears a dish's pending state only if no later click has replaced it.
-  const settlePending = (id: string, shown: boolean) =>
+  const settlePending = (id: string, operation: number) => {
+    if (!isLatest(id, operation)) return;
     setPendingShown((value) => {
-      if (value.get(id) !== shown) return value;
+      if (!value.has(id)) return value;
       const next = new Map(value);
       next.delete(id);
       return next;
     });
+  };
+  // A failed request may still have been saved (its response was lost), so read the dish's row.
+  const serverRow = (active: Active, draft: DishDraft) =>
+    active.client
+      .listDrafts(venueId, draft.job_id ? { jobId: draft.job_id } : {})
+      .then((rows) => rows.find((row) => row.id === draft.id) ?? null)
+      .catch(() => null);
   const queueRemoval = (active: Active, work: () => Promise<void>) => {
     removalsPending.current += 1;
+    setMutating(true);
     removalQueue.current = removalQueue.current
       .then(work)
       .catch((reason) => {
@@ -794,7 +809,20 @@ export function OwnerMenuWorkspace({
         removalsPending.current -= 1;
         if (removalsPending.current > 0) return;
         removalRows.current.clear();
-        if (current(active)) refreshLater(active);
+        if (!current(active)) return;
+        // Adam's staging test: a full reload after each remove made deletes take 5-7 s, so the
+        // saved rows update the list at once and one read confirms them when the queue drains.
+        void load(active)
+          .then((confirmed) => {
+            if (confirmed && removalsPending.current === 0 && current(active))
+              setPendingShown(new Map());
+          })
+          .catch((reason) => {
+            if (current(active)) failure(reason);
+          })
+          .finally(() => {
+            if (removalsPending.current === 0 && current(active)) setMutating(false);
+          });
       });
   };
   useEffect(() => {
@@ -1188,6 +1216,8 @@ export function OwnerMenuWorkspace({
   ) : null;
   const completeVerification = () =>
     void run(async (active) => {
+      // Remove/Undo must reach the server, and its rows be confirmed, before verification.
+      if (mutating || removalsPending.current > 0) return;
       const approved = (draft: (typeof reviewDrafts)[number]) =>
         draft.review_status === 'accepted' && draft.verification_status === 'verified';
       if (
@@ -1324,39 +1354,45 @@ export function OwnerMenuWorkspace({
             if (!active || !draft || !dish) return;
             setError(null);
             setNotice('');
-            showPending(id, false);
+            const operation = beginOperation(id, false);
             setDishRestored(false);
-            setRemoved({ draft: null, dish, index: reviewDrafts.indexOf(draft) });
+            setRemoved({ draft: null, dish, index: reviewDrafts.indexOf(draft), operation });
             setVerified(false);
             queueRemoval(active, async () => {
-              try {
-                const base = removalRows.current.get(id) ?? draft;
+              const base = removalRows.current.get(id) ?? draft;
+              let saved = base;
+              if (!base.removed_at) {
                 const input = {
                   expectedDraftVersion: base.draft_version!,
                   expectedRemovalVersion: base.removal_version ?? 0,
                   removed: true,
                 };
-                const saved = await active.client.setDraftRemoval(venueId, id, {
-                  ...input,
-                  commandId: command('remove', [id, input]),
-                });
-                removalRows.current.set(id, saved);
-                if (!current(active)) return;
-                setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
-                setRemoved((value) =>
-                  value?.dish.id === id && value.draft === null
-                    ? { ...value, draft: saved }
-                    : value,
-                );
-                settlePending(id, false);
-              } catch (reason) {
-                // The dish comes back where it was; failure() says why.
-                if (current(active)) {
-                  settlePending(id, false);
-                  setRemoved((value) => (value?.dish.id === id ? null : value));
+                try {
+                  saved = await active.client.setDraftRemoval(venueId, id, {
+                    ...input,
+                    commandId: command('remove', [id, input]),
+                  });
+                } catch (reason) {
+                  const row = await serverRow(active, draft);
+                  if (row) removalRows.current.set(id, row);
+                  if (!row?.removed_at) {
+                    // The dish comes back where it was; failure() says why.
+                    if (current(active) && isLatest(id, operation)) {
+                      settlePending(id, operation);
+                      setRemoved((value) => (value?.operation === operation ? null : value));
+                    }
+                    throw reason;
+                  }
+                  saved = row;
                 }
-                throw reason;
               }
+              removalRows.current.set(id, saved);
+              if (!current(active)) return;
+              setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
+              setRemoved((value) =>
+                value?.operation === operation ? { ...value, draft: saved } : value,
+              );
+              settlePending(id, operation);
             });
           }}
           onUndoRemove={() => {
@@ -1364,38 +1400,56 @@ export function OwnerMenuWorkspace({
             const target = removed;
             if (!active || !target) return;
             const id = target.dish.id;
+            const draft = drafts.find((value) => value.id === id);
+            if (!draft) return;
             setError(null);
-            showPending(id, true);
+            const operation = beginOperation(id, true);
             setRemoved(null);
             setDishRestored(true);
+            // Still removed on the server: hide the dish again and keep Undo available to retry.
+            const keepUndo = (row: DishDraft | null) => {
+              if (!current(active) || !isLatest(id, operation)) return;
+              const retry = beginOperation(id, false);
+              setDishRestored(false);
+              setRemoved({ ...target, draft: row, operation: retry });
+            };
             queueRemoval(active, async () => {
-              // Runs after the queued removal, so its saved row is known here.
-              const base = removalRows.current.get(id) ?? target.draft;
-              if (!base?.removed_at) {
-                settlePending(id, true);
-                return;
-              }
-              try {
+              // Runs after the queued removal. If its saved row is unknown (a lost response),
+              // the server's row decides whether a restore is still needed.
+              const base =
+                removalRows.current.get(id) ?? target.draft ?? (await serverRow(active, draft));
+              let saved = base;
+              if (base?.removed_at) {
                 const input = {
                   expectedDraftVersion: base.draft_version!,
                   expectedRemovalVersion: base.removal_version!,
                   removed: false,
                 };
-                const saved = await active.client.setDraftRemoval(venueId, id, {
-                  ...input,
-                  commandId: command('restore', [id, input]),
-                });
-                removalRows.current.set(id, saved);
-                if (!current(active)) return;
-                setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
-                settlePending(id, true);
-              } catch (reason) {
-                if (current(active)) {
-                  settlePending(id, true);
-                  setDishRestored(false);
+                try {
+                  saved = await active.client.setDraftRemoval(venueId, id, {
+                    ...input,
+                    commandId: command('restore', [id, input]),
+                  });
+                } catch (reason) {
+                  const row = await serverRow(active, draft);
+                  if (row) removalRows.current.set(id, row);
+                  if (!row || row.removed_at) {
+                    keepUndo(row ?? base);
+                    throw reason;
+                  }
+                  saved = row;
                 }
-                throw reason;
               }
+              if (!saved) {
+                // Neither the queued row nor the server row could be read.
+                keepUndo(null);
+                throw new OwnerMenuApiError(0, 'network');
+              }
+              removalRows.current.set(id, saved);
+              if (!current(active)) return;
+              const restored = saved;
+              setDrafts((rows) => rows.map((row) => (row.id === id ? restored : row)));
+              settlePending(id, operation);
             });
           }}
           onDismissNotice={() => {
@@ -1416,6 +1470,7 @@ export function OwnerMenuWorkspace({
           onCancel={() => setView('sources')}
           onSaveAndExit={() => setView('overview')}
           onCompleteVerification={completeVerification}
+          verificationUnavailable={mutating ? 'Saving your dish changes…' : undefined}
           verified={verified}
           onGoToDashboard={() => {
             setVerified(false);

@@ -156,12 +156,12 @@ export function ReviewDishes({
   const undoRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const lastRemoved = useRef<string | null>(null);
-  // A removed row fades out briefly, then leaves; the parent hides it without waiting for the server.
-  const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
+  // Remove goes to the parent on click, so leaving the screen during the fade cannot drop it. The
+  // parent hides the dish at once; this copy only plays the short fade where the row was.
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, { dish: ReviewDish; index: number }>>(
+    () => new Map(),
+  );
   const exitTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
-  // The timer calls the latest handler: one captured at click time would act on an older list.
-  const removeRef = useRef(onRemoveDish);
-  removeRef.current = onRemoveDish;
   useEffect(() => {
     const timers = exitTimers.current;
     return () => {
@@ -169,23 +169,27 @@ export function ReviewDishes({
     };
   }, []);
   const removeDish = (id: string) => {
-    if (!onRemoveDish || leaving.has(id)) return;
-    if (reducedMotion()) {
-      onRemoveDish(id);
-      return;
-    }
-    setLeaving((ids) => new Set(ids).add(id));
+    const index = state.dishes.findIndex((dish) => dish.id === id);
+    const dish = state.dishes[index];
+    if (!onRemoveDish || !dish) return;
+    onRemoveDish(id);
+    if (reducedMotion()) return;
+    setLeaving((rows) => new Map(rows).set(id, { dish, index }));
     const timer = setTimeout(() => {
       exitTimers.current.delete(timer);
-      setLeaving((ids) => {
-        const next = new Set(ids);
+      setLeaving((rows) => {
+        const next = new Map(rows);
         next.delete(id);
         return next;
       });
-      removeRef.current?.(id);
     }, ROW_EXIT_MS);
     exitTimers.current.add(timer);
   };
+  // Fading copies go back where they were; Undo shows the real row again, which ends its fade.
+  const shownIds = new Set(state.dishes.map((dish) => dish.id));
+  const rows = [...state.dishes];
+  for (const { dish, index } of [...leaving.values()].sort((a, b) => a.index - b.index))
+    if (!shownIds.has(dish.id)) rows.splice(Math.min(index, rows.length), 0, dish);
   const removedId = state.removed?.dish.id ?? null;
   // The notice fades out after a short time instead of staying until the owner leaves the screen.
   // Hover or keyboard focus keeps Undo available; an expiring control gives focus back.
@@ -302,7 +306,7 @@ export function ReviewDishes({
           )}
         </div>
 
-        {count === 0 ? (
+        {rows.length === 0 ? (
           <p className="review-empty">No dishes yet. Add a dish to start your menu.</p>
         ) : (
           <div className="review-table-wrap">
@@ -320,11 +324,11 @@ export function ReviewDishes({
                 </tr>
               </thead>
               <tbody>
-                {state.dishes.map((dish) => {
+                {rows.map((dish) => {
                   const status = dishStatus(dish);
                   const editLabel = status.ready ? 'Edit' : 'Review';
                   const name = dishName(dish);
-                  const exiting = leaving.has(dish.id);
+                  const exiting = !shownIds.has(dish.id);
                   return (
                     <tr
                       key={dish.id}
@@ -348,6 +352,7 @@ export function ReviewDishes({
                             variant="outline"
                             className="owner-button review-edit"
                             data-edit-dish-id={dish.id}
+                            disabled={exiting}
                             aria-label={`${editLabel} ${name}`}
                             onClick={() => onEditDish(dish.id)}
                           >
