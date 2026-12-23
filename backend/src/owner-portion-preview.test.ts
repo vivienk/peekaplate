@@ -5787,4 +5787,133 @@ describe('portion background queue', () => {
       }
     }
   });
+
+  it('preserves both interrupted identities A and B through claim C so A completing after C claims recovers without a processor call', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchA = id(98);
+    const dispatchB = id(99);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    const attemptPrefixA = `attempts/${dispatchA}-1`;
+
+    // Replacement B reached submitted while carrying prior interrupted attempt A, then expired before either durable result landed.
+    const expiredStartedAt = new Date(Date.now() - PENDING_PORTION_TTL_MS - 10_000).toISOString();
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: expiredStartedAt,
+        execution_started_at: expiredStartedAt,
+        submitted_at: expiredStartedAt,
+        phase: 'submitted',
+        dispatch_id: dispatchB,
+        execution_attempt: 1,
+        prior_interrupted_dispatch_id: dispatchA,
+        prior_interrupted_execution_attempt: 1,
+      }),
+    );
+
+    // GET expires B -> marker retains both B and A.
+    const expiredB = await readPortionState(base.bucket, slotPrefix, {});
+    expect(expiredB).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+      dispatch_id: dispatchB,
+      execution_attempt: 1,
+      prior_interrupted_dispatch_id: dispatchA,
+      prior_interrupted_execution_attempt: 1,
+    });
+
+    // Claim C starts a new replacement dispatch -> must preserve BOTH B and A in prior_interrupted_attempts.
+    const claimedC = await claimPrivateDishPhoto({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      phase: 'dispatching',
+    });
+    expect(claimedC.claimEtag).toBeTruthy();
+    expect(claimedC.dispatchId).toBeTruthy();
+    expect(claimedC.record).toMatchObject({
+      status: 'processing',
+      phase: 'dispatching',
+      prior_interrupted_dispatch_id: dispatchB,
+      prior_interrupted_execution_attempt: 1,
+      prior_interrupted_attempts: [
+        { dispatch_id: dispatchB, execution_attempt: 1 },
+        { dispatch_id: dispatchA, execution_attempt: 1 },
+      ],
+    });
+    await markPrivateDishPhotoQueued({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      claimEtag: claimedC.claimEtag!,
+      progress: claimedC.record as PortionProgress,
+    });
+
+    // Now original attempt A completes and persists its attempt-scoped assets + durable result AFTER C claimed.
+    await base.bucket.put(
+      `${slotPrefix}/${attemptPrefixA}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${attemptPrefixA}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchA}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        asset_prefix: attemptPrefixA,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    // Consumer dequeues C -> recovers A's durable result without invoking the processor.
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      const recovered = await processPrivateDishPhoto({
+        env: base.env,
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceKey: base.sourceKey,
+        sourceHash,
+        sourceSize: base.sourceSize,
+        composition: {},
+        dispatchId: claimedC.dispatchId,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(recovered).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchA,
+        asset_prefix: attemptPrefixA,
+        foreground_sha256: fgHash,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
