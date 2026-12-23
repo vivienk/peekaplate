@@ -1855,4 +1855,387 @@ describe('portion 202 acceptance and polling', () => {
     ).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
     expect(noAltStates).toEqual([]);
   });
+
+  it('keeps an already-loaded alternate visible across generated processing and failed generated asset load without refetching', async () => {
+    const ALT_TOKEN = 'a'.repeat(64);
+    const GEN_TOKEN = 'b'.repeat(64);
+    const altSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,alt'] };
+
+    for (const failingAsset of ['image', 'surface'] as const) {
+      vi.useFakeTimers();
+      try {
+        const states: Array<Record<string, unknown> | undefined> = [];
+        const autoRefs: boolean[] = [];
+        const revokedUrls: string[] = [];
+        let altImageReads = 0;
+        let altSurfaceReads = 0;
+        let generatedReads = 0;
+        let releaseGeneratedFirst!: () => void;
+        const generatedFirstGate = new Promise<void>((resolve) => {
+          releaseGeneratedFirst = resolve;
+        });
+
+        const controller = new AbortController();
+        type ReviewCandidate = {
+          status: 'processing' | 'needs_review' | 'failed';
+          approved: boolean;
+          hasRelief?: boolean;
+          reviewToken?: string;
+          acceptedAt?: string;
+        };
+        const applier = createPortionReviewApplier<ReviewCandidate | null>({
+          signal: controller.signal,
+          isCurrent: () => true,
+          readImage: async (reviewToken, automaticReference) => {
+            if (!automaticReference) {
+              altImageReads += 1;
+              return new Blob([reviewToken], { type: 'image/svg+xml' });
+            }
+            if (failingAsset === 'image') {
+              throw new OwnerMenuApiError(503, 'service_unavailable');
+            }
+            return new Blob([reviewToken], { type: 'image/svg+xml' });
+          },
+          readSurface: async (_reviewToken, automaticReference) => {
+            if (!automaticReference) {
+              altSurfaceReads += 1;
+              return altSurface as never;
+            }
+            if (failingAsset === 'surface') {
+              throw new OwnerMenuApiError(503, 'service_unavailable');
+            }
+            return altSurface as never;
+          },
+          setPortionReview: (next) => {
+            states.push(next as Record<string, unknown> | undefined);
+          },
+          onAutomaticReferenceChange: (useAutomaticReference) => {
+            autoRefs.push(useAutomaticReference);
+          },
+          createObjectURL: () => (autoRefs.length === 0 ? 'blob:alternate' : 'blob:generated'),
+          revokeObjectURL: (url) => {
+            revokedUrls.push(url);
+          },
+        });
+
+        const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+          savedAlternate: true,
+          formAlternateCleared: false,
+          signal: controller.signal,
+          read: async (automaticReference) => {
+            if (!automaticReference) {
+              return {
+                status: 'needs_review',
+                approved: false,
+                hasRelief: true,
+                reviewToken: ALT_TOKEN,
+                acceptedAt: '2026-12-17T09:00:00.000Z',
+              };
+            }
+            generatedReads += 1;
+            if (generatedReads === 1) {
+              await generatedFirstGate;
+              return {
+                status: 'processing',
+                approved: false,
+                acceptedAt: '2026-12-17T09:05:00.000Z',
+              };
+            }
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: GEN_TOKEN,
+              acceptedAt: '2026-12-17T09:05:00.000Z',
+            };
+          },
+          onProcessing: (useAutomaticReference) => {
+            applier.onProcessing(useAutomaticReference);
+          },
+          onResolved: (result, useAutomaticReference) =>
+            applier.apply(result, useAutomaticReference),
+        });
+
+        // Wait for alternate to load and display.
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        expect(states).toEqual([
+          {
+            status: 'needs_review',
+            previewUrl: 'blob:alternate',
+            surface: altSurface,
+            approved: false,
+            reviewToken: ALT_TOKEN,
+            automaticReference: false,
+          },
+        ]);
+        expect(altImageReads).toBe(1);
+        expect(altSurfaceReads).toBe(1);
+
+        // Generated processing arrives -> loaded alternate must stay visible.
+        releaseGeneratedFirst();
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        expect(states).toHaveLength(1);
+        expect(autoRefs).toEqual([false]);
+
+        // Next poll returns generated needs_review whose image/surface fails 503.
+        await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+        const finalResult = await pending;
+
+        expect(finalResult).toEqual({
+          result: {
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: ALT_TOKEN,
+            acceptedAt: '2026-12-17T09:00:00.000Z',
+          },
+          automaticReference: false,
+        });
+        // Alternate stayed visible throughout with zero refetches and zero unavailable cards.
+        expect(altImageReads).toBe(1);
+        expect(altSurfaceReads).toBe(1);
+        expect(states).toEqual([
+          {
+            status: 'needs_review',
+            previewUrl: 'blob:alternate',
+            surface: altSurface,
+            approved: false,
+            reviewToken: ALT_TOKEN,
+            automaticReference: false,
+          },
+        ]);
+        expect(autoRefs).toEqual([false]);
+        expect(revokedUrls).toEqual([]);
+        applier.dispose();
+        expect(revokedUrls).toEqual(['blob:alternate']);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('falls back to latestAlternate when generated needs_review fails its image load before alternateLane finishes applying', async () => {
+    const ALT_TOKEN = 'c'.repeat(64);
+    const GEN_TOKEN = 'd'.repeat(64);
+    const altSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,alt'] };
+    type ReviewCandidate = {
+      status: 'processing' | 'needs_review' | 'failed';
+      approved: boolean;
+      hasRelief?: boolean;
+      reviewToken?: string;
+      updatedAt?: string;
+    };
+
+    // Subcase A: generated resolves needs_review (503 image) BEFORE alternate metadata settles.
+    {
+      const states: Array<Record<string, unknown> | undefined> = [];
+      let releaseAlternateMetadata!: () => void;
+      const alternateMetadataGate = new Promise<void>((resolve) => {
+        releaseAlternateMetadata = resolve;
+      });
+      const controller = new AbortController();
+      const applier = createPortionReviewApplier<ReviewCandidate | null>({
+        signal: controller.signal,
+        isCurrent: () => true,
+        readImage: async (reviewToken, automaticReference) => {
+          if (automaticReference) {
+            throw new OwnerMenuApiError(503, 'service_unavailable');
+          }
+          return new Blob([reviewToken], { type: 'image/svg+xml' });
+        },
+        readSurface: async () => altSurface as never,
+        setPortionReview: (next) => {
+          states.push(next as Record<string, unknown> | undefined);
+        },
+        createObjectURL: () => 'blob:fallback-alternate',
+        revokeObjectURL: () => {},
+      });
+
+      const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        signal: controller.signal,
+        read: async (automaticReference) => {
+          if (automaticReference) {
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: GEN_TOKEN,
+              updatedAt: '2026-12-17T09:05:00.000Z',
+            };
+          }
+          await alternateMetadataGate;
+          return {
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: ALT_TOKEN,
+            updatedAt: '2026-12-17T09:00:00.000Z',
+          };
+        },
+        onProcessing: (useAutomaticReference) => {
+          applier.onProcessing(useAutomaticReference);
+        },
+        onResolved: (result, useAutomaticReference) => applier.apply(result, useAutomaticReference),
+      });
+
+      // Let generatedLane finish and fail its 503 image fetch while alternate metadata is still pending.
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(states).toEqual([]);
+
+      // Release alternate metadata -> alternateLane skips apply because generated was newer,
+      // then fallbackAlternate recovers via ensureAlternateResolved() and displays alternate.
+      releaseAlternateMetadata();
+      const finalResult = await pending;
+      expect(finalResult).toEqual({
+        result: {
+          status: 'needs_review',
+          approved: false,
+          hasRelief: true,
+          reviewToken: ALT_TOKEN,
+          updatedAt: '2026-12-17T09:00:00.000Z',
+        },
+        automaticReference: false,
+      });
+      expect(states).toEqual([
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:fallback-alternate',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        },
+      ]);
+      applier.dispose();
+    }
+
+    // Subcase B: alternateLane is aborted mid-image-fetch when generated resolves (503 image), then fallback applies alternate.
+    {
+      const states: Array<Record<string, unknown> | undefined> = [];
+      let releaseGeneratedMetadata!: () => void;
+      const generatedMetadataGate = new Promise<void>((resolve) => {
+        releaseGeneratedMetadata = resolve;
+      });
+      let altImageAttempts = 0;
+      const controller = new AbortController();
+      const applier = createPortionReviewApplier<ReviewCandidate | null>({
+        signal: controller.signal,
+        isCurrent: () => true,
+        readImage: (reviewToken, automaticReference, options) => {
+          if (automaticReference) {
+            return Promise.reject(new OwnerMenuApiError(503, 'service_unavailable'));
+          }
+          altImageAttempts += 1;
+          if (altImageAttempts === 1) {
+            // Hang first alternate image fetch until aborted by generated apply.
+            return new Promise<Blob>((_resolve, reject) => {
+              options.signal.addEventListener('abort', () =>
+                reject(new OwnerMenuApiError(0, 'aborted')),
+              );
+            });
+          }
+          return Promise.resolve(new Blob([reviewToken], { type: 'image/svg+xml' }));
+        },
+        readSurface: async () => altSurface as never,
+        setPortionReview: (next) => {
+          states.push(next as Record<string, unknown> | undefined);
+        },
+        createObjectURL: () => 'blob:fallback-alternate-mid-abort',
+        revokeObjectURL: () => {},
+      });
+
+      const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        signal: controller.signal,
+        read: async (automaticReference) => {
+          if (!automaticReference) {
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: ALT_TOKEN,
+              updatedAt: '2026-12-17T09:00:00.000Z',
+            };
+          }
+          await generatedMetadataGate;
+          return {
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: GEN_TOKEN,
+            updatedAt: '2026-12-17T09:05:00.000Z',
+          };
+        },
+        onProcessing: (useAutomaticReference) => {
+          applier.onProcessing(useAutomaticReference);
+        },
+        onResolved: (result, useAutomaticReference) => applier.apply(result, useAutomaticReference),
+      });
+
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(altImageAttempts).toBe(1);
+      expect(states).toEqual([]);
+
+      releaseGeneratedMetadata();
+      const finalResult = await pending;
+      expect(altImageAttempts).toBe(2);
+      expect(finalResult).toEqual({
+        result: {
+          status: 'needs_review',
+          approved: false,
+          hasRelief: true,
+          reviewToken: ALT_TOKEN,
+          updatedAt: '2026-12-17T09:00:00.000Z',
+        },
+        automaticReference: false,
+      });
+      expect(states).toEqual([
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:fallback-alternate-mid-abort',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        },
+      ]);
+      applier.dispose();
+    }
+
+    // Subcase C: if fallback ensureAlternateResolved() ALSO fails (503), rethrow generatedOnResolvedError.
+    {
+      const controller = new AbortController();
+      const applier = createPortionReviewApplier<ReviewCandidate | null>({
+        signal: controller.signal,
+        isCurrent: () => true,
+        readImage: async () => {
+          throw new OwnerMenuApiError(503, 'service_unavailable');
+        },
+        readSurface: async () => altSurface as never,
+        setPortionReview: () => {},
+        createObjectURL: () => 'blob:unused',
+        revokeObjectURL: () => {},
+      });
+
+      await expect(
+        reopenAndPollPortionReview<ReviewCandidate | null>({
+          savedAlternate: true,
+          formAlternateCleared: false,
+          signal: controller.signal,
+          read: async (automaticReference) => ({
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: automaticReference ? GEN_TOKEN : ALT_TOKEN,
+            updatedAt: automaticReference ? '2026-12-17T09:05:00.000Z' : '2026-12-17T09:00:00.000Z',
+          }),
+          onResolved: (result, useAutomaticReference) =>
+            applier.apply(result, useAutomaticReference),
+        }),
+      ).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
+    }
+  });
 });

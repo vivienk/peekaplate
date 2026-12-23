@@ -225,3 +225,82 @@ it.each(['generated', photoId])(
     expect(f.storage.delete.mock.calls.map(([key]) => key)).toEqual(keys);
   },
 );
+
+it('cleans expired rejected and orphaned attempt-scoped assets and durable results in invalidation order without breaking freshness protections', async () => {
+  const dispatchId = '00000000-0000-4000-8000-000000000099';
+  const slotPrefix = `${portionPrefix}/composition-v3/generated`;
+  const expectedOrder = [
+    `${slotPrefix}/approval.json`,
+    `${slotPrefix}/record.json`,
+    `${slotPrefix}/results/${dispatchId}-1.json`,
+    `${slotPrefix}/results/attempt-2.json`,
+    `${slotPrefix}/attempts/${dispatchId}-1/background.svg`,
+    `${slotPrefix}/attempts/${dispatchId}-1/dish.webp`,
+    `${slotPrefix}/attempts/${dispatchId}-1/layer-0.webp`,
+    `${slotPrefix}/attempts/${dispatchId}-1/layer-5.webp`,
+    `${slotPrefix}/attempts/attempt-2/layer-1.webp`,
+  ];
+  const unexpectedKeys = [
+    `${slotPrefix}/attempts/${dispatchId}-1/extra.txt`,
+    `${slotPrefix}/results/not-an-attempt.json`,
+  ];
+  const allObjects = [
+    // Deliberately list in scrambled order to verify invalidation ordering.
+    ...expectedOrder.slice().reverse(),
+    ...unexpectedKeys,
+  ];
+
+  // Rejected photo with all files expired -> deletes matched files in invalidation order, retains unexpected keys.
+  {
+    const f = fixture({ verification_status: 'rejected', updated_at: new Date(0) });
+    f.storage.list.mockImplementation(async (options: unknown) => ({
+      objects: allObjects
+        .filter((k) => k.startsWith((options as { prefix: string }).prefix))
+        .map((k) => ({ key: k, uploaded: new Date(0) })),
+    }));
+    const result = await cleanupStagedMenuPhotos({
+      ...f,
+      retentionConfig: { rejectedRetentionDays: 1 },
+    });
+    expect(result.rejectedDeleted).toBe(expectedOrder.length);
+    expect(result.retained).toBe(unexpectedKeys.length);
+    expect(f.storage.delete.mock.calls.map(([k]) => k)).toEqual(expectedOrder);
+  }
+
+  // Orphaned slot with all files expired -> deletes matched files in invalidation order.
+  {
+    const f = fixture();
+    f.storage.list.mockImplementation(async (options: unknown) => ({
+      objects: allObjects
+        .filter((k) => k.startsWith((options as { prefix: string }).prefix))
+        .map((k) => ({ key: k, uploaded: new Date(0) })),
+    }));
+    const result = await cleanupStagedMenuPhotos({
+      ...f,
+      retentionConfig: { orphanGraceDays: 1 },
+    });
+    expect(result.orphansDeleted).toBe(expectedOrder.length);
+    expect(result.retained).toBe(unexpectedKeys.length);
+    expect(f.storage.delete.mock.calls.map(([k]) => k)).toEqual(expectedOrder);
+  }
+
+  // Freshness protection: a fresh durable result or attempt asset protects the entire slot.
+  for (const freshKey of [
+    `${slotPrefix}/results/${dispatchId}-1.json`,
+    `${slotPrefix}/attempts/${dispatchId}-1/layer-0.webp`,
+  ]) {
+    const f = fixture();
+    f.storage.list.mockImplementation(async (options: unknown) => ({
+      objects: expectedOrder
+        .filter((k) => k.startsWith((options as { prefix: string }).prefix))
+        .map((k) => ({ key: k, uploaded: k === freshKey ? new Date() : new Date(0) })),
+    }));
+    const result = await cleanupStagedMenuPhotos({
+      ...f,
+      retentionConfig: { orphanGraceDays: 1 },
+    });
+    expect(result.orphansDeleted).toBe(0);
+    expect(result.protectedInFlight).toBe(expectedOrder.length);
+    expect(f.storage.delete).not.toHaveBeenCalled();
+  }
+});

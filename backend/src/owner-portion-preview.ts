@@ -240,18 +240,29 @@ type DurableLookup = {
   execution_attempt: number;
 };
 
-function recoverableInterruptedLookup(
+function recoverableInterruptedLookups(
   record: PrivatePreview | PortionProgress | null | undefined,
-): DurableLookup | null {
-  if (!record || record.status !== 'failed') return null;
+): DurableLookup[] {
+  if (!record || record.status !== 'failed') return [];
+  const lookups: DurableLookup[] = [];
+  if (isRecoverableInterruptedMarker(record)) {
+    lookups.push({
+      photo_sha256: record.photo_sha256,
+      dish_id: record.dish_id,
+      draft_revision_id: record.draft_revision_id,
+      ...(record.dispatch_id ? { dispatch_id: record.dispatch_id } : {}),
+      execution_attempt: record.execution_attempt,
+    });
+  }
   if (
     typeof record.prior_interrupted_execution_attempt === 'number' &&
     Number.isInteger(record.prior_interrupted_execution_attempt) &&
     record.prior_interrupted_execution_attempt >= 1 &&
     (record.prior_interrupted_dispatch_id === undefined ||
-      id.test(record.prior_interrupted_dispatch_id))
+      (typeof record.prior_interrupted_dispatch_id === 'string' &&
+        id.test(record.prior_interrupted_dispatch_id)))
   ) {
-    return {
+    const prior: DurableLookup = {
       photo_sha256: record.photo_sha256,
       dish_id: record.dish_id,
       draft_revision_id: record.draft_revision_id,
@@ -260,15 +271,55 @@ function recoverableInterruptedLookup(
         : {}),
       execution_attempt: record.prior_interrupted_execution_attempt,
     };
+    const isDuplicate = lookups.some(
+      (item) =>
+        item.dispatch_id === prior.dispatch_id &&
+        item.execution_attempt === prior.execution_attempt,
+    );
+    if (!isDuplicate) lookups.push(prior);
   }
-  if (isRecoverableInterruptedMarker(record)) {
-    return {
-      photo_sha256: record.photo_sha256,
-      dish_id: record.dish_id,
-      draft_revision_id: record.draft_revision_id,
-      ...(record.dispatch_id ? { dispatch_id: record.dispatch_id } : {}),
-      execution_attempt: record.execution_attempt,
-    };
+  return lookups;
+}
+
+function progressDurableLookups(progress: PortionProgress): DurableLookup[] {
+  const lookups: DurableLookup[] = [];
+  if (
+    progress.phase === 'submitted' &&
+    typeof progress.execution_attempt === 'number' &&
+    Number.isInteger(progress.execution_attempt) &&
+    progress.execution_attempt >= 1
+  ) {
+    lookups.push({
+      photo_sha256: progress.photo_sha256,
+      dish_id: progress.dish_id,
+      draft_revision_id: progress.draft_revision_id,
+      ...(progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {}),
+      execution_attempt: progress.execution_attempt,
+    });
+  }
+  const prior = priorInterruptedLookup(progress);
+  if (
+    prior &&
+    !lookups.some(
+      (item) =>
+        item.dispatch_id === prior.dispatch_id &&
+        item.execution_attempt === prior.execution_attempt,
+    )
+  ) {
+    lookups.push(prior);
+  }
+  return lookups;
+}
+
+async function readFirstDurableValidatedResult(
+  bucket: Pick<Bucket, 'get'>,
+  key: string,
+  lookups: readonly DurableLookup[],
+  composition?: PortionCompositionInput,
+): Promise<PrivatePreview | null> {
+  for (const lookup of lookups) {
+    const found = await readDurableValidatedResult(bucket, key, lookup, composition);
+    if (found) return found;
   }
   return null;
 }
@@ -327,6 +378,12 @@ async function readDurableValidatedResult(
       (!Number.isInteger(record.execution_attempt) ||
         record.execution_attempt < 1 ||
         record.execution_attempt !== progress.execution_attempt)) ||
+    (record.prior_interrupted_dispatch_id !== undefined &&
+      (typeof record.prior_interrupted_dispatch_id !== 'string' ||
+        !id.test(record.prior_interrupted_dispatch_id))) ||
+    (record.prior_interrupted_execution_attempt !== undefined &&
+      (!Number.isInteger(record.prior_interrupted_execution_attempt) ||
+        record.prior_interrupted_execution_attempt < 1)) ||
     (record.updated_at !== undefined && !Number.isFinite(Date.parse(record.updated_at))) ||
     (record.accepted_at !== undefined && !Number.isFinite(Date.parse(record.accepted_at))) ||
     !record.portion ||
@@ -338,7 +395,8 @@ async function readDurableValidatedResult(
   if (
     record.asset_prefix !== undefined &&
     (!isValidAssetPrefix(record.asset_prefix) ||
-      record.asset_prefix !== attemptAssetPrefix(progress))
+      record.asset_prefix !== attemptAssetPrefix(progress) ||
+      record.asset_prefix !== attemptAssetPrefix(record))
   ) {
     return null;
   }
@@ -410,11 +468,25 @@ function priorInterruptedLookup(progress: PortionProgress): {
 function preservedInterruptedIdentity(progress: PortionProgress): {
   dispatch_id?: string;
   execution_attempt?: number;
+  prior_interrupted_dispatch_id?: string;
+  prior_interrupted_execution_attempt?: number;
 } {
   if (progress.phase === 'submitted' && progress.execution_attempt !== undefined) {
+    const hasDistinctPrior =
+      progress.prior_interrupted_execution_attempt !== undefined &&
+      (progress.prior_interrupted_dispatch_id !== progress.dispatch_id ||
+        progress.prior_interrupted_execution_attempt !== progress.execution_attempt);
     return {
       ...(progress.dispatch_id ? { dispatch_id: progress.dispatch_id } : {}),
       execution_attempt: progress.execution_attempt,
+      ...(hasDistinctPrior
+        ? {
+            ...(progress.prior_interrupted_dispatch_id
+              ? { prior_interrupted_dispatch_id: progress.prior_interrupted_dispatch_id }
+              : {}),
+            prior_interrupted_execution_attempt: progress.prior_interrupted_execution_attempt,
+          }
+        : {}),
     };
   }
   if (progress.prior_interrupted_execution_attempt !== undefined) {
@@ -435,17 +507,18 @@ export async function readPortionState(
 ): Promise<PrivatePreview | PortionProgress | null> {
   let slot = await readPreviewSlot(bucket, key);
   const recoveryComposition = slotRecoveryComposition(composition);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const maxAttempts = 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const progress = slot?.value;
     if (!progress) return null;
-    const interruptedLookup = recoverableInterruptedLookup(progress);
-    if (interruptedLookup) {
+    const interruptedLookups = recoverableInterruptedLookups(progress);
+    if (interruptedLookups.length > 0) {
       let recovered: PrivatePreview | null;
       try {
-        recovered = await readDurableValidatedResult(
+        recovered = await readFirstDurableValidatedResult(
           bucket,
           key,
-          interruptedLookup,
+          interruptedLookups,
           recoveryComposition,
         );
       } catch (readError) {
@@ -491,26 +564,20 @@ export async function readPortionState(
       return progress;
     }
     if (progress.status !== 'processing' || processingActiveForCallers(progress)) return progress;
+    const expiredLookups = progressDurableLookups(progress);
     const readExpiredDurable = async (): Promise<PrivatePreview | null> => {
-      let found: PrivatePreview | null = null;
-      if (progress.phase === 'submitted') {
-        try {
-          found = await readDurableValidatedResult(bucket, key, progress, recoveryComposition);
-        } catch (readError) {
-          const code = readError instanceof Error ? readError.message : 'storage_unavailable';
-          throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
-        }
+      if (expiredLookups.length === 0) return null;
+      try {
+        return await readFirstDurableValidatedResult(
+          bucket,
+          key,
+          expiredLookups,
+          recoveryComposition,
+        );
+      } catch (readError) {
+        const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
       }
-      const priorLookup = priorInterruptedLookup(progress);
-      if (!found && priorLookup) {
-        try {
-          found = await readDurableValidatedResult(bucket, key, priorLookup, recoveryComposition);
-        } catch (readError) {
-          const code = readError instanceof Error ? readError.message : 'storage_unavailable';
-          throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
-        }
-      }
-      return found;
     };
     const recovered = await readExpiredDurable();
     const terminalRecord: PrivatePreview = recovered ?? {
@@ -550,25 +617,17 @@ export async function readPortionState(
           const code = readError instanceof Error ? readError.message : 'storage_unavailable';
           throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
         }
-        const winner = winnerSlot?.value;
-        const winnerLookup = recoverableInterruptedLookup(winner);
-        const priorLookup = priorInterruptedLookup(progress);
-        const winnerMatchesAttempt = Boolean(
-          winnerLookup &&
-            ((winnerLookup.dispatch_id === progress.dispatch_id &&
-              winnerLookup.execution_attempt === progress.execution_attempt) ||
-              (priorLookup &&
-                winnerLookup.dispatch_id === priorLookup.dispatch_id &&
-                winnerLookup.execution_attempt === priorLookup.execution_attempt)),
-        );
-        if (recovered && winnerSlot && winnerMatchesAttempt && attempt === 0) {
+        if (!winnerSlot) return null;
+        const winner = winnerSlot.value;
+        const winnerIsRecoverableFailed = recoverableInterruptedLookups(winner).length > 0;
+        const winnerIsExpiredProcessing =
+          winner.status === 'processing' && !processingActiveForCallers(winner);
+        if ((winnerIsRecoverableFailed || winnerIsExpiredProcessing) && attempt + 1 < maxAttempts) {
           slot = winnerSlot;
           continue;
         }
-        if (winner && (winner.status !== 'processing' || processingActiveForCallers(winner))) {
-          return winner;
-        }
-      } else if (!recovered && recoverableInterruptedLookup(terminalRecord)) {
+        return winner;
+      } else if (!recovered && recoverableInterruptedLookups(terminalRecord).length > 0) {
         // Recheck the same attempt's durable result after winning the expiry CAS so a result
         // committed while our expiry write was in flight is promoted before returning terminal failed.
         const postExpiryRecovered = await readExpiredDurable();
@@ -676,14 +735,16 @@ async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
       !Number.isFinite(Date.parse(record.started_at)) ||
       (record.phase !== undefined &&
         !['dispatching', 'queued', 'executing', 'submitted'].includes(record.phase)) ||
-      (record.dispatch_id !== undefined && !id.test(record.dispatch_id)) ||
+      (record.dispatch_id !== undefined &&
+        (typeof record.dispatch_id !== 'string' || !id.test(record.dispatch_id))) ||
       (record.execution_started_at !== undefined &&
         !Number.isFinite(Date.parse(record.execution_started_at))) ||
       (record.submitted_at !== undefined && !Number.isFinite(Date.parse(record.submitted_at))) ||
       (record.execution_attempt !== undefined &&
         (!Number.isInteger(record.execution_attempt) || record.execution_attempt < 1)) ||
       (record.prior_interrupted_dispatch_id !== undefined &&
-        !id.test(record.prior_interrupted_dispatch_id)) ||
+        (typeof record.prior_interrupted_dispatch_id !== 'string' ||
+          !id.test(record.prior_interrupted_dispatch_id))) ||
       (record.prior_interrupted_execution_attempt !== undefined &&
         (!Number.isInteger(record.prior_interrupted_execution_attempt) ||
           record.prior_interrupted_execution_attempt < 1))
@@ -694,15 +755,19 @@ async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
   if (
     (record.updated_at !== undefined && !Number.isFinite(Date.parse(record.updated_at))) ||
     (record.accepted_at !== undefined && !Number.isFinite(Date.parse(record.accepted_at))) ||
-    (record.dispatch_id !== undefined && !id.test(record.dispatch_id)) ||
+    (record.dispatch_id !== undefined &&
+      (typeof record.dispatch_id !== 'string' || !id.test(record.dispatch_id))) ||
     (record.execution_attempt !== undefined &&
       (!Number.isInteger(record.execution_attempt) || record.execution_attempt < 1)) ||
     (record.prior_interrupted_dispatch_id !== undefined &&
-      !id.test(record.prior_interrupted_dispatch_id)) ||
+      (typeof record.prior_interrupted_dispatch_id !== 'string' ||
+        !id.test(record.prior_interrupted_dispatch_id))) ||
     (record.prior_interrupted_execution_attempt !== undefined &&
       (!Number.isInteger(record.prior_interrupted_execution_attempt) ||
         record.prior_interrupted_execution_attempt < 1)) ||
-    (record.asset_prefix !== undefined && !isValidAssetPrefix(record.asset_prefix))
+    (record.asset_prefix !== undefined &&
+      (!isValidAssetPrefix(record.asset_prefix) ||
+        record.asset_prefix !== attemptAssetPrefix(record)))
   ) {
     throw new Error('invalid_record');
   }
@@ -886,20 +951,17 @@ export async function claimPrivateDishPhoto(input: {
   if (prior?.status === 'processing' && processingActiveForCallers(prior)) {
     return { record: prior, claimEtag: null };
   }
-  const priorFailedLookup = recoverableInterruptedLookup(prior);
-  const priorRecoveryTarget =
-    prior?.status === 'processing' && prior.phase === 'submitted'
-      ? prior
-      : (priorFailedLookup ??
-        (prior?.status === 'processing' ? priorInterruptedLookup(prior) : null));
-  if (priorRecoveryTarget) {
+  const priorFailedLookups = recoverableInterruptedLookups(prior);
+  const priorRecoveryTargets =
+    prior?.status === 'processing' ? progressDurableLookups(prior) : priorFailedLookups;
+  if (priorRecoveryTargets.length > 0) {
     const slotComposition = slotRecoveryComposition(composition);
     let recovered: PrivatePreview | null;
     try {
-      recovered = await readDurableValidatedResult(
+      recovered = await readFirstDurableValidatedResult(
         bucket,
         key,
-        priorRecoveryTarget,
+        priorRecoveryTargets,
         slotComposition,
       );
     } catch (readError) {
@@ -941,33 +1003,15 @@ export async function claimPrivateDishPhoto(input: {
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
   const now = new Date().toISOString();
   const dispatchId = phase === 'dispatching' ? crypto.randomUUID() : undefined;
-  const priorInterrupted = priorFailedLookup
+  const priorTarget = priorRecoveryTargets[0];
+  const priorInterrupted = priorTarget
     ? {
-        ...(priorFailedLookup.dispatch_id
-          ? { prior_interrupted_dispatch_id: priorFailedLookup.dispatch_id }
+        ...(priorTarget.dispatch_id
+          ? { prior_interrupted_dispatch_id: priorTarget.dispatch_id }
           : {}),
-        prior_interrupted_execution_attempt: priorFailedLookup.execution_attempt,
+        prior_interrupted_execution_attempt: priorTarget.execution_attempt,
       }
-    : prior?.status === 'processing' &&
-        prior.phase === 'submitted' &&
-        typeof prior.execution_attempt === 'number' &&
-        Number.isInteger(prior.execution_attempt) &&
-        prior.execution_attempt >= 1
-      ? {
-          ...(prior.dispatch_id ? { prior_interrupted_dispatch_id: prior.dispatch_id } : {}),
-          prior_interrupted_execution_attempt: prior.execution_attempt,
-        }
-      : prior?.status === 'processing' &&
-          typeof prior.prior_interrupted_execution_attempt === 'number' &&
-          Number.isInteger(prior.prior_interrupted_execution_attempt) &&
-          prior.prior_interrupted_execution_attempt >= 1
-        ? {
-            ...(prior.prior_interrupted_dispatch_id
-              ? { prior_interrupted_dispatch_id: prior.prior_interrupted_dispatch_id }
-              : {}),
-            prior_interrupted_execution_attempt: prior.prior_interrupted_execution_attempt,
-          }
-        : undefined;
+    : undefined;
   const progress: PortionProgress = {
     status: 'processing',
     ...identity,
@@ -1310,6 +1354,21 @@ export async function processPrivateDishPhoto(input: {
         true,
       );
     };
+    const recoverAnySubmittedResult = async (
+      lookups: readonly DurableLookup[],
+      etag?: string,
+    ): Promise<
+      { status: 'none' } | { status: 'recovered'; record: PrivatePreview } | { status: 'contended' }
+    > => {
+      for (const lookup of lookups) {
+        const recovery = await recoverSubmittedResult({
+          value: lookup,
+          ...(etag !== undefined ? { etag } : {}),
+        });
+        if (recovery.status !== 'none') return recovery;
+      }
+      return { status: 'none' };
+    };
     const failExpiredMarker = async (current: {
       value: PortionProgress;
       etag?: string;
@@ -1323,16 +1382,13 @@ export async function processPrivateDishPhoto(input: {
           true,
         );
       }
-      const priorLookup = priorInterruptedLookup(current.value);
-      if (current.value.phase !== 'submitted' && priorLookup) {
-        const priorRecovery = await recoverSubmittedResult({
-          value: priorLookup,
-          etag: current.etag,
-        });
-        if (priorRecovery.status === 'recovered') {
-          return { status: 'finalized', record: priorRecovery.record };
+      const lookups = progressDurableLookups(current.value);
+      if (current.value.phase !== 'submitted' && lookups.length > 0) {
+        const preExpiry = await recoverAnySubmittedResult(lookups, current.etag);
+        if (preExpiry.status === 'recovered') {
+          return { status: 'finalized', record: preExpiry.record };
         }
-        if (priorRecovery.status === 'contended') {
+        if (preExpiry.status === 'contended') {
           return { status: 'contended' };
         }
       }
@@ -1356,27 +1412,12 @@ export async function processPrivateDishPhoto(input: {
       }
       if (finalized !== null) {
         const finalizedEtag = etagOfPutResult(finalized);
-        if (current.value.phase === 'submitted') {
-          const postExpiry = await recoverSubmittedResult({
-            value: current.value,
-            ...(finalizedEtag !== undefined ? { etag: finalizedEtag } : {}),
-          });
+        if (lookups.length > 0) {
+          const postExpiry = await recoverAnySubmittedResult(lookups, finalizedEtag);
           if (postExpiry.status === 'recovered') {
             return { status: 'finalized', record: postExpiry.record };
           }
           if (postExpiry.status === 'contended') {
-            return { status: 'contended' };
-          }
-        }
-        if (priorLookup) {
-          const postExpiryPrior = await recoverSubmittedResult({
-            value: priorLookup,
-            ...(finalizedEtag !== undefined ? { etag: finalizedEtag } : {}),
-          });
-          if (postExpiryPrior.status === 'recovered') {
-            return { status: 'finalized', record: postExpiryPrior.record };
-          }
-          if (postExpiryPrior.status === 'contended') {
             return { status: 'contended' };
           }
         }
@@ -1446,12 +1487,9 @@ export async function processPrivateDishPhoto(input: {
     for (let claimAttempt = 0; claimAttempt < maxClaimAttempts; claimAttempt += 1) {
       const current = await readPreClaimSlot();
       if (current?.value.status === 'needs_review') return checkReady(current.value);
-      const interruptedLookup = current ? recoverableInterruptedLookup(current.value) : null;
-      if (current && interruptedLookup) {
-        const recovery = await recoverSubmittedResult({
-          value: interruptedLookup,
-          ...(current.etag !== undefined ? { etag: current.etag } : {}),
-        });
+      const interruptedLookups = current ? recoverableInterruptedLookups(current.value) : [];
+      if (current && interruptedLookups.length > 0) {
+        const recovery = await recoverAnySubmittedResult(interruptedLookups, current.etag);
         if (recovery.status === 'recovered') return recovery.record;
         if (recovery.status === 'contended') continue;
         return current.value;
@@ -1473,15 +1511,19 @@ export async function processPrivateDishPhoto(input: {
             value: current.value,
             ...(current.etag !== undefined ? { etag: current.etag } : {}),
           };
+          const submittedLookups = progressDurableLookups(current.value);
           const wasFreshBeforeRecovery = processingFresh(current.value);
-          const recovery = await recoverSubmittedResult(submittedSlot);
+          const recovery = await recoverAnySubmittedResult(submittedLookups, submittedSlot.etag);
           if (recovery.status === 'recovered') return recovery.record;
           if (recovery.status === 'contended') continue;
           if (processingFresh(current.value)) {
             return throwActiveLeaseRetry(current.value);
           }
           if (wasFreshBeforeRecovery) {
-            const postExpiryRecovery = await recoverSubmittedResult(submittedSlot);
+            const postExpiryRecovery = await recoverAnySubmittedResult(
+              submittedLookups,
+              submittedSlot.etag,
+            );
             if (postExpiryRecovery.status === 'recovered') return postExpiryRecovery.record;
             if (postExpiryRecovery.status === 'contended') continue;
           }
@@ -1521,15 +1563,19 @@ export async function processPrivateDishPhoto(input: {
             value: current.value,
             ...(current.etag !== undefined ? { etag: current.etag } : {}),
           };
+          const submittedLookups = progressDurableLookups(current.value);
           const wasFreshBeforeRecovery = processingFresh(current.value);
-          const recovery = await recoverSubmittedResult(submittedSlot);
+          const recovery = await recoverAnySubmittedResult(submittedLookups, submittedSlot.etag);
           if (recovery.status === 'recovered') return recovery.record;
           if (recovery.status === 'contended') continue;
           if (processingFresh(current.value)) {
             return throwActiveLeaseRetry(current.value);
           }
           if (wasFreshBeforeRecovery) {
-            const postExpiryRecovery = await recoverSubmittedResult(submittedSlot);
+            const postExpiryRecovery = await recoverAnySubmittedResult(
+              submittedLookups,
+              submittedSlot.etag,
+            );
             if (postExpiryRecovery.status === 'recovered') return postExpiryRecovery.record;
             if (postExpiryRecovery.status === 'contended') continue;
           }
@@ -2128,8 +2174,9 @@ export async function processPrivateDishPhoto(input: {
     }
     const scopedAssetPrefix =
       isQueuedExecution && claimedProgress ? attemptAssetPrefix(claimedProgress) : null;
+    const isReadyResult = Boolean(foreground && portion);
     const record: PrivatePreview = {
-      status: foreground ? 'needs_review' : 'failed',
+      status: isReadyResult ? 'needs_review' : 'failed',
       photo_sha256: sourceHash,
       dish_id: draftId,
       draft_revision_id: photoId,
@@ -2147,6 +2194,14 @@ export async function processPrivateDishPhoto(input: {
             portion,
           }
         : {
+            ...(priorInterruptedRef
+              ? {
+                  ...(priorInterruptedRef.dispatch_id
+                    ? { prior_interrupted_dispatch_id: priorInterruptedRef.dispatch_id }
+                    : {}),
+                  prior_interrupted_execution_attempt: priorInterruptedRef.execution_attempt,
+                }
+              : {}),
             failureReason: parsePortionFailureReason(result.reason),
             message: composition
               ? 'Perspective normalization or composition unavailable; original photo retained.'
@@ -2189,7 +2244,31 @@ export async function processPrivateDishPhoto(input: {
           );
         }
         if (stored === null) {
-          await objectBytes(await bucket.get(path), layer.bytes.byteLength, hash(layer.bytes));
+          let lastVerifyError: unknown = null;
+          for (let verifyAttempt = 0; verifyAttempt < 3; verifyAttempt += 1) {
+            try {
+              await objectBytes(await bucket.get(path), layer.bytes.byteLength, hash(layer.bytes));
+              lastVerifyError = null;
+              break;
+            } catch (verifyError) {
+              if (verifyError instanceof Error && verifyError.message === 'source_corrupt') {
+                throw verifyError;
+              }
+              lastVerifyError = verifyError;
+            }
+          }
+          if (lastVerifyError) {
+            throw new PortionProcessingError(
+              'needs_review_write_failed',
+              'service_unavailable',
+              'storage',
+              undefined,
+              true,
+              claimedProgress
+                ? remainingExecutionLeaseSeconds(claimedProgress)
+                : Math.ceil(PENDING_PORTION_TTL_MS / 1000),
+            );
+          }
         }
       }
     } else {
@@ -2302,8 +2381,25 @@ export async function processPrivateDishPhoto(input: {
               : Math.ceil(PENDING_PORTION_TTL_MS / 1000),
         );
       }
-    } else if ((await finish(serialized)) === null) {
-      throw new Error('processing_interrupted');
+    } else {
+      if (priorInterruptedRef) {
+        const priorRecovered = await recoverPriorInterruptedResult(undefined, 'return_null');
+        if (priorRecovered) return priorRecovered;
+      }
+      const stored = await finish(serialized);
+      if (stored === null) {
+        throw new Error('processing_interrupted');
+      }
+      if (priorInterruptedRef) {
+        const persistedEtag = etagOfPutResult(stored);
+        if (persistedEtag) {
+          const postWriteRecovered = await recoverPriorInterruptedResult(
+            persistedEtag,
+            'return_null',
+          );
+          if (postWriteRecovered) return postWriteRecovered;
+        }
+      }
     }
     return record;
   }
