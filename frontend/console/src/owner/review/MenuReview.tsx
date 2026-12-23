@@ -126,10 +126,14 @@ function TrashIcon() {
 
 const dishName = (dish: ReviewDish) => dish.name?.trim() || 'Unnamed dish';
 
-/** How long the Dish removed / Dish restored notice stays before it fades (Jeffin, Nov 30). */
-export const NOTICE_VISIBLE_MS = 6000;
+/** How long the Dish removed / Dish restored notice stays before it fades (Sai, Dec 21: 7 s was too long). */
+export const NOTICE_VISIBLE_MS = 4000;
 /** Matches --pp-motion-duration-item, the fade in review.css. */
 export const NOTICE_FADE_MS = 240;
+/** Matches --pp-motion-duration-category-exit, the removed row's fade in review.css. */
+export const ROW_EXIT_MS = 180;
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function ReviewDishes({
   restaurantName,
@@ -152,6 +156,40 @@ export function ReviewDishes({
   const undoRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const lastRemoved = useRef<string | null>(null);
+  // Remove goes to the parent on click, so leaving the screen during the fade cannot drop it. The
+  // parent hides the dish at once; this copy only plays the short fade where the row was.
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, { dish: ReviewDish; index: number }>>(
+    () => new Map(),
+  );
+  const exitTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = exitTimers.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, []);
+  const removeDish = (id: string) => {
+    const index = state.dishes.findIndex((dish) => dish.id === id);
+    const dish = state.dishes[index];
+    if (!onRemoveDish || !dish) return;
+    onRemoveDish(id);
+    if (reducedMotion()) return;
+    setLeaving((rows) => new Map(rows).set(id, { dish, index }));
+    const timer = setTimeout(() => {
+      exitTimers.current.delete(timer);
+      setLeaving((rows) => {
+        const next = new Map(rows);
+        next.delete(id);
+        return next;
+      });
+    }, ROW_EXIT_MS);
+    exitTimers.current.add(timer);
+  };
+  // Fading copies go back where they were; Undo shows the real row again, which ends its fade.
+  const shownIds = new Set(state.dishes.map((dish) => dish.id));
+  const rows = [...state.dishes];
+  for (const { dish, index } of [...leaving.values()].sort((a, b) => a.index - b.index))
+    if (!shownIds.has(dish.id)) rows.splice(Math.min(index, rows.length), 0, dish);
   const removedId = state.removed?.dish.id ?? null;
   // The notice fades out after a short time instead of staying until the owner leaves the screen.
   // Hover or keyboard focus keeps Undo available; an expiring control gives focus back.
@@ -183,7 +221,7 @@ export function ReviewDishes({
         setHovered(false);
         dismissRef.current?.();
       },
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : NOTICE_FADE_MS,
+      reducedMotion() ? 0 : NOTICE_FADE_MS,
     );
     return () => clearTimeout(timer);
   }, [noticeKey, phase]);
@@ -268,7 +306,7 @@ export function ReviewDishes({
           )}
         </div>
 
-        {count === 0 ? (
+        {rows.length === 0 ? (
           <p className="review-empty">No dishes yet. Add a dish to start your menu.</p>
         ) : (
           <div className="review-table-wrap">
@@ -286,12 +324,17 @@ export function ReviewDishes({
                 </tr>
               </thead>
               <tbody>
-                {state.dishes.map((dish) => {
+                {rows.map((dish) => {
                   const status = dishStatus(dish);
                   const editLabel = status.ready ? 'Edit' : 'Review';
                   const name = dishName(dish);
+                  const exiting = !shownIds.has(dish.id);
                   return (
-                    <tr key={dish.id} data-dish-id={dish.id}>
+                    <tr
+                      key={dish.id}
+                      data-dish-id={dish.id}
+                      className={exiting ? 'review-row--leaving' : undefined}
+                    >
                       <th scope="row" className="review-dish">
                         <span className="review-dish__name">{name}</span>
                         <span className="review-dish__meta">{dishMeta(dish)}</span>
@@ -309,6 +352,7 @@ export function ReviewDishes({
                             variant="outline"
                             className="owner-button review-edit"
                             data-edit-dish-id={dish.id}
+                            disabled={exiting}
                             aria-label={`${editLabel} ${name}`}
                             onClick={() => onEditDish(dish.id)}
                           >
@@ -318,9 +362,9 @@ export function ReviewDishes({
                             <button
                               type="button"
                               className="review-trash"
-                              disabled={completing}
+                              disabled={completing || exiting}
                               aria-label={`Remove ${name}`}
-                              onClick={() => onRemoveDish(dish.id)}
+                              onClick={() => removeDish(dish.id)}
                             >
                               <TrashIcon />
                             </button>

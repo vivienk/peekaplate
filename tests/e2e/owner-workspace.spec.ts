@@ -141,6 +141,12 @@ async function fixture(context: BrowserContext, reportReady = false) {
     delayJobs: false,
     jobsReads: 0,
     releaseJobs: () => {},
+    delayRemoval: false,
+    removalRequests: 0,
+    removalStatus: 200,
+    // The next N removal commands are saved, then their responses are lost (connection reset).
+    loseRemovalResponses: 0,
+    releaseRemoval: () => {},
     delayReview: false,
     reviewStarted: false,
     reviewServiceStatus: 200,
@@ -516,6 +522,17 @@ async function fixture(context: BrowserContext, reportReady = false) {
       if (path === 'drafts')
         return route.fulfill({ json: { drafts: state.drafts[id] ?? [] }, headers });
       if (/^drafts\/[^/]+\/removal$/.test(path)) {
+        state.removalRequests++;
+        if (state.delayRemoval)
+          await new Promise<void>((resolve) => {
+            state.releaseRemoval = resolve;
+          });
+        if (state.removalStatus !== 200)
+          return route.fulfill({
+            status: state.removalStatus,
+            json: { error: 'version_conflict' },
+            headers,
+          });
         const input = request.postDataJSON();
         const draft = state.drafts[id]?.find((row) => row.id === path.split('/')[1]);
         if (
@@ -526,6 +543,10 @@ async function fixture(context: BrowserContext, reportReady = false) {
           return route.fulfill({ status: 409, json: { error: 'version_conflict' }, headers });
         draft.removal_version = input.expectedRemovalVersion + 1;
         draft.removed_at = input.removed ? new Date().toISOString() : null;
+        if (state.loseRemovalResponses > 0) {
+          state.loseRemovalResponses--;
+          return route.abort('connectionreset');
+        }
         return route.fulfill({ json: { draft }, headers });
       }
       if (/^drafts\/[^/]+\/verify$/.test(path)) {
@@ -3699,6 +3720,8 @@ test('authored S10 verifies actual saved drafts without publication and preserve
     .toBe(3);
   // The fixture records the removal just before it answers; wait for the page to apply the answer.
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+  // Remove is sent on click now, so the removed row may still be fading out here.
+  await expect(page.locator('.review-row--leaving')).toHaveCount(0);
   await expect(page.getByText('9.50 CAD', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Saved data changed');
@@ -3736,6 +3759,195 @@ test('authored S10 verifies actual saved drafts without publication and preserve
   await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Menu verified' })).toHaveCount(0);
+});
+
+function s10Manual(name: string): DishDraft {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    draft_id: id,
+    job_id: null,
+    origin: 'manual',
+    draft_version: 1,
+    name,
+    category: 'Soup',
+    description: 'Synthetic fixture dish.',
+    price_amount: '9.50',
+    price_currency: 'CAD',
+    ingredients: ['lentils'],
+    source_text: null,
+    review_warnings: [],
+    review_status: 'pending',
+    verification_status: 'not_verified',
+    manual_fields: {
+      name,
+      category: 'Soup',
+      description: 'Synthetic fixture dish.',
+      priceAmount: '9.50',
+      priceCurrency: 'CAD',
+      servingSize: '1 bowl',
+      servingCount: 1,
+      ingredients: { status: 'confirmed', items: ['lentils'] },
+      allergens: { status: 'confirmed', items: [] },
+      photoId: null,
+    },
+  } as DishDraft;
+}
+
+test('S10 Remove hides the dish at once, accepts the next Remove and Undo while the server is still answering', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const manual = s10Manual;
+  const [soup, salad, bread] = ['Fictional Soup', 'Fictional Salad', 'Fictional Bread'].map(manual);
+  state.drafts[venue.venueId] = [soup!, salad!, bread!];
+  await signIn(page, undefined, false);
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'Add your menu' })
+    .getByRole('button', { name: 'Edit: Add your menu', exact: true })
+    .click();
+  await expect(page.locator('.review-table')).toBeVisible();
+  const removeButton = (name: string) =>
+    page.getByRole('button', { name: `Remove ${name}`, exact: true });
+
+  // The server holds the first removal; the screen must not wait for it.
+  state.delayRemoval = true;
+  await removeButton('Fictional Salad').click();
+  await expect(removeButton('Fictional Salad')).toHaveCount(0);
+  await expect(page.getByText('Dish removed.', { exact: true })).toBeVisible();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  // A second Remove while the first is still in flight is not silently ignored.
+  await removeButton('Fictional Bread').click();
+  await expect(removeButton('Fictional Bread')).toHaveCount(0);
+  // Undo for the latest removal works before the server has answered.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(removeButton('Fictional Bread')).toBeVisible();
+  await expect(page.getByText('Dish restored.', { exact: true })).toBeVisible();
+
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  // The commands reach the server in order: remove Salad, remove Bread, restore Bread.
+  await expect.poll(() => state.removalRequests).toBe(3);
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  await expect.poll(() => bread!.removal_version).toBe(2);
+  expect(bread!.removed_at).toBeNull();
+  await expect(removeButton('Fictional Salad')).toHaveCount(0);
+  await expect(removeButton('Fictional Bread')).toBeVisible();
+  await expect(removeButton('Fictional Soup')).toBeVisible();
+
+  // A refused removal puts the dish back and says why.
+  state.removalStatus = 409;
+  await removeButton('Fictional Soup').click();
+  await expect(page.getByRole('alert')).toContainText('Saved data changed');
+  await expect(removeButton('Fictional Soup')).toBeVisible();
+  await expect(page.getByText('Dish removed.', { exact: true })).toHaveCount(0);
+  expect(soup!.removed_at ?? null).toBeNull();
+});
+
+async function openS10(page: Page) {
+  await signIn(page, undefined, false);
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'Add your menu' })
+    .getByRole('button', { name: 'Edit: Add your menu', exact: true })
+    .click();
+  await expect(page.locator('.review-table')).toBeVisible();
+}
+
+test('S10 Remove reaches the server when Save and Exit is clicked during the row fade', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad] = ['Fictional Soup', 'Fictional Salad'].map(s10Manual);
+  state.drafts[venue.venueId] = [soup!, salad!];
+  await openS10(page);
+  await page.getByRole('button', { name: 'Remove Fictional Salad', exact: true }).click();
+  // Well inside the 180 ms fade.
+  await page.getByRole('button', { name: 'Save and Exit', exact: true }).click();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  expect(soup!.removed_at ?? null).toBeNull();
+});
+
+test('S10 Complete verification waits until a held Remove is saved and confirmed', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad] = ['Fictional Soup', 'Fictional Salad'].map(s10Manual);
+  // A photo makes these two dishes Ready.
+  for (const dish of [soup!, salad!])
+    dish.manual_fields = { ...dish.manual_fields!, photoId: crypto.randomUUID() };
+  const draft = s10Manual('Fictional Draft');
+  draft.price_amount = null;
+  draft.manual_fields = { ...draft.manual_fields!, priceAmount: null };
+  state.drafts[venue.venueId] = [soup!, salad!, draft];
+  await openS10(page);
+  const complete = page.getByRole('button', { name: 'Complete verification', exact: true });
+  await expect(complete).toHaveCount(0);
+  state.delayRemoval = true;
+  // Removing the only incomplete dish makes the menu Ready before the server has answered.
+  await page.getByRole('button', { name: 'Remove Fictional Draft', exact: true }).click();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  await expect(complete).toBeVisible();
+  await expect(complete).toBeDisabled();
+  await complete.click({ force: true });
+  expect(state.verificationCommands).toEqual([]);
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  await expect.poll(() => draft.removed_at ?? null).not.toBeNull();
+  await expect(complete).toBeEnabled();
+  await complete.click();
+  await expect(page.getByRole('heading', { name: 'Menu verified' })).toBeVisible();
+  expect(state.verificationCommands).toHaveLength(2);
+  expect(soup!.verification_status).toBe('verified');
+  expect(salad!.verification_status).toBe('verified');
+});
+
+test('S10 Undo after a saved Remove whose response was lost restores the dish, and a failed restore keeps Undo', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad] = ['Fictional Soup', 'Fictional Salad'].map(s10Manual);
+  state.drafts[venue.venueId] = [soup!, salad!];
+  await openS10(page);
+  const removeSalad = page.getByRole('button', { name: 'Remove Fictional Salad', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+
+  // Remove is saved but its response is lost; Undo is queued before that is known.
+  state.delayRemoval = true;
+  state.loseRemovalResponses = 1;
+  await removeSalad.click();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  await undo.click();
+  await expect(removeSalad).toBeVisible();
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  // The restore still runs against the saved removal.
+  await expect.poll(() => state.removalRequests).toBe(2);
+  await expect.poll(() => salad!.removal_version).toBe(2);
+  expect(salad!.removed_at).toBeNull();
+  await page.waitForLoadState('networkidle');
+  await expect(removeSalad).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  // A restore the server refuses leaves the dish removed with Undo available to try again.
+  await removeSalad.click();
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  state.removalStatus = 500;
+  await undo.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(undo).toBeVisible();
+  await expect(removeSalad).toHaveCount(0);
+  expect(salad!.removed_at).not.toBeNull();
+  state.removalStatus = 200;
+  await undo.click();
+  await expect(removeSalad).toBeVisible();
+  await expect.poll(() => salad!.removed_at).toBeNull();
 });
 
 test('corrected extracted fields survive review return and a full reload', async ({
