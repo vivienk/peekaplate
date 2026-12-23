@@ -13,15 +13,21 @@ limits (`0.5` vCPU, `4 GiB` RAM, no swap).
   ADR 0004 licence clearance is pending. Experimental `isnet-general-use`
   (`rembg-2.0.67`) with guarded largest-connected-component cleanup and
   studio/tabletop plate-preservation refinement (`refinement: "isnet-hybrid-v1"`)
-  is enabled **only** when **all three** gates hold simultaneously:
-  1. `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` is explicitly set,
-  2. an explicitly recognized evaluation environment is configured
+  is enabled **only** when **all four** gates hold simultaneously:
+  1. the caller explicitly opts in for non-captured evaluation inputs
+     (`allow_eval_isnet=True`; captured dish ingestion in `ingest_dish_photo`
+     and `portion_service.py` defaults to `allow_eval_isnet=False` and stays
+     pinned on `u2netp` even in an opted-in evaluation environment),
+  2. `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` is explicitly set,
+  3. an explicitly recognized evaluation environment is configured
      (`EXTRACTION_ENVIRONMENT` / `APP_ENV` set to one of `eval`,
      `evaluation`, or `benchmark`, with no conflicting non-evaluation value;
      absent or empty markers fail closed), and
-  3. a pre-provisioned, SHA-256-verified `isnet-general-use.onnx` checkpoint
-     (`60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a`) is
-     already present in `U2NET_HOME` (no runtime weight download).
+  4. a pre-provisioned, non-symlink regular file `isnet-general-use.onnx`
+     checkpoint in `U2NET_HOME` is read once into memory, verified by SHA-256
+     (`60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a`), and
+     loaded directly into an offline-only `onnxruntime.InferenceSession`
+     without invoking `rembg`'s downloader.
   Inference runs in a disposable subprocess (`OMP_NUM_THREADS=1`,
   `NUMBA_DISABLE_JIT=1`). Default, production, staging, and any unverified
   environment fail closed and keep `u2netp` even if the opt-in flag is set.
@@ -165,13 +171,18 @@ semaphore in `cutout.py`.
 
 ## Reproducing Locally
 
-`processing/eval/benchmark_dish_previews.py` sets
-`PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` (and defaults
-`EXTRACTION_ENVIRONMENT=evaluation` when unset) and fails closed (non-zero
-exit code) unless every photo reaches `status="ready"` with
+`processing/eval/benchmark_dish_previews.py` does not manufacture
+`PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT` or `EXTRACTION_ENVIRONMENT`/`APP_ENV`:
+the caller must explicitly supply both a recognized evaluation environment
+marker (`EXTRACTION_ENVIRONMENT` or `APP_ENV` in `{eval, evaluation, benchmark}`
+with no conflicting non-evaluation value) and `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1`
+(otherwise the harness fails closed with a clear error before running jobs).
+For non-captured benchmark inputs, it passes `allow_eval_isnet=True` and fails
+closed (non-zero exit code) unless every photo reaches `status="ready"` with
 `isnet-general-use` + `isnet-hybrid-v1`, at least 2 distinct input SHA-256
 content digests run concurrently (`concurrency >= 2`) with actual observed
-wall-clock overlap (`concurrent_overlap_observed=true`, `overlap_seconds > 0`)
+wall-clock overlap across at least 2 simultaneously active distinct input
+digests (`concurrent_overlap_observed=true`, `overlap_seconds > 0`)
 and depth relief enabled, cgroup v2 limits match `standard-1`
 (`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
 `memory.swap.max == 0`), and `memory.events` is readable with `oom == 0` and
@@ -182,8 +193,8 @@ top-level `passed` remains `false` whenever strict qualifying workload
 readable zero-OOM (`oom_checks.events_readable && oom == 0 && oom_kill == 0`)
 criteria are not met (and observed OOM events still fail). Note that
 `qualifying_checks.passed` evaluates the workload shape (≥2 distinct inputs,
-`concurrency >= 2`, depth enabled), whereas `limit_checks.passed` evaluates
-the `standard-1` cgroup v2 ceiling independently.
+`concurrency >= 2`, `concurrent_overlap_observed`, depth enabled), whereas
+`limit_checks.passed` evaluates the `standard-1` cgroup v2 ceiling independently.
 
 Because the harness derives deterministic `dish_id` and `revision_id` values
 (and therefore `asset_id`) from each input's basename and position, preserve

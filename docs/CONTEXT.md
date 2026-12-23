@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "5548b84f8f42a1ebd07e920d5cb2a608b3230f47c9cfa27d8102b60c9e7fb254"
+      "sourceFingerprint": "3e4fdfbf16f15ff9894799a92823fdb48f102eac28cf99a35f6d0acbe31342d9"
     },
     {
       "id": "console",
@@ -1073,7 +1073,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets stay publication-ineligible. Angle normalization and manual references share one ingestion path; missing normalization falls back explicitly. Approved compositions feed Tripo. Dish cutouts default to u2netp; experimental ISNet requires PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1, an eval env (eval/evaluation/benchmark), a pre-provisioned SHA-256-verified checkpoint in U2NET_HOME, and INCLUDE_ISNET=1. Ingredient icons stay pinned to u2netp (20s, refine=False). Compositions require pinned depth and reject clipped edges.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets stay publication-ineligible. Angle normalization and manual references share one ingestion path; missing normalization falls back explicitly. Approved compositions feed Tripo. Captured dish uploads and icons stay pinned to u2netp; experimental ISNet requires allow_eval_isnet=True, PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1, an eval env, INCLUDE_ISNET=1, and a non-symlink SHA-256-verified checkpoint loaded via an offline ONNX session. Compositions require pinned depth and reject clipped edges.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1226,7 +1226,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "17dcc24a005f7ee0b6b9e251b60cfc6e397d43cecf643743f433da983fd48465"
+      "sourceFingerprint": "6cc7c0555c36392d153ec56637421de95e021f24ed6b2b6c2af61eaeccf54200"
     },
     {
       "id": "assets",
@@ -1319,14 +1319,15 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     },
     {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "modules": [
         "processing",
         "diner"
       ],
-      "summary": "Tightened experimental isnet-general-use dish cutout gate in cutout.py to require both an explicitly recognized evaluation environment (EXTRACTION_ENVIRONMENT/APP_ENV in eval/evaluation/benchmark; absent or non-eval markers fail closed to u2netp) and a pre-provisioned SHA-256-verified checkpoint in U2NET_HOME without runtime downloads, keeping default/production/captured-dish paths on u2netp. Aligned docs/isnet-hybrid-benchmark.md (plus processing/README.md and docs/screen9-portion-publish.md) with ADR 0004's all-environment checkpoint licence gate, labeled earlier 49s benchmark figures as historical while linking PR #377's latest raw standard-1 summaries (64.196s / 2,514.23 MiB and 52.597s / 2,209.61 MiB, image sha256:1c89e1f3..., harness 63a2ff40), and added monotonic per-job overlap recording and strict concurrent_overlap_observed enforcement in benchmark_dish_previews.py with regression tests.",
+      "summary": "Closed Astra 6.3 blockers on feat/dish-cutout-isnet-hybrid: cutout.py now reads pre-provisioned ISNet checkpoints once from a non-symlink regular file (O_NOFOLLOW/S_ISREG), verifies SHA-256 in memory, and builds an offline-only ONNX Runtime DisSession subclass without ever calling rembg.new_session or download_models; added explicit allow_eval_isnet=False gate on automatic_mask and ingest_dish_photo (and portion_service.py) so captured dish photos stay pinned to u2netp even in opted-in eval environments while benchmark_dish_previews.py opts in solely for non-captured evaluation inputs; removed benchmark env-manufacturing fallback so callers must explicitly supply eval env + opt-in; updated compute_job_overlap to require >=2 simultaneously active distinct input digests, reject bool timestamps, and prevent 0.0/True rounding mismatches; aligned portion_service.py headroom comment (2.46 GiB / ~1.54 GiB) and docs/isnet-hybrid-benchmark.md.",
       "files": [
         "processing/src/peekaplate_processing/cutout.py",
+        "processing/src/peekaplate_processing/portion_ingestion.py",
         "processing/src/peekaplate_processing/portion_service.py",
         "processing/src/peekaplate_processing/ingredient_icon_service.py",
         "processing/Dockerfile",
@@ -1336,6 +1337,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/screen9-portion-publish.md",
         "processing/tests/test_cutout.py",
         "processing/tests/test_portion_ingestion.py",
+        "processing/tests/test_portion_service.py",
         "processing/tests/test_ingredient_icon_service.py",
         "processing/tests/test_benchmark_dish_previews.py",
         "frontend/diner/src/menu/fixture-assets/portion-fixtures.json"

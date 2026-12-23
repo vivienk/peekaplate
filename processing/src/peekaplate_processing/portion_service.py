@@ -13,8 +13,8 @@ from peekaplate_processing.sources import MAX_SOURCE_BYTES
 
 
 # Concurrent jobs per container. Two simultaneous full-pipeline jobs (ISNet hybrid cutout +
-# Depth Anything V2 Small + WebP) peak near 2.19 GiB cgroup RAM (docs/isnet-hybrid-benchmark.md),
-# fitting standard-1 (4 GiB, 1/2 vCPU) with ~1.8 GiB headroom.
+# Depth Anything V2 Small + WebP) peak near 2.46 GiB cgroup RAM (docs/isnet-hybrid-benchmark.md),
+# fitting standard-1 (4 GiB, 1/2 vCPU) with ~1.54 GiB headroom.
 PROCESSING_SLOTS = 2
 
 
@@ -81,7 +81,9 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
                     output_root = (root if retain_artifacts else workdir) / 'portions'
                     directory, record = processor(input_path=source, dish_id=dish_id,
                         revision_id=revision_id, output_root=output_root,
-                        capture_evidence='Private local photo upload; review required', serving_width_mm=serving_width, plate_calibration=plate, **options)
+                        capture_evidence='Private local photo upload; review required',
+                        serving_width_mm=serving_width, plate_calibration=plate,
+                        allow_eval_isnet=False, **options)
                     # Delivery is bounded by the 180KB portion contract. Never expose disk paths.
                     layers = {}
                     if record['portion']:

@@ -19,8 +19,10 @@ from peekaplate_processing.cutout import (
     REFINEMENT_VERSION,
     _border_contact_edges,
     _main,
+    _read_verified_preprovisioned_isnet_bytes,
     _resize_mask_to_source,
     automatic_mask,
+    experimental_isnet_enabled,
     refine_dish_mask,
     worker,
 )
@@ -120,15 +122,17 @@ class AutomaticMaskTests(unittest.TestCase):
                         bad_env['U2NET_HOME'] = bad_home
                     with patch.dict('os.environ', bad_env, clear=True), \
                             patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                        _, bad_ckpt_meta = automatic_mask(photo)
+                        _, bad_ckpt_meta = automatic_mask(photo, allow_eval_isnet=True)
                         self.assertEqual(bad_ckpt_meta['model'], ICON_MODEL)
                     with patch.dict('os.environ', bad_env, clear=True), \
                             patch('peekaplate_processing.cutout.subprocess.run') as runner:
                         with self.assertRaises(ExtractionError):
-                            automatic_mask(photo, model=DISH_MODEL)
+                            automatic_mask(photo, model=DISH_MODEL, allow_eval_isnet=True)
                         runner.assert_not_called()
 
-                # Opt-in with recognized eval env + pre-provisioned verified checkpoint: selects ISNet hybrid
+                # Opt-in with recognized eval env + pre-provisioned verified checkpoint:
+                # captured default (allow_eval_isnet=False) STILL stays on u2netp;
+                # explicit non-captured evaluation (allow_eval_isnet=True) selects ISNet hybrid.
                 eval_env = {
                     EXPERIMENTAL_ISNET_ENV: '1',
                     'EXTRACTION_ENVIRONMENT': 'evaluation',
@@ -136,9 +140,16 @@ class AutomaticMaskTests(unittest.TestCase):
                 }
                 with patch.dict('os.environ', eval_env, clear=True), \
                         patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                    _, opt_in_meta = automatic_mask(photo)
+                    _, captured_default_meta = automatic_mask(photo)
+                    self.assertEqual(captured_default_meta['model'], ICON_MODEL)
+                    _, opt_in_meta = automatic_mask(photo, allow_eval_isnet=True)
                     # Explicit icon model stays pinned to u2netp even when opt-in is enabled
                     _, icon_meta = automatic_mask(photo, timeout=20, model=ICON_MODEL, refine=False)
+                with patch.dict('os.environ', eval_env, clear=True), \
+                        patch('peekaplate_processing.cutout.subprocess.run') as runner:
+                    with self.assertRaises(ExtractionError):
+                        automatic_mask(photo, model=DISH_MODEL)
+                    runner.assert_not_called()
 
                 # Opt-in flag in production or staging (EXTRACTION_ENVIRONMENT or APP_ENV): stays on u2netp
                 for blocked_env in (
@@ -149,12 +160,12 @@ class AutomaticMaskTests(unittest.TestCase):
                 ):
                     with patch.dict('os.environ', blocked_env, clear=True), \
                             patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                        _, blocked_meta = automatic_mask(photo)
+                        _, blocked_meta = automatic_mask(photo, allow_eval_isnet=True)
                         self.assertEqual(blocked_meta['model'], ICON_MODEL)
                     with patch.dict('os.environ', blocked_env, clear=True), \
                             patch('peekaplate_processing.cutout.subprocess.run') as runner:
                         with self.assertRaises(ExtractionError):
-                            automatic_mask(photo, model=DISH_MODEL)
+                            automatic_mask(photo, model=DISH_MODEL, allow_eval_isnet=True)
                         runner.assert_not_called()
 
         self.assertEqual(default_meta['model'], ICON_MODEL)
@@ -164,15 +175,19 @@ class AutomaticMaskTests(unittest.TestCase):
         self.assertNotIn('--refine', commands[1])
         self.assertEqual(commands[1][commands[1].index('--model') + 1], ICON_MODEL)
 
+        # commands[5] is captured_default_meta (allow_eval_isnet=False in eval_env -> u2netp)
+        self.assertNotIn('--refine', commands[5])
+        self.assertEqual(commands[5][commands[5].index('--model') + 1], ICON_MODEL)
+
         self.assertEqual(opt_in_meta['model'], DISH_MODEL)
-        self.assertIn('--refine', commands[5])
-        self.assertEqual(commands[5][commands[5].index('--model') + 1], DISH_MODEL)
+        self.assertIn('--refine', commands[6])
+        self.assertEqual(commands[6][commands[6].index('--model') + 1], DISH_MODEL)
 
         self.assertEqual(icon_meta['model'], ICON_MODEL)
-        self.assertNotIn('--refine', commands[6])
-        self.assertEqual(commands[6][commands[6].index('--model') + 1], ICON_MODEL)
+        self.assertNotIn('--refine', commands[7])
+        self.assertEqual(commands[7][commands[7].index('--model') + 1], ICON_MODEL)
 
-        for cmd in commands[7:]:
+        for cmd in commands[8:]:
             self.assertNotIn('--refine', cmd)
             self.assertEqual(cmd[cmd.index('--model') + 1], ICON_MODEL)
 
@@ -205,7 +220,7 @@ class AutomaticMaskTests(unittest.TestCase):
                         with patch.dict('os.environ', env, clear=True), \
                                 patch('peekaplate_processing.cutout.subprocess.run') as runner:
                             with self.assertRaises(ExtractionError):
-                                automatic_mask(photo, model=DISH_MODEL)
+                                automatic_mask(photo, model=DISH_MODEL, allow_eval_isnet=True)
                             runner.assert_not_called()
                         with tempfile.TemporaryDirectory() as work_tmp, \
                                 patch.dict('os.environ', env, clear=True):
@@ -213,6 +228,139 @@ class AutomaticMaskTests(unittest.TestCase):
                                 worker(work_tmp, model=DISH_MODEL, refine=True)
                             with self.assertRaises(ValueError):
                                 _main(['--model', DISH_MODEL, work_tmp])
+
+    def test_symlinked_isnet_checkpoint_is_rejected_and_fails_closed(self):
+        commands = []
+
+        def fake_run(command, **kwargs):
+            commands.append(list(command))
+            root = Path(command[-1])
+            with Image.new('L', (40, 30), 255) as mask:
+                mask.paste(0, (0, 0, 40, 10))
+                mask.save(root / 'mask.png')
+            (root / 'model.json').write_text(json.dumps({'model': command[command.index('--model') + 1]}))
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as tmp, Image.new('RGB', (40, 30), 'orange') as photo:
+            tmp_path = Path(tmp)
+            real_target = tmp_path / 'real-isnet.onnx'
+            payload = b'verified-isnet-onnx-target'
+            real_target.write_bytes(payload)
+            verified_sha = hashlib.sha256(payload).hexdigest()
+
+            symlink_home = tmp_path / 'u2net-home'
+            symlink_home.mkdir()
+            (symlink_home / f'{DISH_MODEL}.onnx').symlink_to(real_target)
+
+            eval_env = {
+                EXPERIMENTAL_ISNET_ENV: '1',
+                'EXTRACTION_ENVIRONMENT': 'evaluation',
+                'U2NET_HOME': str(symlink_home),
+            }
+            with patch.dict('os.environ', eval_env, clear=True), \
+                    patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', verified_sha):
+                self.assertFalse(experimental_isnet_enabled())
+                self.assertIsNone(_read_verified_preprovisioned_isnet_bytes())
+
+                with patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                    _, meta = automatic_mask(photo, allow_eval_isnet=True)
+                self.assertEqual(meta['model'], ICON_MODEL)
+                self.assertEqual(commands[0][commands[0].index('--model') + 1], ICON_MODEL)
+
+                with patch('peekaplate_processing.cutout.subprocess.run') as runner:
+                    with self.assertRaises(ExtractionError):
+                        automatic_mask(photo, model=DISH_MODEL, allow_eval_isnet=True)
+                    runner.assert_not_called()
+
+                work_dir = tmp_path / 'work'
+                work_dir.mkdir()
+                photo.save(work_dir / 'input.png')
+                with patch('onnxruntime.InferenceSession') as ort_session, \
+                        patch('rembg.sessions.dis_general_use.DisSession.download_models') as dl_models:
+                    with self.assertRaises(ValueError):
+                        worker(str(work_dir), model=DISH_MODEL, refine=False)
+                    ort_session.assert_not_called()
+                    dl_models.assert_not_called()
+
+    def test_isnet_worker_loads_verified_in_memory_bytes_without_toctou_or_download(self):
+        verified_bytes = b'verified-offline-isnet-bytes'
+        verified_sha = hashlib.sha256(verified_bytes).hexdigest()
+        raw_mask = Image.new('L', (64, 48), 0)
+        raw_mask.paste(255, (16, 12, 48, 36))
+
+        # Case A: checkpoint is removed or overwritten on disk AFTER reading/verification
+        # and BEFORE InferenceSession construction -> session loads the verified in-memory
+        # bytes and never calls rembg.new_session or DisSession.download_models.
+        for mutation in ('unlink', 'tamper'):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                Image.new('RGB', (64, 48), (180, 140, 100)).save(root / 'input.png')
+                ckpt = root / f'{DISH_MODEL}.onnx'
+                ckpt.write_bytes(verified_bytes)
+                eval_env = {
+                    EXPERIMENTAL_ISNET_ENV: '1',
+                    'EXTRACTION_ENVIRONMENT': 'evaluation',
+                    'U2NET_HOME': str(root),
+                }
+                captured_ort_inputs = []
+
+                def fake_ort_session(path_or_bytes, sess_options=None, providers=None):
+                    captured_ort_inputs.append((path_or_bytes, providers))
+                    return object()
+
+                def read_then_mutate(env=None):
+                    data = _read_verified_preprovisioned_isnet_bytes(env)
+                    if mutation == 'unlink':
+                        ckpt.unlink()
+                    else:
+                        ckpt.write_bytes(b'tampered-replacement-bytes')
+                    return data
+
+                with patch.dict('os.environ', eval_env, clear=True), \
+                        patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', verified_sha), \
+                        patch('peekaplate_processing.cutout._read_verified_preprovisioned_isnet_bytes', side_effect=read_then_mutate), \
+                        patch('onnxruntime.InferenceSession', side_effect=fake_ort_session), \
+                        patch('rembg.new_session', side_effect=AssertionError('rembg.new_session must not be called')), \
+                        patch('rembg.sessions.dis_general_use.DisSession.download_models', side_effect=AssertionError('download_models must not be called')), \
+                        patch('rembg.remove', side_effect=lambda src, session=None, only_mask=True: raw_mask.copy()) as remove_mock:
+                    worker(str(root), model=DISH_MODEL, refine=False)
+
+                self.assertEqual(len(captured_ort_inputs), 1)
+                loaded_payload, loaded_providers = captured_ort_inputs[0]
+                self.assertIsInstance(loaded_payload, bytes)
+                self.assertEqual(loaded_payload, verified_bytes)
+                self.assertEqual(loaded_providers, ['CPUExecutionProvider'])
+                used_session = remove_mock.call_args.kwargs['session']
+                with self.assertRaises(RuntimeError):
+                    used_session.download_models()
+
+        # Case B: checkpoint is deleted or tampered BEFORE worker reads it -> fails closed
+        # without calling InferenceSession, rembg.new_session, or download_models.
+        for mutation in ('unlink', 'tamper'):
+            with self.subTest(pre_worker_mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                Image.new('RGB', (64, 48), (180, 140, 100)).save(root / 'input.png')
+                ckpt = root / f'{DISH_MODEL}.onnx'
+                ckpt.write_bytes(verified_bytes)
+                if mutation == 'unlink':
+                    ckpt.unlink()
+                else:
+                    ckpt.write_bytes(b'tampered-before-worker')
+                eval_env = {
+                    EXPERIMENTAL_ISNET_ENV: '1',
+                    'EXTRACTION_ENVIRONMENT': 'evaluation',
+                    'U2NET_HOME': str(root),
+                }
+                with patch.dict('os.environ', eval_env, clear=True), \
+                        patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', verified_sha), \
+                        patch('onnxruntime.InferenceSession') as ort_session, \
+                        patch('rembg.new_session') as new_sess, \
+                        patch('rembg.sessions.dis_general_use.DisSession.download_models') as dl_models:
+                    with self.assertRaises(ValueError):
+                        worker(str(root), model=DISH_MODEL, refine=False)
+                    ort_session.assert_not_called()
+                    new_sess.assert_not_called()
+                    dl_models.assert_not_called()
 
 
 class HybridRefinementTests(unittest.TestCase):
@@ -332,10 +480,6 @@ class HybridRefinementTests(unittest.TestCase):
             raw_mask = Image.new('L', (64, 48), 0)
             raw_mask.paste(255, (16, 12, 48, 36))
 
-            fake_rembg = SimpleNamespace(
-                new_session=lambda model, providers=None: object(),
-                remove=lambda source, session=None, only_mask=True: raw_mask.copy(),
-            )
             eval_env = {
                 EXPERIMENTAL_ISNET_ENV: '1',
                 'EXTRACTION_ENVIRONMENT': 'evaluation',
@@ -343,9 +487,14 @@ class HybridRefinementTests(unittest.TestCase):
             }
             with patch.dict('os.environ', eval_env, clear=True), \
                     patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', fake_sha), \
-                    patch.dict('sys.modules', {'rembg': fake_rembg}), \
+                    patch('onnxruntime.InferenceSession', return_value=object()) as ort_session, \
+                    patch('rembg.new_session', side_effect=AssertionError('rembg.new_session must not be called')), \
+                    patch('rembg.sessions.dis_general_use.DisSession.download_models', side_effect=AssertionError('download_models must not be called')), \
+                    patch('rembg.remove', side_effect=lambda source, session=None, only_mask=True: raw_mask.copy()), \
                     patch('peekaplate_processing.cutout.refine_dish_mask', side_effect=RuntimeError('cv2 error')):
                 worker(str(root), model=DISH_MODEL, refine=True)
+            ort_session.assert_called_once()
+            self.assertEqual(ort_session.call_args.args[0], b'fake-onnx-weights')
 
             meta = json.loads((root / 'model.json').read_text())
             self.assertEqual(meta['model'], DISH_MODEL)
@@ -357,7 +506,10 @@ class HybridRefinementTests(unittest.TestCase):
             # And when refinement succeeds, metadata records the refinement version
             with patch.dict('os.environ', eval_env, clear=True), \
                     patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', fake_sha), \
-                    patch.dict('sys.modules', {'rembg': fake_rembg}), \
+                    patch('onnxruntime.InferenceSession', return_value=object()), \
+                    patch('rembg.new_session', side_effect=AssertionError('rembg.new_session must not be called')), \
+                    patch('rembg.sessions.dis_general_use.DisSession.download_models', side_effect=AssertionError('download_models must not be called')), \
+                    patch('rembg.remove', side_effect=lambda source, session=None, only_mask=True: raw_mask.copy()), \
                     patch('peekaplate_processing.cutout.refine_dish_mask', return_value=np.asarray(raw_mask)):
                 worker(str(root), model=DISH_MODEL, refine=True)
 
@@ -488,7 +640,7 @@ class HybridRefinementTests(unittest.TestCase):
             with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': tmp}, clear=True), \
                     patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', sha), \
                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
+                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True, allow_eval_isnet=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             full_arr = np.asarray(full_mask)
             self.assertEqual(full_mask.size, (320, 240))
@@ -546,7 +698,7 @@ class HybridRefinementTests(unittest.TestCase):
             with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': tmp}, clear=True), \
                     patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', sha), \
                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
+                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True, allow_eval_isnet=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             full_arr = np.asarray(full_mask)
             self.assertEqual(full_mask.size, (2048, 1536))
@@ -579,7 +731,7 @@ class HybridRefinementTests(unittest.TestCase):
             with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': tmp}, clear=True), \
                     patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', sha), \
                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
+                mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True, allow_eval_isnet=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
             self.assertEqual(_border_contact_edges(full_mask), set())
             self.assertLess(int(np.asarray(full_mask)[:, -1].max()), 32)

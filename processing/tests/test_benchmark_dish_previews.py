@@ -6,7 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -108,6 +108,7 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         include_relief=True,
         overlap=True,
         serial_lock=False,
+        env=None,
     ):
         input_list = inputs if inputs is not None else [self.photo, self.photo2]
         photo_args = [str(p) for p in input_list]
@@ -123,8 +124,17 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         barrier = threading.Barrier(2) if use_barrier else None
         lock = threading.Lock() if serial_lock else None
         hold_seconds = 0.015 if (use_barrier or serial_lock) else 0.0
+        caller_env = (
+            {
+                "EXTRACTION_ENVIRONMENT": "evaluation",
+                EXPERIMENTAL_ISNET_ENV: "1",
+            }
+            if env is None
+            else dict(env)
+        )
         stdout = io.StringIO()
-        with patch.dict(os.environ, {}, clear=False), \
+        stderr = io.StringIO()
+        with patch.dict(os.environ, caller_env, clear=True), \
                 patch.object(benchmark_dish_previews, "_read_cgroup_metrics", return_value=cgroup_metrics), \
                 patch.object(
                     benchmark_dish_previews,
@@ -135,12 +145,17 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
                         hold_seconds=hold_seconds,
                         lock=lock,
                     ),
-                ), \
-                redirect_stdout(stdout):
+                ) as ingest_mock, \
+                redirect_stdout(stdout), \
+                redirect_stderr(stderr):
             code = benchmark_dish_previews.main(
                 ["--run-label", "test", "--output-dir", str(self.out_dir), *extra_args, *photo_args]
             )
+            env_after = dict(os.environ)
         summary = json.loads((self.out_dir / "test-summary.json").read_text(encoding="utf-8"))
+        self._last_stderr = stderr.getvalue()
+        self._last_env_after = env_after
+        self._last_ingest_mock = ingest_mock
         return code, summary
 
     def test_passes_when_limits_oom_and_previews_all_match(self):
@@ -163,6 +178,48 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertEqual(summary["jobs"][0]["input_sha256"], summary["inputs"][0]["sha256"])
         self.assertEqual(summary["jobs"][1]["input_sha256"], summary["inputs"][1]["sha256"])
         self.assertEqual(summary["env"][EXPERIMENTAL_ISNET_ENV], "1")
+        self.assertEqual(summary["env"]["EXTRACTION_ENVIRONMENT"], "evaluation")
+        self.assertEqual(self._last_ingest_mock.call_count, 2)
+        for call in self._last_ingest_mock.call_args_list:
+            self.assertIs(call.kwargs.get("allow_eval_isnet"), True)
+
+    def test_requires_caller_provided_eval_env_and_opt_in_without_manufacturing_them(self):
+        missing_cases = [
+            ("both_missing", {}),
+            ("missing_env_marker", {EXPERIMENTAL_ISNET_ENV: "1"}),
+            ("missing_opt_in", {"EXTRACTION_ENVIRONMENT": "evaluation"}),
+            ("production_env", {"EXTRACTION_ENVIRONMENT": "production", EXPERIMENTAL_ISNET_ENV: "1"}),
+            (
+                "conflicting_app_env",
+                {
+                    "EXTRACTION_ENVIRONMENT": "evaluation",
+                    "APP_ENV": "staging",
+                    EXPERIMENTAL_ISNET_ENV: "1",
+                },
+            ),
+        ]
+        for label, bad_env in missing_cases:
+            for extra_args in ((), ("--allow-unconstrained",)):
+                with self.subTest(case=label, extra_args=extra_args):
+                    code, summary = self._run_main(_valid_cgroup(), extra_args=extra_args, env=bad_env)
+                    self.assertEqual(code, 1)
+                    self.assertFalse(summary["passed"])
+                    self.assertFalse(summary["diagnostic_passed"])
+                    self.assertIn("Missing required caller-provided evaluation configuration", summary["error"])
+                    self.assertIn("Missing required caller-provided evaluation configuration", self._last_stderr)
+                    self._last_ingest_mock.assert_not_called()
+                    # Harness must never manufacture env markers or opt-in flags in any mode
+                    self.assertEqual(self._last_env_after, bad_env)
+
+        # Explicit APP_ENV=benchmark + opt-in succeeds
+        code_ok, summary_ok = self._run_main(
+            _valid_cgroup(),
+            env={"APP_ENV": "benchmark", EXPERIMENTAL_ISNET_ENV: "1"},
+        )
+        self.assertEqual(code_ok, 0)
+        self.assertTrue(summary_ok["passed"])
+        self.assertIsNone(summary_ok["env"]["EXTRACTION_ENVIRONMENT"])
+        self.assertEqual(summary_ok["env"]["APP_ENV"], "benchmark")
 
     def test_fails_closed_when_container_limits_do_not_match(self):
         cases = [
@@ -418,6 +475,94 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertEqual(summary["qualifying_checks"]["overlap_seconds"], 0.0)
         self.assertFalse(summary["qualifying_checks"]["concurrent_overlap_observed"])
         self.assertFalse(summary["qualifying_checks"]["passed"])
+
+    def test_overlap_requires_two_distinct_simultaneous_digests_and_rejects_bool_and_zero_rounding(self):
+        # Astra 3-job regression: duplicate digest A overlaps itself [0,2] & [1,3],
+        # while distinct digest B runs serially [4,5] -> zero distinct-digest overlap, fails qualification.
+        three_job_dup_overlap = [
+            {
+                "input_sha256": "digest-A",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 0.0,
+                "finished_at_monotonic": 2.0,
+            },
+            {
+                "input_sha256": "digest-A",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 1.0,
+                "finished_at_monotonic": 3.0,
+            },
+            {
+                "input_sha256": "digest-B",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 4.0,
+                "finished_at_monotonic": 5.0,
+            },
+        ]
+        dup_checks = benchmark_dish_previews.evaluate_qualifying_checks(
+            3, 2, depth_enabled=True, results=three_job_dup_overlap
+        )
+        self.assertTrue(dup_checks["min_distinct_inputs_ok"])
+        self.assertEqual(dup_checks["overlap_seconds"], 0.0)
+        self.assertFalse(dup_checks["concurrent_overlap_observed"])
+        self.assertFalse(dup_checks["passed"])
+
+        # When digest B genuinely overlaps active digest A on [1.5, 2.5], overlap is 1.0s and passes.
+        three_job_distinct_overlap = [
+            *three_job_dup_overlap[:2],
+            {
+                "input_sha256": "digest-B",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 1.5,
+                "finished_at_monotonic": 2.5,
+            },
+        ]
+        distinct_checks = benchmark_dish_previews.evaluate_qualifying_checks(
+            3, 2, depth_enabled=True, results=three_job_distinct_overlap
+        )
+        self.assertEqual(distinct_checks["overlap_seconds"], 1.0)
+        self.assertTrue(distinct_checks["concurrent_overlap_observed"])
+        self.assertTrue(distinct_checks["passed"])
+
+        # Boolean timestamps (True/False are subclasses of int in Python) must be rejected.
+        bool_timestamp_jobs = [
+            {
+                "input_sha256": "digest-A",
+                "started_at_monotonic": False,
+                "finished_at_monotonic": True,
+            },
+            {
+                "input_sha256": "digest-B",
+                "started_at_monotonic": False,
+                "finished_at_monotonic": True,
+            },
+        ]
+        self.assertEqual(
+            benchmark_dish_previews.compute_job_overlap(bool_timestamp_jobs),
+            (0.0, False),
+        )
+
+        # Sub-microsecond overlap (> 0) must never report overlap_seconds == 0.0 with True.
+        sub_us_jobs = [
+            {
+                "input_sha256": "digest-A",
+                "started_at_monotonic": 10.0,
+                "finished_at_monotonic": 10.0 + 2e-7,
+            },
+            {
+                "input_sha256": "digest-B",
+                "started_at_monotonic": 10.0 + 1e-7,
+                "finished_at_monotonic": 10.0 + 3e-7,
+            },
+        ]
+        overlap_s, observed = benchmark_dish_previews.compute_job_overlap(sub_us_jobs)
+        self.assertTrue(observed)
+        self.assertGreater(overlap_s, 0.0)
+        self.assertEqual(overlap_s, 1e-6)
 
 
 if __name__ == "__main__":

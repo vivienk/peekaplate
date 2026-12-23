@@ -11,13 +11,20 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 import uuid
 
-from peekaplate_processing.cutout import DISH_MODEL, EXPERIMENTAL_ISNET_ENV, REFINEMENT_VERSION
+from peekaplate_processing.cutout import (
+    DISH_MODEL,
+    EXPERIMENTAL_ISNET_ENV,
+    REFINEMENT_VERSION,
+    _is_evaluation_env,
+)
 from peekaplate_processing.portion_ingestion import ingest_dish_photo
 
 EXPECTED_CPU_MAX = "50000 100000"
@@ -113,6 +120,7 @@ def _run_one(
             expected_sha256=input_sha256,
             normalize_angle=use_depth,
             use_original_angle=use_depth,
+            allow_eval_isnet=True,
         )
     except Exception as exc:  # pragma: no cover - diagnostic capture
         error_message = f"{type(exc).__name__}: {exc}"
@@ -209,33 +217,69 @@ def evaluate_container_checks(cgroup_after: dict, *, allow_unconstrained: bool =
     return limit_checks, oom_checks
 
 
+def _is_valid_timestamp(value: object) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+    )
+
+
+def _validate_eval_environment(env: dict[str, str] | None = None) -> tuple[bool, str | None]:
+    """Require explicit caller-provided evaluation environment marker and ISNet opt-in."""
+    environ = os.environ if env is None else env
+    eval_env_ok = _is_evaluation_env(environ)
+    opt_in_ok = environ.get(EXPERIMENTAL_ISNET_ENV, "").strip().lower() in {"1", "true", "yes"}
+    if eval_env_ok and opt_in_ok:
+        return True, None
+    missing: list[str] = []
+    if not eval_env_ok:
+        missing.append(
+            "a recognized evaluation environment marker "
+            "(EXTRACTION_ENVIRONMENT or APP_ENV in {eval, evaluation, benchmark} "
+            "with no conflicting non-evaluation value)"
+        )
+    if not opt_in_ok:
+        missing.append(f"explicit opt-in ({EXPERIMENTAL_ISNET_ENV}=1)")
+    return False, "Missing required caller-provided evaluation configuration: " + " and ".join(missing) + "."
+
+
 def compute_job_overlap(results: list[dict]) -> tuple[float, bool]:
-    """Compute total wall-clock seconds where >=2 jobs ran concurrently."""
-    events: list[tuple[float, int]] = []
+    """Compute total wall-clock seconds where >=2 distinct input digests ran concurrently."""
+    events: list[tuple[float, int, str]] = []
     for item in results:
+        digest = item.get("input_sha256")
         start = item.get("started_at_monotonic")
         finish = item.get("finished_at_monotonic")
         if (
-            isinstance(start, (int, float))
-            and isinstance(finish, (int, float))
+            isinstance(digest, str)
+            and digest
+            and _is_valid_timestamp(start)
+            and _is_valid_timestamp(finish)
             and finish > start
         ):
-            events.append((float(start), 1))
-            events.append((float(finish), -1))
+            events.append((float(start), 1, digest))
+            events.append((float(finish), -1, digest))
     if len(events) < 4:
         return 0.0, False
     # Process finishes (-1) before starts (+1) at equal timestamps so back-to-back
     # serial intervals [a, b] and [b, c] never qualify as overlapping.
-    events.sort(key=lambda pair: (pair[0], pair[1]))
-    active = 0
+    events.sort(key=lambda triple: (triple[0], triple[1]))
+    active_by_digest: dict[str, int] = {}
     prev_t: float | None = None
     overlap_seconds = 0.0
-    for timestamp, delta in events:
-        if prev_t is not None and active >= 2 and timestamp > prev_t:
+    for timestamp, delta, digest in events:
+        if prev_t is not None and len(active_by_digest) >= 2 and timestamp > prev_t:
             overlap_seconds += timestamp - prev_t
-        active += delta
+        updated = active_by_digest.get(digest, 0) + delta
+        if updated <= 0:
+            active_by_digest.pop(digest, None)
+        else:
+            active_by_digest[digest] = updated
         prev_t = timestamp
-    return round(overlap_seconds, 6), overlap_seconds > 0.0
+    if overlap_seconds > 0.0:
+        return max(round(overlap_seconds, 6), 1e-6), True
+    return 0.0, False
 
 
 def evaluate_qualifying_checks(
@@ -305,13 +349,6 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
 
-    os.environ[EXPERIMENTAL_ISNET_ENV] = "1"
-    if (
-        not os.environ.get("EXTRACTION_ENVIRONMENT", "").strip()
-        and not os.environ.get("APP_ENV", "").strip()
-    ):
-        os.environ["EXTRACTION_ENVIRONMENT"] = "evaluation"
-
     args.output_dir.mkdir(parents=True, exist_ok=True)
     artifacts_root = args.output_dir / "artifacts"
     artifacts_root.mkdir(parents=True, exist_ok=True)
@@ -328,6 +365,52 @@ def main(argv=None) -> int:
         }
         for idx, path in enumerate(args.inputs)
     ]
+
+    eval_config_ok, eval_config_error = _validate_eval_environment()
+    if not eval_config_ok:
+        print(eval_config_error, file=sys.stderr)
+        cgroup_after = _read_cgroup_metrics()
+        limit_checks, oom_checks = evaluate_container_checks(
+            cgroup_after, allow_unconstrained=args.allow_unconstrained
+        )
+        qualifying_checks = evaluate_qualifying_checks(
+            len(args.inputs),
+            workers,
+            depth_enabled=use_depth,
+            results=[],
+            input_digests=[item["sha256"] for item in input_records],
+            allow_unconstrained=args.allow_unconstrained,
+        )
+        summary = {
+            "run_label": args.run_label,
+            "diagnostic_run": bool(args.allow_unconstrained),
+            "concurrency": workers,
+            "depth_enabled": use_depth,
+            "total_wall_seconds": 0.0,
+            "all_ready": False,
+            "error": eval_config_error,
+            "inputs": input_records,
+            "limit_checks": limit_checks,
+            "oom_checks": oom_checks,
+            "qualifying_checks": qualifying_checks,
+            "diagnostic_passed": False,
+            "passed": False,
+            "env": {
+                "U2NET_HOME": os.environ.get("U2NET_HOME"),
+                "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
+                "PORTION_DEPTH_MODEL": os.environ.get("PORTION_DEPTH_MODEL"),
+                EXPERIMENTAL_ISNET_ENV: os.environ.get(EXPERIMENTAL_ISNET_ENV),
+                "EXTRACTION_ENVIRONMENT": os.environ.get("EXTRACTION_ENVIRONMENT"),
+                "APP_ENV": os.environ.get("APP_ENV"),
+            },
+            "cgroup_before": cgroup_before,
+            "cgroup_after": cgroup_after,
+            "jobs": [],
+        }
+        summary_path = args.output_dir / f"{args.run_label}-summary.json"
+        summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(summary, indent=2))
+        return 1
 
     started = time.perf_counter()
     if workers < 1 or not args.inputs:

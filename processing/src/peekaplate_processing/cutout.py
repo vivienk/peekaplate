@@ -2,11 +2,13 @@
 
 Inference runs in a disposable subprocess so hangs cannot occupy API workers forever.
 Cutouts default to the lightweight ``u2netp`` path. Experimental ``isnet-general-use``
-with guarded plate-preservation refinement requires explicit evaluation opt-in
-(``PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1``), an explicitly recognized evaluation
-environment (``EXTRACTION_ENVIRONMENT`` / ``APP_ENV`` in ``{eval, evaluation, benchmark}``),
-and a pre-provisioned SHA-256-verified checkpoint in ``U2NET_HOME``; default,
-production, and captured-dish paths stay on ``u2netp``.
+with guarded plate-preservation refinement requires explicit non-captured evaluation
+caller opt-in (``allow_eval_isnet=True``), ``PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1``,
+an explicitly recognized evaluation environment (``EXTRACTION_ENVIRONMENT`` / ``APP_ENV``
+in ``{eval, evaluation, benchmark}``), and a pre-provisioned non-symlink regular file
+checkpoint in ``U2NET_HOME`` verified in memory by SHA-256 and loaded via an offline-only
+ONNX Runtime session (never calling ``rembg``'s downloader). Default, production, and
+captured-dish paths stay pinned on ``u2netp``.
 Ingredient icons explicitly pin ``u2netp`` with ``refine=False``.
 U2NET_HOME may point to a pre-provisioned cache; rembg downloads public u2netp weights on first use.
 """
@@ -15,6 +17,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -44,22 +47,94 @@ def _is_evaluation_env(env=None):
     return bool(values) and all(value in EVALUATION_ENVIRONMENTS for value in values)
 
 
-def _verified_preprovisioned_isnet_path(env=None):
+def _candidate_isnet_path(env=None):
     environ = os.environ if env is None else env
     u2net_home = environ.get('U2NET_HOME', '')
     if not u2net_home.strip():
         return None
-    candidate = Path(os.path.expanduser(u2net_home)) / f'{DISH_MODEL}.onnx'
-    if not candidate.is_file():
+    return Path(os.path.expanduser(u2net_home)) / f'{DISH_MODEL}.onnx'
+
+
+def _open_non_symlink_regular_file(path: Path):
+    if path.is_symlink():
+        return None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, 'O_NOFOLLOW', 0)
+        | getattr(os, 'O_NONBLOCK', 0)
+    )
+    try:
+        fd = os.open(os.fspath(path), flags)
+    except OSError:
         return None
     try:
-        with candidate.open('rb') as handle:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, 'rb')
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _read_verified_preprovisioned_isnet_bytes(env=None):
+    candidate = _candidate_isnet_path(env)
+    if candidate is None:
+        return None
+    handle = _open_non_symlink_regular_file(candidate)
+    if handle is None:
+        return None
+    try:
+        with handle:
+            model_bytes = handle.read()
+    except OSError:
+        return None
+    if hashlib.sha256(model_bytes).hexdigest() != DISH_MODEL_SHA256:
+        return None
+    return model_bytes
+
+
+def _verified_preprovisioned_isnet_path(env=None):
+    candidate = _candidate_isnet_path(env)
+    if candidate is None:
+        return None
+    handle = _open_non_symlink_regular_file(candidate)
+    if handle is None:
+        return None
+    try:
+        with handle:
             digest = hashlib.file_digest(handle, 'sha256').hexdigest()
     except OSError:
         return None
     if digest != DISH_MODEL_SHA256:
         return None
     return candidate
+
+
+def _create_verified_isnet_session(model_bytes, *, providers=('CPUExecutionProvider',)):
+    import onnxruntime as ort
+    from rembg.sessions.dis_general_use import DisSession
+
+    class _OfflineVerifiedDisSession(DisSession):
+        def __init__(self, verified_bytes, sess_opts, session_providers):
+            self.model_name = DISH_MODEL
+            self.inner_session = ort.InferenceSession(
+                verified_bytes,
+                sess_options=sess_opts,
+                providers=list(session_providers),
+            )
+
+        @classmethod
+        def download_models(cls, *args, **kwargs):
+            raise RuntimeError('Offline verified ISNet session never downloads models.')
+
+    sess_opts = ort.SessionOptions()
+    if 'OMP_NUM_THREADS' in os.environ:
+        threads = int(os.environ['OMP_NUM_THREADS'])
+        sess_opts.inter_op_num_threads = threads
+        sess_opts.intra_op_num_threads = threads
+    return _OfflineVerifiedDisSession(model_bytes, sess_opts, providers)
 
 
 def experimental_isnet_enabled(env=None):
@@ -71,8 +146,8 @@ def experimental_isnet_enabled(env=None):
     return _verified_preprovisioned_isnet_path(environ) is not None
 
 
-def default_dish_cutout_config(env=None):
-    if experimental_isnet_enabled(env):
+def default_dish_cutout_config(env=None, *, allow_eval_isnet=False):
+    if allow_eval_isnet and experimental_isnet_enabled(env):
         return DISH_MODEL, True
     return ICON_MODEL, False
 
@@ -639,16 +714,25 @@ def _preserve_border_contact_after_resize(source_mask, resized_mask, required_ed
     return Image.fromarray(out_arr, mode='L')
 
 
-def automatic_mask(image, *, timeout=180, model=None, refine=None, preserve_border_contacts=None):
+def automatic_mask(
+    image,
+    *,
+    timeout=180,
+    model=None,
+    refine=None,
+    preserve_border_contacts=None,
+    allow_eval_isnet=False,
+):
     explicit_model = model is not None
     if model is None:
-        model, default_refine = default_dish_cutout_config()
+        model, default_refine = default_dish_cutout_config(allow_eval_isnet=bool(allow_eval_isnet))
     else:
         if model not in SUPPORTED_MODELS:
             raise ExtractionError('Unsupported automatic cutout model.')
-        if model == DISH_MODEL and not experimental_isnet_enabled():
+        if model == DISH_MODEL and (not allow_eval_isnet or not experimental_isnet_enabled()):
             raise ExtractionError(
-                'Experimental ISNet cutout requires an explicitly recognized evaluation environment, '
+                'Experimental ISNet cutout requires explicit non-captured evaluation opt-in '
+                '(allow_eval_isnet=True), an explicitly recognized evaluation environment, '
                 f'{EXPERIMENTAL_ISNET_ENV}=1, and a pre-provisioned verified checkpoint in U2NET_HOME.'
             )
         default_refine = model == DISH_MODEL
@@ -747,20 +831,27 @@ def automatic_mask(image, *, timeout=180, model=None, refine=None, preserve_bord
 
 
 def _download_model_path(model):
-    if model == DISH_MODEL:
-        from rembg.sessions.dis_general_use import DisSession
-        return Path(DisSession.download_models())
     if model == ICON_MODEL:
         from rembg.sessions.u2netp import U2netpSession
         return Path(U2netpSession.download_models())
-    raise ValueError(f'Unsupported cutout model: {model}')
+    raise ValueError(f'Unsupported cutout model for runtime download: {model}')
 
 
 def worker(directory, *, model=ICON_MODEL, refine=False):
     if model not in SUPPORTED_MODELS:
         raise ValueError(f'Unsupported cutout model: {model}')
+    model_bytes = None
     if model == DISH_MODEL:
-        if not experimental_isnet_enabled():
+        if not (
+            _is_evaluation_env()
+            and os.environ.get(EXPERIMENTAL_ISNET_ENV, '').strip().lower() in {'1', 'true', 'yes'}
+        ):
+            raise ValueError(
+                'Experimental ISNet cutout requires an explicitly recognized evaluation environment, '
+                f'{EXPERIMENTAL_ISNET_ENV}=1, and a pre-provisioned verified checkpoint in U2NET_HOME.'
+            )
+        model_bytes = _read_verified_preprovisioned_isnet_bytes()
+        if model_bytes is None:
             raise ValueError(
                 'Experimental ISNet cutout requires an explicitly recognized evaluation environment, '
                 f'{EXPERIMENTAL_ISNET_ENV}=1, and a pre-provisioned verified checkpoint in U2NET_HOME.'
@@ -768,10 +859,14 @@ def worker(directory, *, model=ICON_MODEL, refine=False):
         model_hash = DISH_MODEL_SHA256
     os.environ.setdefault('OMP_NUM_THREADS', '1')
     os.environ.setdefault('NUMBA_DISABLE_JIT', '1')
-    from rembg import new_session, remove
+    from rembg import remove
     root = Path(directory)
-    session = new_session(model, providers=['CPUExecutionProvider'])
-    if model != DISH_MODEL:
+    if model == DISH_MODEL:
+        session = _create_verified_isnet_session(model_bytes, providers=['CPUExecutionProvider'])
+        del model_bytes
+    else:
+        from rembg import new_session
+        session = new_session(model, providers=['CPUExecutionProvider'])
         model_path = _download_model_path(model)
         with model_path.open('rb') as handle:
             model_hash = hashlib.file_digest(handle, 'sha256').hexdigest()

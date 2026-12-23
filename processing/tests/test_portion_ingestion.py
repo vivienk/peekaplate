@@ -211,7 +211,7 @@ class PortionIngestionTests(unittest.TestCase):
         with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
                 patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
                 patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-            directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
+            directory, result = self.ingest(normalize_angle=True, use_original_angle=True, allow_eval_isnet=True)
         self.assertEqual(result['status'], 'fallback_retained')
         self.assertEqual(result['reason'], 'composition_subject_clipped')
         self.assertIsNone(result['portion'])
@@ -239,7 +239,7 @@ class PortionIngestionTests(unittest.TestCase):
         with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
                 patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
                 patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-            _, result = self.ingest(normalize_angle=True, use_original_angle=True)
+            _, result = self.ingest(normalize_angle=True, use_original_angle=True, allow_eval_isnet=True)
         self.assertEqual(result['status'], 'ready')
         self.assertIsNone(result['reason'])
         self.assertIsNotNone(result['portion'])
@@ -469,6 +469,7 @@ class PortionIngestionTests(unittest.TestCase):
                     capture_evidence='Synthetic single-pixel border clipping',
                     normalize_angle=True,
                     use_original_angle=True,
+                    allow_eval_isnet=True,
                 )
             self.assertEqual(result['status'], 'fallback_retained')
             self.assertEqual(result['reason'], 'composition_subject_clipped')
@@ -532,6 +533,52 @@ class PortionIngestionTests(unittest.TestCase):
                 self.assertEqual(result['status'], expected_status)
                 if expected_reason is not None:
                     self.assertEqual(result['reason'], expected_reason)
+
+    def test_captured_dish_upload_stays_on_u2netp_even_in_opted_in_evaluation_env(self):
+        photo_path = self.root / 'captured-opaque.png'
+        with Image.new('RGB', (120, 90), (200, 150, 100)) as photo:
+            photo.save(photo_path, format='PNG')
+
+        ckpt = self.root / 'isnet-general-use.onnx'
+        ckpt.write_bytes(b'verified-isnet-checkpoint')
+        ckpt_sha = digest(b'verified-isnet-checkpoint')
+        commands = []
+
+        def fake_worker(command, **kwargs):
+            commands.append(list(command))
+            root = Path(command[-1])
+            mask = Image.new('L', (120, 90), 0)
+            mask.paste(255, (25, 20, 95, 70))
+            mask.save(root / 'mask.png')
+            chosen_model = command[command.index('--model') + 1]
+            (root / 'model.json').write_text(json.dumps({
+                'engine': 'rembg-2.0.67',
+                'model': chosen_model,
+            }))
+            return SimpleNamespace(returncode=0)
+
+        eval_env = {
+            'EXTRACTION_ENVIRONMENT': 'evaluation',
+            'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1',
+            'PEEKAP_DISH_CUTOUT_MODEL': 'isnet-general-use',
+            'U2NET_HOME': str(self.root),
+        }
+        with patch.dict('os.environ', eval_env, clear=True), \
+                patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', ckpt_sha), \
+                patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker):
+            _, result = ingest_dish_photo(
+                input_path=photo_path,
+                output_root=self.root / 'out-captured-eval-env',
+                dish_id=DISH,
+                revision_id=REVISION,
+                capture_evidence='Captured restaurant dish photo',
+            )
+
+        self.assertEqual(result['status'], 'ready')
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][commands[0].index('--model') + 1], 'u2netp')
+        self.assertNotIn('--refine', commands[0])
+        self.assertEqual(result['provenance']['segmentation']['model'], 'u2netp')
 
 
 if __name__ == '__main__':
