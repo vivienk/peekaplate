@@ -6511,3 +6511,218 @@ test('Suggest removes replaced pending sources and preserves other support', asy
   await expect(allergens).toContainText('crustacean shellfish');
   await expect(allergens).not.toContainText('Suggested');
 });
+
+function lt08Job(id: string, status: MenuJob['status']): MenuJob {
+  return {
+    id,
+    source_type: 'pdf',
+    status,
+    attempt_count: 1,
+    max_attempts: 3,
+    error_code: null,
+    draft_count: 1,
+    created_at: '2026-11-15T00:00:00Z',
+    started_at: null,
+    finished_at: null,
+  };
+}
+
+function lt08Draft(jobId: string, candidateId: string, fields: Partial<DishDraft>): DishDraft {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    draft_id: id,
+    job_id: jobId,
+    candidate_id: candidateId,
+    origin: 'extracted',
+    draft_version: 1,
+    name: null,
+    category: null,
+    description: null,
+    price_amount: null,
+    price_currency: null,
+    ingredients: null,
+    source_text: 'Synthetic source',
+    review_warnings: [],
+    review_status: 'pending',
+    verification_status: 'verified',
+    review_corrections: null,
+    ...fields,
+  };
+}
+
+/** Holds the first `limit` review-session POSTs until released; later ones pass straight through. */
+async function holdReviewSessions(context: BrowserContext, page: Page, limit: number) {
+  const jobs: string[] = [];
+  const waiting: (() => void)[] = [];
+  page.on('request', (request) => {
+    const match = /\/menus\/jobs\/([^/]+)\/review-session$/.exec(new URL(request.url()).pathname);
+    if (match) jobs.push(match[1]!);
+  });
+  await context.route('**/menus/jobs/*/review-session', async (route) => {
+    if (waiting.length < limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    await route.fallback().catch(() => undefined);
+  });
+  return {
+    jobs,
+    held: () => waiting.length,
+    release: () => {
+      for (const resolve of waiting.splice(0)) resolve();
+      limit = 0;
+    },
+  };
+}
+
+test('LT-08: cold Overview shows saved corrections with no review session; Menu opens one per eligible job', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const secondJob = '22222222-3333-4444-8555-666666666666';
+  const failedJob = '33333333-4444-4555-8666-777777777777';
+  const job = lt08Job;
+  const extracted = (jobId: string, fields: Partial<DishDraft>) =>
+    lt08Draft(jobId, item.candidate.candidate_id, fields);
+  state.jobs[venue.venueId] = [
+    job(JOB, 'complete'),
+    job(secondJob, 'incomplete'),
+    job(failedJob, 'failed'),
+  ];
+  state.drafts[venue.venueId] = [
+    // Stored as extracted; the owner's saved Menu correction is sent alongside it.
+    extracted(JOB, {
+      name: 'EXTRACTED SOUP',
+      category: 'STARTERS',
+      price_amount: '7.00',
+      price_currency: 'USD',
+      review_corrections: {
+        name: 'Owner corrected soup',
+        category: 'Soups',
+        price_amount: '9.00',
+        price_currency: 'USD',
+      },
+    }),
+    extracted(secondJob, {
+      name: 'Plain bread',
+      category: 'Breads',
+      price_amount: '4.00',
+      price_currency: 'USD',
+    }),
+    // A rejected dish needs no review session, so its job is not opened.
+    extracted(failedJob, { name: 'Rejected salad', review_status: 'rejected' }),
+  ];
+  const sessionJobs: string[] = [];
+  page.on('request', (request) => {
+    const match = /\/menus\/jobs\/([^/]+)\/review-session$/.exec(new URL(request.url()).pathname);
+    if (match) sessionJobs.push(match[1]!);
+  });
+
+  // Any review session would stay open, so corrected values can only come from the drafts list.
+  state.delayReview = true;
+  await signIn(page, 'owner@example.test', false);
+  // Sign-in opens Restaurant Setup (details are missing), then Overview.
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  const corrected = page.getByRole('button', { name: 'Owner corrected soup', exact: true });
+  await expect(corrected).toBeVisible();
+  await expect(corrected).toContainText('Soups · $9.00');
+  await expect(page.getByRole('button', { name: 'EXTRACTED SOUP', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Plain bread', exact: true })).toContainText(
+    'Breads · $4.00',
+  );
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(sessionJobs).toEqual([]);
+
+  state.delayReview = false;
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  // Menu reads names from the opened sessions (the mock returns one session for every job).
+  await expect(
+    page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true }),
+  ).toHaveCount(2);
+  await page.waitForLoadState('networkidle');
+  // One session per complete/incomplete job with reviewable extracted dishes.
+  expect([...sessionJobs].sort()).toEqual([JOB, secondJob].sort());
+});
+
+test('LT-08: direct Menu entry sends one review session per eligible job while responses are held', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const secondJob = '22222222-3333-4444-8555-666666666666';
+  state.jobs[venue.venueId] = [lt08Job(JOB, 'complete'), lt08Job(secondJob, 'incomplete')];
+  state.drafts[venue.venueId] = [
+    lt08Draft(JOB, item.candidate.candidate_id, { name: 'Soup', price_amount: '7.00' }),
+    lt08Draft(secondJob, item.candidate.candidate_id, { name: 'Bread', price_amount: '4.00' }),
+  ];
+  const sessions = await holdReviewSessions(context, page, Number.POSITIVE_INFINITY);
+  await signIn(page, 'owner@example.test', false);
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Soup', exact: true })).toBeVisible();
+  expect(sessions.jobs).toEqual([]);
+  // Overview unmounts the menu workspace here, so Menu is a fresh, direct Menu load.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect.poll(() => sessions.held()).toBe(2);
+  // With the first responses still held, nothing may start a second batch.
+  await page.waitForTimeout(500);
+  expect([...sessions.jobs].sort()).toEqual([JOB, secondJob].sort());
+  sessions.release();
+  await expect(
+    page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true }),
+  ).toHaveCount(2);
+  await page.waitForLoadState('networkidle');
+  expect([...sessions.jobs].sort()).toEqual([JOB, secondJob].sort());
+});
+
+test('LT-08: leaving Menu stops queued review sessions and ignores late responses', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const ids = Array.from(
+    { length: 6 },
+    (_, index) => `44444444-5555-4666-8777-00000000000${index}`,
+  );
+  state.jobs[venue.venueId] = ids.map((id) => lt08Job(id, 'complete'));
+  state.drafts[venue.venueId] = ids.map((id, index) =>
+    lt08Draft(id, item.candidate.candidate_id, {
+      name: `Draft dish ${index + 1}`,
+      category: 'Mains',
+      price_amount: '5.00',
+      price_currency: 'USD',
+    }),
+  );
+  const sessions = await holdReviewSessions(context, page, 4);
+  await signIn(page, 'owner@example.test', false);
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  // Setup -> Menu keeps the workspace mounted; four lanes are held and two jobs are still queued.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect.poll(() => sessions.held()).toBe(4);
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  sessions.release();
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
+  // No queued job was dispatched after leaving Menu.
+  expect(sessions.jobs).toHaveLength(4);
+  // The late responses did not publish a Menu snapshot: Overview still reads the drafts.
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Draft dish 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: item.effective.name, exact: true })).toHaveCount(0);
+});

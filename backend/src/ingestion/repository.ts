@@ -86,6 +86,15 @@ export type DishDraftRow = {
   draft_version?: number;
   manual_fields?: unknown;
   verification_status?: 'not_verified' | 'verified';
+  /** Saved review corrections to the display fields; null when none. Set by listDishDrafts. */
+  review_corrections?: DishDraftDisplayCorrections | null;
+};
+
+export type DishDraftDisplayCorrections = {
+  name?: string | null;
+  category?: string | null;
+  price_amount?: string | null;
+  price_currency?: string | null;
 };
 
 export const DEFAULT_LEASE_TIMEOUT_MINUTES = 15;
@@ -603,12 +612,29 @@ export async function listDishDrafts(
   try {
     await client.query("SET LOCAL statement_timeout = '5s'");
     await client.query("SELECT set_config('app.tenant_id', $1, true);", [params.tenantId]);
+    // review_corrections: the owner's saved display corrections from the job's active review
+    // extraction (the same record Menu resolves), so Overview shows them without a review session.
+    // Like a Menu session, they count only while that review was opened on the job's current
+    // result: a completed retry leaves the old review active until Menu reopens it.
     const result = await client.query<DishDraftRow>(
-      `SELECT * FROM app_private.dish_drafts
-       WHERE tenant_id = $1 AND NOT preview_only
-         AND ($2::text IS NULL OR review_status = $2)
-         AND ($3::uuid IS NULL OR job_id = $3)
-       ORDER BY created_at DESC, draft_index ASC;`,
+      `SELECT d.*,
+         (SELECT jsonb_object_agg(field.key, field.value)
+            FROM app_private.menu_ingestion_jobs job
+            JOIN app_private.candidate_review_current review
+              ON review.tenant_id = job.tenant_id
+             AND review.extraction_id = job.active_review_extraction_id
+             AND review.candidate_id = d.candidate_id
+           CROSS JOIN LATERAL jsonb_each(review.corrected_fields) AS field
+           WHERE job.tenant_id = d.tenant_id AND job.id = d.job_id
+             AND job.result_storage_key IS NOT NULL
+             AND job.review_result_storage_key = job.result_storage_key
+             AND field.key IN ('name', 'category', 'price_amount', 'price_currency')
+         ) AS review_corrections
+       FROM app_private.dish_drafts d
+       WHERE d.tenant_id = $1 AND NOT d.preview_only
+         AND ($2::text IS NULL OR d.review_status = $2)
+         AND ($3::uuid IS NULL OR d.job_id = $3)
+       ORDER BY d.created_at DESC, d.draft_index ASC;`,
       [params.tenantId, params.reviewStatus ?? null, params.jobId ?? null],
     );
     if (!inTx) {

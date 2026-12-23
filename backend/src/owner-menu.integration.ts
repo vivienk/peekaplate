@@ -1310,6 +1310,52 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
         [venue, job.id, candidateId],
       )
     ).rows[0]!;
+    // LT-08: the drafts list carries the same saved display corrections as the Menu review session,
+    // so Overview can show them without opening a review session.
+    const listed = await app.request(
+      `https://test/venues/${venue}/drafts`,
+      { headers: { Authorization: 'Bearer synthetic' } },
+      env,
+    );
+    expect(listed.status).toBe(200);
+    const { drafts: listedDrafts } = (await listed.json()) as {
+      drafts: { id: string; job_id: string; review_corrections?: unknown }[];
+    };
+    const jobDrafts = listedDrafts.filter((draft) => draft.job_id === job.id);
+    expect(jobDrafts.find((draft) => draft.id === row.id)?.review_corrections).toEqual({
+      name: 'Owner verified fictional soup',
+      category: 'Soups',
+      price_amount: '9.00',
+    });
+    expect(
+      jobDrafts.filter((draft) => draft.id !== row.id).map((draft) => draft.review_corrections),
+    ).toEqual(jobDrafts.slice(1).map(() => null));
+    // A completed incomplete-extraction retry replaces the result while the active review still
+    // points at the old report. Until Menu reopens a session, Overview shows no old correction.
+    const correctedKey = (
+      await admin.query<{ result_storage_key: string }>(
+        'SELECT result_storage_key FROM app_private.menu_ingestion_jobs WHERE id=$1',
+        [job.id],
+      )
+    ).rows[0]!.result_storage_key;
+    await admin.query(
+      'UPDATE app_private.menu_ingestion_jobs SET result_storage_key=$2 WHERE id=$1',
+      [job.id, `reports/${venue}/${job.id}/attempts/${crypto.randomUUID()}/extraction.json`],
+    );
+    const afterRetry = await app.request(
+      `https://test/venues/${venue}/drafts`,
+      { headers: { Authorization: 'Bearer synthetic' } },
+      env,
+    );
+    expect(afterRetry.status).toBe(200);
+    const retried = (
+      (await afterRetry.json()) as { drafts: { id: string; review_corrections?: unknown }[] }
+    ).drafts.find((draft) => draft.id === row.id);
+    expect(retried?.review_corrections).toBeNull();
+    await admin.query(
+      'UPDATE app_private.menu_ingestion_jobs SET result_storage_key=$2 WHERE id=$1',
+      [job.id, correctedKey],
+    );
     const verificationCommand = crypto.randomUUID();
     await verifyOwnerDish(
       runtime,
