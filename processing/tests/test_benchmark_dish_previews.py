@@ -3,6 +3,8 @@ import io
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -33,38 +35,51 @@ def _valid_cgroup() -> dict:
     }
 
 
-def _make_fake_ingest(*, include_relief=True):
+def _make_fake_ingest(*, include_relief=True, barrier=None, hold_seconds=0.0, lock=None):
     def _fake_ingest(input_path, dish_id, revision_id, output_root, **kwargs):
-        asset_id = f"portion_{dish_id.hex[:12]}"
-        artifact_dir = Path(output_root) / asset_id
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        payload = f"webp:{Path(input_path).parent.name}/{Path(input_path).name}:{dish_id.hex[:8]}".encode("utf-8")
-        (artifact_dir / "dish.webp").write_bytes(payload)
-        use_depth = kwargs.get("normalize_angle", True)
-        fg_layer = {"depth": 1}
-        if include_relief and use_depth:
-            fg_layer["relief"] = {"model": "depth-anything-v2-small", "grid_size": 33}
-        record = {
-            "asset_id": asset_id,
-            "status": "ready",
-            "reason": None,
-            "portion": {
-                "width": 640,
-                "height": 360,
-                "layers": [
-                    {"depth": 0},
-                    fg_layer,
-                ],
-            },
-            "files": {"dish.webp": {"size_bytes": 10}},
-            "provenance": {
-                "segmentation": {
-                    "model": DISH_MODEL,
-                    "refinement": REFINEMENT_VERSION,
-                }
-            },
-        }
-        return artifact_dir, record
+        if lock is not None:
+            lock.acquire()
+        try:
+            if barrier is not None:
+                try:
+                    barrier.wait(timeout=2.0)
+                except threading.BrokenBarrierError:
+                    pass
+            if hold_seconds > 0:
+                time.sleep(hold_seconds)
+            asset_id = f"portion_{dish_id.hex[:12]}"
+            artifact_dir = Path(output_root) / asset_id
+            artifact_dir.mkdir(parents=True, exist_ok=True)
+            payload = f"webp:{Path(input_path).parent.name}/{Path(input_path).name}:{dish_id.hex[:8]}".encode("utf-8")
+            (artifact_dir / "dish.webp").write_bytes(payload)
+            use_depth = kwargs.get("normalize_angle", True)
+            fg_layer = {"depth": 1}
+            if include_relief and use_depth:
+                fg_layer["relief"] = {"model": "depth-anything-v2-small", "grid_size": 33}
+            record = {
+                "asset_id": asset_id,
+                "status": "ready",
+                "reason": None,
+                "portion": {
+                    "width": 640,
+                    "height": 360,
+                    "layers": [
+                        {"depth": 0},
+                        fg_layer,
+                    ],
+                },
+                "files": {"dish.webp": {"size_bytes": 10}},
+                "provenance": {
+                    "segmentation": {
+                        "model": DISH_MODEL,
+                        "refinement": REFINEMENT_VERSION,
+                    }
+                },
+            }
+            return artifact_dir, record
+        finally:
+            if lock is not None:
+                lock.release()
 
     return _fake_ingest
 
@@ -84,15 +99,42 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _run_main(self, cgroup_metrics, extra_args=(), *, inputs=None, include_relief=True):
-        photo_args = [str(p) for p in (inputs if inputs is not None else [self.photo, self.photo2])]
+    def _run_main(
+        self,
+        cgroup_metrics,
+        extra_args=(),
+        *,
+        inputs=None,
+        include_relief=True,
+        overlap=True,
+        serial_lock=False,
+    ):
+        input_list = inputs if inputs is not None else [self.photo, self.photo2]
+        photo_args = [str(p) for p in input_list]
+        has_low_concurrency = False
+        for idx, arg in enumerate(extra_args):
+            if arg == "--concurrency" and idx + 1 < len(extra_args):
+                try:
+                    if int(extra_args[idx + 1]) < 2:
+                        has_low_concurrency = True
+                except ValueError:
+                    pass
+        use_barrier = overlap and not serial_lock and len(input_list) >= 2 and not has_low_concurrency
+        barrier = threading.Barrier(2) if use_barrier else None
+        lock = threading.Lock() if serial_lock else None
+        hold_seconds = 0.015 if (use_barrier or serial_lock) else 0.0
         stdout = io.StringIO()
         with patch.dict(os.environ, {}, clear=False), \
                 patch.object(benchmark_dish_previews, "_read_cgroup_metrics", return_value=cgroup_metrics), \
                 patch.object(
                     benchmark_dish_previews,
                     "ingest_dish_photo",
-                    side_effect=_make_fake_ingest(include_relief=include_relief),
+                    side_effect=_make_fake_ingest(
+                        include_relief=include_relief,
+                        barrier=barrier,
+                        hold_seconds=hold_seconds,
+                        lock=lock,
+                    ),
                 ), \
                 redirect_stdout(stdout):
             code = benchmark_dish_previews.main(
@@ -111,6 +153,8 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertTrue(summary["limit_checks"]["passed"])
         self.assertTrue(summary["oom_checks"]["passed"])
         self.assertTrue(summary["qualifying_checks"]["passed"])
+        self.assertTrue(summary["qualifying_checks"]["concurrent_overlap_observed"])
+        self.assertGreater(summary["qualifying_checks"]["overlap_seconds"], 0.0)
         self.assertTrue(summary["qualifying_checks"]["min_distinct_inputs_ok"])
         self.assertEqual(summary["qualifying_checks"]["distinct_input_digests_actual"], 2)
         self.assertEqual(len(summary["inputs"]), 2)
@@ -308,6 +352,72 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         for job in summary["jobs"]:
             self.assertLessEqual(len(job["exported_webp"]), 120)
             self.assertTrue((self.out_dir / "artifacts" / job["exported_webp"]).is_file())
+
+    def test_strict_two_worker_run_rejects_serial_execution_without_overlap(self):
+        # Direct unit check: back-to-back serial intervals [1.0, 2.0] and [2.0, 3.0] have zero overlap.
+        serial_jobs = [
+            {
+                "input_sha256": "aaa",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 1.0,
+                "finished_at_monotonic": 2.0,
+            },
+            {
+                "input_sha256": "bbb",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 2.0,
+                "finished_at_monotonic": 3.0,
+            },
+        ]
+        serial_checks = benchmark_dish_previews.evaluate_qualifying_checks(
+            2, 2, depth_enabled=True, results=serial_jobs
+        )
+        self.assertEqual(serial_checks["overlap_seconds"], 0.0)
+        self.assertFalse(serial_checks["concurrent_overlap_observed"])
+        self.assertFalse(serial_checks["passed"])
+
+        # Overlapping intervals [1.0, 2.5] and [1.5, 3.0] observe 1.0s overlap and pass.
+        overlapping_jobs = [
+            {
+                "input_sha256": "aaa",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 1.0,
+                "finished_at_monotonic": 2.5,
+            },
+            {
+                "input_sha256": "bbb",
+                "status": "ready",
+                "depth_relief": True,
+                "started_at_monotonic": 1.5,
+                "finished_at_monotonic": 3.0,
+            },
+        ]
+        overlap_checks = benchmark_dish_previews.evaluate_qualifying_checks(
+            2, 2, depth_enabled=True, results=overlapping_jobs
+        )
+        self.assertEqual(overlap_checks["overlap_seconds"], 1.0)
+        self.assertTrue(overlap_checks["concurrent_overlap_observed"])
+        self.assertTrue(overlap_checks["passed"])
+
+        # End-to-end: serialized execution with concurrency=2 fails strict mode
+        # when jobs do not overlap in wall-clock time.
+        orig_run_one = benchmark_dish_previews._run_one
+        run_lock = threading.Lock()
+
+        def serialized_run_one(*args, **kwargs):
+            with run_lock:
+                return orig_run_one(*args, **kwargs)
+
+        with patch.object(benchmark_dish_previews, "_run_one", side_effect=serialized_run_one):
+            code, summary = self._run_main(_valid_cgroup(), overlap=False)
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["passed"])
+        self.assertEqual(summary["qualifying_checks"]["overlap_seconds"], 0.0)
+        self.assertFalse(summary["qualifying_checks"]["concurrent_overlap_observed"])
+        self.assertFalse(summary["qualifying_checks"]["passed"])
 
 
 if __name__ == "__main__":

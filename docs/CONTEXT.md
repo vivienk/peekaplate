@@ -306,7 +306,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "e8488f063132cb48ffc562a324dd38dee24b3db20396143d7929c06ebdc12095"
+      "sourceFingerprint": "5548b84f8f42a1ebd07e920d5cb2a608b3230f47c9cfa27d8102b60c9e7fb254"
     },
     {
       "id": "console",
@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "02868c232618f62d82e41e6726e8f4c5d59c626ad40af460641e36d473f5623a"
+      "sourceFingerprint": "9279aa6a6bb474b12ba58ddfba1c1eecd9ce4a8c97043f7a6856197eaeeda20a"
     },
     {
       "id": "backend",
@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "1f62159a26ac85a20310215eccb4a06adc91226ef811935789121ffd154c0e9e"
+      "sourceFingerprint": "7be24868527b16ca1d9b01de7a12f09974856c23c37fcc210659b267f33ad632"
     },
     {
       "id": "database",
@@ -1073,7 +1073,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets remain publication-ineligible. Angle normalization and manual references share one ingestion path; missing normalization falls back explicitly. Approved compositions feed Tripo. Dish cutouts default to u2netp; experimental isnet-general-use hybrid refinement requires non-production PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 and build-arg INCLUDE_ISNET=1. Ingredient icons stay pinned to u2netp (20s, refine=False). Compositions require pinned depth and reject clipped edges.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets stay publication-ineligible. Angle normalization and manual references share one ingestion path; missing normalization falls back explicitly. Approved compositions feed Tripo. Dish cutouts default to u2netp; experimental ISNet requires PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1, an eval env (eval/evaluation/benchmark), a pre-provisioned SHA-256-verified checkpoint in U2NET_HOME, and INCLUDE_ISNET=1. Ingredient icons stay pinned to u2netp (20s, refine=False). Compositions require pinned depth and reject clipped edges.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1226,7 +1226,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "6dafcdd0bac643c9f396348c837403c6e225eb55d5de70b9e566f46dfb80dc42"
+      "sourceFingerprint": "17dcc24a005f7ee0b6b9e251b60cfc6e397d43cecf643743f433da983fd48465"
     },
     {
       "id": "assets",
@@ -1324,7 +1324,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "diner"
       ],
-      "summary": "Gated experimental isnet-general-use dish cutouts (including explicit model=DISH_MODEL and worker CLI calls) behind non-production PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 and Dockerfile ARG INCLUDE_ISNET=0 (defaulting dish cutouts and shared builds to u2netp until ADR 0004 licence clearance; ingredient icons stay pinned to u2netp with refine=False). Fixed Lanczos resize border overshoot on both refined and seed masks, tightened overshoot_31 regression to trigger raw overshoot >=32, hardened benchmark_dish_previews.py to enforce >=2 distinct SHA-256 input digests, separate diagnostic_passed from qualifying_checks.passed/passed under --allow-unconstrained, namespace exported WebPs by job index and asset_id to prevent same-stem collisions, updated docs/isnet-hybrid-benchmark.md replay commands to preserve original basenames/order and record input SHA-256 digests, and stabilized the reduced-motion Playwright test against async AR portal overlay.",
+      "summary": "Tightened experimental isnet-general-use dish cutout gate in cutout.py to require both an explicitly recognized evaluation environment (EXTRACTION_ENVIRONMENT/APP_ENV in eval/evaluation/benchmark; absent or non-eval markers fail closed to u2netp) and a pre-provisioned SHA-256-verified checkpoint in U2NET_HOME without runtime downloads, keeping default/production/captured-dish paths on u2netp. Aligned docs/isnet-hybrid-benchmark.md (plus processing/README.md and docs/screen9-portion-publish.md) with ADR 0004's all-environment checkpoint licence gate, labeled earlier 49s benchmark figures as historical while linking PR #377's latest raw standard-1 summaries (64.196s / 2,514.23 MiB and 52.597s / 2,209.61 MiB, image sha256:1c89e1f3..., harness 63a2ff40), and added monotonic per-job overlap recording and strict concurrent_overlap_observed enforcement in benchmark_dish_previews.py with regression tests.",
       "files": [
         "processing/src/peekaplate_processing/cutout.py",
         "processing/src/peekaplate_processing/portion_service.py",
@@ -1340,7 +1340,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_benchmark_dish_previews.py",
         "frontend/diner/src/menu/fixture-assets/portion-fixtures.json"
       ],
-      "next": "Attach raw benchmark JSON, rerun burger/ribeye pair under INCLUDE_ISNET=1, and resolve ADR 0004 licence gate (xuebinqin/DIS #150) before production rollout."
+      "next": "Resolve ADR 0004 checkpoint licence gate (xuebinqin/DIS #150) before processing captured dish photos with ISNet, and rerun strict overlap-enforced benchmarks when re-baselining."
     },
     {
       "date": "2026-12-11",

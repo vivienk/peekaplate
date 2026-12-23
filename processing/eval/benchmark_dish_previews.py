@@ -99,7 +99,7 @@ def _run_one(
 ) -> dict:
     dish_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-dish:{index}:{photo_path.name}")
     revision_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-rev:{index}:{photo_path.name}")
-    started = time.perf_counter()
+    started_at_monotonic = time.monotonic()
     error_message = None
     record = None
     artifact_dir = None
@@ -116,13 +116,16 @@ def _run_one(
         )
     except Exception as exc:  # pragma: no cover - diagnostic capture
         error_message = f"{type(exc).__name__}: {exc}"
-    elapsed = round(time.perf_counter() - started, 3)
+    finished_at_monotonic = time.monotonic()
+    elapsed = round(finished_at_monotonic - started_at_monotonic, 3)
 
     entry: dict = {
         "input_index": index,
         "input": photo_path.name,
         "input_bytes": photo_path.stat().st_size if photo_path.is_file() else None,
         "input_sha256": input_sha256 if input_sha256 is not None else _sha256_file(photo_path),
+        "started_at_monotonic": started_at_monotonic,
+        "finished_at_monotonic": finished_at_monotonic,
         "wall_seconds": elapsed,
         "error": error_message,
     }
@@ -206,6 +209,35 @@ def evaluate_container_checks(cgroup_after: dict, *, allow_unconstrained: bool =
     return limit_checks, oom_checks
 
 
+def compute_job_overlap(results: list[dict]) -> tuple[float, bool]:
+    """Compute total wall-clock seconds where >=2 jobs ran concurrently."""
+    events: list[tuple[float, int]] = []
+    for item in results:
+        start = item.get("started_at_monotonic")
+        finish = item.get("finished_at_monotonic")
+        if (
+            isinstance(start, (int, float))
+            and isinstance(finish, (int, float))
+            and finish > start
+        ):
+            events.append((float(start), 1))
+            events.append((float(finish), -1))
+    if len(events) < 4:
+        return 0.0, False
+    # Process finishes (-1) before starts (+1) at equal timestamps so back-to-back
+    # serial intervals [a, b] and [b, c] never qualify as overlapping.
+    events.sort(key=lambda pair: (pair[0], pair[1]))
+    active = 0
+    prev_t: float | None = None
+    overlap_seconds = 0.0
+    for timestamp, delta in events:
+        if prev_t is not None and active >= 2 and timestamp > prev_t:
+            overlap_seconds += timestamp - prev_t
+        active += delta
+        prev_t = timestamp
+    return round(overlap_seconds, 6), overlap_seconds > 0.0
+
+
 def evaluate_qualifying_checks(
     inputs_count: int,
     concurrency: int,
@@ -215,7 +247,7 @@ def evaluate_qualifying_checks(
     input_digests: list[str | None] | None = None,
     allow_unconstrained: bool = False,
 ) -> dict:
-    """Verify a qualifying benchmark exercises >=2 distinct concurrent full-pipeline jobs with depth."""
+    """Verify a qualifying benchmark exercises >=2 distinct overlapping full-pipeline jobs with depth."""
     if input_digests is None:
         digests = [item.get("input_sha256") for item in results]
     else:
@@ -225,6 +257,7 @@ def evaluate_qualifying_checks(
     min_distinct_inputs_ok = len(distinct_digests) >= EXPECTED_MIN_INPUTS
     min_concurrency_ok = concurrency >= EXPECTED_MIN_CONCURRENCY
     depth_enabled_ok = bool(depth_enabled)
+    overlap_seconds, concurrent_overlap_observed = compute_job_overlap(results)
     all_jobs_ready_with_depth = bool(results) and all(
         item.get("status") == "ready" and item.get("depth_relief") is True
         for item in results
@@ -233,6 +266,7 @@ def evaluate_qualifying_checks(
         min_inputs_ok
         and min_distinct_inputs_ok
         and min_concurrency_ok
+        and concurrent_overlap_observed
         and depth_enabled_ok
         and all_jobs_ready_with_depth
     )
@@ -247,6 +281,8 @@ def evaluate_qualifying_checks(
         "min_concurrency_expected": EXPECTED_MIN_CONCURRENCY,
         "concurrency_actual": concurrency,
         "min_concurrency_ok": min_concurrency_ok,
+        "overlap_seconds": overlap_seconds,
+        "concurrent_overlap_observed": concurrent_overlap_observed,
         "depth_enabled_expected": True,
         "depth_enabled_actual": depth_enabled_ok,
         "depth_enabled_ok": depth_enabled_ok,
@@ -270,6 +306,11 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     os.environ[EXPERIMENTAL_ISNET_ENV] = "1"
+    if (
+        not os.environ.get("EXTRACTION_ENVIRONMENT", "").strip()
+        and not os.environ.get("APP_ENV", "").strip()
+    ):
+        os.environ["EXTRACTION_ENVIRONMENT"] = "evaluation"
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     artifacts_root = args.output_dir / "artifacts"

@@ -10,6 +10,8 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 
+import hashlib
+
 from peekaplate_processing.cutout import (
     DISH_MODEL,
     EXPERIMENTAL_ISNET_ENV,
@@ -72,7 +74,15 @@ class AutomaticMaskTests(unittest.TestCase):
         self.assertEqual(captured_env.get('NUMBA_DISABLE_JIT'), '1')
         self.assertEqual(captured_env.get('OMP_NUM_THREADS'), '1')
 
-    def test_dish_cutout_defaults_to_u2netp_and_isnet_requires_non_production_opt_in(self):
+    def _make_verified_isnet_home(self, root: Path, payload: bytes = b'verified-isnet-onnx'):
+        models_dir = root / 'models'
+        models_dir.mkdir(exist_ok=True)
+        checkpoint = models_dir / f'{DISH_MODEL}.onnx'
+        checkpoint.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        return models_dir, digest
+
+    def test_dish_cutout_defaults_to_u2netp_and_isnet_requires_eval_env_and_verified_checkpoint(self):
         commands = []
 
         def fake_run(command, **kwargs):
@@ -84,50 +94,87 @@ class AutomaticMaskTests(unittest.TestCase):
             (root / 'model.json').write_text(json.dumps({'model': command[command.index('--model') + 1]}))
             return SimpleNamespace(returncode=0)
 
-        with Image.new('RGB', (40, 30), 'orange') as photo:
-            # Default (unset flag): uses u2netp without refinement
-            with patch.dict('os.environ', {}, clear=True), \
-                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                _, default_meta = automatic_mask(photo)
+        with tempfile.TemporaryDirectory() as tmp, Image.new('RGB', (40, 30), 'orange') as photo:
+            models_dir, verified_sha = self._make_verified_isnet_home(Path(tmp))
+            corrupt_dir = Path(tmp) / 'corrupt_models'
+            corrupt_dir.mkdir()
+            (corrupt_dir / f'{DISH_MODEL}.onnx').write_bytes(b'corrupted-weights')
+            empty_dir = Path(tmp) / 'empty_models'
+            empty_dir.mkdir()
 
-            # Opt-in flag in non-production: uses isnet-general-use with refinement
-            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
-                    patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                _, opt_in_meta = automatic_mask(photo)
-                # Explicit icon model stays pinned to u2netp even when opt-in is enabled
-                _, icon_meta = automatic_mask(photo, timeout=20, model=ICON_MODEL, refine=False)
-
-            # Opt-in flag in production (EXTRACTION_ENVIRONMENT or APP_ENV): stays on u2netp
-            for prod_env in (
-                {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'production'},
-                {EXPERIMENTAL_ISNET_ENV: '1', 'APP_ENV': 'production'},
-            ):
-                with patch.dict('os.environ', prod_env, clear=True), \
+            with patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', verified_sha):
+                # Default (unset flag): uses u2netp without refinement
+                with patch.dict('os.environ', {}, clear=True), \
                         patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
-                    _, prod_meta = automatic_mask(photo)
-                    self.assertEqual(prod_meta['model'], ICON_MODEL)
-                with patch.dict('os.environ', prod_env, clear=True), \
-                        patch('peekaplate_processing.cutout.subprocess.run') as runner:
-                    with self.assertRaises(ExtractionError):
-                        automatic_mask(photo, model=DISH_MODEL)
-                    runner.assert_not_called()
+                    _, default_meta = automatic_mask(photo)
+
+                # Opt-in with both environment markers absent: stays on u2netp (fails closed)
+                with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'U2NET_HOME': str(models_dir)}, clear=True), \
+                        patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                    _, absent_env_meta = automatic_mask(photo)
+
+                # Opt-in with recognized eval env + missing/unverified checkpoint: stays on u2netp
+                for bad_home in (None, str(empty_dir), str(corrupt_dir)):
+                    bad_env = {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation'}
+                    if bad_home is not None:
+                        bad_env['U2NET_HOME'] = bad_home
+                    with patch.dict('os.environ', bad_env, clear=True), \
+                            patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                        _, bad_ckpt_meta = automatic_mask(photo)
+                        self.assertEqual(bad_ckpt_meta['model'], ICON_MODEL)
+                    with patch.dict('os.environ', bad_env, clear=True), \
+                            patch('peekaplate_processing.cutout.subprocess.run') as runner:
+                        with self.assertRaises(ExtractionError):
+                            automatic_mask(photo, model=DISH_MODEL)
+                        runner.assert_not_called()
+
+                # Opt-in with recognized eval env + pre-provisioned verified checkpoint: selects ISNet hybrid
+                eval_env = {
+                    EXPERIMENTAL_ISNET_ENV: '1',
+                    'EXTRACTION_ENVIRONMENT': 'evaluation',
+                    'U2NET_HOME': str(models_dir),
+                }
+                with patch.dict('os.environ', eval_env, clear=True), \
+                        patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                    _, opt_in_meta = automatic_mask(photo)
+                    # Explicit icon model stays pinned to u2netp even when opt-in is enabled
+                    _, icon_meta = automatic_mask(photo, timeout=20, model=ICON_MODEL, refine=False)
+
+                # Opt-in flag in production or staging (EXTRACTION_ENVIRONMENT or APP_ENV): stays on u2netp
+                for blocked_env in (
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'production', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'APP_ENV': 'production', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'APP_ENV': 'production', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging', 'U2NET_HOME': str(models_dir)},
+                ):
+                    with patch.dict('os.environ', blocked_env, clear=True), \
+                            patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+                        _, blocked_meta = automatic_mask(photo)
+                        self.assertEqual(blocked_meta['model'], ICON_MODEL)
+                    with patch.dict('os.environ', blocked_env, clear=True), \
+                            patch('peekaplate_processing.cutout.subprocess.run') as runner:
+                        with self.assertRaises(ExtractionError):
+                            automatic_mask(photo, model=DISH_MODEL)
+                        runner.assert_not_called()
 
         self.assertEqual(default_meta['model'], ICON_MODEL)
+        self.assertEqual(absent_env_meta['model'], ICON_MODEL)
         self.assertNotIn('--refine', commands[0])
         self.assertEqual(commands[0][commands[0].index('--model') + 1], ICON_MODEL)
+        self.assertNotIn('--refine', commands[1])
+        self.assertEqual(commands[1][commands[1].index('--model') + 1], ICON_MODEL)
 
         self.assertEqual(opt_in_meta['model'], DISH_MODEL)
-        self.assertIn('--refine', commands[1])
-        self.assertEqual(commands[1][commands[1].index('--model') + 1], DISH_MODEL)
+        self.assertIn('--refine', commands[5])
+        self.assertEqual(commands[5][commands[5].index('--model') + 1], DISH_MODEL)
 
         self.assertEqual(icon_meta['model'], ICON_MODEL)
-        self.assertNotIn('--refine', commands[2])
-        self.assertEqual(commands[2][commands[2].index('--model') + 1], ICON_MODEL)
+        self.assertNotIn('--refine', commands[6])
+        self.assertEqual(commands[6][commands[6].index('--model') + 1], ICON_MODEL)
 
-        self.assertNotIn('--refine', commands[3])
-        self.assertEqual(commands[3][commands[3].index('--model') + 1], ICON_MODEL)
-        self.assertNotIn('--refine', commands[4])
-        self.assertEqual(commands[4][commands[4].index('--model') + 1], ICON_MODEL)
+        for cmd in commands[7:]:
+            self.assertNotIn('--refine', cmd)
+            self.assertEqual(cmd[cmd.index('--model') + 1], ICON_MODEL)
 
         with Image.new('RGB', (40, 30), 'orange') as photo:
             with patch('peekaplate_processing.cutout.subprocess.run') as runner:
@@ -135,28 +182,37 @@ class AutomaticMaskTests(unittest.TestCase):
                     automatic_mask(photo, model='unsupported-model')
         runner.assert_not_called()
 
-    def test_explicit_isnet_requires_opt_in_in_automatic_mask_and_worker(self):
-        with Image.new('RGB', (40, 30), 'orange') as photo:
-            for env in (
-                {},
-                {'EXTRACTION_ENVIRONMENT': 'staging'},
-                {'APP_ENV': 'development'},
-                {EXPERIMENTAL_ISNET_ENV: '0', 'EXTRACTION_ENVIRONMENT': 'staging'},
-                {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'production'},
-                {EXPERIMENTAL_ISNET_ENV: '1', 'APP_ENV': 'production'},
-            ):
-                with self.subTest(env=env):
-                    with patch.dict('os.environ', env, clear=True), \
-                            patch('peekaplate_processing.cutout.subprocess.run') as runner:
-                        with self.assertRaises(ExtractionError):
-                            automatic_mask(photo, model=DISH_MODEL)
-                        runner.assert_not_called()
-                    with tempfile.TemporaryDirectory() as tmp, \
-                            patch.dict('os.environ', env, clear=True):
-                        with self.assertRaises(ValueError):
-                            worker(tmp, model=DISH_MODEL, refine=True)
-                        with self.assertRaises(ValueError):
-                            _main(['--model', DISH_MODEL, tmp])
+    def test_explicit_isnet_requires_eval_env_and_verified_checkpoint_in_automatic_mask_and_worker(self):
+        with tempfile.TemporaryDirectory() as tmp, Image.new('RGB', (40, 30), 'orange') as photo:
+            models_dir, verified_sha = self._make_verified_isnet_home(Path(tmp))
+            corrupt_dir = Path(tmp) / 'corrupt'
+            corrupt_dir.mkdir()
+            (corrupt_dir / f'{DISH_MODEL}.onnx').write_bytes(b'wrong-bytes')
+            with patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', verified_sha):
+                for env in (
+                    {},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'U2NET_HOME': str(models_dir)},
+                    {'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(models_dir)},
+                    {'APP_ENV': 'development', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '0', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'production', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'APP_ENV': 'production', 'U2NET_HOME': str(models_dir)},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation'},
+                    {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(corrupt_dir)},
+                ):
+                    with self.subTest(env=env):
+                        with patch.dict('os.environ', env, clear=True), \
+                                patch('peekaplate_processing.cutout.subprocess.run') as runner:
+                            with self.assertRaises(ExtractionError):
+                                automatic_mask(photo, model=DISH_MODEL)
+                            runner.assert_not_called()
+                        with tempfile.TemporaryDirectory() as work_tmp, \
+                                patch.dict('os.environ', env, clear=True):
+                            with self.assertRaises(ValueError):
+                                worker(work_tmp, model=DISH_MODEL, refine=True)
+                            with self.assertRaises(ValueError):
+                                _main(['--model', DISH_MODEL, work_tmp])
 
 
 class HybridRefinementTests(unittest.TestCase):
@@ -272,6 +328,7 @@ class HybridRefinementTests(unittest.TestCase):
             Image.new('RGB', (64, 48), (180, 140, 100)).save(root / 'input.png')
             fake_model = root / 'isnet-general-use.onnx'
             fake_model.write_bytes(b'fake-onnx-weights')
+            fake_sha = hashlib.sha256(b'fake-onnx-weights').hexdigest()
             raw_mask = Image.new('L', (64, 48), 0)
             raw_mask.paste(255, (16, 12, 48, 36))
 
@@ -279,22 +336,28 @@ class HybridRefinementTests(unittest.TestCase):
                 new_session=lambda model, providers=None: object(),
                 remove=lambda source, session=None, only_mask=True: raw_mask.copy(),
             )
-            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+            eval_env = {
+                EXPERIMENTAL_ISNET_ENV: '1',
+                'EXTRACTION_ENVIRONMENT': 'evaluation',
+                'U2NET_HOME': str(root),
+            }
+            with patch.dict('os.environ', eval_env, clear=True), \
+                    patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', fake_sha), \
                     patch.dict('sys.modules', {'rembg': fake_rembg}), \
-                    patch('peekaplate_processing.cutout._download_model_path', return_value=fake_model), \
                     patch('peekaplate_processing.cutout.refine_dish_mask', side_effect=RuntimeError('cv2 error')):
                 worker(str(root), model=DISH_MODEL, refine=True)
 
             meta = json.loads((root / 'model.json').read_text())
             self.assertEqual(meta['model'], DISH_MODEL)
+            self.assertEqual(meta['model_sha256'], fake_sha)
             self.assertNotIn('refinement', meta)
             with Image.open(root / 'mask.png') as saved:
                 self.assertTrue(np.array_equal(np.asarray(saved), np.asarray(raw_mask)))
 
             # And when refinement succeeds, metadata records the refinement version
-            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+            with patch.dict('os.environ', eval_env, clear=True), \
+                    patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', fake_sha), \
                     patch.dict('sys.modules', {'rembg': fake_rembg}), \
-                    patch('peekaplate_processing.cutout._download_model_path', return_value=fake_model), \
                     patch('peekaplate_processing.cutout.refine_dish_mask', return_value=np.asarray(raw_mask)):
                 worker(str(root), model=DISH_MODEL, refine=True)
 
@@ -418,8 +481,12 @@ class HybridRefinementTests(unittest.TestCase):
             (root / 'model.json').write_text(json.dumps({'model': DISH_MODEL, 'refinement': REFINEMENT_VERSION}))
             return SimpleNamespace(returncode=0)
 
-        with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
-            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+        with tempfile.TemporaryDirectory() as tmp, Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
+            ckpt = Path(tmp) / f'{DISH_MODEL}.onnx'
+            ckpt.write_bytes(b'ok')
+            sha = hashlib.sha256(b'ok').hexdigest()
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': tmp}, clear=True), \
+                    patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', sha), \
                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
                 mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
@@ -472,8 +539,12 @@ class HybridRefinementTests(unittest.TestCase):
             )
             return SimpleNamespace(returncode=0)
 
-        with Image.new('RGB', (2048, 1536), (218, 218, 218)) as photo:
-            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+        with tempfile.TemporaryDirectory() as tmp, Image.new('RGB', (2048, 1536), (218, 218, 218)) as photo:
+            ckpt = Path(tmp) / f'{DISH_MODEL}.onnx'
+            ckpt.write_bytes(b'ok')
+            sha = hashlib.sha256(b'ok').hexdigest()
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': tmp}, clear=True), \
+                    patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', sha), \
                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
                 mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:
@@ -501,8 +572,12 @@ class HybridRefinementTests(unittest.TestCase):
             )
             return SimpleNamespace(returncode=0)
 
-        with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
-            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+        with tempfile.TemporaryDirectory() as tmp, Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
+            ckpt = Path(tmp) / f'{DISH_MODEL}.onnx'
+            ckpt.write_bytes(b'ok')
+            sha = hashlib.sha256(b'ok').hexdigest()
+            with patch.dict('os.environ', {EXPERIMENTAL_ISNET_ENV: '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': tmp}, clear=True), \
+                    patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', sha), \
                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
                 mask_bytes, _ = automatic_mask(photo, model=DISH_MODEL, refine=True)
         with Image.open(io.BytesIO(mask_bytes)) as full_mask:

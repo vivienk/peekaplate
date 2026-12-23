@@ -2,10 +2,13 @@
 
 Inference runs in a disposable subprocess so hangs cannot occupy API workers forever.
 Cutouts default to the lightweight ``u2netp`` path. Experimental ``isnet-general-use``
-with guarded plate-preservation refinement requires explicit non-production opt-in
-(``PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1``) and stays disabled in production.
+with guarded plate-preservation refinement requires explicit evaluation opt-in
+(``PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1``), an explicitly recognized evaluation
+environment (``EXTRACTION_ENVIRONMENT`` / ``APP_ENV`` in ``{eval, evaluation, benchmark}``),
+and a pre-provisioned SHA-256-verified checkpoint in ``U2NET_HOME``; default,
+production, and captured-dish paths stay on ``u2netp``.
 Ingredient icons explicitly pin ``u2netp`` with ``refine=False``.
-U2NET_HOME may point to a pre-provisioned cache; rembg downloads public weights on first use.
+U2NET_HOME may point to a pre-provisioned cache; rembg downloads public u2netp weights on first use.
 """
 import argparse
 import hashlib
@@ -21,27 +24,51 @@ from PIL import Image
 from peekaplate_processing.errors import ExtractionError
 
 DISH_MODEL = 'isnet-general-use'
+DISH_MODEL_SHA256 = '60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a'
 ICON_MODEL = 'u2netp'
 MODEL = ICON_MODEL
 SUPPORTED_MODELS = frozenset({DISH_MODEL, ICON_MODEL})
 EXPERIMENTAL_ISNET_ENV = 'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT'
+EVALUATION_ENVIRONMENTS = frozenset({'eval', 'evaluation', 'benchmark'})
 ENGINE = 'rembg-2.0.67'
 REFINEMENT_VERSION = 'isnet-hybrid-v1'
 
 
-def _is_production_env(env=None):
+def _is_evaluation_env(env=None):
     environ = os.environ if env is None else env
-    for key in ('EXTRACTION_ENVIRONMENT', 'APP_ENV'):
-        if environ.get(key, '').strip().lower() == 'production':
-            return True
-    return False
+    values = [
+        environ.get(key, '').strip().lower()
+        for key in ('EXTRACTION_ENVIRONMENT', 'APP_ENV')
+        if environ.get(key, '').strip()
+    ]
+    return bool(values) and all(value in EVALUATION_ENVIRONMENTS for value in values)
+
+
+def _verified_preprovisioned_isnet_path(env=None):
+    environ = os.environ if env is None else env
+    u2net_home = environ.get('U2NET_HOME', '')
+    if not u2net_home.strip():
+        return None
+    candidate = Path(os.path.expanduser(u2net_home)) / f'{DISH_MODEL}.onnx'
+    if not candidate.is_file():
+        return None
+    try:
+        with candidate.open('rb') as handle:
+            digest = hashlib.file_digest(handle, 'sha256').hexdigest()
+    except OSError:
+        return None
+    if digest != DISH_MODEL_SHA256:
+        return None
+    return candidate
 
 
 def experimental_isnet_enabled(env=None):
     environ = os.environ if env is None else env
-    if _is_production_env(environ):
+    if not _is_evaluation_env(environ):
         return False
-    return environ.get(EXPERIMENTAL_ISNET_ENV, '').strip().lower() in {'1', 'true', 'yes'}
+    if environ.get(EXPERIMENTAL_ISNET_ENV, '').strip().lower() not in {'1', 'true', 'yes'}:
+        return False
+    return _verified_preprovisioned_isnet_path(environ) is not None
 
 
 def default_dish_cutout_config(env=None):
@@ -621,8 +648,8 @@ def automatic_mask(image, *, timeout=180, model=None, refine=None, preserve_bord
             raise ExtractionError('Unsupported automatic cutout model.')
         if model == DISH_MODEL and not experimental_isnet_enabled():
             raise ExtractionError(
-                'Experimental ISNet cutout requires non-production opt-in '
-                f'({EXPERIMENTAL_ISNET_ENV}=1).'
+                'Experimental ISNet cutout requires an explicitly recognized evaluation environment, '
+                f'{EXPERIMENTAL_ISNET_ENV}=1, and a pre-provisioned verified checkpoint in U2NET_HOME.'
             )
         default_refine = model == DISH_MODEL
     use_refinement = default_refine if refine is None else bool(refine)
@@ -732,19 +759,22 @@ def _download_model_path(model):
 def worker(directory, *, model=ICON_MODEL, refine=False):
     if model not in SUPPORTED_MODELS:
         raise ValueError(f'Unsupported cutout model: {model}')
-    if model == DISH_MODEL and not experimental_isnet_enabled():
-        raise ValueError(
-            'Experimental ISNet cutout requires non-production opt-in '
-            f'({EXPERIMENTAL_ISNET_ENV}=1).'
-        )
+    if model == DISH_MODEL:
+        if not experimental_isnet_enabled():
+            raise ValueError(
+                'Experimental ISNet cutout requires an explicitly recognized evaluation environment, '
+                f'{EXPERIMENTAL_ISNET_ENV}=1, and a pre-provisioned verified checkpoint in U2NET_HOME.'
+            )
+        model_hash = DISH_MODEL_SHA256
     os.environ.setdefault('OMP_NUM_THREADS', '1')
     os.environ.setdefault('NUMBA_DISABLE_JIT', '1')
     from rembg import new_session, remove
     root = Path(directory)
     session = new_session(model, providers=['CPUExecutionProvider'])
-    model_path = _download_model_path(model)
-    with model_path.open('rb') as handle:
-        model_hash = hashlib.file_digest(handle, 'sha256').hexdigest()
+    if model != DISH_MODEL:
+        model_path = _download_model_path(model)
+        with model_path.open('rb') as handle:
+            model_hash = hashlib.file_digest(handle, 'sha256').hexdigest()
     refinement_applied = False
     with Image.open(root / 'input.png') as source:
         mask = remove(source, session=session, only_mask=True)

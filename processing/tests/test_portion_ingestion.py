@@ -206,7 +206,10 @@ class PortionIngestionTests(unittest.TestCase):
             )
             return SimpleNamespace(returncode=0)
 
-        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+        ckpt = self.root / 'isnet-general-use.onnx'
+        ckpt.write_bytes(b'ok')
+        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
+                patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
                 patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
             directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
         self.assertEqual(result['status'], 'fallback_retained')
@@ -231,7 +234,10 @@ class PortionIngestionTests(unittest.TestCase):
             )
             return SimpleNamespace(returncode=0)
 
-        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+        ckpt = self.root / 'isnet-general-use.onnx'
+        ckpt.write_bytes(b'ok')
+        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
+                patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
                 patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
             _, result = self.ingest(normalize_angle=True, use_original_angle=True)
         self.assertEqual(result['status'], 'ready')
@@ -449,7 +455,10 @@ class PortionIngestionTests(unittest.TestCase):
                 }))
                 return SimpleNamespace(returncode=0)
 
-            with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'staging'}, clear=True), \
+            ckpt = self.root / 'isnet-general-use.onnx'
+            ckpt.write_bytes(b'ok')
+            with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
+                 patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
                  patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker), \
                  patch('peekaplate_processing.portion_depth.estimate_relief', return_value=None):
                 _, result = ingest_dish_photo(

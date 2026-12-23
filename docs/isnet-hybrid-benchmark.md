@@ -8,16 +8,23 @@ limits (`0.5` vCPU, `4 GiB` RAM, no swap).
 ## Scope & Service Split
 
 - **Dish cutouts (`processing/src/peekaplate_processing/cutout.py`):**
-  Default to the lightweight `u2netp` (`refine=False`) path so production
-  builds and runtime stay off ISNet while ADR 0004 licence clearance is
-  pending. Experimental `isnet-general-use` (`rembg-2.0.67`) with guarded
-  largest-connected-component cleanup and studio/tabletop plate-preservation
-  refinement (`refinement: "isnet-hybrid-v1"`) is enabled **only** when
-  `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` is explicitly set in a
-  non-production environment (`EXTRACTION_ENVIRONMENT != "production"` and
-  `APP_ENV != "production"`), running in a disposable subprocess
-  (`OMP_NUM_THREADS=1`, `NUMBA_DISABLE_JIT=1`). Production environments fail
-  closed and keep `u2netp` even if the flag is set.
+  Default to the lightweight `u2netp` (`refine=False`) path so default,
+  production, staging, and captured-dish photo paths stay off ISNet while
+  ADR 0004 licence clearance is pending. Experimental `isnet-general-use`
+  (`rembg-2.0.67`) with guarded largest-connected-component cleanup and
+  studio/tabletop plate-preservation refinement (`refinement: "isnet-hybrid-v1"`)
+  is enabled **only** when **all three** gates hold simultaneously:
+  1. `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` is explicitly set,
+  2. an explicitly recognized evaluation environment is configured
+     (`EXTRACTION_ENVIRONMENT` / `APP_ENV` set to one of `eval`,
+     `evaluation`, or `benchmark`, with no conflicting non-evaluation value;
+     absent or empty markers fail closed), and
+  3. a pre-provisioned, SHA-256-verified `isnet-general-use.onnx` checkpoint
+     (`60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a`) is
+     already present in `U2NET_HOME` (no runtime weight download).
+  Inference runs in a disposable subprocess (`OMP_NUM_THREADS=1`,
+  `NUMBA_DISABLE_JIT=1`). Default, production, staging, and any unverified
+  environment fail closed and keep `u2netp` even if the opt-in flag is set.
 - **Ingredient icons (`processing/src/peekaplate_processing/ingredient_icon_service.py`):**
   Explicitly pins `model='u2netp'` (`ICON_MODEL`), `timeout=20`, and
   `refine=False` regardless of `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT`, so
@@ -63,9 +70,11 @@ digest. Verified inside the built image via
 
 ## Checkpoint Licence Evidence (ADR 0004 Blocker)
 
-> **Production rollout gate (ADR 0004):** `docs/adr/0004-visual-tiers.md`
-> requires verifying model/checkpoint licences before processing production
-> captures.
+> **Capture-processing gate (ADR 0004):** `docs/adr/0004-visual-tiers.md`
+> requires verifying model/checkpoint licences before processing captures in
+> **any** environment — this requirement is not limited to production.
+> Keep captured dish photos on `u2netp` until the exact checkpoint is
+> cleared.
 
 - **Upstream repository (`xuebinqin/DIS`):** The source code and evaluation
   metrics are licensed under **Apache-2.0**.
@@ -73,10 +82,12 @@ digest. Verified inside the built image via
   Commercial-use rights for the pretrained `isnet-general-use.pth` checkpoint
   (trained on DIS5K) remain **unconfirmed upstream** (tracked in
   `xuebinqin/DIS` issue `#150`).
-- **Status:** Flagged as an explicit **ADR 0004 licence-gate blocker** prior to
-  production rollout. This branch is strictly for evaluation, review, and
-  local/staging testing until legal/licence sign-off is obtained or a
-  commercially cleared checkpoint is substituted.
+- **Status:** Flagged as an explicit **ADR 0004 licence-gate blocker** for
+  processing captured dish photos across all environments (local, staging,
+  and production). Captured dish photos remain on `u2netp` until the exact
+  checkpoint receives legal/licence clearance or a commercially cleared
+  checkpoint is substituted; ISNet remains strictly isolated behind the
+  explicit evaluation-environment + pre-provisioned verified-checkpoint gate.
 
 ## Full-Pipeline 2-Photo Concurrent Benchmark
 
@@ -90,14 +101,43 @@ full-size dish photos concurrently (`concurrency=2`, matching
 2. Depth Anything V2 Small relief estimation (`33x33` grid)
 3. Bounded WebP foreground encoding + SVG shadow background (`<= 180,000` bytes)
 
-Inputs (kept outside Git in private scratch storage):
+### Latest Raw Bounded `standard-1` Summaries (PR #377, Harness `63a2ff40`)
 
-- `wagyu-smash-burger.jpg` (`2,695,329` bytes)
-- `seared-salmon-risotto.jpg` (`2,689,775` bytes)
+Recorded in [PR #377 comment `#issuecomment-7921786930`](https://github.com/vivienk/peekaplate/pull/377#issuecomment-7921786930)
+using evaluation image
+`sha256:1c89e1f39a7a6c5f576d8affe6a83d0b7194820fc8079f254e230c518377d02a` and
+harness revision `63a2ff40` (`--cpus=0.5 --memory=4g --memory-swap=4g`,
+`concurrency=2`, depth relief enabled):
 
-### Results
+| Metric | Burger + Salmon (`run1-summary.json`) | Burger + Ribeye (`burger-ribeye-run1-summary.json`) |
+| --- | --- | --- |
+| Harness revision | `63a2ff40` | `63a2ff40` |
+| Eval image ID | `sha256:1c89e1f39a7a6c5f576d8affe6a83d0b7194820fc8079f254e230c518377d02a` | `sha256:1c89e1f39a7a6c5f576d8affe6a83d0b7194820fc8079f254e230c518377d02a` |
+| Inputs & SHA-256 | `wagyu-smash-burger.jpg` (`262e9099...ebe437`), `seared-salmon-risotto.jpg` (`aea95d30...7d5209`) | `wagyu-smash-burger.jpg` (`262e9099...ebe437`), `ribeye_2_input.webp` (`b2acfa0a...7c22e`) |
+| Concurrency | `2` (simultaneous full pipeline) | `2` (simultaneous full pipeline) |
+| Total wall time | `64.196 s` (`64.195 s` / `63.598 s`) | `52.597 s` (`52.597 s` / `51.464 s`) |
+| Peak cgroup memory (`memory.peak`) | `2,636,365,824 B` (`2,514.23 MiB` / `2.46 GiB`) | `2,316,939,264 B` (`2,209.61 MiB` / `2.16 GiB`) |
+| Container memory limit (`memory.max`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) |
+| OOM / max events (`memory.events`) | `oom=0`, `oom_kill=0`, `max=0` | `oom=0`, `oom_kill=0`, `max=0` |
+| Exit code / preview status | Exit `0`; `2/2` `status="ready"`, `passed=true` | Exit `0`; `2/2` `status="ready"`, `passed=true` |
+| Depth relief produced | Both `true` (`depth-anything-v2-small`, `33x33`) | Both `true` (`depth-anything-v2-small`, `33x33`) |
+| Output WebP sizes (`640x360`) | `30,276 B` / `35,596 B` | `30,276 B` / `33,166 B` |
+| Deterministic asset IDs | `portion_a2e2e5b438fa3afc870414356c6ca82f` / `portion_f134e26856268ba7b94bda2d31da23f3` | `portion_a2e2e5b438fa3afc870414356c6ca82f` / `portion_a8bd9e4d4a4b172ada1352a8d4e19eb8` |
 
-| Metric | Run 1 | Run 2 (diagnostic repeat) |
+Note: the `63a2ff40` runs above predated per-job monotonic overlap timestamps;
+strict runs on this revision and later additionally record
+`started_at_monotonic` / `finished_at_monotonic` per job and require
+`concurrent_overlap_observed=true` (`overlap_seconds > 0`) so a two-worker
+setting cannot qualify serial execution.
+
+### Historical Results (Earlier Pre-Round-4 `49 s` Runs)
+
+> **Historical:** The `49 s` figures below are from earlier pre-Round-4 runs
+> (`wagyu-smash-burger.jpg` + `seared-salmon-risotto.jpg`) retained for
+> reference only; see the latest raw bounded `standard-1` summaries above
+> (`64.196 s` / `2,514.23 MiB` and `52.597 s` / `2,209.61 MiB`).
+
+| Metric | Historical Run 1 | Historical Run 2 (diagnostic repeat) |
 | --- | --- | --- |
 | Concurrency | `2` (simultaneous full pipeline) | `2` (simultaneous full pipeline) |
 | Total wall time | `49.599 s` | `49.310 s` |
@@ -113,22 +153,27 @@ Inputs (kept outside Git in private scratch storage):
 
 ### Conclusion & Memory Headroom
 
-Both passes completed with **0 OOM kills**, `passed=true`, `limit_checks.passed=true`,
-`oom_checks.passed=true`, `qualifying_checks.passed=true`, and **both previews `ready`**
-(while skipped-depth and unconstrained negative controls exited `1`), peaking at
-`2,195.95 MiB` (~`2.14 GiB`, ~`53.61%` of the `4 GiB` `standard-1` ceiling, leaving
-~`1.86 GiB` of headroom). Because two concurrent full-pipeline jobs fit comfortably within
-`4 GiB`, `PROCESSING_SLOTS = 2` remains valid without adding
-an extra serialization semaphore in `cutout.py`.
+Both latest raw `63a2ff40` passes completed with **0 OOM kills**,
+`passed=true`, `limit_checks.passed=true`, `oom_checks.passed=true`,
+`qualifying_checks.passed=true`, and **both previews `ready`**, peaking at
+`2,514.23 MiB` (~`2.46 GiB`, ~`61.38%` of the `4 GiB` `standard-1` ceiling,
+leaving ~`1.54 GiB` of headroom) on Burger + Salmon and `2,209.61 MiB`
+(~`2.16 GiB`, ~`53.95%` of the `4 GiB` ceiling) on Burger + Ribeye. Because
+two concurrent full-pipeline jobs fit comfortably within `4 GiB`,
+`PROCESSING_SLOTS = 2` remains valid without adding an extra serialization
+semaphore in `cutout.py`.
 
 ## Reproducing Locally
 
 `processing/eval/benchmark_dish_previews.py` sets
-`PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` and fails closed (non-zero exit code)
-unless every photo reaches `status="ready"` with `isnet-general-use` +
-`isnet-hybrid-v1`, at least 2 distinct input SHA-256 content digests run
-concurrently (`concurrency >= 2`) with depth relief enabled, cgroup v2 limits
-match `standard-1` (`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
+`PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` (and defaults
+`EXTRACTION_ENVIRONMENT=evaluation` when unset) and fails closed (non-zero
+exit code) unless every photo reaches `status="ready"` with
+`isnet-general-use` + `isnet-hybrid-v1`, at least 2 distinct input SHA-256
+content digests run concurrently (`concurrency >= 2`) with actual observed
+wall-clock overlap (`concurrent_overlap_observed=true`, `overlap_seconds > 0`)
+and depth relief enabled, cgroup v2 limits match `standard-1`
+(`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
 `memory.swap.max == 0`), and `memory.events` is readable with `oom == 0` and
 `oom_kill == 0`. Pass `--allow-unconstrained` only for local diagnostic runs
 outside a bounded container: `diagnostic_passed` is reported separately while
@@ -155,6 +200,7 @@ sha256sum /abs/path/to/wagyu-smash-burger.jpg /abs/path/to/seared-salmon-risotto
 docker build --build-arg INCLUDE_ISNET=1 -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/
 docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e EXTRACTION_ENVIRONMENT=evaluation \
   -e PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 \
   -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
   -v "/abs/path/to/wagyu-smash-burger.jpg:/inputs/wagyu-smash-burger.jpg:ro" \
@@ -173,6 +219,7 @@ Burger + ribeye replay (preserving original basenames and order):
 sha256sum /abs/path/to/wagyu-smash-burger.jpg /abs/path/to/ribeye_2_input.webp
 docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e EXTRACTION_ENVIRONMENT=evaluation \
   -e PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 \
   -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
   -v "/abs/path/to/wagyu-smash-burger.jpg:/inputs/wagyu-smash-burger.jpg:ro" \
