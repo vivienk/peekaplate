@@ -338,6 +338,75 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       expect(result.summary?.current.dish_opens.value).toBe(19);
     });
 
+    it('reads a dated report with more than 16 publications that had traffic (LT-14)', async () => {
+      const venue = await createVenue('Republished menu fixture');
+      const visitedAt = '2034-06-01T12:00:00.000Z';
+      await visit(venue, visitedAt);
+      const publications = [venue];
+      for (let index = 1; index <= 16; index++) {
+        const publication = await createVenue(`Republished menu ${index}`, false, venue);
+        await visit(publication, visitedAt);
+        publications.push(publication);
+      }
+      const end = new Date('2034-06-02T00:00:00.000Z');
+      const result = OwnerDishReportSchema.parse(
+        await readOwnerReport(runtime, venue.actorId, venue.venueId, end, 'production', {
+          includeSummary: true,
+          dateRange: { start: new Date('2034-06-01T00:00:00.000Z'), end, asOf: end },
+          productionDishLiveStart: new Date('2034-06-01T00:00:00.000Z'),
+          productionPublications: {
+            origin: 'https://api.peekaplate.app',
+            storage: env.INGESTION_REPORTS_BUCKET,
+          },
+        }),
+      );
+      expect(result.summary?.current.menu_sessions.value).toBe(17);
+      expect(result.summary?.current.dish_opens.value).toBe(17);
+      const reported = new Set(result.dishes.map((dish) => dish.dish_id));
+      for (const publication of publications) expect(reported).toContain(publication.dishId);
+
+      // The same fixture through the authenticated owner report endpoint.
+      vi.setSystemTime(new Date('2034-06-02T00:06:00.000Z'));
+      try {
+        const keys = await generateKeyPair('ES256');
+        const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'lt-14-key', alg: 'ES256' };
+        const token = await new SignJWT({ role: 'authenticated', is_anonymous: false })
+          .setProtectedHeader({ alg: 'ES256', kid: jwk.kid })
+          .setIssuer(env.AUTH_ISSUER)
+          .setAudience('authenticated')
+          .setSubject(venue.actorId)
+          .setExpirationTime('15m')
+          .sign(keys.privateKey);
+        vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+          if (String(input) === `${env.AUTH_ISSUER}/.well-known/jwks.json`)
+            return Response.json({ keys: [jwk] });
+          throw new Error('Unexpected network request in LT-14 fixture');
+        });
+        const bundleReads = vi.spyOn(env.INGESTION_REPORTS_BUCKET, 'get');
+        const response = await app.request(
+          `https://api.peekaplate.app/api/v1/venues/${venue.venueId}/analytics/dishes?source=production&summaryMetrics=true&start_time=2034-06-01T00:00:00.000Z&end_time=2034-06-02T00:00:00.000Z`,
+          { headers: { Authorization: `Bearer ${token}`, Origin: 'https://peekaplate.app' } },
+          {
+            ...env,
+            OWNER_REPORT_DATE_RANGES_ENABLED: 'true',
+            OWNER_PRODUCTION_REPORT_DISH_LIVE_START: '2034-06-01T00:00:00.000Z',
+          },
+        );
+        expect(response.status).toBe(200);
+        const report = OwnerDishReportSchema.parse(await response.json());
+        // A cold report reads each publication-with-traffic bundle once (17 here); this count must
+        // stay inside the Worker subrequest limit for the largest venue.
+        expect(bundleReads).toHaveBeenCalledTimes(17);
+        expect(report.summary?.current.menu_sessions.value).toBe(17);
+        expect(new Set(report.dishes.map((dish) => dish.dish_id))).toEqual(
+          new Set(publications.map((publication) => publication.dishId)),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+    });
+
     it('counts only approved 2.5D renders and deduplicates comparison pairs within a start', async () => {
       const venue = await createVenue('Display action fixture');
       const anchor = { id: venue.dishId, revision: venue.dishRevisionId, has_portion: true };

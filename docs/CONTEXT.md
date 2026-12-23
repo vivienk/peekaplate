@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "10c411a3ee31e149b26188e750e695cd2894c099e84731f22ef9fbf95dd682d7"
+      "sourceFingerprint": "0809e4ed5f8ef2ee44576b77e79330abc70d5cc747fe7980bad518bf64f3ef8d"
     },
     {
       "id": "database",
@@ -1006,7 +1006,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "e4744064c79ae7419535941764c3b31ffa2844017ebbad565e3d7a1e56320918"
+      "sourceFingerprint": "a9f546c51c6c9c0e75e12a1dbbb77f31d81b26885fdd7af6e3f882f609b4ca2b"
     },
     {
       "id": "agents",
@@ -1260,21 +1260,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts"
-      ],
-      "next": "Check review suggestions and the saved dish after a pending phrase changes."
-    },
-    {
       "date": "2026-12-01",
       "modules": [
         "backend"
@@ -1401,6 +1386,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Verify the hint stays with the Generate button when integrating LT-06."
+    },
+    {
+      "date": "2026-12-14",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-14: dated and live owner reports no longer return 503 when more than 16 publications had traffic. Every publication is still verified against its hash-checked bundle, four reads at a time, as lifetime reports already did.",
+      "files": [
+        "backend/src/owner-report-publications.ts",
+        "backend/src/owner-report.ts",
+        "backend/src/owner-production-report.integration.ts"
+      ],
+      "next": "Confirm the bundle-read count for the largest production venue stays well inside the Worker subrequest limit."
     }
   ]
 }
