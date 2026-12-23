@@ -84,7 +84,8 @@ export async function readReportPublications(
     };
   }
   const approved: ReportPublication[] = [];
-  // Every publication with traffic is verified; a few immutable bundle reads stay in flight at once.
+  // Every publication with traffic is verified. BUNDLE_READ_BATCH limits reads in flight, not the total:
+  // total reads grow with qualifying publications, and the two-window live path can verify one twice.
   for (let i = 0; i < published.rows.length; i += BUNDLE_READ_BATCH) {
     const batch = published.rows.slice(i, i + BUNDLE_READ_BATCH);
     approved.push(...(await Promise.all(batch.map(verify))));
