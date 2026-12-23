@@ -55,6 +55,9 @@ export type PrivatePreview = {
   draft_revision_id: string;
   dispatch_id?: string;
   execution_attempt?: number;
+  prior_interrupted_dispatch_id?: string;
+  prior_interrupted_execution_attempt?: number;
+  asset_prefix?: string;
   accepted_at?: string;
   updated_at?: string;
   foreground_sha256?: string;
@@ -159,8 +162,10 @@ function remainingExecutionLeaseSeconds(progress: PortionProgress): number {
   return Math.max(1, Math.ceil(remainingMs / 1000));
 }
 
-function durableResultKey(
-  key: string,
+const attemptAssetPrefixPattern =
+  /^attempts\/(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|attempt)-[1-9][0-9]*$/i;
+
+function attemptIdForProgress(
   progress: Pick<PortionProgress, 'dispatch_id' | 'execution_attempt'>,
 ): string | null {
   if (
@@ -172,9 +177,42 @@ function durableResultKey(
   }
   if (progress.dispatch_id) {
     if (!id.test(progress.dispatch_id)) return null;
-    return `${key}/results/${progress.dispatch_id}-${progress.execution_attempt}.json`;
+    return `${progress.dispatch_id}-${progress.execution_attempt}`;
   }
-  return `${key}/results/attempt-${progress.execution_attempt}.json`;
+  return `attempt-${progress.execution_attempt}`;
+}
+
+function durableResultKey(
+  key: string,
+  progress: Pick<PortionProgress, 'dispatch_id' | 'execution_attempt'>,
+): string | null {
+  const attemptId = attemptIdForProgress(progress);
+  return attemptId ? `${key}/results/${attemptId}.json` : null;
+}
+
+function attemptAssetPrefix(
+  progress: Pick<PortionProgress, 'dispatch_id' | 'execution_attempt'>,
+): string | null {
+  const attemptId = attemptIdForProgress(progress);
+  return attemptId ? `attempts/${attemptId}` : null;
+}
+
+function isValidAssetPrefix(prefix: unknown): prefix is string {
+  return typeof prefix === 'string' && attemptAssetPrefixPattern.test(prefix);
+}
+
+function layerStorageKey(
+  key: string,
+  record: Pick<PrivatePreview, 'asset_prefix'>,
+  filename: string,
+): string {
+  if (record.asset_prefix === undefined) {
+    return `${key}/${filename}`;
+  }
+  if (!isValidAssetPrefix(record.asset_prefix)) {
+    throw new Error('invalid_record');
+  }
+  return `${key}/${record.asset_prefix}/${filename}`;
 }
 
 function isRecoverableInterruptedMarker(
@@ -192,6 +230,57 @@ function isRecoverableInterruptedMarker(
       Number.isInteger(record.execution_attempt) &&
       record.execution_attempt >= 1,
   );
+}
+
+type DurableLookup = {
+  photo_sha256: string;
+  dish_id: string;
+  draft_revision_id: string;
+  dispatch_id?: string;
+  execution_attempt: number;
+};
+
+function recoverableInterruptedLookup(
+  record: PrivatePreview | PortionProgress | null | undefined,
+): DurableLookup | null {
+  if (!record || record.status !== 'failed') return null;
+  if (
+    typeof record.prior_interrupted_execution_attempt === 'number' &&
+    Number.isInteger(record.prior_interrupted_execution_attempt) &&
+    record.prior_interrupted_execution_attempt >= 1 &&
+    (record.prior_interrupted_dispatch_id === undefined ||
+      id.test(record.prior_interrupted_dispatch_id))
+  ) {
+    return {
+      photo_sha256: record.photo_sha256,
+      dish_id: record.dish_id,
+      draft_revision_id: record.draft_revision_id,
+      ...(record.prior_interrupted_dispatch_id
+        ? { dispatch_id: record.prior_interrupted_dispatch_id }
+        : {}),
+      execution_attempt: record.prior_interrupted_execution_attempt,
+    };
+  }
+  if (isRecoverableInterruptedMarker(record)) {
+    return {
+      photo_sha256: record.photo_sha256,
+      dish_id: record.dish_id,
+      draft_revision_id: record.draft_revision_id,
+      ...(record.dispatch_id ? { dispatch_id: record.dispatch_id } : {}),
+      execution_attempt: record.execution_attempt,
+    };
+  }
+  return null;
+}
+
+function etagOfPutResult(result: Awaited<ReturnType<Bucket['put']>>): string | undefined {
+  return result &&
+    typeof result === 'object' &&
+    'etag' in result &&
+    typeof result.etag === 'string' &&
+    result.etag
+    ? result.etag
+    : undefined;
 }
 
 function slotRecoveryComposition(
@@ -246,6 +335,13 @@ async function readDurableValidatedResult(
   ) {
     return null;
   }
+  if (
+    record.asset_prefix !== undefined &&
+    (!isValidAssetPrefix(record.asset_prefix) ||
+      record.asset_prefix !== attemptAssetPrefix(progress))
+  ) {
+    return null;
+  }
   const parsedPortion = PublicPortionSchema.safeParse(record.portion);
   if (
     !parsedPortion.success ||
@@ -268,7 +364,7 @@ async function readDurableValidatedResult(
   let foregroundSize: number | null = null;
   for (const [index, layer] of parsedPortion.data.layers.entries()) {
     const filename = portionLayerName(parsedPortion.data, index);
-    const layerObj = await bucket.get(`${key}/${filename}`);
+    const layerObj = await bucket.get(layerStorageKey(key, record, filename));
     let layerBytes: Uint8Array;
     try {
       layerBytes = await objectBytes(layerObj, layer.size_bytes, layer.sha256);
@@ -342,10 +438,16 @@ export async function readPortionState(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const progress = slot?.value;
     if (!progress) return null;
-    if (isRecoverableInterruptedMarker(progress)) {
+    const interruptedLookup = recoverableInterruptedLookup(progress);
+    if (interruptedLookup) {
       let recovered: PrivatePreview | null;
       try {
-        recovered = await readDurableValidatedResult(bucket, key, progress, recoveryComposition);
+        recovered = await readDurableValidatedResult(
+          bucket,
+          key,
+          interruptedLookup,
+          recoveryComposition,
+        );
       } catch (readError) {
         const code = readError instanceof Error ? readError.message : 'storage_unavailable';
         throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
@@ -389,24 +491,28 @@ export async function readPortionState(
       return progress;
     }
     if (progress.status !== 'processing' || processingActiveForCallers(progress)) return progress;
-    let recovered: PrivatePreview | null = null;
-    if (progress.phase === 'submitted') {
-      try {
-        recovered = await readDurableValidatedResult(bucket, key, progress, recoveryComposition);
-      } catch (readError) {
-        const code = readError instanceof Error ? readError.message : 'storage_unavailable';
-        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+    const readExpiredDurable = async (): Promise<PrivatePreview | null> => {
+      let found: PrivatePreview | null = null;
+      if (progress.phase === 'submitted') {
+        try {
+          found = await readDurableValidatedResult(bucket, key, progress, recoveryComposition);
+        } catch (readError) {
+          const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+          throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+        }
       }
-    }
-    const priorLookup = priorInterruptedLookup(progress);
-    if (!recovered && priorLookup) {
-      try {
-        recovered = await readDurableValidatedResult(bucket, key, priorLookup, recoveryComposition);
-      } catch (readError) {
-        const code = readError instanceof Error ? readError.message : 'storage_unavailable';
-        throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+      const priorLookup = priorInterruptedLookup(progress);
+      if (!found && priorLookup) {
+        try {
+          found = await readDurableValidatedResult(bucket, key, priorLookup, recoveryComposition);
+        } catch (readError) {
+          const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+          throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
+        }
       }
-    }
+      return found;
+    };
+    const recovered = await readExpiredDurable();
     const terminalRecord: PrivatePreview = recovered ?? {
       status: 'failed',
       photo_sha256: progress.photo_sha256,
@@ -445,19 +551,66 @@ export async function readPortionState(
           throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
         }
         const winner = winnerSlot?.value;
-        if (
-          recovered &&
-          winnerSlot &&
-          isRecoverableInterruptedMarker(winner) &&
-          winner.dispatch_id === progress.dispatch_id &&
-          winner.execution_attempt === progress.execution_attempt &&
-          attempt === 0
-        ) {
+        const winnerLookup = recoverableInterruptedLookup(winner);
+        const priorLookup = priorInterruptedLookup(progress);
+        const winnerMatchesAttempt = Boolean(
+          winnerLookup &&
+            ((winnerLookup.dispatch_id === progress.dispatch_id &&
+              winnerLookup.execution_attempt === progress.execution_attempt) ||
+              (priorLookup &&
+                winnerLookup.dispatch_id === priorLookup.dispatch_id &&
+                winnerLookup.execution_attempt === priorLookup.execution_attempt)),
+        );
+        if (recovered && winnerSlot && winnerMatchesAttempt && attempt === 0) {
           slot = winnerSlot;
           continue;
         }
         if (winner && (winner.status !== 'processing' || processingActiveForCallers(winner))) {
           return winner;
+        }
+      } else if (!recovered && recoverableInterruptedLookup(terminalRecord)) {
+        // Recheck the same attempt's durable result after winning the expiry CAS so a result
+        // committed while our expiry write was in flight is promoted before returning terminal failed.
+        const postExpiryRecovered = await readExpiredDurable();
+        if (postExpiryRecovered) {
+          const finalizedEtag = etagOfPutResult(finalized);
+          if (finalizedEtag) {
+            let promoted: Awaited<ReturnType<Bucket['put']>>;
+            try {
+              promoted = await bucket.put(
+                `${key}/record.json`,
+                JSON.stringify(postExpiryRecovered),
+                {
+                  onlyIf: { etagMatches: finalizedEtag },
+                },
+              );
+            } catch (putError) {
+              const code = putError instanceof Error ? putError.message : 'storage_unavailable';
+              throw new PortionProcessingError(
+                code,
+                'service_unavailable',
+                'storage',
+                undefined,
+                true,
+              );
+            }
+            if (promoted !== null) return postExpiryRecovered;
+            let winner: PrivatePreview | PortionProgress | undefined;
+            try {
+              winner = (await readPreviewSlot(bucket, key))?.value;
+            } catch (readError) {
+              const code = readError instanceof Error ? readError.message : 'storage_unavailable';
+              throw new PortionProcessingError(
+                code,
+                'service_unavailable',
+                'storage',
+                undefined,
+                true,
+              );
+            }
+            if (winner) return winner;
+          }
+          return postExpiryRecovered;
         }
       }
     }
@@ -543,7 +696,13 @@ async function readPreviewSlot(bucket: Pick<Bucket, 'get'>, key: string) {
     (record.accepted_at !== undefined && !Number.isFinite(Date.parse(record.accepted_at))) ||
     (record.dispatch_id !== undefined && !id.test(record.dispatch_id)) ||
     (record.execution_attempt !== undefined &&
-      (!Number.isInteger(record.execution_attempt) || record.execution_attempt < 1))
+      (!Number.isInteger(record.execution_attempt) || record.execution_attempt < 1)) ||
+    (record.prior_interrupted_dispatch_id !== undefined &&
+      !id.test(record.prior_interrupted_dispatch_id)) ||
+    (record.prior_interrupted_execution_attempt !== undefined &&
+      (!Number.isInteger(record.prior_interrupted_execution_attempt) ||
+        record.prior_interrupted_execution_attempt < 1)) ||
+    (record.asset_prefix !== undefined && !isValidAssetPrefix(record.asset_prefix))
   ) {
     throw new Error('invalid_record');
   }
@@ -577,7 +736,7 @@ export async function privatePreviewImage(bucket: Bucket, key: string, record: P
     .map((layer, index) => ({ layer, index }))
     .sort((a, b) => a.layer.depth - b.layer.depth)) {
     const bytes = await objectBytes(
-      await bucket.get(`${key}/${portionLayerName(portion, index)}`),
+      await bucket.get(layerStorageKey(key, record, portionLayerName(portion, index))),
       layer.size_bytes,
       layer.sha256,
     );
@@ -596,7 +755,7 @@ export async function privatePreviewSurface(bucket: Bucket, key: string, record:
   const layers = [];
   for (const [index, layer] of record.portion.layers.entries()) {
     const bytes = await objectBytes(
-      await bucket.get(`${key}/${portionLayerName(record.portion, index)}`),
+      await bucket.get(layerStorageKey(key, record, portionLayerName(record.portion, index))),
       layer.size_bytes,
       layer.sha256,
     );
@@ -727,14 +886,22 @@ export async function claimPrivateDishPhoto(input: {
   if (prior?.status === 'processing' && processingActiveForCallers(prior)) {
     return { record: prior, claimEtag: null };
   }
-  if (
-    (prior?.status === 'processing' && prior.phase === 'submitted') ||
-    isRecoverableInterruptedMarker(prior)
-  ) {
+  const priorFailedLookup = recoverableInterruptedLookup(prior);
+  const priorRecoveryTarget =
+    prior?.status === 'processing' && prior.phase === 'submitted'
+      ? prior
+      : (priorFailedLookup ??
+        (prior?.status === 'processing' ? priorInterruptedLookup(prior) : null));
+  if (priorRecoveryTarget) {
     const slotComposition = slotRecoveryComposition(composition);
     let recovered: PrivatePreview | null;
     try {
-      recovered = await readDurableValidatedResult(bucket, key, prior, slotComposition);
+      recovered = await readDurableValidatedResult(
+        bucket,
+        key,
+        priorRecoveryTarget,
+        slotComposition,
+      );
     } catch (readError) {
       const code = readError instanceof Error ? readError.message : 'storage_unavailable';
       throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
@@ -774,10 +941,12 @@ export async function claimPrivateDishPhoto(input: {
   const identity = { photo_sha256: sourceHash, dish_id: draftId, draft_revision_id: photoId };
   const now = new Date().toISOString();
   const dispatchId = phase === 'dispatching' ? crypto.randomUUID() : undefined;
-  const priorInterrupted = isRecoverableInterruptedMarker(prior)
+  const priorInterrupted = priorFailedLookup
     ? {
-        ...(prior.dispatch_id ? { prior_interrupted_dispatch_id: prior.dispatch_id } : {}),
-        prior_interrupted_execution_attempt: prior.execution_attempt,
+        ...(priorFailedLookup.dispatch_id
+          ? { prior_interrupted_dispatch_id: priorFailedLookup.dispatch_id }
+          : {}),
+        prior_interrupted_execution_attempt: priorFailedLookup.execution_attempt,
       }
     : prior?.status === 'processing' &&
         prior.phase === 'submitted' &&
@@ -950,6 +1119,54 @@ export async function markPrivateDishPhotoQueued(input: {
     }
     if (finalized !== null) {
       if (recovered) return checkReadyPortion(recovered, input.composition);
+      if (priorLookup) {
+        let postExpiryRecovered: PrivatePreview | null = null;
+        try {
+          postExpiryRecovered = await readDurableValidatedResult(
+            input.bucket,
+            key,
+            priorLookup,
+            slotRecoveryComposition(input.composition),
+          );
+        } catch {
+          throw new PortionProcessingError(
+            'portion_dispatch_expired',
+            'service_unavailable',
+            'storage',
+          );
+        }
+        if (postExpiryRecovered) {
+          const finalizedEtag = etagOfPutResult(finalized);
+          if (finalizedEtag) {
+            try {
+              const promoted = await input.bucket.put(
+                markerKey,
+                JSON.stringify(postExpiryRecovered),
+                { onlyIf: { etagMatches: finalizedEtag } },
+              );
+              if (promoted !== null) {
+                return checkReadyPortion(postExpiryRecovered, input.composition);
+              }
+            } catch {
+              throw new PortionProcessingError(
+                'portion_dispatch_expired',
+                'service_unavailable',
+                'storage',
+              );
+            }
+            const winner = await readPortionState(
+              input.bucket,
+              key,
+              slotRecoveryComposition(input.composition),
+            );
+            if (winner?.status === 'needs_review') {
+              return checkReadyPortion(winner, input.composition);
+            }
+          } else {
+            return checkReadyPortion(postExpiryRecovered, input.composition);
+          }
+        }
+      }
       throw new PortionProcessingError(
         'portion_dispatch_expired',
         'service_unavailable',
@@ -1106,23 +1323,17 @@ export async function processPrivateDishPhoto(input: {
           true,
         );
       }
-      if (current.value.phase !== 'submitted') {
-        const priorLookup = priorInterruptedLookup(current.value);
-        if (priorLookup) {
-          const priorRecovery = await recoverSubmittedResult({
-            value: {
-              status: 'processing',
-              ...priorLookup,
-              started_at: current.value.started_at,
-            },
-            etag: current.etag,
-          });
-          if (priorRecovery.status === 'recovered') {
-            return { status: 'finalized', record: priorRecovery.record };
-          }
-          if (priorRecovery.status === 'contended') {
-            return { status: 'contended' };
-          }
+      const priorLookup = priorInterruptedLookup(current.value);
+      if (current.value.phase !== 'submitted' && priorLookup) {
+        const priorRecovery = await recoverSubmittedResult({
+          value: priorLookup,
+          etag: current.etag,
+        });
+        if (priorRecovery.status === 'recovered') {
+          return { status: 'finalized', record: priorRecovery.record };
+        }
+        if (priorRecovery.status === 'contended') {
+          return { status: 'contended' };
         }
       }
       const interrupted: PrivatePreview = {
@@ -1134,19 +1345,50 @@ export async function processPrivateDishPhoto(input: {
         failureReason: 'processing_interrupted',
         message: 'Processing failed; original photo retained.',
       };
+      let finalized: Awaited<ReturnType<Bucket['put']>>;
       try {
-        const finalized = await bucket.put(markerKey, JSON.stringify(interrupted), {
+        finalized = await bucket.put(markerKey, JSON.stringify(interrupted), {
           onlyIf: { etagMatches: current.etag },
         });
-        if (finalized !== null) return { status: 'finalized', record: interrupted };
       } catch (putError) {
         const code = putError instanceof Error ? putError.message : 'storage_unavailable';
         throw new PortionProcessingError(code, 'service_unavailable', 'storage', undefined, true);
       }
+      if (finalized !== null) {
+        const finalizedEtag = etagOfPutResult(finalized);
+        if (current.value.phase === 'submitted') {
+          const postExpiry = await recoverSubmittedResult({
+            value: current.value,
+            ...(finalizedEtag !== undefined ? { etag: finalizedEtag } : {}),
+          });
+          if (postExpiry.status === 'recovered') {
+            return { status: 'finalized', record: postExpiry.record };
+          }
+          if (postExpiry.status === 'contended') {
+            return { status: 'contended' };
+          }
+        }
+        if (priorLookup) {
+          const postExpiryPrior = await recoverSubmittedResult({
+            value: priorLookup,
+            ...(finalizedEtag !== undefined ? { etag: finalizedEtag } : {}),
+          });
+          if (postExpiryPrior.status === 'recovered') {
+            return { status: 'finalized', record: postExpiryPrior.record };
+          }
+          if (postExpiryPrior.status === 'contended') {
+            return { status: 'contended' };
+          }
+        }
+        return { status: 'finalized', record: interrupted };
+      }
       return { status: 'contended' };
     };
     const recoverSubmittedResult = async (current: {
-      value: PortionProgress | PrivatePreview;
+      value: Pick<
+        PortionProgress,
+        'photo_sha256' | 'dish_id' | 'draft_revision_id' | 'dispatch_id' | 'execution_attempt'
+      >;
       etag?: string;
     }): Promise<
       { status: 'none' } | { status: 'recovered'; record: PrivatePreview } | { status: 'contended' }
@@ -1204,9 +1446,10 @@ export async function processPrivateDishPhoto(input: {
     for (let claimAttempt = 0; claimAttempt < maxClaimAttempts; claimAttempt += 1) {
       const current = await readPreClaimSlot();
       if (current?.value.status === 'needs_review') return checkReady(current.value);
-      if (current && isRecoverableInterruptedMarker(current.value)) {
+      const interruptedLookup = current ? recoverableInterruptedLookup(current.value) : null;
+      if (current && interruptedLookup) {
         const recovery = await recoverSubmittedResult({
-          value: current.value,
+          value: interruptedLookup,
           ...(current.etag !== undefined ? { etag: current.etag } : {}),
         });
         if (recovery.status === 'recovered') return recovery.record;
@@ -1329,9 +1572,7 @@ export async function processPrivateDishPhoto(input: {
       if (current.value.prior_interrupted_execution_attempt !== undefined) {
         const priorRecovery = await recoverSubmittedResult({
           value: {
-            status: 'processing',
             ...identity,
-            started_at: current.value.started_at,
             ...(current.value.prior_interrupted_dispatch_id
               ? { dispatch_id: current.value.prior_interrupted_dispatch_id }
               : {}),
@@ -1465,6 +1706,75 @@ export async function processPrivateDishPhoto(input: {
   }
   const finish = (record: string) =>
     bucket.put(markerKey, record, { onlyIf: { etagMatches: claimEtag } });
+  const recoverPriorInterruptedResult = async (
+    targetEtag?: string,
+    onContended: 'throw' | 'return_null' = 'throw',
+  ): Promise<PrivatePreview | null> => {
+    if (!priorInterruptedRef) return null;
+    let recovered: PrivatePreview | null;
+    try {
+      recovered = await readDurableValidatedResult(
+        bucket,
+        key,
+        {
+          ...identity,
+          ...(priorInterruptedRef.dispatch_id
+            ? { dispatch_id: priorInterruptedRef.dispatch_id }
+            : {}),
+          execution_attempt: priorInterruptedRef.execution_attempt,
+        },
+        slotRecoveryComposition(composition),
+      );
+    } catch {
+      throw new PortionProcessingError(
+        'prior_result_recovery_failed',
+        'service_unavailable',
+        'storage',
+        undefined,
+        true,
+      );
+    }
+    if (!recovered) return null;
+    const promoteEtag = targetEtag ?? claimEtag;
+    let promoted: Awaited<ReturnType<Bucket['put']>>;
+    try {
+      promoted = await bucket.put(markerKey, JSON.stringify(recovered), {
+        onlyIf: { etagMatches: promoteEtag },
+      });
+    } catch {
+      let winner: PrivatePreview | PortionProgress | undefined;
+      try {
+        winner = (await readPreviewSlot(bucket, key))?.value;
+      } catch {
+        // Retryable recovery error below.
+      }
+      if (winner?.status === 'needs_review') return checkReady(winner);
+      throw new PortionProcessingError(
+        'prior_result_recovery_failed',
+        'service_unavailable',
+        'storage',
+        undefined,
+        true,
+      );
+    }
+    if (promoted !== null) return checkReady(recovered);
+    let winnerSlot: Awaited<ReturnType<typeof readPreviewSlot>>;
+    try {
+      winnerSlot = await readPreviewSlot(bucket, key);
+    } catch {
+      throw new PortionProcessingError(
+        'prior_result_recovery_failed',
+        'service_unavailable',
+        'storage',
+        undefined,
+        true,
+      );
+    }
+    const winner = winnerSlot?.value;
+    if (winner?.status === 'needs_review') return checkReady(winner);
+    if (onContended === 'return_null') return null;
+    throw new Error('processing_interrupted');
+  };
   let stage: PortionProcessingError['stage'] = 'config';
   const controller = new AbortController();
   try {
@@ -1480,12 +1790,25 @@ export async function processPrivateDishPhoto(input: {
       // Never overwrite a completed preview or a reclaimable expired lease with terminal failed.
       throw error;
     }
+    if (priorInterruptedRef) {
+      const priorRecovered = await recoverPriorInterruptedResult(undefined, 'return_null');
+      if (priorRecovered) return priorRecovered;
+    }
     const failure = failureFor(error, stage, controller.signal.aborted);
     // Persist the reason so a reopened editor can show it; never replace a ready preview.
+    // Preserve any prior interrupted attempt pointer so a late durable result remains recoverable.
     const failed: PrivatePreview = {
       status: 'failed',
       ...identity,
       ...(activeDispatchId ? { dispatch_id: activeDispatchId } : {}),
+      ...(priorInterruptedRef
+        ? {
+            ...(priorInterruptedRef.dispatch_id
+              ? { prior_interrupted_dispatch_id: priorInterruptedRef.dispatch_id }
+              : {}),
+            prior_interrupted_execution_attempt: priorInterruptedRef.execution_attempt,
+          }
+        : {}),
       ...(acceptedAt ? { accepted_at: acceptedAt } : {}),
       updated_at: new Date().toISOString(),
       failureReason: failure.reason,
@@ -1493,10 +1816,12 @@ export async function processPrivateDishPhoto(input: {
     };
     const serializedFailure = JSON.stringify(failed);
     let terminalWriteError: unknown = null;
+    let persistedFailureEtag: string | undefined;
     for (let writeAttempt = 0; writeAttempt < 3; writeAttempt += 1) {
       try {
         const stored = await finish(serializedFailure);
         if (stored !== null) {
+          persistedFailureEtag = etagOfPutResult(stored);
           terminalWriteError = null;
           break;
         }
@@ -1541,6 +1866,13 @@ export async function processPrivateDishPhoto(input: {
           ? remainingExecutionLeaseSeconds(claimedProgress)
           : Math.ceil(PENDING_PORTION_TTL_MS / 1000),
       );
+    }
+    if (priorInterruptedRef && persistedFailureEtag) {
+      const postFailureRecovered = await recoverPriorInterruptedResult(
+        persistedFailureEtag,
+        'return_null',
+      );
+      if (postFailureRecovered) return postFailureRecovered;
     }
     throw failure;
   }
@@ -1589,67 +1921,6 @@ export async function processPrivateDishPhoto(input: {
         })
       : photo;
     stage = 'storage';
-    const recoverPriorInterruptedResult = async (): Promise<PrivatePreview | null> => {
-      if (!priorInterruptedRef) return null;
-      let recovered: PrivatePreview | null;
-      try {
-        recovered = await readDurableValidatedResult(
-          bucket,
-          key,
-          {
-            ...identity,
-            ...(priorInterruptedRef.dispatch_id
-              ? { dispatch_id: priorInterruptedRef.dispatch_id }
-              : {}),
-            execution_attempt: priorInterruptedRef.execution_attempt,
-          },
-          slotRecoveryComposition(composition),
-        );
-      } catch {
-        throw new PortionProcessingError(
-          'prior_result_recovery_failed',
-          'service_unavailable',
-          'storage',
-          undefined,
-          true,
-        );
-      }
-      if (!recovered) return null;
-      let promoted: Awaited<ReturnType<Bucket['put']>>;
-      try {
-        promoted = await finish(JSON.stringify(recovered));
-      } catch {
-        let winner: PrivatePreview | PortionProgress | undefined;
-        try {
-          winner = (await readPreviewSlot(bucket, key))?.value;
-        } catch {
-          // Retryable recovery error below.
-        }
-        if (winner?.status === 'needs_review') return checkReady(winner);
-        throw new PortionProcessingError(
-          'prior_result_recovery_failed',
-          'service_unavailable',
-          'storage',
-          undefined,
-          true,
-        );
-      }
-      if (promoted !== null) return checkReady(recovered);
-      let winner: PrivatePreview | PortionProgress | undefined;
-      try {
-        winner = (await readPreviewSlot(bucket, key))?.value;
-      } catch {
-        throw new PortionProcessingError(
-          'prior_result_recovery_failed',
-          'service_unavailable',
-          'storage',
-          undefined,
-          true,
-        );
-      }
-      if (winner?.status === 'needs_review') return checkReady(winner);
-      throw new Error('processing_interrupted');
-    };
     const earlyPriorRecovered = await recoverPriorInterruptedResult();
     if (earlyPriorRecovered) return earlyPriorRecovered;
     if (isQueuedExecution && claimedProgress) {
@@ -1855,16 +2126,22 @@ export async function processPrivateDishPhoto(input: {
         privateLayers.push({ filename, bytes });
       }
     }
+    const scopedAssetPrefix =
+      isQueuedExecution && claimedProgress ? attemptAssetPrefix(claimedProgress) : null;
     const record: PrivatePreview = {
       status: foreground ? 'needs_review' : 'failed',
       photo_sha256: sourceHash,
       dish_id: draftId,
       draft_revision_id: photoId,
       ...(activeDispatchId ? { dispatch_id: activeDispatchId } : {}),
+      ...(claimedProgress?.execution_attempt !== undefined
+        ? { execution_attempt: claimedProgress.execution_attempt }
+        : {}),
       ...(acceptedAt ? { accepted_at: acceptedAt } : {}),
       updated_at: new Date().toISOString(),
       ...(foreground && portion
         ? {
+            ...(scopedAssetPrefix ? { asset_prefix: scopedAssetPrefix } : {}),
             foreground_sha256: hash(foreground),
             foreground_size: foreground.byteLength,
             portion,
@@ -1877,20 +2154,60 @@ export async function processPrivateDishPhoto(input: {
           }),
     };
     stage = 'storage';
-    for (const layer of privateLayers) {
-      const path = `${key}/${layer.filename}`;
-      const existing = await bucket.get(path);
-      // Snapshot the target before checking ownership. A newer writer changing
-      // either the claim or the target must win, even at the TTL boundary.
-      if ((await readPreviewSlot(bucket, key))?.etag !== claimEtag)
-        throw new Error('processing_interrupted');
-      const stored = await bucket.put(path, layer.bytes.buffer as ArrayBuffer, {
-        onlyIf: existing?.etag ? { etagMatches: existing.etag } : { etagDoesNotMatch: '*' },
-        httpMetadata: {
-          contentType: layer.filename.endsWith('.svg') ? 'image/svg+xml' : 'image/webp',
-        },
-      });
-      if (stored === null) throw new Error('processing_interrupted');
+    if (scopedAssetPrefix) {
+      // Persist validated attempt assets under attempt-scoped immutable keys without
+      // gating on record.json ownership so expiry winning before layer writes cannot
+      // discard an already-validated processor result.
+      for (const layer of privateLayers) {
+        const path = `${key}/${scopedAssetPrefix}/${layer.filename}`;
+        let stored: Awaited<ReturnType<Bucket['put']>> | undefined;
+        let lastLayerError: unknown = null;
+        for (let layerAttempt = 0; layerAttempt < 3; layerAttempt += 1) {
+          try {
+            stored = await bucket.put(path, layer.bytes.buffer as ArrayBuffer, {
+              onlyIf: { etagDoesNotMatch: '*' },
+              httpMetadata: {
+                contentType: layer.filename.endsWith('.svg') ? 'image/svg+xml' : 'image/webp',
+              },
+            });
+            lastLayerError = null;
+            break;
+          } catch (layerError) {
+            lastLayerError = layerError;
+          }
+        }
+        if (lastLayerError) {
+          throw new PortionProcessingError(
+            'needs_review_write_failed',
+            'service_unavailable',
+            'storage',
+            undefined,
+            true,
+            claimedProgress
+              ? remainingExecutionLeaseSeconds(claimedProgress)
+              : Math.ceil(PENDING_PORTION_TTL_MS / 1000),
+          );
+        }
+        if (stored === null) {
+          await objectBytes(await bucket.get(path), layer.bytes.byteLength, hash(layer.bytes));
+        }
+      }
+    } else {
+      for (const layer of privateLayers) {
+        const path = `${key}/${layer.filename}`;
+        const existing = await bucket.get(path);
+        // Snapshot the target before checking ownership. A newer writer changing
+        // either the claim or the target must win, even at the TTL boundary.
+        if ((await readPreviewSlot(bucket, key))?.etag !== claimEtag)
+          throw new Error('processing_interrupted');
+        const stored = await bucket.put(path, layer.bytes.buffer as ArrayBuffer, {
+          onlyIf: existing?.etag ? { etagMatches: existing.etag } : { etagDoesNotMatch: '*' },
+          httpMetadata: {
+            contentType: layer.filename.endsWith('.svg') ? 'image/svg+xml' : 'image/webp',
+          },
+        });
+        if (stored === null) throw new Error('processing_interrupted');
+      }
     }
     const serialized = JSON.stringify(record);
     if (new TextEncoder().encode(serialized).byteLength > 24_000) throw new Error('invalid_record');
@@ -2058,7 +2375,11 @@ export async function approvePrivatePortion(
   if (!bucket.get) throw new Error('storage_unavailable');
   for (const [index, layer] of record.portion.layers.entries()) {
     const filename = portionLayerName(record.portion, index);
-    await objectBytes(await bucket.get(`${key}/${filename}`), layer.size_bytes, layer.sha256);
+    await objectBytes(
+      await bucket.get(layerStorageKey(key, record, filename)),
+      layer.size_bytes,
+      layer.sha256,
+    );
   }
   const approval: PrivatePortionApproval = {
     schema_version: 1,
@@ -2096,7 +2417,7 @@ export async function exportApprovedPrivatePortion(
   for (const [index, layer] of record.portion.layers.entries()) {
     const name = portionLayerName(record.portion, index);
     const bytes = await objectBytes(
-      await bucket.get(`${key}/${name}`),
+      await bucket.get(layerStorageKey(key, record, name)),
       layer.size_bytes,
       layer.sha256,
     );

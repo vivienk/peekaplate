@@ -415,7 +415,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
     automaticReference: boolean,
     options: { signal: AbortSignal; timeoutMs: number },
   ) => Promise<T>;
-  onResolved?: (result: T, automaticReference: boolean) => void | Promise<void>;
+  onResolved?: (result: T, automaticReference: boolean) => void | boolean | Promise<void | boolean>;
   onProcessing?: (automaticReference: boolean) => void;
   signal: AbortSignal;
   intervalMs?: number;
@@ -517,6 +517,8 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
 
   let latestGenerated: T | null = null;
   let generatedEmitted = false;
+  let generatedApplied = false;
+  let alternateAppliedNeedsReview = false;
   let promotedGenerated = false;
   let alternateSupersededGenerated = false;
   let generatedInitialError: unknown;
@@ -531,9 +533,33 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
     lastEmittedState = { kind: 'processing', automaticReference };
     onProcessing?.(automaticReference);
   };
-  const emitResolved = async (result: T, automaticReference: boolean) => {
+  const emitResolved = async (result: T, automaticReference: boolean): Promise<boolean> => {
+    const applied = await onResolved?.(result, automaticReference);
+    if (applied === false) {
+      return false;
+    }
     lastEmittedState = { kind: 'resolved', automaticReference, result };
-    await onResolved?.(result, automaticReference);
+    if (!automaticReference && result?.status === 'needs_review') {
+      alternateAppliedNeedsReview = true;
+    }
+    return true;
+  };
+  const tryEmitGenerated = async (result: T): Promise<boolean> => {
+    try {
+      generatedEmitted = true;
+      const applied = await emitResolved(result, true);
+      if (applied) {
+        generatedApplied = true;
+        return true;
+      }
+      return false;
+    } catch (error) {
+      if (!alternateSupersededGenerated && !signal.aborted) {
+        hasGeneratedOnResolvedError = true;
+        generatedOnResolvedError = error;
+      }
+      return false;
+    }
   };
   const ensureAlternateResolved = async () => {
     if (
@@ -621,22 +647,26 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
     } catch (error) {
       if (signal.aborted || generatedController.signal.aborted) return null;
       if (isTransientPortionReadError(error)) {
-        await alternateInitialReady;
-        if (signal.aborted || generatedController.signal.aborted) return null;
-        if (!latestAlternate) {
-          hasGeneratedInitialError = true;
-          generatedInitialError = error;
-          return null;
-        }
+        // Keep retrying generated status within the shared deadline independently of
+        // whether saved-alternate preview metadata exists or returned 404.
         fromContinuation = true;
+        let lastTransientError: unknown = error;
         for (;;) {
           if (signal.aborted || generatedController.signal.aborted) return null;
           const remaining = deadline - now();
-          if (remaining <= 0) return null;
+          if (remaining <= 0) {
+            hasGeneratedInitialError = true;
+            generatedInitialError = lastTransientError;
+            return null;
+          }
           await sleepAbortable(Math.min(intervalMs, remaining), generatedController.signal);
           if (signal.aborted || generatedController.signal.aborted) return null;
           const readBudget = deadline - now();
-          if (readBudget <= 0) return null;
+          if (readBudget <= 0) {
+            hasGeneratedInitialError = true;
+            generatedInitialError = lastTransientError;
+            return null;
+          }
           try {
             generated = await read(true, {
               signal: generatedController.signal,
@@ -650,11 +680,16 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
               pollError.code === 'timeout' &&
               deadline - now() <= 0
             ) {
+              hasGeneratedInitialError = true;
+              generatedInitialError = lastTransientError;
               return null;
             }
             if (isTransientPortionReadError(pollError)) {
+              lastTransientError = pollError;
               continue;
             }
+            hasGeneratedInitialError = true;
+            generatedInitialError = pollError;
             return null;
           }
         }
@@ -702,7 +737,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
           now,
         });
       } catch (error) {
-        if (fromContinuation) return null;
+        if (fromContinuation && latestAlternate) return null;
         if (
           !alternateSupersededGenerated &&
           !signal.aborted &&
@@ -719,10 +754,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       if (!finalGenerated) {
         return null;
       }
-      if (
-        finalGenerated.status === 'processing' &&
-        (fromContinuation || (alternateInitialSettled && latestAlternate))
-      ) {
+      if (finalGenerated.status === 'processing' && latestAlternate) {
         return null;
       }
       if (fromContinuation && !isGeneratedPortionNewer(finalGenerated, latestAlternate)) {
@@ -740,15 +772,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
         promotedGenerated = true;
         alternateController.abort();
       }
-      try {
-        generatedEmitted = true;
-        await emitResolved(finalGenerated, true);
-      } catch (error) {
-        if (!alternateSupersededGenerated && !signal.aborted) {
-          hasGeneratedOnResolvedError = true;
-          generatedOnResolvedError = error;
-        }
-      }
+      await tryEmitGenerated(finalGenerated);
       return finalGenerated;
     }
 
@@ -756,15 +780,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       promotedGenerated = true;
       alternateController.abort();
     }
-    try {
-      generatedEmitted = true;
-      await emitResolved(generated, true);
-    } catch (error) {
-      if (!alternateSupersededGenerated && !signal.aborted) {
-        hasGeneratedOnResolvedError = true;
-        generatedOnResolvedError = error;
-      }
-    }
+    await tryEmitGenerated(generated);
     return generated;
   })();
 
@@ -787,11 +803,37 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       promotedGenerated = true;
       alternateController.abort();
       await alternateLane;
+      const fallbackAlternate = () =>
+        finalGenerated.status === 'needs_review' &&
+        alternateAppliedNeedsReview &&
+        (latestAlternate as ReopenedPortionCandidate | null)?.status === 'needs_review'
+          ? (latestAlternate as T)
+          : null;
       if (hasGeneratedOnResolvedError && !signal.aborted) {
+        const kept = fallbackAlternate();
+        if (kept !== null) {
+          await ensureAlternateResolved();
+          return { result: kept, automaticReference: false };
+        }
         throw generatedOnResolvedError;
       }
       if (!generatedEmitted && !signal.aborted) {
-        await emitResolved(finalGenerated, true);
+        const applied = await tryEmitGenerated(finalGenerated);
+        if (!applied && hasGeneratedOnResolvedError && !signal.aborted) {
+          const kept = fallbackAlternate();
+          if (kept !== null) {
+            await ensureAlternateResolved();
+            return { result: kept, automaticReference: false };
+          }
+          throw generatedOnResolvedError;
+        }
+      }
+      if (!generatedApplied) {
+        const kept = fallbackAlternate();
+        if (kept !== null) {
+          await ensureAlternateResolved();
+          return { result: kept, automaticReference: false };
+        }
       }
       return { result: finalGenerated, automaticReference: true };
     }
@@ -903,6 +945,7 @@ export function createPortionReviewApplier<
   let latestApplyId = 0;
   let previewUrl: string | null = null;
   let activeFetchController: AbortController | null = null;
+  let appliedState: { status: 'needs_review'; automaticReference: boolean } | null = null;
 
   const cancelActiveFetch = () => {
     activeFetchController?.abort();
@@ -913,6 +956,7 @@ export function createPortionReviewApplier<
     if (signal.aborted || !isCurrent()) return;
     latestApplyId += 1;
     cancelActiveFetch();
+    appliedState = null;
     onAutomaticReferenceChange?.(useAutomaticReference);
     setPortionReview({
       status: 'processing',
@@ -920,34 +964,46 @@ export function createPortionReviewApplier<
     });
   };
 
-  const apply = async (result: TResult, useAutomaticReference: boolean) => {
-    if (signal.aborted || !isCurrent()) return;
+  const apply = async (result: TResult, useAutomaticReference: boolean): Promise<boolean> => {
+    if (signal.aborted || !isCurrent()) return false;
     const applyId = ++latestApplyId;
     cancelActiveFetch();
-    onAutomaticReferenceChange?.(useAutomaticReference);
+    const keepVisibleAlternate = () =>
+      useAutomaticReference &&
+      appliedState?.status === 'needs_review' &&
+      !appliedState.automaticReference;
     if (!result) {
+      appliedState = null;
+      onAutomaticReferenceChange?.(useAutomaticReference);
       setPortionReview(undefined);
-      return;
+      return true;
     }
     onOperationLoad?.();
     if (result.status === 'processing') {
+      appliedState = null;
+      onAutomaticReferenceChange?.(useAutomaticReference);
       setPortionReview({
         status: 'unavailable',
         automaticReference: useAutomaticReference,
         message:
           '2.5D generation is still running. Reopen this dish in a few minutes to see the preview.',
       });
-      return;
+      return true;
     }
     if (result.status === 'failed') {
+      appliedState = null;
+      onAutomaticReferenceChange?.(useAutomaticReference);
       setPortionReview({
         status: 'failed',
         automaticReference: useAutomaticReference,
         message: portionProcessingFailureMessage(result.failureReason),
       });
-      return;
+      return true;
     }
-    if (!result.reviewToken) throw new Error('portion_review_unavailable');
+    if (!result.reviewToken) {
+      if (keepVisibleAlternate()) return false;
+      throw new Error('portion_review_unavailable');
+    }
     const fetchController = new AbortController();
     activeFetchController = fetchController;
     const onParentAbort = () => fetchController.abort();
@@ -955,13 +1011,13 @@ export function createPortionReviewApplier<
     const fetchSignal = fetchController.signal;
     try {
       if (signal.aborted || fetchSignal.aborted || !isCurrent() || applyId !== latestApplyId) {
-        return;
+        return false;
       }
       const blob = await readImage(result.reviewToken, useAutomaticReference, {
         signal: fetchSignal,
       });
       if (signal.aborted || fetchSignal.aborted || !isCurrent() || applyId !== latestApplyId) {
-        return;
+        return false;
       }
       const surface = result.hasRelief
         ? await readSurface(result.reviewToken, useAutomaticReference, {
@@ -969,11 +1025,13 @@ export function createPortionReviewApplier<
           })
         : undefined;
       if (signal.aborted || fetchSignal.aborted || !isCurrent() || applyId !== latestApplyId) {
-        return;
+        return false;
       }
       const nextPreviewUrl = createObjectURL(blob);
       if (previewUrl) revokeObjectURL(previewUrl);
       previewUrl = nextPreviewUrl;
+      appliedState = { status: 'needs_review', automaticReference: useAutomaticReference };
+      onAutomaticReferenceChange?.(useAutomaticReference);
       setPortionReview({
         status: 'needs_review',
         previewUrl: nextPreviewUrl,
@@ -982,9 +1040,13 @@ export function createPortionReviewApplier<
         reviewToken: result.reviewToken,
         automaticReference: useAutomaticReference,
       });
+      return true;
     } catch (error) {
       if (signal.aborted || fetchSignal.aborted || applyId !== latestApplyId || !isCurrent()) {
-        return;
+        return false;
+      }
+      if (keepVisibleAlternate()) {
+        return false;
       }
       throw error;
     } finally {
@@ -997,6 +1059,7 @@ export function createPortionReviewApplier<
 
   const dispose = () => {
     cancelActiveFetch();
+    appliedState = null;
     if (previewUrl) {
       revokeObjectURL(previewUrl);
       previewUrl = null;

@@ -742,6 +742,105 @@ describe('portion 202 acceptance and polling', () => {
     expect(observedTimeouts[observedTimeouts.length - 1]).toBe(PORTION_POLL_LIMIT_MS - elapsedMs);
   });
 
+  it('continues generated retries through 3 transient 503s and succeeds on the 4th GET when saved alternate returns 404', async () => {
+    vi.useFakeTimers();
+    const GEN_TOKEN = '9'.repeat(64);
+    const startMs = Date.now();
+
+    let generatedCalls = 0;
+    let alternateCalls = 0;
+    const generatedTimeouts: number[] = [];
+    const resolvedHistory: Array<{
+      status: string;
+      reviewToken?: string | null;
+      automaticReference: boolean;
+    }> = [];
+    const controller = new AbortController();
+
+    const pending = reopenAndPollPortionReview<{
+      status: 'needs_review' | 'processing' | 'failed';
+      reviewToken: string;
+      updatedAt: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      onResolved: (result, automaticReference) => {
+        if (result) {
+          resolvedHistory.push({
+            status: result.status,
+            reviewToken: result.reviewToken,
+            automaticReference,
+          });
+        }
+      },
+      read: async (automaticReference, options) => {
+        if (!automaticReference) {
+          alternateCalls += 1;
+          return null;
+        }
+        generatedTimeouts.push(options.timeoutMs);
+        generatedCalls += 1;
+        if (generatedCalls <= 3) {
+          throw new OwnerMenuApiError(503, 'service_unavailable');
+        }
+        return {
+          status: 'needs_review' as const,
+          reviewToken: GEN_TOKEN,
+          updatedAt: '2026-12-17T09:05:00.000Z',
+        };
+      },
+    });
+
+    // Alternate returns 404 immediately while generated exhausts 3 fast attempts (250ms + 500ms).
+    await vi.advanceTimersByTimeAsync(750);
+    expect(alternateCalls).toBe(1);
+    expect(generatedCalls).toBe(3);
+
+    // Generated must keep retrying within the shared 340s deadline and succeed on the 4th GET.
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    const finalResult = await pending;
+    expect(generatedCalls).toBe(4);
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        reviewToken: GEN_TOKEN,
+        updatedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(resolvedHistory).toEqual([
+      { status: 'needs_review', reviewToken: GEN_TOKEN, automaticReference: true },
+    ]);
+    const elapsedMs = Date.now() - startMs;
+    expect(elapsedMs).toBe(750 + PORTION_POLL_INTERVAL_MS);
+    expect(generatedTimeouts[generatedTimeouts.length - 1]).toBe(PORTION_POLL_LIMIT_MS - elapsedMs);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // When alternate returns 404 and generated stays 503 until the budget expires, reject with 503.
+    const exhaustedController = new AbortController();
+    const exhausted = reopenAndPollPortionReview<{
+      status: 'needs_review';
+      reviewToken: string;
+    } | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: exhaustedController.signal,
+      limitMs: 6_000,
+      read: async (automaticReference) => {
+        if (!automaticReference) return null;
+        throw new OwnerMenuApiError(503, 'service_unavailable');
+      },
+    });
+    const exhaustedRejection = exhausted.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(7_000);
+    await expect(exhaustedRejection).resolves.toMatchObject({
+      status: 503,
+      code: 'service_unavailable',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('runs generated continuation independently when saved alternate stays processing', async () => {
     vi.useFakeTimers();
     const GEN_TOKEN = 'f'.repeat(64);
@@ -1592,5 +1691,168 @@ describe('portion 202 acceptance and polling', () => {
     expect(receivedSignals[0]!.aborted).toBe(false);
     activeController.abort();
     expect(receivedSignals[0]!.aborted).toBe(true);
+  });
+
+  it('keeps the last applied alternate visible when a newer generated needs_review fails to load its image or surface', async () => {
+    const ALT_TOKEN = 'a'.repeat(64);
+    const GEN_TOKEN = 'b'.repeat(64);
+    const altSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,alt'] };
+
+    for (const failingAsset of ['image', 'surface'] as const) {
+      const states: Array<Record<string, unknown> | undefined> = [];
+      const autoRefs: boolean[] = [];
+      const revokedUrls: string[] = [];
+      let releaseGenerated!: () => void;
+      const generatedGate = new Promise<void>((resolve) => {
+        releaseGenerated = resolve;
+      });
+      const controller = new AbortController();
+      type ReviewCandidate = {
+        status: 'processing' | 'needs_review' | 'failed';
+        approved: boolean;
+        hasRelief?: boolean;
+        reviewToken?: string;
+        updatedAt?: string;
+      };
+      const applier = createPortionReviewApplier<ReviewCandidate | null>({
+        signal: controller.signal,
+        isCurrent: () => true,
+        readImage: async (reviewToken, automaticReference) => {
+          if (automaticReference && failingAsset === 'image') {
+            throw new OwnerMenuApiError(503, 'service_unavailable');
+          }
+          return new Blob([reviewToken], { type: 'image/svg+xml' });
+        },
+        readSurface: async (_reviewToken, automaticReference) => {
+          if (automaticReference && failingAsset === 'surface') {
+            throw new OwnerMenuApiError(503, 'service_unavailable');
+          }
+          return altSurface as never;
+        },
+        setPortionReview: (next) => {
+          states.push(next as Record<string, unknown> | undefined);
+        },
+        onAutomaticReferenceChange: (useAutomaticReference) => {
+          autoRefs.push(useAutomaticReference);
+        },
+        createObjectURL: () => (autoRefs.length === 0 ? 'blob:alternate' : 'blob:generated'),
+        revokeObjectURL: (url) => {
+          revokedUrls.push(url);
+        },
+      });
+
+      const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        signal: controller.signal,
+        read: async (automaticReference) => {
+          if (!automaticReference) {
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: ALT_TOKEN,
+              updatedAt: '2026-12-17T09:00:00.000Z',
+            };
+          }
+          await generatedGate;
+          return {
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: GEN_TOKEN,
+            updatedAt: '2026-12-17T09:05:00.000Z',
+          };
+        },
+        onProcessing: (useAutomaticReference) => {
+          applier.onProcessing(useAutomaticReference);
+        },
+        onResolved: (result, useAutomaticReference) => applier.apply(result, useAutomaticReference),
+      });
+
+      // Wait for saved alternate preview (image + surface) to be applied and visible.
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(states).toEqual([
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:alternate',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        },
+      ]);
+
+      // Newer generated needs_review resolves, then fails while loading its image or surface.
+      releaseGenerated();
+      const finalResult = await pending;
+
+      // Must NOT reject (no unavailable card) and must keep the usable alternate intact.
+      expect(finalResult).toEqual({
+        result: {
+          status: 'needs_review',
+          approved: false,
+          hasRelief: true,
+          reviewToken: ALT_TOKEN,
+          updatedAt: '2026-12-17T09:00:00.000Z',
+        },
+        automaticReference: false,
+      });
+      expect(states).toEqual([
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:alternate',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        },
+      ]);
+      expect(autoRefs).toEqual([false]);
+      expect(revokedUrls).toEqual([]);
+      applier.dispose();
+      expect(revokedUrls).toEqual(['blob:alternate']);
+    }
+
+    // When no alternate was visible (404), a failed generated asset load still rejects for the editor.
+    const noAltController = new AbortController();
+    const noAltStates: Array<Record<string, unknown> | undefined> = [];
+    const noAltApplier = createPortionReviewApplier<{
+      status: 'processing' | 'needs_review' | 'failed';
+      approved: boolean;
+      hasRelief?: boolean;
+      reviewToken?: string;
+    } | null>({
+      signal: noAltController.signal,
+      isCurrent: () => true,
+      readImage: async () => {
+        throw new OwnerMenuApiError(503, 'service_unavailable');
+      },
+      readSurface: async () => altSurface as never,
+      setPortionReview: (next) => {
+        noAltStates.push(next as Record<string, unknown> | undefined);
+      },
+      createObjectURL: () => 'blob:unused',
+      revokeObjectURL: () => {},
+    });
+    await expect(
+      reopenAndPollPortionReview({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        signal: noAltController.signal,
+        read: async (automaticReference) =>
+          automaticReference
+            ? {
+                status: 'needs_review' as const,
+                approved: false,
+                hasRelief: true,
+                reviewToken: GEN_TOKEN,
+              }
+            : null,
+        onResolved: (result, useAutomaticReference) =>
+          noAltApplier.apply(result, useAutomaticReference),
+      }),
+    ).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
+    expect(noAltStates).toEqual([]);
   });
 });
