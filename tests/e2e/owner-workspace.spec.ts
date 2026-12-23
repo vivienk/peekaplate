@@ -3946,6 +3946,134 @@ for (const outcome of ['complete', 'failed', 'incomplete'] as const) {
   });
 }
 
+// #378: Cancel confirms the request at once and reports what really happened to the source.
+async function openProcessing(context: BrowserContext, page: Page) {
+  const state = await fixture(context);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Add menu sources', exact: true }).click();
+  await page.getByText('Paste URL', { exact: true }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByLabel('Menu URL').fill('https://restaurant.example/menu.pdf');
+  await page.getByRole('button', { name: 'Import menu', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Processing your menu' })).toBeVisible();
+  const job = state.jobs[venue.venueId]![0]!;
+  job.status = 'running';
+  return { state, job };
+}
+
+test('Cancel shows Cancelling at once, ignores repeat clicks and confirms in Menu', async ({
+  context,
+  page,
+}) => {
+  const { job } = await openProcessing(context, page);
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requests = 0;
+  await page.route('**/menus/jobs/*/cancel', async (route) => {
+    if (route.request().method() === 'POST') {
+      requests++;
+      await held;
+    }
+    await route.fallback();
+  });
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const cancelling = page.getByRole('button', { name: 'Cancelling…', exact: true });
+  await expect(cancelling).toBeDisabled();
+  await expect(page.getByRole('status')).toHaveText('Cancelling processing…');
+  await cancelling.click({ force: true });
+  await expect.poll(() => requests).toBe(1);
+  release();
+  await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Processing cancelled. Previously saved dishes remain available.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(job.status).toBe('cancelled');
+  expect(requests).toBe(1);
+});
+
+for (const found of [true, false]) {
+  test(`Cancel says when processing finished first (${found ? 'dishes found' : 'failed'})`, async ({
+    context,
+    page,
+  }) => {
+    const { state, job } = await openProcessing(context, page);
+    await page.route('**/menus/jobs/*/cancel', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      // The worker finishes between the last status read and this request.
+      job.status = found ? 'complete' : 'failed';
+      if (found) {
+        const item = state.review.items[0]!;
+        const id = crypto.randomUUID();
+        job.draft_count = 1;
+        state.drafts[venue.venueId] = [
+          {
+            id,
+            draft_id: id,
+            job_id: job.id,
+            candidate_id: item.candidate.candidate_id,
+            origin: 'extracted',
+            draft_version: 1,
+            name: item.effective.name,
+            category: null,
+            description: null,
+            price_amount: null,
+            price_currency: null,
+            ingredients: null,
+            source_text: 'Synthetic source',
+            review_warnings: [],
+            review_status: 'pending',
+          },
+        ];
+      }
+      return route.fulfill({
+        status: 409,
+        json: { error: 'job_not_cancellable' },
+        headers: { 'Access-Control-Allow-Origin': new URL(page.url()).origin },
+      });
+    });
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        found
+          ? 'Processing finished before it could be cancelled. The dishes it found are saved as drafts for your review.'
+          : 'Processing finished before it could be cancelled. No dishes were added.',
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.getByText(/Saved data changed|Processing cancelled/)).toHaveCount(0);
+  });
+}
+
+test('A cancel request that fails stays on processing and can be tried again', async ({
+  context,
+  page,
+}) => {
+  const { job } = await openProcessing(context, page);
+  let failNext = true;
+  await page.route('**/menus/jobs/*/cancel', async (route) => {
+    if (route.request().method() !== 'POST' || !failNext) return route.fallback();
+    failNext = false;
+    return route.fulfill({
+      status: 503,
+      json: { error: 'unavailable' },
+      headers: { 'Access-Control-Allow-Origin': new URL(page.url()).origin },
+    });
+  });
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Processing your menu' })).toBeVisible();
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeEnabled();
+  await cancel.click();
+  await expect(page.getByText(/^Processing cancelled\./)).toBeVisible();
+  expect(job.status).toBe('cancelled');
+});
+
 for (const partial of [false, true]) {
   test(`OCR upload opens stored candidates for correction (${partial ? 'partial' : 'complete'})`, async ({
     context,

@@ -40,8 +40,10 @@ import {
 } from '../owner-menu/dishForm';
 import { evidenceExcerpts } from '../owner-menu/evidence';
 import {
+  cancelOutcomeMessage,
   errorMessage,
   menuProcessingState,
+  PROCESSING_CANCELLED,
   portionFailureMessage,
   portionProcessingFailureMessage,
 } from '../owner-menu/jobs';
@@ -251,6 +253,7 @@ export function OwnerMenuWorkspace({
     setRawView(next);
   }, []);
   const [processingIds, setProcessingIds] = useState<string[]>([]);
+  const [cancelling, setCancelling] = useState(false);
   const [uploads, setUploads] = useState<MenuUpload[]>([]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const latestEditing = useRef(editing);
@@ -789,7 +792,8 @@ export function OwnerMenuWorkspace({
   const selectedJobsLoaded =
     processingIds.length > 0 && selectedJobs.length === processingIds.length;
   useEffect(() => {
-    if (view !== 'processing' || !selectedJobsLoaded) return;
+    // While a cancel request runs, cancelProcessing reports the outcome and leaves this screen.
+    if (view !== 'processing' || !selectedJobsLoaded || cancelling) return;
     if (processing.phase === 'ready' || processing.phase === 'partial') {
       setView('review');
       setNotice(
@@ -799,9 +803,47 @@ export function OwnerMenuWorkspace({
       );
     } else if (processing.phase === 'cancelled') {
       setView('list');
-      setNotice('Processing cancelled. Previously saved dishes remain available.');
+      setNotice(PROCESSING_CANCELLED);
     }
-  }, [view, selectedJobsLoaded, processing.phase, setView]);
+  }, [view, selectedJobsLoaded, processing.phase, cancelling, setView]);
+  // The refreshed jobs and the return to Menu can land in one render, so the outcome is set here
+  // rather than left to the effect above (#378).
+  const cancelProcessing = () =>
+    void run(async (active) => {
+      const generation = viewGeneration.current;
+      // A source missing from the last read is still cancelled; the server knows its state.
+      const pending = processingIds.filter((id) => {
+        const job = jobs.find((value) => value.id === id);
+        return !job || ['queued', 'running'].includes(job.status);
+      });
+      if (pending.length) setCancelling(true);
+      try {
+        const finishedFirst: string[] = [];
+        for (const id of pending)
+          try {
+            await active.client.cancelJob(venueId, id, command('cancel', id));
+          } catch (reason) {
+            if (!(reason instanceof OwnerMenuApiError && reason.code === 'job_not_cancellable'))
+              throw reason;
+            finishedFirst.push(id);
+          }
+        const nextDrafts = await load(active);
+        if (!current(active)) return;
+        if (pending.length)
+          setNotice(
+            cancelOutcomeMessage(
+              pending.length - finishedFirst.length,
+              finishedFirst.length,
+              (nextDrafts ?? []).some(
+                (draft) => draft.job_id && finishedFirst.includes(draft.job_id),
+              ),
+            ),
+          );
+        if (generation === viewGeneration.current) setView('list');
+      } finally {
+        setCancelling(false);
+      }
+    });
   const editManual = (draft?: DishDraft) => {
     const form = draft
       ? dishFromManualDraft(draft)
@@ -1420,18 +1462,9 @@ export function OwnerMenuWorkspace({
                 ? 'Processing the uploaded source'
                 : 'Queued for processing'
           }
-          onCancel={() =>
-            void run(async (active) => {
-              const generation = viewGeneration.current;
-              for (const job of jobs.filter(
-                (job) =>
-                  processingIds.includes(job.id) && ['queued', 'running'].includes(job.status),
-              ))
-                await active.client.cancelJob(venueId, job.id, command('cancel', job.id));
-              await load(active);
-              if (current(active) && generation === viewGeneration.current) setView('list');
-            })
-          }
+          cancelling={cancelling}
+          cancelDisabled={busy}
+          onCancel={cancelProcessing}
           onTryAnother={() => setView('sources')}
         />
       </>
