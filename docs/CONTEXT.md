@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "9abeda544d1c2f40330d75e55dc2ea8b38120d96f0d6588d188281d59ac9db5a"
+      "sourceFingerprint": "5a805d1fd12995c1c97fc390654251135c3bb464db6347f89979714bfa3d83d5"
     },
     {
       "id": "backend",
@@ -838,7 +838,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "951fcea479844360abe0ef14b001ab110cd58cbcbf0e1e518fdc05265ddf0ca8"
+      "sourceFingerprint": "581102846101cba3069cbad837a34534249108e66dbda99f66b31a54ec474481"
     },
     {
       "id": "database",
@@ -1393,7 +1393,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend",
         "console"
       ],
-      "summary": "LT-08: the venue drafts list returns saved name/category/price/currency review corrections from the job's active extraction. Overview and Setup show them without opening review sessions; only the Menu list, review, edit and publish views open one session per eligible job. Verification still counts unreviewable jobs.",
+      "summary": "LT-08: the venue drafts list returns saved name/category/price/currency review corrections from the job's active extraction, only while that review matches the current result. Overview and Setup show them without opening review sessions; Menu opens one batch per drafts load and entry, and leaving Menu stops queued requests and ignores late ones. Verification still counts unreviewable jobs.",
       "files": [
         "backend/src/ingestion/repository.ts",
         "frontend/console/src/owner/OwnerMenuWorkspace.tsx",

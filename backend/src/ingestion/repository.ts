@@ -614,6 +614,8 @@ export async function listDishDrafts(
     await client.query("SELECT set_config('app.tenant_id', $1, true);", [params.tenantId]);
     // review_corrections: the owner's saved display corrections from the job's active review
     // extraction (the same record Menu resolves), so Overview shows them without a review session.
+    // Like a Menu session, they count only while that review was opened on the job's current
+    // result: a completed retry leaves the old review active until Menu reopens it.
     const result = await client.query<DishDraftRow>(
       `SELECT d.*,
          (SELECT jsonb_object_agg(field.key, field.value)
@@ -624,6 +626,8 @@ export async function listDishDrafts(
              AND review.candidate_id = d.candidate_id
            CROSS JOIN LATERAL jsonb_each(review.corrected_fields) AS field
            WHERE job.tenant_id = d.tenant_id AND job.id = d.job_id
+             AND job.result_storage_key IS NOT NULL
+             AND job.review_result_storage_key = job.result_storage_key
              AND field.key IN ('name', 'category', 'price_amount', 'price_currency')
          ) AS review_corrections
        FROM app_private.dish_drafts d
