@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks in-flight runs and shows last failure reason. Visible hint explains photo-rights gate on Generate. Continue saves edits; reopen to approve photo-bound preview.",
+      "summary": "The console reuses authentication, the owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for five minutes. Analytics shares date ranges per owner and restaurant. Chat preserves validated values, gaps and report retry dates. KPIs preserve gaps. Owner menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry and requires a rendered, token-bound surface before approval. Ingredient artwork runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link and QR code and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, tracks in-flight runs and shows last failure reason. Generate has a photo-rights hint. Cancel reports outcomes. Continue saves edits; reopen to approve photo-bound preview.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -529,7 +529,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4ffb474ba10f27cc5b39f6eef26d8115f524a05cfac8354b34e8377a16032227"
+      "sourceFingerprint": "e01f8874b5c0a9eaf03eed51b91acc32bb14fa61557c022199d965271a70b548"
     },
     {
       "id": "backend",

@@ -77,6 +77,24 @@ export function menuProcessingState(jobs: readonly MenuJob[]): MenuProcessingSta
   };
 }
 
+export const PROCESSING_CANCELLED =
+  'Processing cancelled. Previously saved dishes remain available.';
+
+/** What Cancel really did: a source can finish before the request reaches the server (#378). */
+export function cancelOutcomeMessage(
+  cancelled: number,
+  finishedFirst: number,
+  dishesFound: boolean,
+): string {
+  if (!finishedFirst) return PROCESSING_CANCELLED;
+  const dishes = dishesFound
+    ? 'The dishes it found are saved as drafts for your review.'
+    : 'No dishes were added.';
+  return cancelled
+    ? `Processing cancelled, but part of your menu had already finished. ${dishes}`
+    : `Processing finished before it could be cancelled. ${dishes}`;
+}
+
 // Screen copy for the API's error codes. Unknown codes fall back to a generic message rather
 // than showing the raw code.
 const ERROR_COPY: Record<string, string> = {

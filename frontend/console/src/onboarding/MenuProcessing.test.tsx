@@ -15,6 +15,21 @@ describe('MenuProcessing Step 1 wording', () => {
     expect(html).not.toMatch(/automatically approved/i);
   });
 
+  it('says it is cancelling and disables Cancel while the request runs (#378)', () => {
+    const html = renderToStaticMarkup(
+      <MenuProcessing
+        state="processing"
+        step="Processing the uploaded source"
+        cancelling
+        onCancel={vi.fn()}
+        onTryAnother={vi.fn()}
+      />,
+    );
+    expect(html).toContain('Cancelling processing…');
+    expect(html).not.toContain('Processing the uploaded source');
+    expect(html).toMatch(/aria-disabled="true"[^>]*>Cancelling…</);
+  });
+
   it('renders no-dishes and failed states cleanly', () => {
     const noDishes = renderToStaticMarkup(
       <MenuProcessing state="no-dishes" onCancel={vi.fn()} onTryAnother={vi.fn()} />,
