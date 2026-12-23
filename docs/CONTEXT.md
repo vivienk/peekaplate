@@ -840,7 +840,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "7a264bb4db58800f461af762d973d2ecfaef9b466d47292e58e40da6c4bf9a3e"
+      "sourceFingerprint": "614cb8f3c1748f1990eb3c36533497ba0ad13243b22539e83c2d0a4f2a2cea80"
     },
     {
       "id": "database",
@@ -1229,7 +1229,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "52fb272f1d306b01657e57359af5ca0060fc37160b82e8117725c4b0a0d50b3e"
+      "sourceFingerprint": "dcd1297b3ebca47951bd79c761e1400f938256d95853ff49464e6ae41c8bf026"
     },
     {
       "id": "assets",
@@ -1398,7 +1398,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "backend"
       ],
-      "summary": "OCR and website menus printed in capitals (\"MAIN DISHES\") now store names and categories in readable case (\"Main Dishes\"). Only text with no lowercase letter changes; abbreviations such as BBQ stay. Source text, spans and box evidence keep the printed capitals. Python and TypeScript share one vector file.",
+      "summary": "OCR and website menus printed in capitals (\"MAIN DISHES\") now store names and categories in readable case (\"Main Dishes\"). Only text with no lowercase letter changes; abbreviations such as BBQ stay. Source text, spans and box evidence keep the printed capitals. Draft IDs still hash the printed draft, so retries keep pre-rollout candidate IDs; a label whose length would change stays as printed. Python and TypeScript share one vector file.",
       "files": [
         "processing/src/peekaplate_processing/text_case.py",
         "processing/src/peekaplate_processing/run_pipeline.py",

@@ -1,5 +1,6 @@
 // Readable case for menu text printed in capital letters ("MAIN DISHES" -> "Main Dishes").
-// Only text with no lowercase letter changes. Mirrors processing/src/peekaplate_processing/
+// Only text with no lowercase letter changes. If case mapping changes the length
+// ("ẞ" -> "SS"), the printed text is kept so a label that fit its limit still fits. Mirrors processing/src/peekaplate_processing/
 // text_case.py; both share the vectors in processing/tests/fixtures/all-caps-text.json.
 
 const KEEP_UPPER = new Set([
@@ -57,7 +58,7 @@ function capitalize(part: string): string {
 
 function word(token: string, first: boolean): string {
   const core = token.replace(/^[()[\]{}.,:;!?"']+|[()[\]{}.,:;!?"']+$/g, '');
-  if (KEEP_UPPER.has(core) || /\d/.test(token)) return token;
+  if (KEEP_UPPER.has(core) || /\p{Nd}/u.test(token)) return token;
   const lower = token.toLowerCase();
   if (!first && MINOR_WORDS.has(core.toLowerCase())) return lower;
   return lower.split('-').map(capitalize).join('-');
@@ -68,9 +69,10 @@ export function tidyAllCaps<T extends string | null | undefined>(text: T): T {
   const chars = Array.from(text);
   if (chars.some(isLower) || chars.filter(isUpper).length < 2) return text;
   let first = true;
-  return text.replace(/\S+/g, (token) => {
+  const tidy = text.replace(/\S+/g, (token) => {
     const out = word(token, first);
     first = false;
     return out;
-  }) as T;
+  });
+  return (Array.from(tidy).length === chars.length ? tidy : text) as T;
 }

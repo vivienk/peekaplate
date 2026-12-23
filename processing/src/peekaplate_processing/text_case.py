@@ -3,11 +3,16 @@
 Menus often print headings and dish names in capitals ("MAIN DISHES"). Grounding keeps the
 printed form, so the stored drafts would shout on every screen. Only text with no lowercase
 letter changes; mixed-case text ("QA Lemon Pea Soup", "iPad SPECIAL") is kept as written.
+If case mapping would change the length ("ẞ" -> "SS"), the printed text is kept, so a label
+that fit its field limit still fits.
 The backend mirrors this in backend/src/ingestion/text-case.ts; both share the vectors in
 processing/tests/fixtures/all-caps-text.json.
 """
 
 import re
+from typing import TypeVar
+
+from pydantic import BaseModel
 
 # Printed abbreviations that stay in capitals.
 KEEP_UPPER = frozenset({
@@ -20,6 +25,8 @@ MINOR_WORDS = frozenset({
 })
 
 _TOKEN = re.compile(r"\S+")
+LABEL_FIELDS = ("name", "category", "subcategory")
+Draft = TypeVar("Draft", bound=BaseModel)
 
 
 def _capitalize(part: str) -> str:
@@ -31,7 +38,8 @@ def _capitalize(part: str) -> str:
 
 def _word(token: str, first: bool) -> str:
     core = token.strip("()[]{}.,:;!?\"'")
-    if core in KEEP_UPPER or any(char.isdigit() for char in token):
+    # isdecimal matches JavaScript \p{Nd}, so "٢XL" stays as printed in both helpers.
+    if core in KEEP_UPPER or any(char.isdecimal() for char in token):
         return token
     lower = token.lower()
     if not first and core.lower() in MINOR_WORDS:
@@ -52,4 +60,15 @@ def tidy_all_caps(text: str | None) -> str | None:
         out.append(_word(match.group(), index == 0))
         last = match.end()
     out.append(text[last:])
-    return "".join(out)
+    tidy = "".join(out)
+    return tidy if len(tidy) == len(text) else text
+
+
+def tidy_draft_labels(draft: Draft) -> Draft:
+    """Return a validated copy with readable labels. Callers hash the printed draft for its ID,
+    so a retry of an extraction stored before this change keeps the same candidate IDs."""
+    values = draft.model_dump()
+    for field in LABEL_FIELDS:
+        if isinstance(values.get(field), str):
+            values[field] = tidy_all_caps(values[field])
+    return type(draft).model_validate(values)
