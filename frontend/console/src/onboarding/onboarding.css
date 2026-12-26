@@ -38,6 +38,7 @@
 
 .pp-onboard__brand {
   display: flex;
+  flex: none; /* the wordmark never gives up its space to a long restaurant name */
   align-items: center;
   gap: var(--pp-space-12);
   margin: 0;
@@ -49,12 +50,14 @@
 
 .pp-onboard__account {
   display: flex;
+  min-width: 0; /* lets a long restaurant name wrap beside the wordmark instead of running into it */
   align-items: center;
   gap: var(--pp-space-16);
 }
 
 .pp-onboard__portal {
   display: grid;
+  min-width: 0;
   justify-items: end;
   margin: 0;
   text-align: end;
@@ -68,6 +71,7 @@
 }
 
 .pp-onboard__venue {
+  overflow-wrap: anywhere;
   color: var(--pp-auth-text-secondary);
   font-size: var(--pp-font-size-paragraph-2);
   line-height: var(--pp-line-height-paragraph-1);
@@ -76,6 +80,7 @@
 
 .pp-onboard__avatar {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 2.625rem;
@@ -125,6 +130,24 @@
   line-height: var(--pp-auth-pending-title-line);
   font-weight: var(--pp-font-weight-bold);
   text-align: center;
+}
+
+/* Very narrow windows (under 312px, below any current phone): the wordmark and the account block
+ * cannot share a row, so the account block drops to its own line instead of overlapping. */
+@media (max-width: 19.5rem) {
+  .pp-onboard__nav {
+    flex-wrap: wrap;
+    row-gap: var(--pp-space-8);
+  }
+  .pp-onboard__account {
+    margin-inline-start: auto;
+  }
+}
+
+/* The title takes focus when a screen opens (so a screen reader starts there); it is not a control,
+ * so it shows no focus box. */
+.pp-onboard__title:focus {
+  outline: none;
 }
 
 /* Two Large buttons, 24 apart, each 208–280 wide, centred; they wrap on narrow screens. */

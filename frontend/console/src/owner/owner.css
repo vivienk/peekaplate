@@ -466,7 +466,10 @@ body:has(.owner-root) {
 
 /* S6-FE-14 success pop-up (replaces the old S11 confirmation screen) */
 .owner-dialog {
-  width: min(440px, calc(100vw - 2 * var(--pp-space-16)));
+  /* border-box keeps the padding inside the width: before, a phone's card ran about 34px past the
+   * screen edges and clipped the title. 506px keeps the desktop card at its previous size. */
+  box-sizing: border-box;
+  width: min(506px, calc(100% - 2 * var(--pp-space-16)));
   padding: var(--pp-space-32);
   border: 1px solid var(--pp-role-outline-variant);
   border-radius: var(--pp-radius-24);
@@ -485,6 +488,7 @@ body:has(.owner-root) {
   background: rgba(28, 26, 23, 0.4); /* no scrim token yet */
 }
 .owner-dialog h2 {
+  overflow-wrap: anywhere;
   font-size: var(--pp-font-size-h3);
   line-height: var(--pp-line-height-h3);
   font-weight: var(--pp-font-weight-bold);
@@ -519,11 +523,25 @@ body:has(.owner-root) {
   gap: var(--pp-space-12);
 }
 /* Design review 03: the badges share one column, so both descriptions start at the same x. */
+.owner-verify {
+  container-type: inline-size;
+}
 .owner-verify__rows {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--pp-space-16) var(--pp-space-12);
   align-items: start;
+}
+/* A narrow card (a phone, or two cards side by side in a small window) has no room for a badge
+ * column beside the text, so each badge sits above its description. */
+@container (max-width: 20rem) {
+  .owner-verify__rows {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--pp-space-8);
+  }
+  .owner-verify__row + .owner-verify__row .owner-status {
+    margin-top: var(--pp-space-8);
+  }
 }
 .owner-verify__row {
   display: contents;
@@ -731,6 +749,33 @@ body:has(.owner-root) {
   .owner-sidebar {
     flex: none;
     border-right: 0;
+    /* Phones: the sidebar is a slim strip (brand, restaurant, one row of pages that scrolls sideways)
+     * so the dashboard starts on the first screen instead of below a tall menu. */
+    padding: var(--pp-space-12) var(--pp-space-16);
+    gap: var(--pp-space-8);
+  }
+  .owner-brand__sub,
+  .owner-nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .owner-nav ul {
+    display: flex;
+    flex-direction: row;
+    gap: var(--pp-space-8);
+    overflow-x: auto;
+    padding-bottom: var(--pp-space-4);
+  }
+  .owner-nav li {
+    flex: none;
+  }
+  .owner-nav__item {
+    width: auto;
+    white-space: nowrap;
   }
   .owner-topbar {
     padding: var(--pp-space-12) var(--pp-space-16);
@@ -738,6 +783,11 @@ body:has(.owner-root) {
   .owner-content {
     padding: var(--pp-space-12) var(--pp-space-16) var(--pp-space-32);
   }
+}
+
+/* Screen headings take focus when a page opens; they are not controls, so they show no focus box. */
+.owner-content h1:focus {
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
