@@ -256,22 +256,157 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         unknown_photo = self.root / "unvetted-capture.jpg"
         with Image.new("RGB", (64, 48), (180, 120, 80)) as img:
             img.save(unknown_photo, format="JPEG")
+        missing_photo = self.root / "disappeared-fixture.jpg"
         approved_digest = next(iter(benchmark_dish_previews.APPROVED_EVAL_FIXTURE_SHA256S))
 
         with patch.object(benchmark_dish_previews, "ingest_dish_photo") as ingest_mock:
-            with self.assertRaisesRegex(ValueError, "unapproved input"):
-                benchmark_dish_previews._run_one(
-                    0, unknown_photo, self.out_dir, use_depth=True
-                )
-            with self.assertRaisesRegex(ValueError, "Input digest mismatch"):
-                benchmark_dish_previews._run_one(
-                    0,
-                    unknown_photo,
-                    self.out_dir,
-                    use_depth=True,
-                    input_sha256=approved_digest,
-                )
+            unapproved_result = benchmark_dish_previews._run_one(
+                0, unknown_photo, self.out_dir, use_depth=True
+            )
+            self.assertEqual(unapproved_result["status"], "failed")
+            self.assertEqual(unapproved_result["reason"], "unapproved_eval_fixture")
+            self.assertFalse(unapproved_result["fixture_check_passed"])
+            self.assertIn("unapproved input", unapproved_result["error"])
+
+            mismatch_result = benchmark_dish_previews._run_one(
+                0,
+                unknown_photo,
+                self.out_dir,
+                use_depth=True,
+                input_sha256=approved_digest,
+            )
+            self.assertEqual(mismatch_result["status"], "failed")
+            self.assertEqual(mismatch_result["reason"], "input_digest_mismatch")
+            self.assertFalse(mismatch_result["fixture_check_passed"])
+            self.assertIn("Input digest mismatch", mismatch_result["error"])
+
+            missing_result = benchmark_dish_previews._run_one(
+                0,
+                missing_photo,
+                self.out_dir,
+                use_depth=True,
+                input_sha256=approved_digest,
+            )
+            self.assertEqual(missing_result["status"], "failed")
+            self.assertEqual(missing_result["reason"], "input_missing")
+            self.assertFalse(missing_result["fixture_check_passed"])
+            self.assertIsNone(missing_result["input_sha256"])
+            self.assertIn("Input digest mismatch", missing_result["error"])
+
             ingest_mock.assert_not_called()
+
+    def test_fixture_changed_or_deleted_before_rehash_overwrites_previous_passing_summary(self):
+        summary_path = self.out_dir / "test-summary.json"
+        orig_sha256_file = benchmark_dish_previews._sha256_file
+
+        for failure_mode in ("mutated", "deleted"):
+            for extra_args in ((), ("--allow-unconstrained",)):
+                with self.subTest(scope="all_inputs", mode=failure_mode, extra_args=extra_args):
+                    # Restore fresh approved fixtures and seed a pre-existing passed=true summary
+                    shutil.copyfile(_STUDIO_FIXTURE, self.photo)
+                    shutil.copyfile(_TABLETOP_FIXTURE, self.photo2)
+                    seed_code, seed_summary = self._run_main(_valid_cgroup())
+                    self.assertEqual(seed_code, 0)
+                    self.assertTrue(seed_summary["passed"])
+                    self.assertTrue(seed_summary["diagnostic_passed"])
+                    self.assertTrue(
+                        json.loads(summary_path.read_text(encoding="utf-8"))["passed"]
+                    )
+
+                    # Let preflight hash both approved fixtures, then mutate/delete both before _run_one rehashes.
+                    lock = threading.Lock()
+                    preflight_calls = {"count": 0, "tampered": False}
+
+                    def tamper_before_rehash(path):
+                        with lock:
+                            preflight_calls["count"] += 1
+                            call_num = preflight_calls["count"]
+                            if call_num > 2 and not preflight_calls["tampered"]:
+                                preflight_calls["tampered"] = True
+                                for target in (self.photo, self.photo2):
+                                    if failure_mode == "mutated":
+                                        target.write_bytes(target.read_bytes() + b"\x00")
+                                    else:
+                                        target.unlink()
+                        return orig_sha256_file(path)
+
+                    with patch.object(
+                        benchmark_dish_previews,
+                        "_sha256_file",
+                        side_effect=tamper_before_rehash,
+                    ):
+                        code, summary = self._run_main(
+                            _valid_cgroup(), extra_args=extra_args, overlap=False
+                        )
+
+                    self.assertEqual(code, 1)
+                    self._last_ingest_mock.assert_not_called()
+                    disk_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    self.assertEqual(disk_summary, summary)
+                    self.assertFalse(disk_summary["passed"])
+                    self.assertFalse(disk_summary["diagnostic_passed"])
+                    self.assertFalse(disk_summary["all_ready"])
+                    self.assertFalse(disk_summary["fixture_checks"]["passed"])
+                    self.assertEqual(disk_summary["fixture_checks"]["approved_inputs_count"], 0)
+                    self.assertEqual(len(disk_summary["fixture_checks"]["unapproved_inputs"]), 2)
+                    self.assertEqual(len(disk_summary["jobs"]), 2)
+                    expected_reason = (
+                        "input_digest_mismatch" if failure_mode == "mutated" else "input_missing"
+                    )
+                    for job in disk_summary["jobs"]:
+                        self.assertEqual(job["status"], "failed")
+                        self.assertEqual(job["reason"], expected_reason)
+                        self.assertFalse(job["fixture_check_passed"])
+                        self.assertIn("Input digest mismatch", job["error"])
+                    self.assertIn("Input digest mismatch", disk_summary["error"])
+
+        # Partial failure: only one of two fixtures mutates/deletes before rehash;
+        # the tampered/deleted fixture never enters ingest_dish_photo and the prior passing summary is overwritten.
+        for failure_mode in ("mutated", "deleted"):
+            with self.subTest(scope="one_of_two_inputs", mode=failure_mode):
+                shutil.copyfile(_STUDIO_FIXTURE, self.photo)
+                shutil.copyfile(_TABLETOP_FIXTURE, self.photo2)
+                seed_code, seed_summary = self._run_main(_valid_cgroup())
+                self.assertEqual(seed_code, 0)
+                self.assertTrue(seed_summary["passed"])
+
+                lock = threading.Lock()
+                seen_photo2 = {"count": 0}
+
+                def tamper_second_before_rehash(path):
+                    if Path(path) == self.photo2:
+                        with lock:
+                            seen_photo2["count"] += 1
+                            if seen_photo2["count"] == 2:
+                                if failure_mode == "mutated":
+                                    self.photo2.write_bytes(self.photo2.read_bytes() + b"\x00")
+                                else:
+                                    self.photo2.unlink()
+                    return orig_sha256_file(path)
+
+                with patch.object(
+                    benchmark_dish_previews,
+                    "_sha256_file",
+                    side_effect=tamper_second_before_rehash,
+                ):
+                    code, summary = self._run_main(_valid_cgroup(), overlap=False)
+
+                self.assertEqual(code, 1)
+                called_paths = [
+                    Path(call.kwargs["input_path"])
+                    for call in self._last_ingest_mock.call_args_list
+                ]
+                self.assertNotIn(self.photo2, called_paths)
+                disk_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                self.assertFalse(disk_summary["passed"])
+                self.assertFalse(disk_summary["diagnostic_passed"])
+                self.assertFalse(disk_summary["all_ready"])
+                self.assertFalse(disk_summary["fixture_checks"]["passed"])
+                self.assertEqual(disk_summary["fixture_checks"]["approved_inputs_count"], 1)
+                failed_job = disk_summary["jobs"][1]
+                self.assertEqual(failed_job["status"], "failed")
+                self.assertFalse(failed_job["fixture_check_passed"])
+                self.assertIn("Input digest mismatch", failed_job["error"])
 
     def test_requires_caller_provided_eval_env_and_opt_in_without_manufacturing_them(self):
         missing_cases = [

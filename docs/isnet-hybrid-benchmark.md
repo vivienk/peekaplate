@@ -125,11 +125,13 @@ digest. Verified inside the built image via
 >      `memory.swap.max == 0`, `oom == 0`, `oom_kill == 0`) with top-level
 >      `passed=true`.
 
-Executed with `processing/eval/benchmark_dish_previews.py` inside a built
-evaluation container (`--cpus=0.5 --memory=4g --memory-swap=4g`). Each pass
-runs at least **two** distinct vetted non-captured fixture photos concurrently
-(`concurrency=2`, matching `PROCESSING_SLOTS = 2` in `portion_service.py`)
-through the full local
+**Qualification run procedure (pending — not yet executed on approved
+fixtures):** A fresh qualification run will invoke
+`processing/eval/benchmark_dish_previews.py` inside a built evaluation
+container (`--cpus=0.5 --memory=4g --memory-swap=4g`). Each qualifying pass
+must run at least **two** distinct vetted non-captured fixture photos
+concurrently (`concurrency=2`, matching `PROCESSING_SLOTS = 2` in
+`portion_service.py`) through the full local
 `ingest_dish_photo(..., normalize_angle=True, use_original_angle=True, allow_eval_isnet=True)`
 pipeline:
 
@@ -232,9 +234,12 @@ the harness fails closed immediately (exit code `1`, `passed=false`,
 `diagnostic_passed=false`, `fixture_checks.passed=false`, clear error in the
 summary JSON and stderr) and **never** invokes `ingest_dish_photo` — even when
 `--allow-unconstrained` is passed. Inside `_run_one`, the file digest is
-re-verified against `APPROVED_EVAL_FIXTURE_SHA256S` and bound via
-`expected_sha256` in `ingest_dish_photo` so a post-check file swap cannot
-reach experimental ISNet inference.
+re-verified against the preflight digest and `APPROVED_EVAL_FIXTURE_SHA256S`
+before calling `ingest_dish_photo` (which also binds `expected_sha256`): if a
+checked fixture changes or disappears before rehash, `_run_one` returns a
+failed job record without calling `ingest_dish_photo`, and `main()` writes a
+fresh `passed=false` / `diagnostic_passed=false` / `fixture_checks.passed=false`
+summary (overwriting any older summary for the same run label) and exits `1`.
 
 ## Reproducing Locally
 

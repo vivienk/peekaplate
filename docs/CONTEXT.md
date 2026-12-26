@@ -1228,7 +1228,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "30645f689c2db3f1e226bbb1a200804b477db164de1364c91d77572da57cea59"
+      "sourceFingerprint": "18cdce33ace0f3e6e252f4ba56d46ed7ce55a49cf1b19aa740ed1fa7b3d7732a"
     },
     {
       "id": "assets",
@@ -1326,7 +1326,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "diner"
       ],
-      "summary": "Addressed PR #377 Draft re-review findings on feat/dish-cutout-isnet-hybrid: committed two opaque synthetic non-captured fixtures under processing/eval/fixtures/ and pinned APPROVED_EVAL_FIXTURE_SHA256S in benchmark_dish_previews.py so any unknown, tampered, or captured photo fails closed before allow_eval_isnet=True or ingest_dish_photo is ever called (with negative and positive regression tests); relabeled posted 63a2ff40 benchmark runs in docs/isnet-hybrid-benchmark.md as historical (passed=false under current harness) and marked current standard-1 ISNet capacity qualification Pending.",
+      "summary": "Addressed PR #377 Draft re-review findings on feat/dish-cutout-isnet-hybrid: committed two opaque synthetic non-captured fixtures under processing/eval/fixtures/ and pinned APPROVED_EVAL_FIXTURE_SHA256S in benchmark_dish_previews.py so any unknown, tampered, or captured photo fails closed before allow_eval_isnet=True or ingest_dish_photo is ever called; if a checked fixture changes or disappears before _run_one rehashes it, _run_one returns a failed job record without calling ingestion and main() overwrites any prior summary for that run label with passed=false/diagnostic_passed=false/fixture_checks.passed=false; relabeled posted 63a2ff40 benchmark runs in docs/isnet-hybrid-benchmark.md as historical (passed=false under current harness), made the qualification procedure prospective, and marked current standard-1 ISNet capacity qualification Pending.",
       "files": [
         "processing/eval/benchmark_dish_previews.py",
         "processing/eval/fixtures/README.md",

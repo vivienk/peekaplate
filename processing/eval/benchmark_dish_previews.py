@@ -62,11 +62,18 @@ def _parse_int(value: str | None) -> int | None:
         return None
 
 
-def _sha256_file(path: Path) -> str | None:
-    if not path.is_file():
+def _safe_file_size(path: Path) -> int | None:
+    try:
+        return path.stat().st_size if path.is_file() else None
+    except OSError:
         return None
+
+
+def _sha256_file(path: Path) -> str | None:
     digest = hashlib.sha256()
     try:
+        if not path.is_file():
+            return None
         with path.open("rb") as fh:
             for chunk in iter(lambda: fh.read(65536), b""):
                 digest.update(chunk)
@@ -159,16 +166,37 @@ def _run_one(
     input_sha256: str | None = None,
 ) -> dict:
     actual_sha256 = _sha256_file(photo_path)
+    rehash_error: str | None = None
+    rehash_reason: str | None = None
     if input_sha256 is not None and actual_sha256 != input_sha256:
-        raise ValueError(
+        rehash_reason = "input_missing" if actual_sha256 is None else "input_digest_mismatch"
+        rehash_error = (
             f"Input digest mismatch for {photo_path.name}: "
             f"expected {input_sha256}, got {actual_sha256 or 'unreadable'}."
         )
-    if not is_approved_eval_fixture_sha256(actual_sha256):
-        raise ValueError(
+    elif not is_approved_eval_fixture_sha256(actual_sha256):
+        rehash_reason = "input_missing" if actual_sha256 is None else "unapproved_eval_fixture"
+        rehash_error = (
             f"Refusing experimental ISNet opt-in for unapproved input {photo_path.name} "
             f"(sha256={actual_sha256 or 'unreadable'})."
         )
+    if rehash_error is not None:
+        now = time.monotonic()
+        return {
+            "input_index": index,
+            "input": photo_path.name,
+            "input_bytes": _safe_file_size(photo_path),
+            "input_sha256": actual_sha256,
+            "expected_sha256": input_sha256,
+            "fixture_check_passed": False,
+            "started_at_monotonic": now,
+            "finished_at_monotonic": now,
+            "wall_seconds": 0.0,
+            "status": "failed",
+            "reason": rehash_reason,
+            "error": rehash_error,
+        }
+
     dish_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-dish:{index}:{photo_path.name}")
     revision_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-rev:{index}:{photo_path.name}")
     started_at_monotonic = time.monotonic()
@@ -195,8 +223,10 @@ def _run_one(
     entry: dict = {
         "input_index": index,
         "input": photo_path.name,
-        "input_bytes": photo_path.stat().st_size if photo_path.is_file() else None,
+        "input_bytes": _safe_file_size(photo_path),
         "input_sha256": actual_sha256,
+        "expected_sha256": input_sha256,
+        "fixture_check_passed": True,
         "started_at_monotonic": started_at_monotonic,
         "finished_at_monotonic": finished_at_monotonic,
         "wall_seconds": elapsed,
@@ -228,8 +258,16 @@ def _run_one(
             asset_id = record.get("asset_id") or f"job-{index:02d}"
             safe_stem = photo_path.stem[:48]
             exported = output_root / f"{index:02d}-{safe_stem}-{asset_id}.dish.webp"
-            shutil.copy2(artifact_dir / "dish.webp", exported)
-            entry["exported_webp"] = exported.name
+            try:
+                shutil.copy2(artifact_dir / "dish.webp", exported)
+                entry["exported_webp"] = exported.name
+            except OSError as exc:  # pragma: no cover - defensive export capture
+                entry["status"] = "failed"
+                entry["reason"] = "export_failed"
+                entry["error"] = f"{type(exc).__name__}: {exc}"
+    elif error_message is not None:
+        entry["status"] = "failed"
+        entry["reason"] = "ingestion_exception"
     return entry
 
 
@@ -428,7 +466,7 @@ def main(argv=None) -> int:
             {
                 "index": idx,
                 "basename": path.name,
-                "input_bytes": path.stat().st_size if path.is_file() else None,
+                "input_bytes": _safe_file_size(path),
                 "sha256": digest,
                 "approved_fixture": is_approved_eval_fixture_sha256(digest),
                 "approved_fixture_id": APPROVED_EVAL_FIXTURES.get(digest) if digest else None,
@@ -491,23 +529,92 @@ def main(argv=None) -> int:
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [
-                pool.submit(
-                    _run_one,
+                (
                     idx,
                     path,
-                    artifacts_root,
-                    use_depth=use_depth,
-                    input_sha256=input_records[idx]["sha256"],
+                    pool.submit(
+                        _run_one,
+                        idx,
+                        path,
+                        artifacts_root,
+                        use_depth=use_depth,
+                        input_sha256=input_records[idx]["sha256"],
+                    ),
                 )
                 for idx, path in enumerate(args.inputs)
             ]
-            results = [future.result() for future in futures]
+            results = []
+            for idx, path, future in futures:
+                try:
+                    results.append(future.result())
+                except Exception as exc:  # pragma: no cover - defensive worker fallback
+                    now = time.monotonic()
+                    results.append(
+                        {
+                            "input_index": idx,
+                            "input": path.name,
+                            "input_bytes": _safe_file_size(path),
+                            "input_sha256": None,
+                            "expected_sha256": input_records[idx]["sha256"],
+                            "fixture_check_passed": False,
+                            "started_at_monotonic": now,
+                            "finished_at_monotonic": now,
+                            "wall_seconds": 0.0,
+                            "status": "failed",
+                            "reason": "worker_exception",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                    )
     total_wall = round(time.perf_counter() - started, 3)
+
+    rehash_failures: list[dict] = []
+    for item in results:
+        idx = item.get("input_index")
+        expected_digest = (
+            input_records[idx]["sha256"]
+            if isinstance(idx, int) and 0 <= idx < len(input_records)
+            else None
+        )
+        actual_digest = item.get("input_sha256")
+        if (
+            item.get("fixture_check_passed") is False
+            or (expected_digest is not None and actual_digest != expected_digest)
+            or not is_approved_eval_fixture_sha256(actual_digest)
+        ):
+            rehash_failures.append(
+                {
+                    "index": idx,
+                    "basename": item.get("input"),
+                    "expected_sha256": expected_digest,
+                    "sha256": actual_digest,
+                    "reason": item.get("reason") or "fixture_rehash_failed",
+                }
+            )
+    run_error: str | None = None
+    if rehash_failures:
+        fixture_checks = {
+            **fixture_checks,
+            "approved_inputs_count": max(0, len(input_records) - len(rehash_failures)),
+            "unapproved_inputs": rehash_failures,
+            "passed": False,
+        }
+        job_errors = [
+            item["error"]
+            for item in results
+            if item.get("fixture_check_passed") is False and isinstance(item.get("error"), str)
+        ]
+        run_error = (
+            " ".join(job_errors)
+            if job_errors
+            else "One or more inputs failed fixture rehash verification."
+        )
+        print(run_error, file=sys.stderr)
 
     cgroup_after = _read_cgroup_metrics()
     all_ready = bool(results) and workers >= 1 and all(
         item.get("status") == "ready"
         and item.get("error") is None
+        and item.get("fixture_check_passed", True) is True
         and isinstance(item.get("segmentation"), dict)
         and item["segmentation"].get("model") == DISH_MODEL
         and item["segmentation"].get("refinement") == REFINEMENT_VERSION
@@ -546,6 +653,7 @@ def main(argv=None) -> int:
         "depth_enabled": use_depth,
         "total_wall_seconds": total_wall,
         "all_ready": all_ready,
+        **({"error": run_error} if run_error is not None else {}),
         "inputs": input_records,
         "fixture_checks": fixture_checks,
         "limit_checks": limit_checks,
