@@ -2238,4 +2238,280 @@ describe('portion 202 acceptance and polling', () => {
       ).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
     }
   });
+
+  it('renders saved alternate while a newer generated processing status is polling and promotes generated only once its assets apply', async () => {
+    vi.useFakeTimers();
+    const ALT_TOKEN = 'e'.repeat(64);
+    const GEN_TOKEN = 'f'.repeat(64);
+    const altSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,alt'] };
+    const genSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,gen'] };
+    type ReviewCandidate = {
+      status: 'processing' | 'needs_review' | 'failed';
+      approved: boolean;
+      hasRelief?: boolean;
+      reviewToken?: string;
+      acceptedAt?: string;
+    };
+
+    const states: Array<Record<string, unknown> | undefined> = [];
+    let releaseAlternateMetadata!: () => void;
+    const alternateMetadataGate = new Promise<void>((resolve) => {
+      releaseAlternateMetadata = resolve;
+    });
+    let releaseSecondGeneratedGet!: () => void;
+    const secondGeneratedGetGate = new Promise<void>((resolve) => {
+      releaseSecondGeneratedGet = resolve;
+    });
+    let releaseGeneratedImage!: () => void;
+    const generatedImageGate = new Promise<void>((resolve) => {
+      releaseGeneratedImage = resolve;
+    });
+    let generatedReads = 0;
+
+    const controller = new AbortController();
+    const applier = createPortionReviewApplier<ReviewCandidate | null>({
+      signal: controller.signal,
+      isCurrent: () => true,
+      readImage: async (reviewToken, automaticReference) => {
+        if (automaticReference) {
+          await generatedImageGate;
+        }
+        return new Blob([reviewToken], { type: 'image/svg+xml' });
+      },
+      readSurface: async (_reviewToken, automaticReference) =>
+        (automaticReference ? genSurface : altSurface) as never,
+      setPortionReview: (next) => {
+        states.push(next as Record<string, unknown> | undefined);
+      },
+      createObjectURL: (blob) =>
+        blob.size > 0 && states.at(-1)?.status === 'needs_review'
+          ? 'blob:generated'
+          : 'blob:alternate',
+      revokeObjectURL: () => {},
+    });
+
+    const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+      savedAlternate: true,
+      formAlternateCleared: false,
+      signal: controller.signal,
+      read: async (automaticReference) => {
+        if (automaticReference) {
+          generatedReads += 1;
+          if (generatedReads === 1) {
+            return {
+              status: 'processing',
+              approved: false,
+              acceptedAt: '2026-12-17T09:05:00.000Z',
+            };
+          }
+          await secondGeneratedGetGate;
+          return {
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: GEN_TOKEN,
+            acceptedAt: '2026-12-17T09:05:00.000Z',
+          };
+        }
+        await alternateMetadataGate;
+        return {
+          status: 'needs_review',
+          approved: false,
+          hasRelief: true,
+          reviewToken: ALT_TOKEN,
+          acceptedAt: '2026-12-17T09:00:00.000Z',
+        };
+      },
+      onProcessing: (useAutomaticReference) => {
+        applier.onProcessing(useAutomaticReference);
+      },
+      onResolved: (result, useAutomaticReference) => applier.apply(result, useAutomaticReference),
+    });
+
+    // 1. Newer generated processing arrives BEFORE saved alternate metadata.
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    expect(generatedReads).toBe(1);
+    expect(states).toEqual([{ status: 'processing', automaticReference: true }]);
+
+    // Advance to start the 2nd generated GET (which stays held), then release saved alternate metadata.
+    await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+    expect(generatedReads).toBe(2);
+    releaseAlternateMetadata();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+    // 2. Saved alternate MUST be rendered and visible while the 2nd generated GET is still held!
+    expect(generatedReads).toBe(2);
+    expect(states.at(-1)).toEqual({
+      status: 'needs_review',
+      previewUrl: 'blob:alternate',
+      surface: altSurface,
+      approved: false,
+      reviewToken: ALT_TOKEN,
+      automaticReference: false,
+    });
+
+    // 3. Release 2nd generated GET (needs_review), but keep generated image fetch held:
+    // saved alternate must stay visible until generated assets finish applying.
+    releaseSecondGeneratedGet();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(states.at(-1)).toEqual({
+      status: 'needs_review',
+      previewUrl: 'blob:alternate',
+      surface: altSurface,
+      approved: false,
+      reviewToken: ALT_TOKEN,
+      automaticReference: false,
+    });
+
+    // 4. Release generated assets -> generated result is promoted and displayed.
+    releaseGeneratedImage();
+    const finalResult = await pending;
+    expect(finalResult).toEqual({
+      result: {
+        status: 'needs_review',
+        approved: false,
+        hasRelief: true,
+        reviewToken: GEN_TOKEN,
+        acceptedAt: '2026-12-17T09:05:00.000Z',
+      },
+      automaticReference: true,
+    });
+    expect(states.at(-1)).toEqual({
+      status: 'needs_review',
+      previewUrl: 'blob:generated',
+      surface: genSurface,
+      approved: false,
+      reviewToken: GEN_TOKEN,
+      automaticReference: true,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    applier.dispose();
+  });
+
+  it('continues single-reference retries past 3 transient 503s within the shared 340s deadline for both no-alternate and cleared-alternate paths', async () => {
+    const cases = [
+      {
+        label: 'no-alternate',
+        savedAlternate: false,
+        formAlternateCleared: false,
+        expectedAutomaticReference: false,
+        token: '7'.repeat(64),
+      },
+      {
+        label: 'cleared-alternate',
+        savedAlternate: true,
+        formAlternateCleared: true,
+        expectedAutomaticReference: true,
+        token: '8'.repeat(64),
+      },
+    ] as const;
+
+    for (const testCase of cases) {
+      vi.useFakeTimers();
+      try {
+        const startMs = Date.now();
+        let calls = 0;
+        const observedAutoRefs: boolean[] = [];
+        const observedTimeouts: number[] = [];
+        const resolvedHistory: Array<{
+          status: string;
+          reviewToken?: string | null;
+          automaticReference: boolean;
+        }> = [];
+        const controller = new AbortController();
+
+        const pending = reopenAndPollPortionReview<{
+          status: 'needs_review' | 'processing';
+          reviewToken: string;
+          updatedAt: string;
+        } | null>({
+          savedAlternate: testCase.savedAlternate,
+          formAlternateCleared: testCase.formAlternateCleared,
+          signal: controller.signal,
+          onResolved: (result, automaticReference) => {
+            if (result) {
+              resolvedHistory.push({
+                status: result.status,
+                reviewToken: result.reviewToken,
+                automaticReference,
+              });
+            }
+          },
+          read: async (automaticReference, options) => {
+            calls += 1;
+            observedAutoRefs.push(automaticReference);
+            observedTimeouts.push(options.timeoutMs);
+            if (calls <= 3) {
+              throw new OwnerMenuApiError(503, 'service_unavailable');
+            }
+            return {
+              status: 'needs_review' as const,
+              reviewToken: testCase.token,
+              updatedAt: '2026-12-17T09:05:00.000Z',
+            };
+          },
+        });
+
+        // Exhaust the 3 fast discovery attempts (initial + 250ms + 500ms).
+        await vi.advanceTimersByTimeAsync(750);
+        expect(calls).toBe(3);
+
+        // Next poll interval issues the 4th GET using the same selected reference within the 340s deadline.
+        await vi.advanceTimersByTimeAsync(PORTION_POLL_INTERVAL_MS);
+        const finalResult = await pending;
+        expect(calls).toBe(4);
+        expect(observedAutoRefs).toEqual([
+          testCase.expectedAutomaticReference,
+          testCase.expectedAutomaticReference,
+          testCase.expectedAutomaticReference,
+          testCase.expectedAutomaticReference,
+        ]);
+        const elapsedMs = Date.now() - startMs;
+        expect(elapsedMs).toBe(750 + PORTION_POLL_INTERVAL_MS);
+        expect(observedTimeouts[observedTimeouts.length - 1]).toBe(
+          PORTION_POLL_LIMIT_MS - elapsedMs,
+        );
+        expect(finalResult).toEqual({
+          result: {
+            status: 'needs_review',
+            reviewToken: testCase.token,
+            updatedAt: '2026-12-17T09:05:00.000Z',
+          },
+          automaticReference: testCase.expectedAutomaticReference,
+        });
+        expect(resolvedHistory).toEqual([
+          {
+            status: 'needs_review',
+            reviewToken: testCase.token,
+            automaticReference: testCase.expectedAutomaticReference,
+          },
+        ]);
+        expect(vi.getTimerCount()).toBe(0);
+
+        // Persistent 503 until deadline expires rejects with 503 and leaves 0 timers.
+        const exhaustedController = new AbortController();
+        const exhausted = reopenAndPollPortionReview<{
+          status: 'needs_review';
+          reviewToken: string;
+        } | null>({
+          savedAlternate: testCase.savedAlternate,
+          formAlternateCleared: testCase.formAlternateCleared,
+          signal: exhaustedController.signal,
+          limitMs: 6_000,
+          read: async () => {
+            throw new OwnerMenuApiError(503, 'service_unavailable');
+          },
+        });
+        const exhaustedRejection = exhausted.catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(7_000);
+        await expect(exhaustedRejection).resolves.toMatchObject({
+          status: 503,
+          code: 'service_unavailable',
+        });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
 });

@@ -640,7 +640,7 @@ export async function readPortionState(
                 true,
               );
             }
-            if (winner) return winner;
+            return winner ?? null;
           }
         }
         return recovered;
@@ -751,7 +751,7 @@ export async function readPortionState(
                 true,
               );
             }
-            if (winner) return winner;
+            return winner ?? null;
           }
           return postExpiryRecovered;
         }
@@ -1079,11 +1079,17 @@ export async function claimPrivateDishPhoto(input: {
         return { record: checkReadyPortion(recovered, composition), claimEtag: null };
       }
       const winner = await readPortionState(bucket, key, slotComposition);
+      if (!winner) {
+        throw new PortionProcessingError(
+          'portion_claim_contended',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
+      }
       return {
-        record:
-          winner?.status === 'needs_review'
-            ? checkReadyPortion(winner, composition)
-            : (winner ?? checkReadyPortion(recovered, composition)),
+        record: winner.status === 'needs_review' ? checkReadyPortion(winner, composition) : winner,
         claimEtag: null,
       };
     }
@@ -1176,7 +1182,20 @@ export async function markPrivateDishPhotoQueued(input: {
       );
     }
     const record = current?.value;
-    if (!record || !expectedDispatchId || record.dispatch_id !== expectedDispatchId) {
+    if (!record || !expectedDispatchId) {
+      throw new PortionProcessingError('portion_queue_ack_lost', 'service_unavailable', 'storage');
+    }
+    if (record.dispatch_id !== expectedDispatchId) {
+      if (
+        record.status === 'needs_review' &&
+        priorInterruptedAttemptsOf(input.progress).some(
+          (prior) =>
+            prior.dispatch_id === record.dispatch_id &&
+            prior.execution_attempt === record.execution_attempt,
+        )
+      ) {
+        return checkReadyPortion(record, input.composition);
+      }
       throw new PortionProcessingError('portion_queue_ack_lost', 'service_unavailable', 'storage');
     }
     if (record.status === 'processing') {
@@ -2132,8 +2151,73 @@ export async function processPrivateDishPhoto(input: {
         claimedProgress = submitted;
       }
     }
-    const postSubmitPriorRecovered = await recoverPriorInterruptedResult();
-    if (postSubmitPriorRecovered) return postSubmitPriorRecovered;
+    if (priorInterruptedRefs.length > 0) {
+      let postSubmitPriorRecovered: PrivatePreview | null = null;
+      let postSubmitRecoveryError: unknown = null;
+      for (let lookupAttempt = 0; lookupAttempt < 3; lookupAttempt += 1) {
+        try {
+          postSubmitPriorRecovered = await recoverPriorInterruptedResult();
+          postSubmitRecoveryError = null;
+          break;
+        } catch (lookupError) {
+          if (
+            lookupError instanceof PortionProcessingError &&
+            lookupError.message === 'prior_result_recovery_failed'
+          ) {
+            postSubmitRecoveryError = lookupError;
+            continue;
+          }
+          throw lookupError;
+        }
+      }
+      if (postSubmitPriorRecovered) return postSubmitPriorRecovered;
+      if (postSubmitRecoveryError) {
+        if (isQueuedExecution && claimedProgress && activeDispatchId) {
+          const reclaimable: PortionProgress = {
+            status: 'processing',
+            photo_sha256: claimedProgress.photo_sha256,
+            dish_id: claimedProgress.dish_id,
+            draft_revision_id: claimedProgress.draft_revision_id,
+            started_at: claimedProgress.started_at,
+            phase: 'queued',
+            dispatch_id: activeDispatchId,
+            ...(claimedProgress.execution_attempt !== undefined
+              ? { execution_attempt: claimedProgress.execution_attempt }
+              : {}),
+            ...serializePriorInterruptedFields(priorInterruptedRefs),
+          };
+          let rolledBack: Awaited<ReturnType<Bucket['put']>> = null;
+          for (let rollbackAttempt = 0; rollbackAttempt < 3; rollbackAttempt += 1) {
+            try {
+              rolledBack = await bucket.put(markerKey, JSON.stringify(reclaimable), {
+                onlyIf: { etagMatches: claimEtag },
+              });
+              break;
+            } catch {
+              // Retry bounded rollback write before falling through to redelivery.
+            }
+          }
+          if (rolledBack === null) {
+            try {
+              const winner = (await readPreviewSlot(bucket, key))?.value;
+              if (winner?.status === 'needs_review') {
+                return checkReady(winner);
+              }
+              if (
+                winner &&
+                (winner.status === 'failed' ||
+                  (winner.status === 'processing' && winner.dispatch_id !== activeDispatchId))
+              ) {
+                return winner;
+              }
+            } catch {
+              // Fall through to retryable error below.
+            }
+          }
+        }
+        throw postSubmitRecoveryError;
+      }
+    }
     stage = 'processor';
     // Container startup, bounded normalization (90s), segmentation (180s), and delivery.
     const timeout = setTimeout(() => controller.abort(), 320_000);

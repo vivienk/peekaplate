@@ -426,31 +426,86 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
 }): Promise<{ result: T; automaticReference: boolean }> {
   const deadline = now() + limitMs;
   if (!savedAlternate || formAlternateCleared) {
-    const discovery = await resolveReopenedPortionRead({
-      savedAlternate,
-      formAlternateCleared,
-      signal,
-      maxRetries,
-      retryDelayMs,
-      deadline,
-      now,
-      read: (automaticReference, options) =>
-        read(automaticReference, {
-          signal,
-          timeoutMs: options?.timeoutMs ?? Math.max(1, deadline - now()),
-        }),
-    });
+    const automaticReference = savedAlternate && formAlternateCleared;
+    let first: T;
+    try {
+      const discovery = await resolveReopenedPortionRead({
+        savedAlternate,
+        formAlternateCleared,
+        signal,
+        maxRetries,
+        retryDelayMs,
+        deadline,
+        now,
+        read: (useAutomaticReference, options) =>
+          read(useAutomaticReference, {
+            signal,
+            timeoutMs: options?.timeoutMs ?? Math.max(1, deadline - now()),
+          }),
+      });
+      first = discovery.first;
+    } catch (error) {
+      if (signal.aborted) {
+        throw new OwnerMenuApiError(0, 'aborted');
+      }
+      if (!isTransientPortionReadError(error)) {
+        throw error;
+      }
+      let lastTransientError: unknown = error;
+      let recovered: T | undefined;
+      for (;;) {
+        if (signal.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        const remaining = deadline - now();
+        if (remaining <= 0) {
+          throw lastTransientError;
+        }
+        await sleepAbortable(Math.min(intervalMs, remaining), signal);
+        if (signal.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        const readBudget = deadline - now();
+        if (readBudget <= 0) {
+          throw lastTransientError;
+        }
+        try {
+          recovered = await read(automaticReference, {
+            signal,
+            timeoutMs: readBudget,
+          });
+          break;
+        } catch (pollError) {
+          if (signal.aborted) {
+            throw new OwnerMenuApiError(0, 'aborted');
+          }
+          if (
+            pollError instanceof OwnerMenuApiError &&
+            pollError.code === 'timeout' &&
+            deadline - now() <= 0
+          ) {
+            throw lastTransientError;
+          }
+          if (isTransientPortionReadError(pollError)) {
+            lastTransientError = pollError;
+            continue;
+          }
+          throw pollError;
+        }
+      }
+      first = recovered as T;
+    }
     const primaryResult = await pollPortionReview({
-      first: discovery.first,
-      read: (pollOptions) => read(discovery.automaticReference, pollOptions),
-      onProcessing: () => onProcessing?.(discovery.automaticReference),
+      first,
+      read: (pollOptions) => read(automaticReference, pollOptions),
+      onProcessing: () => onProcessing?.(automaticReference),
       signal,
       intervalMs,
       deadline,
       now,
     });
-    await onResolved?.(primaryResult, discovery.automaticReference);
-    return { result: primaryResult, automaticReference: discovery.automaticReference };
+    await onResolved?.(primaryResult, automaticReference);
+    return { result: primaryResult, automaticReference };
   }
   // Start both the saved-alternate read and the generated read independently under one
   // shared 340-second deadline so a slow or 503-retrying generated GET never delays
@@ -506,6 +561,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
 
   let latestAlternate: T | null = null;
   let alternateInitialSettled = false;
+  let alternateApplying = false;
   let alternateInitialError: unknown;
   let hasAlternateInitialError = false;
   let alternateError: unknown;
@@ -516,6 +572,8 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
   });
 
   let latestGenerated: T | null = null;
+  const currentGenerated = (): ReopenedPortionCandidate | null => latestGenerated;
+  const currentAlternate = (): ReopenedPortionCandidate | null => latestAlternate;
   let generatedEmitted = false;
   let generatedApplied = false;
   let promotedGenerated = false;
@@ -592,13 +650,20 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
     if (!firstAlt) {
       return;
     }
-    // If generated already resolved faster with a newer/preferred result, never overwrite it.
-    if (latestGenerated && isGeneratedPortionNewer(latestGenerated, firstAlt)) {
-      promotedGenerated = true;
-      alternateController.abort();
-      return;
+    // If generated already resolved faster with a newer/preferred terminal result, never overwrite it.
+    // When generated is still processing, let a ready saved alternate render during polling.
+    const generatedSnapshot = currentGenerated();
+    if (generatedSnapshot && isGeneratedPortionNewer(generatedSnapshot, firstAlt)) {
+      if (generatedSnapshot.status !== 'processing') {
+        promotedGenerated = true;
+        alternateController.abort();
+        return;
+      }
+      if (firstAlt.status !== 'needs_review') {
+        return;
+      }
     }
-    if (latestGenerated && !isGeneratedPortionNewer(latestGenerated, firstAlt)) {
+    if (generatedSnapshot && !isGeneratedPortionNewer(generatedSnapshot, firstAlt)) {
       alternateSupersededGenerated = true;
       generatedController.abort();
     }
@@ -617,13 +682,22 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
         now,
       });
       latestAlternate = alternateResult;
+      const postPollGenerated = currentGenerated();
       if (
         !promotedGenerated &&
         !signal.aborted &&
         !alternateController.signal.aborted &&
-        (!latestGenerated || !isGeneratedPortionNewer(latestGenerated, alternateResult))
+        (!postPollGenerated ||
+          (postPollGenerated.status === 'processing' &&
+            alternateResult?.status === 'needs_review') ||
+          !isGeneratedPortionNewer(postPollGenerated, alternateResult))
       ) {
-        await emitResolved(alternateResult, false);
+        alternateApplying = true;
+        try {
+          await emitResolved(alternateResult, false);
+        } finally {
+          alternateApplying = false;
+        }
       }
     } catch (error) {
       if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
@@ -703,7 +777,13 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
 
     latestGenerated = generated;
     if (generated.status === 'processing') {
-      if (alternateInitialSettled && latestAlternate && !fromContinuation) {
+      const alternateSnapshot = currentAlternate();
+      if (
+        alternateInitialSettled &&
+        alternateSnapshot &&
+        alternateSnapshot.status !== 'needs_review' &&
+        !fromContinuation
+      ) {
         promotedGenerated = true;
         alternateController.abort();
       }
@@ -718,6 +798,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
                 onProcessing: () => {
                   if (
                     !alternateSupersededGenerated &&
+                    !alternateApplying &&
                     !signal.aborted &&
                     !generatedController.signal.aborted
                   ) {
@@ -762,19 +843,33 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
         return null;
       }
       latestGenerated = finalGenerated;
-      if (alternateInitialSettled) {
+      if (
+        alternateInitialSettled &&
+        (finalGenerated.status !== 'needs_review' || currentAlternate()?.status !== 'needs_review')
+      ) {
         promotedGenerated = true;
         alternateController.abort();
       }
-      await tryEmitGenerated(finalGenerated);
+      const applied = await tryEmitGenerated(finalGenerated);
+      if (applied && alternateInitialSettled) {
+        promotedGenerated = true;
+        alternateController.abort();
+      }
       return finalGenerated;
     }
 
-    if (alternateInitialSettled) {
+    if (
+      alternateInitialSettled &&
+      (generated.status !== 'needs_review' || currentAlternate()?.status !== 'needs_review')
+    ) {
       promotedGenerated = true;
       alternateController.abort();
     }
-    await tryEmitGenerated(generated);
+    const applied = await tryEmitGenerated(generated);
+    if (applied && alternateInitialSettled) {
+      promotedGenerated = true;
+      alternateController.abort();
+    }
     return generated;
   })();
 
