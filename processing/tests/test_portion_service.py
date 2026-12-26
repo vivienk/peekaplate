@@ -71,3 +71,46 @@ class PortionServiceTests(unittest.TestCase):
         self.assertEqual(response.json()['status'], 'fallback_retained')
         self.assertEqual(response.json()['layers'], {})
         self.assertEqual(next(Path(self.temp.name).rglob('photo.jpg')).read_bytes(), photo.getvalue())
+
+    def test_portion_upload_service_pins_captured_photos_to_u2netp_in_eval_env(self):
+        from types import SimpleNamespace
+
+        photo = io.BytesIO()
+        with Image.new('RGB', (80, 60), 'orange') as image:
+            image.save(photo, format='JPEG')
+
+        models_dir = Path(self.temp.name) / 'models'
+        models_dir.mkdir()
+        ckpt = models_dir / 'isnet-general-use.onnx'
+        ckpt.write_bytes(b'verified-isnet-ckpt')
+        ckpt_sha = hashlib.sha256(b'verified-isnet-ckpt').hexdigest()
+        commands = []
+
+        def fake_worker(command, **kwargs):
+            commands.append(list(command))
+            root = Path(command[-1])
+            mask = Image.new('L', (80, 60), 0)
+            mask.paste(255, (20, 15, 60, 45))
+            mask.save(root / 'mask.png')
+            (root / 'model.json').write_text(json.dumps({
+                'engine': 'rembg-2.0.67',
+                'model': command[command.index('--model') + 1],
+            }))
+            return SimpleNamespace(returncode=0)
+
+        eval_env = {
+            'EXTRACTION_ENVIRONMENT': 'evaluation',
+            'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1',
+            'PEEKAP_DISH_CUTOUT_MODEL': 'isnet-general-use',
+            'U2NET_HOME': str(models_dir),
+        }
+        with patch.dict('os.environ', eval_env, clear=True), \
+                patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', ckpt_sha), \
+                patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker):
+            response = self.client.post(self.path, content=photo.getvalue(), headers=self.headers)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'ready')
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][commands[0].index('--model') + 1], 'u2netp')
+        self.assertNotIn('--refine', commands[0])

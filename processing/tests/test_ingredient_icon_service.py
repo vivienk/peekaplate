@@ -2,7 +2,9 @@ import base64
 import hashlib
 import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -107,6 +109,8 @@ class IngredientIconServiceTest(unittest.TestCase):
         opener.return_value.open.assert_called_once()
         cutout.assert_called_once()
         self.assertEqual(cutout.call_args.kwargs["timeout"], 20)
+        self.assertEqual(cutout.call_args.kwargs["model"], "u2netp")
+        self.assertIs(cutout.call_args.kwargs["refine"], False)
         self.assertEqual(result["status"], "needs_review")
         self.assertEqual(result["label"], "coconut")
         self.assertIn("google/gemini-3.1-flash-image", result["recipe"])
@@ -114,6 +118,49 @@ class IngredientIconServiceTest(unittest.TestCase):
             self.assertEqual(candidate.format, "PNG")
             self.assertEqual(candidate.getpixel((0, 0))[3], 0)
             self.assertEqual(candidate.getpixel((32, 32)), (100, 80, 60, 255))
+
+    def test_icon_cutout_stays_pinned_to_u2netp_even_when_experimental_isnet_enabled(self):
+        image = Image.new("RGB", (64, 64), "white")
+        image.paste((100, 80, 60), (16, 16, 48, 48))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        mask = Image.new("L", image.size)
+        mask.paste(255, (16, 16, 48, 48))
+        mask_buffer = io.BytesIO()
+        mask.save(mask_buffer, format="PNG")
+
+        class Provider:
+            name = "gemini"
+            model = "test-model"
+
+            def generate(self, request):
+                return buffer.getvalue()
+
+        with tempfile.TemporaryDirectory() as models_tmp:
+            ckpt = Path(models_tmp) / "isnet-general-use.onnx"
+            ckpt.write_bytes(b"verified-isnet")
+            ckpt_sha = hashlib.sha256(b"verified-isnet").hexdigest()
+            with patch.dict(
+                "os.environ",
+                {
+                    "PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT": "1",
+                    "EXTRACTION_ENVIRONMENT": "evaluation",
+                    "U2NET_HOME": models_tmp,
+                },
+                clear=True,
+            ), patch(
+                "peekaplate_processing.cutout.DISH_MODEL_SHA256",
+                ckpt_sha,
+            ), patch(
+                "peekaplate_processing.cutout.automatic_mask",
+                return_value=(mask_buffer.getvalue(), {"model": "u2netp"}),
+            ) as cutout:
+                generate_candidate("coconut", provider=Provider())
+
+        cutout.assert_called_once()
+        self.assertEqual(cutout.call_args.kwargs["timeout"], 20)
+        self.assertEqual(cutout.call_args.kwargs["model"], "u2netp")
+        self.assertIs(cutout.call_args.kwargs["refine"], False)
 
     def test_cutout_failure_keeps_opaque_bytes_out_of_review(self):
         buffer = io.BytesIO()
