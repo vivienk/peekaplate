@@ -5962,26 +5962,19 @@ describe('portion background queue', () => {
       return { base, slotPrefix, claimed };
     };
 
-    // Subcase A: transient post-submitted prior-result read fails twice, succeeds on 3rd in-place retry -> processor runs once without redelivery.
+    // Subcase A: transient pre-submit prior-result read fails twice, succeeds on 3rd in-place retry -> processor runs once without redelivery.
     {
       const priorDispatchId = id(101);
       const { base, slotPrefix, claimed } = await setupPriorInterruptedReplacement(priorDispatchId);
       const priorResultPath = `${slotPrefix}/results/${priorDispatchId}-1.json`;
-      const origPut = base.bucket.put.bind(base.bucket);
       const origGet = base.bucket.get!.bind(base.bucket);
-      let submittedWritten = false;
-      let postSubmitReads = 0;
-      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
-        if (k === `${slotPrefix}/record.json` && typeof value === 'string') {
-          const parsed = JSON.parse(value) as { phase?: string };
-          if (parsed.phase === 'submitted') submittedWritten = true;
-        }
-        return origPut(k, value as never, options as never);
-      };
+      let sourceRead = false;
+      let preSubmitReads = 0;
       base.bucket.get = async (k: string) => {
-        if (k === priorResultPath && submittedWritten) {
-          postSubmitReads += 1;
-          if (postSubmitReads <= 2) {
+        if (k === base.sourceKey) sourceRead = true;
+        if (k === priorResultPath && sourceRead) {
+          preSubmitReads += 1;
+          if (preSubmitReads <= 2) {
             throw new Error('r2_transient_prior_read');
           }
         }
@@ -6002,7 +5995,7 @@ describe('portion background queue', () => {
           composition: {},
           dispatchId: claimed.dispatchId,
         });
-        expect(postSubmitReads).toBe(3);
+        expect(preSubmitReads).toBe(3);
         expect(fetchSpy).toHaveBeenCalledTimes(1);
         expect(result).toMatchObject({
           status: 'needs_review',
@@ -6015,7 +6008,7 @@ describe('portion background queue', () => {
       }
     }
 
-    // Subcase B: all 3 in-place post-submitted lookups fail -> rolls back to reclaimable queued state before redelivery; redelivery runs processor exactly once.
+    // Subcase B: all 3 in-place pre-submit lookups fail -> never writes submitted, rolls back to reclaimable queued state before redelivery; redelivery runs processor exactly once.
     {
       const priorDispatchId = id(102);
       const { base, slotPrefix, claimed } = await setupPriorInterruptedReplacement(priorDispatchId);
@@ -6023,18 +6016,20 @@ describe('portion background queue', () => {
       const origPut = base.bucket.put.bind(base.bucket);
       const origGet = base.bucket.get!.bind(base.bucket);
       let submittedWritten = false;
-      let postSubmitReads = 0;
+      let sourceRead = false;
+      let preSubmitReads = 0;
       let injectTransientError = true;
       base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
         if (k === `${slotPrefix}/record.json` && typeof value === 'string') {
           const parsed = JSON.parse(value) as { phase?: string };
-          if (parsed.phase === 'submitted') submittedWritten = true;
+          if (parsed.phase === 'submitted' && injectTransientError) submittedWritten = true;
         }
         return origPut(k, value as never, options as never);
       };
       base.bucket.get = async (k: string) => {
-        if (k === priorResultPath && submittedWritten && injectTransientError) {
-          postSubmitReads += 1;
+        if (k === base.sourceKey) sourceRead = true;
+        if (k === priorResultPath && sourceRead && injectTransientError) {
+          preSubmitReads += 1;
           throw new Error('r2_transient_prior_read');
         }
         return origGet(k);
@@ -6042,7 +6037,7 @@ describe('portion background queue', () => {
       const fetchSpy = vi.fn(async () => Response.json(ready));
       vi.stubGlobal('fetch', fetchSpy);
       try {
-        // First delivery exhausts all 3 in-place post-submit lookup retries, rolls back to queued, and requests retry without invoking processor.
+        // First delivery exhausts all 3 in-place pre-submit lookup retries, never writes submitted, rolls back to queued, and requests retry without invoking processor.
         await expect(
           processPrivateDishPhoto({
             env: base.env,
@@ -6062,7 +6057,8 @@ describe('portion background queue', () => {
           stage: 'storage',
           retryable: true,
         });
-        expect(postSubmitReads).toBe(3);
+        expect(submittedWritten).toBe(false);
+        expect(preSubmitReads).toBe(3);
         expect(fetchSpy).not.toHaveBeenCalled();
 
         // record.json must be rolled back to a reclaimable queued state with submitted_at/execution_started_at cleared.
@@ -6429,6 +6425,195 @@ describe('portion background queue', () => {
         message: 'portion_claim_contended',
         reason: 'service_unavailable',
         retryable: true,
+      });
+    }
+  });
+
+  it('keeps pre-submit recovery in reclaimable executing phase, revalidates lease/ownership after slow lookup, and populates legacy execution_attempt', async () => {
+    // Subcase A: delayed prior-result lookup outlives execution lease while a replacement claims the slot -> original worker never invokes processor.
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchA = id(110);
+      const dispatchB = id(111);
+      const dispatchC = id(112);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: new Date().toISOString(),
+          phase: 'queued',
+          dispatch_id: dispatchB,
+          prior_interrupted_dispatch_id: dispatchA,
+          prior_interrupted_execution_attempt: 1,
+        }),
+      );
+
+      let atPreSubmitLookup!: () => void;
+      const preSubmitLookupPromise = new Promise<void>((resolve) => {
+        atPreSubmitLookup = resolve;
+      });
+      let releasePreSubmitLookup!: () => void;
+      const preSubmitLookupGate = new Promise<void>((resolve) => {
+        releasePreSubmitLookup = resolve;
+      });
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let priorGets = 0;
+      base.bucket.get = async (k: string) => {
+        if (k === `${slotPrefix}/results/${dispatchA}-1.json`) {
+          priorGets += 1;
+          // 1st get is pre-claim dequeue check, 2nd get is pre-submit check after source read.
+          if (priorGets === 2) {
+            atPreSubmitLookup();
+            await preSubmitLookupGate;
+          }
+        }
+        return origGet(k);
+      };
+
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const workerB = processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: dispatchB,
+        });
+        await preSubmitLookupPromise;
+
+        // Lease expires while worker B is stuck in prior-result lookup, and replacement C claims the slot.
+        vi.advanceTimersByTime(PENDING_PORTION_TTL_MS + 5_000);
+        await base.bucket.put(
+          `${slotPrefix}/record.json`,
+          JSON.stringify({
+            status: 'processing',
+            photo_sha256: sourceHash,
+            dish_id: id(2),
+            draft_revision_id: id(3),
+            started_at: new Date().toISOString(),
+            execution_started_at: new Date().toISOString(),
+            phase: 'executing',
+            dispatch_id: dispatchC,
+            execution_attempt: 1,
+          }),
+        );
+
+        releasePreSubmitLookup();
+        await expect(workerB).rejects.toMatchObject({
+          message: 'execution_lease_expired',
+          retryable: true,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Subcase B: legacy durable result omitting execution_attempt gets execution_attempt populated on promotion so markPrivateDishPhotoQueued accepts it.
+    {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchA = id(113);
+      const dispatchB = id(114);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const validPortion = readyPayload().portion;
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      // Legacy durable result omits execution_attempt.
+      await base.bucket.put(
+        `${slotPrefix}/results/${dispatchA}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: dispatchA,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+      const progress: PortionProgress = {
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: new Date().toISOString(),
+        phase: 'dispatching',
+        dispatch_id: dispatchB,
+        prior_interrupted_dispatch_id: dispatchA,
+        prior_interrupted_execution_attempt: 1,
+      };
+      const putClaim = await base.bucket.put(`${slotPrefix}/record.json`, JSON.stringify(progress));
+      const claimEtag =
+        putClaim && typeof putClaim === 'object' && 'etag' in putClaim ? String(putClaim.etag) : '';
+
+      // Consumer recovers and promotes the legacy durable result before producer acks enqueue.
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const consumerResult = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: dispatchB,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(consumerResult).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: dispatchA,
+          execution_attempt: 1,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      const acked = await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag,
+        progress,
+      });
+      expect(acked).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        foreground_sha256: fgHash,
       });
     }
   });

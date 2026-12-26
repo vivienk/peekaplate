@@ -550,7 +550,15 @@ async function readDurableValidatedResult(
   if (foregroundSha !== record.foreground_sha256 || foregroundSize !== record.foreground_size) {
     return null;
   }
-  return record;
+  return {
+    ...record,
+    ...(record.execution_attempt === undefined
+      ? { execution_attempt: progress.execution_attempt }
+      : {}),
+    ...(record.dispatch_id === undefined && progress.dispatch_id !== undefined
+      ? { dispatch_id: progress.dispatch_id }
+      : {}),
+  };
 }
 
 function preservedInterruptedIdentity(progress: PortionProgress): {
@@ -2050,8 +2058,82 @@ export async function processPrivateDishPhoto(input: {
         })
       : photo;
     stage = 'storage';
-    const earlyPriorRecovered = await recoverPriorInterruptedResult();
-    if (earlyPriorRecovered) return earlyPriorRecovered;
+    if (priorInterruptedRefs.length > 0) {
+      let preSubmitPriorRecovered: PrivatePreview | null = null;
+      let preSubmitRecoveryError: unknown = null;
+      for (let lookupAttempt = 0; lookupAttempt < 3; lookupAttempt += 1) {
+        try {
+          preSubmitPriorRecovered = await recoverPriorInterruptedResult();
+          preSubmitRecoveryError = null;
+          break;
+        } catch (lookupError) {
+          if (
+            lookupError instanceof PortionProcessingError &&
+            lookupError.message === 'prior_result_recovery_failed'
+          ) {
+            preSubmitRecoveryError = lookupError;
+            continue;
+          }
+          throw lookupError;
+        }
+      }
+      if (preSubmitPriorRecovered) return preSubmitPriorRecovered;
+      if (preSubmitRecoveryError) {
+        // Still in reclaimable pre-call phase (executing, never submitted). If the
+        // original queue window still has headroom, best-effort roll back to queued
+        // for immediate redelivery; otherwise leave executing so redelivery reclaims
+        // within EXECUTING_RECOVERY_WINDOW_MS without expiring on QUEUED_PORTION_TTL_MS.
+        if (
+          isQueuedExecution &&
+          claimedProgress &&
+          activeDispatchId &&
+          Date.now() - Date.parse(claimedProgress.started_at) < QUEUED_PORTION_TTL_MS - 30_000
+        ) {
+          const reclaimable: PortionProgress = {
+            status: 'processing',
+            photo_sha256: claimedProgress.photo_sha256,
+            dish_id: claimedProgress.dish_id,
+            draft_revision_id: claimedProgress.draft_revision_id,
+            started_at: claimedProgress.started_at,
+            phase: 'queued',
+            dispatch_id: activeDispatchId,
+            ...(claimedProgress.execution_attempt !== undefined
+              ? { execution_attempt: claimedProgress.execution_attempt }
+              : {}),
+            ...serializePriorInterruptedFields(priorInterruptedRefs),
+          };
+          let rolledBack: Awaited<ReturnType<Bucket['put']>> = null;
+          for (let rollbackAttempt = 0; rollbackAttempt < 3; rollbackAttempt += 1) {
+            try {
+              rolledBack = await bucket.put(markerKey, JSON.stringify(reclaimable), {
+                onlyIf: { etagMatches: claimEtag },
+              });
+              break;
+            } catch {
+              // Retry bounded rollback write; if it still fails, executing stays reclaimable.
+            }
+          }
+          if (rolledBack === null) {
+            try {
+              const winner = (await readPreviewSlot(bucket, key))?.value;
+              if (winner?.status === 'needs_review') {
+                return checkReady(winner);
+              }
+              if (
+                winner &&
+                (winner.status === 'failed' ||
+                  (winner.status === 'processing' && winner.dispatch_id !== activeDispatchId))
+              ) {
+                return winner;
+              }
+            } catch {
+              // Fall through to retryable error below.
+            }
+          }
+        }
+        throw preSubmitRecoveryError;
+      }
+    }
     if (isQueuedExecution && claimedProgress) {
       if (!processingFresh(claimedProgress)) {
         if (executingRecoverable(claimedProgress)) {
@@ -2100,8 +2182,9 @@ export async function processPrivateDishPhoto(input: {
         if (winner?.status === 'needs_review') return checkReady(winner);
         return winner ?? interrupted;
       }
-      // Durably mark submission before invoking the processor/paid angle provider so
-      // post-submission crashes or terminal-write outages never re-invoke paid work.
+      // Durably mark submission immediately before invoking the processor/paid angle
+      // provider so slot ownership & lease freshness are atomically revalidated right
+      // before the first fetch, and post-submission crashes never re-invoke paid work.
       const submitted: PortionProgress = {
         ...claimedProgress,
         phase: 'submitted',
@@ -2150,73 +2233,11 @@ export async function processPrivateDishPhoto(input: {
         claimEtag = marked.etag;
         claimedProgress = submitted;
       }
-    }
-    if (priorInterruptedRefs.length > 0) {
-      let postSubmitPriorRecovered: PrivatePreview | null = null;
-      let postSubmitRecoveryError: unknown = null;
-      for (let lookupAttempt = 0; lookupAttempt < 3; lookupAttempt += 1) {
-        try {
-          postSubmitPriorRecovered = await recoverPriorInterruptedResult();
-          postSubmitRecoveryError = null;
-          break;
-        } catch (lookupError) {
-          if (
-            lookupError instanceof PortionProcessingError &&
-            lookupError.message === 'prior_result_recovery_failed'
-          ) {
-            postSubmitRecoveryError = lookupError;
-            continue;
-          }
-          throw lookupError;
-        }
-      }
-      if (postSubmitPriorRecovered) return postSubmitPriorRecovered;
-      if (postSubmitRecoveryError) {
-        if (isQueuedExecution && claimedProgress && activeDispatchId) {
-          const reclaimable: PortionProgress = {
-            status: 'processing',
-            photo_sha256: claimedProgress.photo_sha256,
-            dish_id: claimedProgress.dish_id,
-            draft_revision_id: claimedProgress.draft_revision_id,
-            started_at: claimedProgress.started_at,
-            phase: 'queued',
-            dispatch_id: activeDispatchId,
-            ...(claimedProgress.execution_attempt !== undefined
-              ? { execution_attempt: claimedProgress.execution_attempt }
-              : {}),
-            ...serializePriorInterruptedFields(priorInterruptedRefs),
-          };
-          let rolledBack: Awaited<ReturnType<Bucket['put']>> = null;
-          for (let rollbackAttempt = 0; rollbackAttempt < 3; rollbackAttempt += 1) {
-            try {
-              rolledBack = await bucket.put(markerKey, JSON.stringify(reclaimable), {
-                onlyIf: { etagMatches: claimEtag },
-              });
-              break;
-            } catch {
-              // Retry bounded rollback write before falling through to redelivery.
-            }
-          }
-          if (rolledBack === null) {
-            try {
-              const winner = (await readPreviewSlot(bucket, key))?.value;
-              if (winner?.status === 'needs_review') {
-                return checkReady(winner);
-              }
-              if (
-                winner &&
-                (winner.status === 'failed' ||
-                  (winner.status === 'processing' && winner.dispatch_id !== activeDispatchId))
-              ) {
-                return winner;
-              }
-            } catch {
-              // Fall through to retryable error below.
-            }
-          }
-        }
-        throw postSubmitRecoveryError;
-      }
+    } else if (priorInterruptedRefs.length > 0) {
+      // Inline execution: revalidate slot ownership after prior-result recovery before calling processor.
+      const current = await readPreviewSlot(bucket, key);
+      if (current?.value.status === 'needs_review') return checkReady(current.value);
+      if (current?.etag !== claimEtag) throw new Error('processing_interrupted');
     }
     stage = 'processor';
     // Container startup, bounded normalization (90s), segmentation (180s), and delivery.

@@ -615,6 +615,10 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       return false;
     }
   };
+  const hasAppliedAlternate = () =>
+    lastEmittedState?.kind === 'resolved' &&
+    lastEmittedState.automaticReference === false &&
+    (lastEmittedState.result as ReopenedPortionCandidate | null)?.status === 'needs_review';
   const ensureAlternateResolved = async (): Promise<boolean> => {
     if (signal.aborted || latestAlternate === null) return false;
     if (
@@ -792,27 +796,24 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
         finalGenerated = await pollPortionReview({
           first: generated,
           read: (pollOptions) => read(true, pollOptions),
-          ...(fromContinuation && latestAlternate
-            ? {}
-            : {
-                onProcessing: () => {
-                  if (
-                    !alternateSupersededGenerated &&
-                    !alternateApplying &&
-                    !signal.aborted &&
-                    !generatedController.signal.aborted
-                  ) {
-                    emitProcessing(true);
-                  }
-                },
-              }),
+          onProcessing: () => {
+            if (
+              !(fromContinuation && hasAppliedAlternate()) &&
+              !alternateSupersededGenerated &&
+              !alternateApplying &&
+              !signal.aborted &&
+              !generatedController.signal.aborted
+            ) {
+              emitProcessing(true);
+            }
+          },
           signal: generatedController.signal,
           intervalMs,
           deadline,
           now,
         });
       } catch (error) {
-        if (fromContinuation && latestAlternate) return null;
+        if (fromContinuation && hasAppliedAlternate()) return null;
         if (
           !alternateSupersededGenerated &&
           !signal.aborted &&
@@ -829,7 +830,7 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       if (!finalGenerated) {
         return null;
       }
-      if (finalGenerated.status === 'processing' && latestAlternate) {
+      if (finalGenerated.status === 'processing' && !hasAlternateError && hasAppliedAlternate()) {
         return null;
       }
       if (fromContinuation && !isGeneratedPortionNewer(finalGenerated, latestAlternate)) {

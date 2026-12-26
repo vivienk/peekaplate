@@ -2514,4 +2514,65 @@ describe('portion 202 acceptance and polling', () => {
       }
     }
   });
+
+  it('emits generated processing and does not throw alternate asset error when alternate assets fail while generated recovers from 503s into processing', async () => {
+    vi.useFakeTimers();
+    try {
+      const ALT_TOKEN = '9'.repeat(64);
+      const processingEvents: boolean[] = [];
+      let genReads = 0;
+
+      const controller = new AbortController();
+      const pending = reopenAndPollPortionReview<{
+        status: 'processing' | 'needs_review';
+        reviewToken?: string;
+        updatedAt?: string;
+      } | null>({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        signal: controller.signal,
+        intervalMs: 1_000,
+        limitMs: 5_000,
+        read: async (automaticReference) => {
+          if (!automaticReference) {
+            return {
+              status: 'needs_review',
+              reviewToken: ALT_TOKEN,
+              updatedAt: '2026-12-17T09:00:00.000Z',
+            };
+          }
+          genReads += 1;
+          if (genReads <= 3) {
+            throw new OwnerMenuApiError(503, 'service_unavailable');
+          }
+          return {
+            status: 'processing',
+            updatedAt: '2026-12-17T09:05:00.000Z',
+          };
+        },
+        onProcessing: (automaticReference) => {
+          processingEvents.push(automaticReference);
+        },
+        onResolved: async (_result, automaticReference) => {
+          if (!automaticReference) {
+            throw new OwnerMenuApiError(503, 'alternate_asset_unavailable');
+          }
+          return true;
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(6_000);
+      const result = await pending;
+      expect(processingEvents).toContain(true);
+      expect(result).toEqual({
+        result: {
+          status: 'processing',
+          updatedAt: '2026-12-17T09:05:00.000Z',
+        },
+        automaticReference: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
