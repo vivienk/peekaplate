@@ -578,6 +578,8 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
   let generatedApplied = false;
   let promotedGenerated = false;
   let alternateSupersededGenerated = false;
+  let alternateApplied = false;
+  let alternateApplyPromise: Promise<void> | null = null;
   let generatedInitialError: unknown;
   let hasGeneratedInitialError = false;
   let generatedOnResolvedError: unknown;
@@ -590,13 +592,25 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
     lastEmittedState = { kind: 'processing', automaticReference };
     onProcessing?.(automaticReference);
   };
-  const emitResolved = async (result: T, automaticReference: boolean): Promise<boolean> => {
-    const applied = await onResolved?.(result, automaticReference);
+  const recordResolved = (
+    result: T,
+    automaticReference: boolean,
+    applied: void | boolean,
+  ): boolean => {
     if (applied === false) {
       return false;
     }
     lastEmittedState = { kind: 'resolved', automaticReference, result };
+    if (!automaticReference) {
+      alternateApplied = (result as ReopenedPortionCandidate | null)?.status === 'needs_review';
+    } else {
+      alternateApplied = false;
+    }
     return true;
+  };
+  const emitResolved = async (result: T, automaticReference: boolean): Promise<boolean> => {
+    const applied = await onResolved?.(result, automaticReference);
+    return recordResolved(result, automaticReference, applied);
   };
   const tryEmitGenerated = async (result: T): Promise<boolean> => {
     try {
@@ -616,9 +630,10 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
     }
   };
   const hasAppliedAlternate = () =>
-    lastEmittedState?.kind === 'resolved' &&
-    lastEmittedState.automaticReference === false &&
-    (lastEmittedState.result as ReopenedPortionCandidate | null)?.status === 'needs_review';
+    alternateApplied ||
+    (lastEmittedState?.kind === 'resolved' &&
+      lastEmittedState.automaticReference === false &&
+      (lastEmittedState.result as ReopenedPortionCandidate | null)?.status === 'needs_review');
   const ensureAlternateResolved = async (): Promise<boolean> => {
     if (signal.aborted || latestAlternate === null) return false;
     if (
@@ -672,19 +687,22 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       generatedController.abort();
     }
     try {
-      const alternateResult = await pollPortionReview({
-        first: firstAlt,
-        read: (pollOptions) => read(false, pollOptions),
-        onProcessing: () => {
-          if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
-            emitProcessing(false);
-          }
-        },
-        signal: alternateController.signal,
-        intervalMs,
-        deadline,
-        now,
-      });
+      const alternateResult =
+        firstAlt.status === 'processing'
+          ? await pollPortionReview({
+              first: firstAlt,
+              read: (pollOptions) => read(false, pollOptions),
+              onProcessing: () => {
+                if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+                  emitProcessing(false);
+                }
+              },
+              signal: alternateController.signal,
+              intervalMs,
+              deadline,
+              now,
+            })
+          : firstAlt;
       latestAlternate = alternateResult;
       const postPollGenerated = currentGenerated();
       if (
@@ -696,11 +714,32 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
             alternateResult?.status === 'needs_review') ||
           !isGeneratedPortionNewer(postPollGenerated, alternateResult))
       ) {
-        alternateApplying = true;
-        try {
-          await emitResolved(alternateResult, false);
-        } finally {
-          alternateApplying = false;
+        const outcome = onResolved?.(alternateResult, false);
+        if (outcome && typeof (outcome as PromiseLike<void | boolean>).then === 'function') {
+          alternateApplying = true;
+          let resolveAlternateApply!: () => void;
+          const applyPromise = new Promise<void>((resolve) => {
+            resolveAlternateApply = resolve;
+          });
+          if (alternateResult?.status === 'needs_review') {
+            alternateApplyPromise = applyPromise;
+          }
+          try {
+            recordResolved(alternateResult, false, await outcome);
+          } catch (error) {
+            if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+              hasAlternateError = true;
+              alternateError = error;
+            }
+          } finally {
+            alternateApplying = false;
+            if (alternateApplyPromise === applyPromise) {
+              alternateApplyPromise = null;
+            }
+            resolveAlternateApply();
+          }
+        } else {
+          recordResolved(alternateResult, false, outcome as void | boolean);
         }
       }
     } catch (error) {
@@ -830,6 +869,17 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       if (!finalGenerated) {
         return null;
       }
+      // Allow an already-started alternate asset load to settle under its own timeout
+      // before falling back to generated processing/unavailable or applying generated assets.
+      if (
+        (finalGenerated.status === 'processing' || finalGenerated.status === 'needs_review') &&
+        alternateApplyPromise
+      ) {
+        await alternateApplyPromise;
+        if (signal.aborted || generatedController.signal.aborted || alternateSupersededGenerated) {
+          return null;
+        }
+      }
       if (finalGenerated.status === 'processing' && !hasAlternateError && hasAppliedAlternate()) {
         return null;
       }
@@ -859,6 +909,12 @@ export async function reopenAndPollPortionReview<T extends ReopenedPortionCandid
       return finalGenerated;
     }
 
+    if (generated.status === 'needs_review' && alternateApplyPromise) {
+      await alternateApplyPromise;
+      if (signal.aborted || generatedController.signal.aborted || alternateSupersededGenerated) {
+        return null;
+      }
+    }
     if (
       alternateInitialSettled &&
       (generated.status !== 'needs_review' || currentAlternate()?.status !== 'needs_review')
@@ -1040,8 +1096,10 @@ export function createPortionReviewApplier<
   revokeObjectURL?: (url: string) => void;
 }) {
   let latestApplyId = 0;
+  let waitingApplyId = 0;
   let previewUrl: string | null = null;
   let activeFetchController: AbortController | null = null;
+  let activeAlternateApply: Promise<void> | null = null;
   let appliedState: {
     status: 'needs_review';
     automaticReference: boolean;
@@ -1060,11 +1118,12 @@ export function createPortionReviewApplier<
 
   const onProcessing = (useAutomaticReference: boolean) => {
     if (signal.aborted || !isCurrent()) return;
-    latestApplyId += 1;
-    cancelActiveFetch();
     if (useAutomaticReference && hasVisibleAlternate()) {
       return;
     }
+    waitingApplyId += 1;
+    latestApplyId += 1;
+    cancelActiveFetch();
     appliedState = null;
     onAutomaticReferenceChange?.(useAutomaticReference);
     setPortionReview({
@@ -1075,6 +1134,18 @@ export function createPortionReviewApplier<
 
   const apply = async (result: TResult, useAutomaticReference: boolean): Promise<boolean> => {
     if (signal.aborted || !isCurrent()) return false;
+    if (
+      useAutomaticReference &&
+      activeAlternateApply &&
+      (result?.status === 'needs_review' || result?.status === 'processing')
+    ) {
+      const waitId = ++waitingApplyId;
+      await activeAlternateApply;
+      if (signal.aborted || !isCurrent() || waitId !== waitingApplyId) {
+        return false;
+      }
+    }
+    waitingApplyId += 1;
     const applyId = ++latestApplyId;
     cancelActiveFetch();
     const keepVisibleAlternate = () => useAutomaticReference && hasVisibleAlternate();
@@ -1126,6 +1197,14 @@ export function createPortionReviewApplier<
     const onParentAbort = () => fetchController.abort();
     signal.addEventListener('abort', onParentAbort, { once: true });
     const fetchSignal = fetchController.signal;
+    let resolveAlternateApply = () => {};
+    let ownAlternateApply: Promise<void> | null = null;
+    if (!useAutomaticReference) {
+      ownAlternateApply = new Promise<void>((resolve) => {
+        resolveAlternateApply = resolve;
+      });
+      activeAlternateApply = ownAlternateApply;
+    }
     try {
       if (signal.aborted || fetchSignal.aborted || !isCurrent() || applyId !== latestApplyId) {
         return false;
@@ -1177,10 +1256,16 @@ export function createPortionReviewApplier<
       if (activeFetchController === fetchController) {
         activeFetchController = null;
       }
+      if (ownAlternateApply && activeAlternateApply === ownAlternateApply) {
+        activeAlternateApply = null;
+      }
+      resolveAlternateApply();
     }
   };
 
   const dispose = () => {
+    waitingApplyId += 1;
+    latestApplyId += 1;
     cancelActiveFetch();
     appliedState = null;
     if (previewUrl) {

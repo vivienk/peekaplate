@@ -1932,9 +1932,10 @@ export async function processPrivateDishPhoto(input: {
       (error instanceof PortionProcessingError &&
         (error.message === 'needs_review_write_failed' ||
           error.message === 'execution_lease_expired' ||
-          error.message === 'prior_result_recovery_failed'))
+          error.message === 'prior_result_recovery_failed' ||
+          error.message === 'submitted_transition_failed'))
     ) {
-      // Never overwrite a completed preview or a reclaimable expired lease with terminal failed.
+      // Never overwrite a completed preview or a reclaimable pre-call lease with terminal failed.
       throw error;
     }
     if (priorInterruptedRefs.length > 0) {
@@ -2138,20 +2139,14 @@ export async function processPrivateDishPhoto(input: {
       }
     }
     if (isQueuedExecution && claimedProgress) {
-      if (!processingFresh(claimedProgress)) {
-        if (executingRecoverable(claimedProgress)) {
-          throw new PortionProcessingError(
-            'execution_lease_expired',
-            'service_unavailable',
-            'storage',
-            undefined,
-            true,
-          );
-        }
+      const originalExecutingProgress = claimedProgress;
+      const finalizeExpiredUnrecoverableExecuting = async (): Promise<
+        PrivatePreview | PortionProgress
+      > => {
         const interrupted: PrivatePreview = {
           status: 'failed',
           ...identity,
-          ...preservedInterruptedIdentity(claimedProgress),
+          ...preservedInterruptedIdentity(originalExecutingProgress),
           ...(acceptedAt ? { accepted_at: acceptedAt } : {}),
           updated_at: new Date().toISOString(),
           failureReason: 'processing_interrupted',
@@ -2184,57 +2179,245 @@ export async function processPrivateDishPhoto(input: {
         }
         if (winner?.status === 'needs_review') return checkReady(winner);
         return winner ?? interrupted;
-      }
+      };
+      const isSameExecutionRecord = (
+        value: PrivatePreview | PortionProgress,
+      ): value is PortionProgress =>
+        value.status === 'processing' &&
+        (!activeDispatchId || value.dispatch_id === activeDispatchId) &&
+        value.execution_attempt === originalExecutingProgress.execution_attempt &&
+        value.execution_started_at === originalExecutingProgress.execution_started_at;
       // Durably mark submission immediately before invoking the processor/paid angle
       // provider so slot ownership & lease freshness are atomically revalidated right
       // before the first fetch, and post-submission crashes never re-invoke paid work.
       const submitted: PortionProgress = {
-        ...claimedProgress,
+        ...originalExecutingProgress,
         phase: 'submitted',
         submitted_at: new Date().toISOString(),
       };
-      let marked: Awaited<ReturnType<Bucket['put']>> | undefined;
-      let reconciledSubmitted = false;
-      try {
-        marked = await bucket.put(markerKey, JSON.stringify(submitted), {
-          onlyIf: { etagMatches: claimEtag },
-        });
-      } catch (putError) {
-        for (let readAttempt = 0; readAttempt < 3; readAttempt += 1) {
-          try {
-            const current = await readPreviewSlot(bucket, key);
+      const serializedSubmitted = JSON.stringify(submitted);
+      let committedSubmitted = false;
+      let hadThrownPut = false;
+      const maxSubmittedCasAttempts = 3;
+      for (let casAttempt = 0; casAttempt < maxSubmittedCasAttempts; casAttempt += 1) {
+        if (!processingFresh(originalExecutingProgress)) {
+          if (executingRecoverable(originalExecutingProgress)) {
+            throw new PortionProcessingError(
+              'execution_lease_expired',
+              'service_unavailable',
+              'storage',
+              undefined,
+              true,
+            );
+          }
+          return await finalizeExpiredUnrecoverableExecuting();
+        }
+        let marked: Awaited<ReturnType<Bucket['put']>> | undefined;
+        try {
+          marked = await bucket.put(markerKey, serializedSubmitted, {
+            onlyIf: { etagMatches: claimEtag },
+          });
+        } catch {
+          hadThrownPut = true;
+          let readbackSucceeded = false;
+          let current: Awaited<ReturnType<typeof readPreviewSlot>> = null;
+          for (let readAttempt = 0; readAttempt < 3; readAttempt += 1) {
+            try {
+              current = await readPreviewSlot(bucket, key);
+              readbackSucceeded = true;
+              break;
+            } catch {
+              // Retry transient reconciliation readback errors before retrying or failing.
+            }
+          }
+          if (readbackSucceeded) {
+            if (current?.value.status === 'needs_review') {
+              return checkReady(current.value);
+            }
             if (
               current?.etag &&
-              current.value.status === 'processing' &&
-              current.value.phase === 'submitted' &&
-              (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
-              current.value.execution_attempt === submitted.execution_attempt &&
-              current.value.execution_started_at === submitted.execution_started_at
+              isSameExecutionRecord(current.value) &&
+              current.value.phase === 'submitted'
             ) {
               claimEtag = current.etag;
               claimedProgress = current.value;
-              reconciledSubmitted = true;
+              committedSubmitted = true;
+              break;
             }
-            break;
-          } catch {
-            // Retry transient reconciliation readback errors before entering failure handling.
+            if (
+              current?.etag === claimEtag &&
+              isSameExecutionRecord(current.value) &&
+              current.value.phase === 'executing'
+            ) {
+              // PUT threw before committing: retry the CAS against the same execution and ETag.
+              continue;
+            }
+            throw new Error('processing_interrupted');
           }
+          // Readback could not confirm commit state; retrying conditional PUT with the
+          // same ETag is safe (returns null if the earlier PUT already committed).
+          continue;
         }
-        if (!reconciledSubmitted) throw putError;
-      }
-      if (!reconciledSubmitted) {
-        if (marked === null) throw new Error('processing_interrupted');
-        if (
-          !marked ||
-          typeof marked !== 'object' ||
-          !('etag' in marked) ||
-          typeof marked.etag !== 'string' ||
-          !marked.etag
-        ) {
+        if (marked === null) {
+          if (hadThrownPut) {
+            let readbackSucceeded = false;
+            let current: Awaited<ReturnType<typeof readPreviewSlot>> = null;
+            for (let readAttempt = 0; readAttempt < 3; readAttempt += 1) {
+              try {
+                current = await readPreviewSlot(bucket, key);
+                readbackSucceeded = true;
+                break;
+              } catch {
+                // Retry transient readback errors.
+              }
+            }
+            if (readbackSucceeded) {
+              if (current?.value.status === 'needs_review') {
+                return checkReady(current.value);
+              }
+              if (
+                current?.etag &&
+                isSameExecutionRecord(current.value) &&
+                current.value.phase === 'submitted'
+              ) {
+                claimEtag = current.etag;
+                claimedProgress = current.value;
+                committedSubmitted = true;
+                break;
+              }
+              throw new Error('processing_interrupted');
+            }
+            throw new PortionProcessingError(
+              'submitted_transition_failed',
+              'service_unavailable',
+              'storage',
+              undefined,
+              true,
+              remainingExecutionLeaseSeconds(originalExecutingProgress),
+            );
+          }
+          throw new Error('processing_interrupted');
+        }
+        const nextEtag = etagOfPutResult(marked);
+        if (!nextEtag) {
           throw new PortionProcessingError('storage_unavailable', 'service_unavailable', 'storage');
         }
-        claimEtag = marked.etag;
+        claimEtag = nextEtag;
         claimedProgress = submitted;
+        committedSubmitted = true;
+        break;
+      }
+      if (!committedSubmitted) {
+        if (!processingFresh(originalExecutingProgress)) {
+          if (executingRecoverable(originalExecutingProgress)) {
+            throw new PortionProcessingError(
+              'execution_lease_expired',
+              'service_unavailable',
+              'storage',
+              undefined,
+              true,
+            );
+          }
+          return await finalizeExpiredUnrecoverableExecuting();
+        }
+        throw new PortionProcessingError(
+          'submitted_transition_failed',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+          remainingExecutionLeaseSeconds(originalExecutingProgress),
+        );
+      }
+      // Recheck the original executing lease after the submitted CAS or readback
+      // reconciliation, before invoking the processor. If the awaited PUT crossed the
+      // executing deadline, conditionally return the attempt to a reclaimable state
+      // while no processor call has happened.
+      if (!processingFresh(originalExecutingProgress)) {
+        const canRollbackToQueued = Boolean(
+          activeDispatchId &&
+            Date.now() - Date.parse(originalExecutingProgress.started_at) <
+              QUEUED_PORTION_TTL_MS - 30_000,
+        );
+        const canRollbackToExecuting = executingRecoverable(originalExecutingProgress);
+        if (!canRollbackToQueued && !canRollbackToExecuting) {
+          return await finalizeExpiredUnrecoverableExecuting();
+        }
+        const { submitted_at: _clearedSubmittedAt, ...reclaimableExecuting } =
+          originalExecutingProgress;
+        const reclaimable: PortionProgress = canRollbackToQueued
+          ? {
+              status: 'processing',
+              photo_sha256: originalExecutingProgress.photo_sha256,
+              dish_id: originalExecutingProgress.dish_id,
+              draft_revision_id: originalExecutingProgress.draft_revision_id,
+              started_at: originalExecutingProgress.started_at,
+              phase: 'queued',
+              dispatch_id: activeDispatchId!,
+              ...(originalExecutingProgress.execution_attempt !== undefined
+                ? { execution_attempt: originalExecutingProgress.execution_attempt }
+                : {}),
+              ...serializePriorInterruptedFields(priorInterruptedRefs),
+            }
+          : reclaimableExecuting;
+        const serializedReclaimable = JSON.stringify(reclaimable);
+        let rolledBack: Awaited<ReturnType<Bucket['put']>> | undefined;
+        let reconciledRollback = false;
+        for (let rollbackAttempt = 0; rollbackAttempt < 3; rollbackAttempt += 1) {
+          try {
+            rolledBack = await bucket.put(markerKey, serializedReclaimable, {
+              onlyIf: { etagMatches: claimEtag },
+            });
+            break;
+          } catch {
+            for (let readAttempt = 0; readAttempt < 3; readAttempt += 1) {
+              try {
+                const current = await readPreviewSlot(bucket, key);
+                if (current?.value.status === 'needs_review') {
+                  return checkReady(current.value);
+                }
+                if (
+                  current?.value.status === 'processing' &&
+                  current.value.phase === reclaimable.phase &&
+                  (!activeDispatchId || current.value.dispatch_id === activeDispatchId) &&
+                  current.value.execution_attempt === reclaimable.execution_attempt
+                ) {
+                  reconciledRollback = true;
+                }
+                break;
+              } catch {
+                // Retry transient rollback readback errors.
+              }
+            }
+            if (reconciledRollback) break;
+          }
+        }
+        if (!reconciledRollback && rolledBack === null) {
+          try {
+            const winner = (await readPreviewSlot(bucket, key))?.value;
+            if (winner?.status === 'needs_review') {
+              return checkReady(winner);
+            }
+            if (
+              winner &&
+              (winner.status === 'failed' ||
+                (winner.status === 'processing' &&
+                  activeDispatchId &&
+                  winner.dispatch_id !== activeDispatchId))
+            ) {
+              return winner;
+            }
+          } catch {
+            // Fall through to retryable execution_lease_expired below.
+          }
+        }
+        throw new PortionProcessingError(
+          'execution_lease_expired',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
       }
     } else if (priorInterruptedRefs.length > 0) {
       // Inline execution: revalidate slot ownership after prior-result recovery before calling processor.

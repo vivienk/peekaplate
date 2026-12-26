@@ -2111,38 +2111,42 @@ describe('portion 202 acceptance and polling', () => {
       applier.dispose();
     }
 
-    // Subcase B: alternateLane is aborted mid-image-fetch when generated resolves (503 image), then fallback applies alternate.
+    // Subcase B: alternateLane is mid-image-fetch when generated resolves (503 image):
+    // generated lets the in-flight alternate load settle first without aborting or refetching it,
+    // then keeps the rendered alternate visible when generated fails 503.
     {
       const states: Array<Record<string, unknown> | undefined> = [];
       let releaseGeneratedMetadata!: () => void;
       const generatedMetadataGate = new Promise<void>((resolve) => {
         releaseGeneratedMetadata = resolve;
       });
+      let releaseAlternateImage!: () => void;
+      const alternateImageGate = new Promise<void>((resolve) => {
+        releaseAlternateImage = resolve;
+      });
       let altImageAttempts = 0;
+      let altImageSignal: AbortSignal | undefined;
       const controller = new AbortController();
       const applier = createPortionReviewApplier<ReviewCandidate | null>({
         signal: controller.signal,
         isCurrent: () => true,
-        readImage: (reviewToken, automaticReference, options) => {
+        readImage: async (reviewToken, automaticReference, options) => {
           if (automaticReference) {
-            return Promise.reject(new OwnerMenuApiError(503, 'service_unavailable'));
+            throw new OwnerMenuApiError(503, 'service_unavailable');
           }
           altImageAttempts += 1;
-          if (altImageAttempts === 1) {
-            // Hang first alternate image fetch until aborted by generated apply.
-            return new Promise<Blob>((_resolve, reject) => {
-              options.signal.addEventListener('abort', () =>
-                reject(new OwnerMenuApiError(0, 'aborted')),
-              );
-            });
+          altImageSignal = options.signal;
+          await alternateImageGate;
+          if (options.signal.aborted) {
+            throw new OwnerMenuApiError(0, 'aborted');
           }
-          return Promise.resolve(new Blob([reviewToken], { type: 'image/svg+xml' }));
+          return new Blob([reviewToken], { type: 'image/svg+xml' });
         },
         readSurface: async () => altSurface as never,
         setPortionReview: (next) => {
           states.push(next as Record<string, unknown> | undefined);
         },
-        createObjectURL: () => 'blob:fallback-alternate-mid-abort',
+        createObjectURL: () => 'blob:fallback-alternate-settled-first',
         revokeObjectURL: () => {},
       });
 
@@ -2180,8 +2184,13 @@ describe('portion 202 acceptance and polling', () => {
       expect(states).toEqual([]);
 
       releaseGeneratedMetadata();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      // In-flight alternate image request must NOT be aborted when generated metadata arrives.
+      expect(altImageSignal?.aborted).toBe(false);
+
+      releaseAlternateImage();
       const finalResult = await pending;
-      expect(altImageAttempts).toBe(2);
+      expect(altImageAttempts).toBe(1);
       expect(finalResult).toEqual({
         result: {
           status: 'needs_review',
@@ -2195,7 +2204,7 @@ describe('portion 202 acceptance and polling', () => {
       expect(states).toEqual([
         {
           status: 'needs_review',
-          previewUrl: 'blob:fallback-alternate-mid-abort',
+          previewUrl: 'blob:fallback-alternate-settled-first',
           surface: altSurface,
           approved: false,
           reviewToken: ALT_TOKEN,
@@ -2573,6 +2582,515 @@ describe('portion 202 acceptance and polling', () => {
       });
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('lets an already-started alternate asset load settle past the 340s deadline when generated is still processing, falling back only if the load fails', async () => {
+    const ALT_TOKEN = 'a'.repeat(64);
+    const altSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,alt'] };
+    type ReviewCandidate = {
+      status: 'processing' | 'needs_review' | 'failed';
+      approved: boolean;
+      hasRelief?: boolean;
+      reviewToken?: string;
+      acceptedAt?: string;
+    };
+
+    // Subcase A: Alternate metadata arrives at 339s and image load is still in flight at 340s ->
+    // 340s deadline does NOT cancel alternate image load; once it resolves, alternate renders
+    // cleanly without showing unavailable.
+    {
+      vi.useFakeTimers();
+      try {
+        const states: Array<Record<string, unknown> | undefined> = [];
+        let releaseAlternateMetadata!: () => void;
+        const alternateMetadataGate = new Promise<void>((resolve) => {
+          releaseAlternateMetadata = resolve;
+        });
+        let releaseAlternateImage!: () => void;
+        const alternateImageGate = new Promise<void>((resolve) => {
+          releaseAlternateImage = resolve;
+        });
+        let altImageSignal: AbortSignal | undefined;
+        let altImageStarted = false;
+
+        const controller = new AbortController();
+        const applier = createPortionReviewApplier<ReviewCandidate | null>({
+          signal: controller.signal,
+          isCurrent: () => true,
+          readImage: async (reviewToken, _automaticReference, options) => {
+            altImageStarted = true;
+            altImageSignal = options.signal;
+            await alternateImageGate;
+            if (options.signal.aborted) {
+              throw new OwnerMenuApiError(0, 'aborted');
+            }
+            return new Blob([reviewToken], { type: 'image/svg+xml' });
+          },
+          readSurface: async () => altSurface as never,
+          setPortionReview: (next) => {
+            states.push(next as Record<string, unknown> | undefined);
+          },
+          createObjectURL: () => 'blob:alternate-settled-after-deadline',
+          revokeObjectURL: () => {},
+        });
+
+        const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+          savedAlternate: true,
+          formAlternateCleared: false,
+          signal: controller.signal,
+          read: async (automaticReference) => {
+            if (automaticReference) {
+              return {
+                status: 'processing',
+                approved: false,
+                acceptedAt: '2026-12-17T09:05:00.000Z',
+              };
+            }
+            await alternateMetadataGate;
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            };
+          },
+          onProcessing: (useAutomaticReference) => {
+            applier.onProcessing(useAutomaticReference);
+          },
+          onResolved: (result, useAutomaticReference) =>
+            applier.apply(result, useAutomaticReference),
+        });
+
+        // Advance to 339s with generated still processing, then release saved alternate metadata.
+        await vi.advanceTimersByTimeAsync(PORTION_POLL_LIMIT_MS - 1_000);
+        releaseAlternateMetadata();
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        expect(altImageStarted).toBe(true);
+        expect(altImageSignal?.aborted).toBe(false);
+
+        // Cross the 340s deadline while alternate image fetch is still in flight.
+        await vi.advanceTimersByTimeAsync(2_000);
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+        // Alternate image load MUST NOT be aborted, and unavailable fallback MUST NOT be shown.
+        expect(altImageSignal?.aborted).toBe(false);
+        expect(states.some((s) => s?.status === 'unavailable')).toBe(false);
+
+        // Alternate image resolves under its own timeout -> alternate renders cleanly.
+        releaseAlternateImage();
+        const finalResult = await pending;
+        expect(finalResult).toEqual({
+          result: {
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: ALT_TOKEN,
+            acceptedAt: '2026-12-17T09:00:00.000Z',
+          },
+          automaticReference: false,
+        });
+        expect(states.some((s) => s?.status === 'unavailable')).toBe(false);
+        expect(states.at(-1)).toEqual({
+          status: 'needs_review',
+          previewUrl: 'blob:alternate-settled-after-deadline',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        });
+        expect(vi.getTimerCount()).toBe(0);
+        applier.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    // Subcase B: Same 339s / 340s timing, but the in-flight alternate asset load fails after 340s ->
+    // falls back cleanly to generated processing / unavailable without throwing alternate error.
+    {
+      vi.useFakeTimers();
+      try {
+        const states: Array<Record<string, unknown> | undefined> = [];
+        let releaseAlternateMetadata!: () => void;
+        const alternateMetadataGate = new Promise<void>((resolve) => {
+          releaseAlternateMetadata = resolve;
+        });
+        let rejectAlternateImage!: (error: Error) => void;
+        const alternateImageGate = new Promise<never>((_resolve, reject) => {
+          rejectAlternateImage = reject;
+        });
+        let altImageSignal: AbortSignal | undefined;
+
+        const controller = new AbortController();
+        const applier = createPortionReviewApplier<ReviewCandidate | null>({
+          signal: controller.signal,
+          isCurrent: () => true,
+          readImage: async (_reviewToken, _automaticReference, options) => {
+            altImageSignal = options.signal;
+            return await alternateImageGate;
+          },
+          readSurface: async () => altSurface as never,
+          setPortionReview: (next) => {
+            states.push(next as Record<string, unknown> | undefined);
+          },
+          createObjectURL: () => 'blob:unused',
+          revokeObjectURL: () => {},
+        });
+
+        const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+          savedAlternate: true,
+          formAlternateCleared: false,
+          signal: controller.signal,
+          read: async (automaticReference) => {
+            if (automaticReference) {
+              return {
+                status: 'processing',
+                approved: false,
+                acceptedAt: '2026-12-17T09:05:00.000Z',
+              };
+            }
+            await alternateMetadataGate;
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            };
+          },
+          onProcessing: (useAutomaticReference) => {
+            applier.onProcessing(useAutomaticReference);
+          },
+          onResolved: (result, useAutomaticReference) =>
+            applier.apply(result, useAutomaticReference),
+        });
+
+        await vi.advanceTimersByTimeAsync(PORTION_POLL_LIMIT_MS - 1_000);
+        releaseAlternateMetadata();
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(2_000);
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        expect(altImageSignal?.aborted).toBe(false);
+        expect(states.some((s) => s?.status === 'unavailable')).toBe(false);
+
+        // Alternate image fails with its own timeout / 503 -> falls back to unavailable cleanly.
+        rejectAlternateImage(new OwnerMenuApiError(503, 'service_unavailable'));
+        const finalResult = await pending;
+        expect(finalResult).toEqual({
+          result: {
+            status: 'processing',
+            approved: false,
+            acceptedAt: '2026-12-17T09:05:00.000Z',
+          },
+          automaticReference: true,
+        });
+        expect(states.at(-1)).toMatchObject({
+          status: 'unavailable',
+          automaticReference: true,
+        });
+        expect(vi.getTimerCount()).toBe(0);
+        applier.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    // Subcase C: Caller abort (unmount/dish-switch) cancels the post-deadline alternate load immediately.
+    {
+      vi.useFakeTimers();
+      try {
+        let releaseAlternateMetadata!: () => void;
+        const alternateMetadataGate = new Promise<void>((resolve) => {
+          releaseAlternateMetadata = resolve;
+        });
+        let altImageSignal: AbortSignal | undefined;
+
+        const controller = new AbortController();
+        const applier = createPortionReviewApplier<ReviewCandidate | null>({
+          signal: controller.signal,
+          isCurrent: () => true,
+          readImage: (_reviewToken, _automaticReference, options) => {
+            altImageSignal = options.signal;
+            return new Promise<Blob>((_resolve, reject) => {
+              options.signal.addEventListener('abort', () =>
+                reject(new OwnerMenuApiError(0, 'aborted')),
+              );
+            });
+          },
+          readSurface: async () => altSurface as never,
+          setPortionReview: () => {},
+        });
+
+        const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+          savedAlternate: true,
+          formAlternateCleared: false,
+          signal: controller.signal,
+          read: async (automaticReference) => {
+            if (automaticReference) {
+              return {
+                status: 'processing',
+                approved: false,
+                acceptedAt: '2026-12-17T09:05:00.000Z',
+              };
+            }
+            await alternateMetadataGate;
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            };
+          },
+          onProcessing: (useAutomaticReference) => {
+            applier.onProcessing(useAutomaticReference);
+          },
+          onResolved: (result, useAutomaticReference) =>
+            applier.apply(result, useAutomaticReference),
+        });
+
+        await vi.advanceTimersByTimeAsync(PORTION_POLL_LIMIT_MS - 1_000);
+        releaseAlternateMetadata();
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(2_000);
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        expect(altImageSignal?.aborted).toBe(false);
+
+        controller.abort();
+        expect(altImageSignal?.aborted).toBe(true);
+        await pending;
+        expect(vi.getTimerCount()).toBe(0);
+        applier.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('lets an in-flight alternate image load settle before applying generated needs_review assets when generated metadata arrives early', async () => {
+    const ALT_TOKEN = 'b'.repeat(64);
+    const GEN_TOKEN = 'c'.repeat(64);
+    const altSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,alt'] };
+    const genSurface = { portion: { dish_id: DRAFT }, layers: ['data:image/webp;base64,gen'] };
+    type ReviewCandidate = {
+      status: 'processing' | 'needs_review' | 'failed';
+      approved: boolean;
+      hasRelief?: boolean;
+      reviewToken?: string;
+      acceptedAt?: string;
+    };
+
+    // Subcase A: Generated metadata becomes ready via reopenAndPollPortionReview BEFORE the
+    // saved alternate image resolves -> alternate image is NOT aborted, renders first, stays
+    // visible while generated image loads, and then transitions to generated.
+    {
+      const states: Array<Record<string, unknown> | undefined> = [];
+      const revokedUrls: string[] = [];
+      let releaseGeneratedMetadata!: () => void;
+      const generatedMetadataGate = new Promise<void>((resolve) => {
+        releaseGeneratedMetadata = resolve;
+      });
+      let releaseAlternateImage!: () => void;
+      const alternateImageGate = new Promise<void>((resolve) => {
+        releaseAlternateImage = resolve;
+      });
+      let releaseGeneratedImage!: () => void;
+      const generatedImageGate = new Promise<void>((resolve) => {
+        releaseGeneratedImage = resolve;
+      });
+      let altImageSignal: AbortSignal | undefined;
+      let genImageStarted = false;
+
+      const controller = new AbortController();
+      const applier = createPortionReviewApplier<ReviewCandidate | null>({
+        signal: controller.signal,
+        isCurrent: () => true,
+        readImage: async (reviewToken, automaticReference, options) => {
+          if (!automaticReference) {
+            altImageSignal = options.signal;
+            await alternateImageGate;
+            if (options.signal.aborted) {
+              throw new OwnerMenuApiError(0, 'aborted');
+            }
+            return new Blob([reviewToken], { type: 'image/svg+xml' });
+          }
+          genImageStarted = true;
+          await generatedImageGate;
+          return new Blob([reviewToken], { type: 'image/svg+xml' });
+        },
+        readSurface: async (_reviewToken, automaticReference) =>
+          (automaticReference ? genSurface : altSurface) as never,
+        setPortionReview: (next) => {
+          states.push(next as Record<string, unknown> | undefined);
+        },
+        createObjectURL: () => (states.length === 0 ? 'blob:alternate' : 'blob:generated'),
+        revokeObjectURL: (url) => {
+          revokedUrls.push(url);
+        },
+      });
+
+      const pending = reopenAndPollPortionReview<ReviewCandidate | null>({
+        savedAlternate: true,
+        formAlternateCleared: false,
+        signal: controller.signal,
+        read: async (automaticReference) => {
+          if (!automaticReference) {
+            return {
+              status: 'needs_review',
+              approved: false,
+              hasRelief: true,
+              reviewToken: ALT_TOKEN,
+              acceptedAt: '2026-12-17T09:00:00.000Z',
+            };
+          }
+          await generatedMetadataGate;
+          return {
+            status: 'needs_review',
+            approved: false,
+            hasRelief: true,
+            reviewToken: GEN_TOKEN,
+            acceptedAt: '2026-12-17T09:05:00.000Z',
+          };
+        },
+        onProcessing: (useAutomaticReference) => {
+          applier.onProcessing(useAutomaticReference);
+        },
+        onResolved: (result, useAutomaticReference) => applier.apply(result, useAutomaticReference),
+      });
+
+      // Alternate metadata settles first and begins loading alternate image.
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(altImageSignal).toBeDefined();
+      expect(altImageSignal?.aborted).toBe(false);
+      expect(states).toEqual([]);
+
+      // Release generated needs_review metadata BEFORE the alternate image resolves.
+      releaseGeneratedMetadata();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+      // Alternate image fetch MUST NOT be aborted, and generated image must wait for alternate.
+      expect(altImageSignal?.aborted).toBe(false);
+      expect(genImageStarted).toBe(false);
+
+      // Release alternate image -> alternate renders FIRST, then generated image fetch begins.
+      releaseAlternateImage();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(states).toEqual([
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:alternate',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        },
+      ]);
+      expect(genImageStarted).toBe(true);
+
+      // Release generated image -> transitions smoothly from alternate to generated.
+      releaseGeneratedImage();
+      const finalResult = await pending;
+      expect(finalResult).toEqual({
+        result: {
+          status: 'needs_review',
+          approved: false,
+          hasRelief: true,
+          reviewToken: GEN_TOKEN,
+          acceptedAt: '2026-12-17T09:05:00.000Z',
+        },
+        automaticReference: true,
+      });
+      expect(states).toEqual([
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:alternate',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        },
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:generated',
+          surface: genSurface,
+          approved: false,
+          reviewToken: GEN_TOKEN,
+          automaticReference: true,
+        },
+      ]);
+      expect(revokedUrls).toEqual(['blob:alternate']);
+      applier.dispose();
+    }
+
+    // Subcase B: Direct createPortionReviewApplier ordering also waits for in-flight alternate
+    // apply before starting generated needs_review asset fetch.
+    {
+      const states: Array<Record<string, unknown> | undefined> = [];
+      let releaseAlternateImage!: () => void;
+      const alternateImageGate = new Promise<void>((resolve) => {
+        releaseAlternateImage = resolve;
+      });
+      let altImageSignal: AbortSignal | undefined;
+      let genImageStarted = false;
+
+      const controller = new AbortController();
+      const applier = createPortionReviewApplier<ReviewCandidate | null>({
+        signal: controller.signal,
+        isCurrent: () => true,
+        readImage: async (reviewToken, automaticReference, options) => {
+          if (!automaticReference) {
+            altImageSignal = options.signal;
+            await alternateImageGate;
+            return new Blob([reviewToken], { type: 'image/svg+xml' });
+          }
+          genImageStarted = true;
+          return new Blob([reviewToken], { type: 'image/svg+xml' });
+        },
+        readSurface: async (_reviewToken, automaticReference) =>
+          (automaticReference ? genSurface : altSurface) as never,
+        setPortionReview: (next) => {
+          states.push(next as Record<string, unknown> | undefined);
+        },
+        createObjectURL: () => (states.length === 0 ? 'blob:direct-alt' : 'blob:direct-gen'),
+        revokeObjectURL: () => {},
+      });
+
+      const altApply = applier.apply(
+        { status: 'needs_review', approved: false, hasRelief: true, reviewToken: ALT_TOKEN },
+        false,
+      );
+      const genApply = applier.apply(
+        { status: 'needs_review', approved: false, hasRelief: true, reviewToken: GEN_TOKEN },
+        true,
+      );
+
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(altImageSignal?.aborted).toBe(false);
+      expect(genImageStarted).toBe(false);
+
+      releaseAlternateImage();
+      await Promise.all([altApply, genApply]);
+      expect(states).toEqual([
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:direct-alt',
+          surface: altSurface,
+          approved: false,
+          reviewToken: ALT_TOKEN,
+          automaticReference: false,
+        },
+        {
+          status: 'needs_review',
+          previewUrl: 'blob:direct-gen',
+          surface: genSurface,
+          approved: false,
+          reviewToken: GEN_TOKEN,
+          automaticReference: true,
+        },
+      ]);
+      applier.dispose();
     }
   });
 });

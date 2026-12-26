@@ -2320,6 +2320,436 @@ describe('portion background queue', () => {
     ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
   });
 
+  it('retries submitted CAS on throw-before-commit against the same execution and ETag, and keeps the job reclaimable if retries exhaust', async () => {
+    vi.useFakeTimers();
+    try {
+      const app = portionApp();
+      const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+      const headers = { Authorization: 'Bearer staff-token' };
+      const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+      const slotKey = `${baseKey}/record.json`;
+
+      // (a) Throw-before-commit on attempt 1 -> readback sees same fresh executing marker ->
+      // retries CAS with the same ETag on attempt 2, calls processor once, and finishes needs_review.
+      {
+        const base = fixture({
+          APP_ENV: 'staging',
+          OWNER_WORKFLOW_ENABLED: 'true',
+        });
+        const queued: PortionQueueMessage[] = [];
+        base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+        base.env.PORTION_QUEUE = {
+          send: vi.fn(async (message: PortionQueueMessage) => {
+            queued.push(message);
+          }),
+        };
+        const fetcher = vi.fn(async () => Response.json(readyPayload()));
+        vi.stubGlobal('fetch', fetcher);
+
+        expect(
+          (await app.request(url, { method: 'POST', headers }, base.env as Bindings)).status,
+        ).toBe(202);
+        expect(queued).toHaveLength(1);
+
+        const originalPut = base.bucket.put;
+        const observedSubmittedEtags: Array<string | undefined> = [];
+        let submittedPutAttempts = 0;
+        base.bucket.put = vi.fn(async (key, value, options) => {
+          if (
+            key === slotKey &&
+            typeof value === 'string' &&
+            value.includes('"phase":"submitted"')
+          ) {
+            submittedPutAttempts += 1;
+            const onlyIf = (options as { onlyIf?: { etagMatches?: string } } | undefined)?.onlyIf;
+            observedSubmittedEtags.push(onlyIf?.etagMatches);
+            if (submittedPutAttempts === 1) {
+              // Throw BEFORE committing in R2.
+              throw new Error('r2_submitted_pre_commit_error');
+            }
+          }
+          return originalPut(key, value, options);
+        });
+
+        const ack = vi.fn();
+        const retry = vi.fn();
+        const worker = createWorker();
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack, retry }],
+          },
+          base.env,
+        );
+
+        expect(submittedPutAttempts).toBe(2);
+        expect(observedSubmittedEtags[0]).toBeTruthy();
+        expect(observedSubmittedEtags[1]).toBe(observedSubmittedEtags[0]);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(ack).toHaveBeenCalledTimes(1);
+        expect(retry).not.toHaveBeenCalled();
+        expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+          status: 'needs_review',
+          foreground_sha256: fgHash,
+          execution_attempt: 1,
+        });
+      }
+
+      // (b) Throw-before-commit on all 3 CAS attempts -> never calls processor, does NOT overwrite
+      // record.json with terminal failed, requests redelivery, and redelivery reclaims and runs
+      // the processor once.
+      {
+        const base = fixture({
+          APP_ENV: 'staging',
+          OWNER_WORKFLOW_ENABLED: 'true',
+        });
+        const queued: PortionQueueMessage[] = [];
+        base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+        base.env.PORTION_QUEUE = {
+          send: vi.fn(async (message: PortionQueueMessage) => {
+            queued.push(message);
+          }),
+        };
+        const fetcher = vi.fn(async () => Response.json(readyPayload()));
+        vi.stubGlobal('fetch', fetcher);
+
+        expect(
+          (await app.request(url, { method: 'POST', headers }, base.env as Bindings)).status,
+        ).toBe(202);
+        expect(queued).toHaveLength(1);
+
+        const originalPut = base.bucket.put;
+        const originalGet = base.bucket.get!;
+        const observedSubmittedEtags: Array<string | undefined> = [];
+        let failSubmittedPut = true;
+        let submittedPutAttempts = 0;
+        base.bucket.put = vi.fn(async (key, value, options) => {
+          if (
+            failSubmittedPut &&
+            key === slotKey &&
+            typeof value === 'string' &&
+            value.includes('"phase":"submitted"')
+          ) {
+            submittedPutAttempts += 1;
+            const onlyIf = (options as { onlyIf?: { etagMatches?: string } } | undefined)?.onlyIf;
+            observedSubmittedEtags.push(onlyIf?.etagMatches);
+            throw new Error('r2_submitted_pre_commit_outage');
+          }
+          return originalPut(key, value, options);
+        });
+
+        const ack1 = vi.fn();
+        const retry1 = vi.fn();
+        const worker = createWorker();
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          await worker.queue(
+            {
+              queue: 'peekaplate-staging-portion-generation',
+              messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+            },
+            base.env,
+          );
+        } finally {
+          errorSpy.mockRestore();
+        }
+
+        expect(submittedPutAttempts).toBe(3);
+        expect(new Set(observedSubmittedEtags).size).toBe(1);
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(ack1).not.toHaveBeenCalled();
+        expect(retry1).toHaveBeenCalledTimes(1);
+        const retryDelaySeconds = (
+          retry1.mock.calls[0]?.[0] as { delaySeconds?: number } | undefined
+        )?.delaySeconds;
+        expect(typeof retryDelaySeconds).toBe('number');
+        expect(retryDelaySeconds!).toBeGreaterThanOrEqual(1);
+
+        // record.json must stay reclaimable executing (never overwritten with terminal failed).
+        const midSlot = JSON.parse(
+          new TextDecoder().decode(await (await originalGet(slotKey))!.arrayBuffer()),
+        );
+        expect(midSlot).toMatchObject({
+          status: 'processing',
+          phase: 'executing',
+          execution_attempt: 1,
+          dispatch_id: queued[0]!.dispatchId,
+        });
+
+        // Outage clears and delayed redelivery arrives once executing lease expires.
+        failSubmittedPut = false;
+        await vi.advanceTimersByTimeAsync(retryDelaySeconds! * 1000);
+        const ack2 = vi.fn();
+        const retry2 = vi.fn();
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+          },
+          base.env,
+        );
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(ack2).toHaveBeenCalledTimes(1);
+        expect(retry2).not.toHaveBeenCalled();
+        expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+          status: 'needs_review',
+          foreground_sha256: fgHash,
+          execution_attempt: 2,
+          dispatch_id: queued[0]!.dispatchId,
+        });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rechecks original executing lease after submitted PUT resolves past expiry and returns marker to a reclaimable state without calling fetch', async () => {
+    vi.useFakeTimers();
+    try {
+      const app = portionApp();
+      const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+      const headers = { Authorization: 'Bearer staff-token' };
+      const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+      const slotKey = `${baseKey}/record.json`;
+
+      // (a) Queue headroom remains: submitted PUT commits after PENDING_PORTION_TTL_MS ->
+      // conditionally transitions back to reclaimable queued via CAS on the submitted ETag
+      // without invoking fetch, and immediate redelivery runs processor once.
+      {
+        const base = fixture({
+          APP_ENV: 'staging',
+          OWNER_WORKFLOW_ENABLED: 'true',
+        });
+        const queued: PortionQueueMessage[] = [];
+        base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+        base.env.PORTION_QUEUE = {
+          send: vi.fn(async (message: PortionQueueMessage) => {
+            queued.push(message);
+          }),
+        };
+        const fetcher = vi.fn(async () => Response.json(readyPayload()));
+        vi.stubGlobal('fetch', fetcher);
+
+        expect(
+          (await app.request(url, { method: 'POST', headers }, base.env as Bindings)).status,
+        ).toBe(202);
+        expect(queued).toHaveLength(1);
+
+        const originalPut = base.bucket.put;
+        const originalGet = base.bucket.get!;
+        let delayFirstSubmittedPut = true;
+        let submittedPutPaused!: () => void;
+        const submittedPutPausedPromise = new Promise<void>((resolve) => {
+          submittedPutPaused = resolve;
+        });
+        let releaseSubmittedPut!: () => void;
+        let submittedCommittedEtag: string | undefined;
+        let rollbackMatchedEtag: string | undefined;
+
+        base.bucket.put = vi.fn(async (key, value, options) => {
+          if (
+            delayFirstSubmittedPut &&
+            key === slotKey &&
+            typeof value === 'string' &&
+            value.includes('"phase":"submitted"')
+          ) {
+            delayFirstSubmittedPut = false;
+            submittedPutPaused();
+            await new Promise<void>((resolve) => {
+              releaseSubmittedPut = resolve;
+            });
+            const stored = await originalPut(key, value, options);
+            submittedCommittedEtag =
+              stored && typeof stored === 'object' && 'etag' in stored
+                ? String(stored.etag)
+                : undefined;
+            return stored;
+          }
+          if (
+            !delayFirstSubmittedPut &&
+            key === slotKey &&
+            typeof value === 'string' &&
+            value.includes('"phase":"queued"')
+          ) {
+            rollbackMatchedEtag = (options as { onlyIf?: { etagMatches?: string } } | undefined)
+              ?.onlyIf?.etagMatches;
+          }
+          return originalPut(key, value, options);
+        });
+
+        const worker = createWorker();
+        const ack1 = vi.fn();
+        const retry1 = vi.fn();
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          const run1 = worker.queue(
+            {
+              queue: 'peekaplate-staging-portion-generation',
+              messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+            },
+            base.env,
+          );
+          await submittedPutPausedPromise;
+          // Cross original executing lease deadline while awaiting the submitted PUT.
+          await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+          releaseSubmittedPut();
+          await run1;
+        } finally {
+          errorSpy.mockRestore();
+        }
+
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(ack1).not.toHaveBeenCalled();
+        expect(retry1).toHaveBeenCalledTimes(1);
+        expect(submittedCommittedEtag).toBeTruthy();
+        expect(rollbackMatchedEtag).toBe(submittedCommittedEtag);
+
+        const midSlot = JSON.parse(
+          new TextDecoder().decode(await (await originalGet(slotKey))!.arrayBuffer()),
+        ) as PortionProgress;
+        expect(midSlot).toMatchObject({
+          status: 'processing',
+          phase: 'queued',
+          execution_attempt: 1,
+          dispatch_id: queued[0]!.dispatchId,
+        });
+        expect(midSlot.submitted_at).toBeUndefined();
+        expect(midSlot.execution_started_at).toBeUndefined();
+
+        // Immediate redelivery reclaims queued cleanly and runs the processor once.
+        const ack2 = vi.fn();
+        const retry2 = vi.fn();
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+          },
+          base.env,
+        );
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(ack2).toHaveBeenCalledTimes(1);
+        expect(retry2).not.toHaveBeenCalled();
+        expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+          status: 'needs_review',
+          foreground_sha256: fgHash,
+          execution_attempt: 2,
+          dispatch_id: queued[0]!.dispatchId,
+        });
+      }
+
+      // (b) No QUEUED_PORTION_TTL_MS headroom (delayed dequeue), still within
+      // EXECUTING_RECOVERY_WINDOW_MS: submitted PUT resolves after PENDING_PORTION_TTL_MS ->
+      // conditionally transitions back to reclaimable executing with submitted_at cleared
+      // without invoking fetch, and immediate redelivery reclaims and runs processor once.
+      {
+        const base = fixture({
+          APP_ENV: 'staging',
+          OWNER_WORKFLOW_ENABLED: 'true',
+        });
+        const queued: PortionQueueMessage[] = [];
+        base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+        base.env.PORTION_QUEUE = {
+          send: vi.fn(async (message: PortionQueueMessage) => {
+            queued.push(message);
+          }),
+        };
+        const fetcher = vi.fn(async () => Response.json(readyPayload()));
+        vi.stubGlobal('fetch', fetcher);
+
+        expect(
+          (await app.request(url, { method: 'POST', headers }, base.env as Bindings)).status,
+        ).toBe(202);
+        expect(queued).toHaveLength(1);
+
+        // Advance queue wait near QUEUED_PORTION_TTL_MS before dequeue so post-expiry rollback
+        // must use reclaimable executing rather than queued.
+        await vi.advanceTimersByTimeAsync(QUEUED_PORTION_TTL_MS - 60_000);
+
+        const originalPut = base.bucket.put;
+        const originalGet = base.bucket.get!;
+        let delayFirstSubmittedPut = true;
+        let submittedPutPaused!: () => void;
+        const submittedPutPausedPromise = new Promise<void>((resolve) => {
+          submittedPutPaused = resolve;
+        });
+        let releaseSubmittedPut!: () => void;
+
+        base.bucket.put = vi.fn(async (key, value, options) => {
+          if (
+            delayFirstSubmittedPut &&
+            key === slotKey &&
+            typeof value === 'string' &&
+            value.includes('"phase":"submitted"')
+          ) {
+            delayFirstSubmittedPut = false;
+            submittedPutPaused();
+            await new Promise<void>((resolve) => {
+              releaseSubmittedPut = resolve;
+            });
+          }
+          return originalPut(key, value, options);
+        });
+
+        const worker = createWorker();
+        const ack1 = vi.fn();
+        const retry1 = vi.fn();
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          const run1 = worker.queue(
+            {
+              queue: 'peekaplate-staging-portion-generation',
+              messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+            },
+            base.env,
+          );
+          await submittedPutPausedPromise;
+          await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+          releaseSubmittedPut();
+          await run1;
+        } finally {
+          errorSpy.mockRestore();
+        }
+
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(ack1).not.toHaveBeenCalled();
+        expect(retry1).toHaveBeenCalledTimes(1);
+
+        const midSlot = JSON.parse(
+          new TextDecoder().decode(await (await originalGet(slotKey))!.arrayBuffer()),
+        ) as PortionProgress;
+        expect(midSlot).toMatchObject({
+          status: 'processing',
+          phase: 'executing',
+          execution_attempt: 1,
+          dispatch_id: queued[0]!.dispatchId,
+        });
+        expect(midSlot.submitted_at).toBeUndefined();
+
+        // Immediate redelivery sees expired reclaimable executing and runs processor once.
+        const ack2 = vi.fn();
+        const retry2 = vi.fn();
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+          },
+          base.env,
+        );
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(ack2).toHaveBeenCalledTimes(1);
+        expect(retry2).not.toHaveBeenCalled();
+        expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+          status: 'needs_review',
+          foreground_sha256: fgHash,
+          execution_attempt: 2,
+          dispatch_id: queued[0]!.dispatchId,
+        });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('retries a transient needs_review write failure and reconciles a lost needs_review ack without discarding the preview', async () => {
     const app = portionApp();
     const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
