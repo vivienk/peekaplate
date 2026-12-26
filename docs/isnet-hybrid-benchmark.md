@@ -1,9 +1,10 @@
 # ISNet Hybrid Dish Cutout — `standard-1` (4 GiB) Benchmark & Provenance
 
-This document records the container build integrity checks, licence status, and
-full-pipeline 2-photo concurrent benchmark for Track B
-(`feat/dish-cutout-isnet-hybrid`) under Cloudflare Containers `standard-1`
-limits (`0.5` vCPU, `4 GiB` RAM, no swap).
+This document records the container build integrity checks, ADR 0004 licence
+status, historical pre-qualification benchmark runs, and the requirements for
+current `standard-1` (`0.5` vCPU, `4 GiB` RAM, no swap) capacity qualification
+for Track B (`feat/dish-cutout-isnet-hybrid`). **Current `standard-1` capacity
+qualification for experimental ISNet is Pending.**
 
 ## Scope & Service Split
 
@@ -17,7 +18,11 @@ limits (`0.5` vCPU, `4 GiB` RAM, no swap).
   1. the caller explicitly opts in for non-captured evaluation inputs
      (`allow_eval_isnet=True`; captured dish ingestion in `ingest_dish_photo`
      and `portion_service.py` defaults to `allow_eval_isnet=False` and stays
-     pinned on `u2netp` even in an opted-in evaluation environment),
+     pinned on `u2netp` even in an opted-in evaluation environment;
+     `processing/eval/benchmark_dish_previews.py` additionally enforces an
+     explicit SHA-256 allowlist of vetted synthetic non-captured fixtures,
+     `APPROVED_EVAL_FIXTURE_SHA256S`, before ever setting
+     `allow_eval_isnet=True`),
   2. `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1` is explicitly set,
   3. an explicitly recognized evaluation environment is configured
      (`EXTRACTION_ENVIRONMENT` / `APP_ENV` set to one of `eval`,
@@ -97,51 +102,83 @@ digest. Verified inside the built image via
 
 ## Full-Pipeline 2-Photo Concurrent Benchmark
 
-Executed with `processing/eval/benchmark_dish_previews.py` inside the built
-container (`--cpus=0.5 --memory=4g --memory-swap=4g`). Each pass runs **both**
-full-size dish photos concurrently (`concurrency=2`, matching
-`PROCESSING_SLOTS = 2` in `portion_service.py`) through the full local
-`ingest_dish_photo(..., normalize_angle=True, use_original_angle=True)` pipeline:
+> **Current `standard-1` Capacity Qualification: Pending.**
+> Production/default and captured-dish uploads remain pinned to `u2netp`
+> (`INCLUDE_ISNET=0`, `allow_eval_isnet=False`). Current `standard-1`
+> capacity qualification for experimental ISNet remains **Pending** until:
+>
+> 1. **ADR 0004 checkpoint licence clearance** (`xuebinqin/DIS` `#150`) is
+>    resolved or a commercially cleared checkpoint is substituted before
+>    processing captured dish photos in any environment; and
+> 2. **A fresh constrained `standard-1` run on approved non-captured
+>    fixtures** (`APPROVED_EVAL_FIXTURE_SHA256S`) is attached with:
+>    - exact harness and source commit SHA,
+>    - immutable container image ID (`sha256:...`),
+>    - approved non-captured fixture SHA-256 digests (`fixture_checks.passed=true`),
+>    - explicit caller-provided evaluation markers (`EXTRACTION_ENVIRONMENT`/`APP_ENV`
+>      and `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1`),
+>    - per-job monotonic overlap timings (`started_at_monotonic` /
+>      `finished_at_monotonic`) proving `concurrent_overlap_observed=true`
+>      (`overlap_seconds > 0`) across at least 2 distinct approved digests, and
+>    - readable cgroup v2 limit and `memory.events` counters
+>      (`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
+>      `memory.swap.max == 0`, `oom == 0`, `oom_kill == 0`) with top-level
+>      `passed=true`.
+
+Executed with `processing/eval/benchmark_dish_previews.py` inside a built
+evaluation container (`--cpus=0.5 --memory=4g --memory-swap=4g`). Each pass
+runs at least **two** distinct vetted non-captured fixture photos concurrently
+(`concurrency=2`, matching `PROCESSING_SLOTS = 2` in `portion_service.py`)
+through the full local
+`ingest_dish_photo(..., normalize_angle=True, use_original_angle=True, allow_eval_isnet=True)`
+pipeline:
 
 1. Automatic ISNet hybrid cutout (`isnet-general-use` + `isnet-hybrid-v1`)
 2. Depth Anything V2 Small relief estimation (`33x33` grid)
 3. Bounded WebP foreground encoding + SVG shadow background (`<= 180,000` bytes)
 
-### Latest Raw Bounded `standard-1` Summaries (PR #377, Harness `63a2ff40`)
+### Historical Evidence (Harness `63a2ff40` — Pre-Overlap / Pre-Fixture-Allowlist)
+
+> **Historical evidence only (`passed=false` under current harness):** The
+> posted `63a2ff40` Burger + Salmon and Burger + Ribeye summaries below are
+> historical evidence for that older harness revision only. They lack per-job
+> monotonic overlap timings (`started_at_monotonic` /
+> `finished_at_monotonic`), lack the required caller-provided evaluation
+> environment markers (`EXTRACTION_ENVIRONMENT`/`APP_ENV`), and ran on
+> external inputs outside `APPROVED_EVAL_FIXTURE_SHA256S`. Rechecking those
+> `63a2ff40` records against the current harness yields **`passed=false`**.
+> Current `standard-1` capacity qualification remains **Pending** until a
+> fresh constrained run on approved non-captured fixtures is attached.
 
 Recorded in [PR #377 comment `#issuecomment-7921786930`](https://github.com/vivienk/peekaplate/pull/377#issuecomment-7921786930)
-using evaluation image
+using historical evaluation image
 `sha256:1c89e1f39a7a6c5f576d8affe6a83d0b7194820fc8079f254e230c518377d02a` and
-harness revision `63a2ff40` (`--cpus=0.5 --memory=4g --memory-swap=4g`,
+older harness revision `63a2ff40` (`--cpus=0.5 --memory=4g --memory-swap=4g`,
 `concurrency=2`, depth relief enabled):
 
-| Metric | Burger + Salmon (`run1-summary.json`) | Burger + Ribeye (`burger-ribeye-run1-summary.json`) |
+| Metric | Historical Burger + Salmon (`run1-summary.json`) | Historical Burger + Ribeye (`burger-ribeye-run1-summary.json`) |
 | --- | --- | --- |
-| Harness revision | `63a2ff40` | `63a2ff40` |
+| Harness revision | `63a2ff40` (historical, pre-overlap / pre-fixture-allowlist) | `63a2ff40` (historical, pre-overlap / pre-fixture-allowlist) |
 | Eval image ID | `sha256:1c89e1f39a7a6c5f576d8affe6a83d0b7194820fc8079f254e230c518377d02a` | `sha256:1c89e1f39a7a6c5f576d8affe6a83d0b7194820fc8079f254e230c518377d02a` |
-| Inputs & SHA-256 | `wagyu-smash-burger.jpg` (`262e9099...ebe437`), `seared-salmon-risotto.jpg` (`aea95d30...7d5209`) | `wagyu-smash-burger.jpg` (`262e9099...ebe437`), `ribeye_2_input.webp` (`b2acfa0a...7c22e`) |
-| Concurrency | `2` (simultaneous full pipeline) | `2` (simultaneous full pipeline) |
+| Historical inputs & SHA-256 (not in `APPROVED_EVAL_FIXTURE_SHA256S`) | `wagyu-smash-burger.jpg` (`262e9099...ebe437`), `seared-salmon-risotto.jpg` (`aea95d30...7d5209`) | `wagyu-smash-burger.jpg` (`262e9099...ebe437`), `ribeye_2_input.webp` (`b2acfa0a...7c22e`) |
+| Concurrency | `2` (monotonic overlap timings not recorded) | `2` (monotonic overlap timings not recorded) |
 | Total wall time | `64.196 s` (`64.195 s` / `63.598 s`) | `52.597 s` (`52.597 s` / `51.464 s`) |
 | Peak cgroup memory (`memory.peak`) | `2,636,365,824 B` (`2,514.23 MiB` / `2.46 GiB`) | `2,316,939,264 B` (`2,209.61 MiB` / `2.16 GiB`) |
 | Container memory limit (`memory.max`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) |
 | OOM / max events (`memory.events`) | `oom=0`, `oom_kill=0`, `max=0` | `oom=0`, `oom_kill=0`, `max=0` |
-| Exit code / preview status | Exit `0`; `2/2` `status="ready"`, `passed=true` | Exit `0`; `2/2` `status="ready"`, `passed=true` |
+| Historical harness status | Exit `0`; `2/2` `status="ready"`, `passed=true` (under `63a2ff40`) | Exit `0`; `2/2` `status="ready"`, `passed=true` (under `63a2ff40`) |
+| Current harness recheck | **`passed=false`** (missing monotonic overlap timings, missing eval env markers, non-allowlisted inputs) | **`passed=false`** (missing monotonic overlap timings, missing eval env markers, non-allowlisted inputs) |
 | Depth relief produced | Both `true` (`depth-anything-v2-small`, `33x33`) | Both `true` (`depth-anything-v2-small`, `33x33`) |
 | Output WebP sizes (`640x360`) | `30,276 B` / `35,596 B` | `30,276 B` / `33,166 B` |
 | Deterministic asset IDs | `portion_a2e2e5b438fa3afc870414356c6ca82f` / `portion_f134e26856268ba7b94bda2d31da23f3` | `portion_a2e2e5b438fa3afc870414356c6ca82f` / `portion_a8bd9e4d4a4b172ada1352a8d4e19eb8` |
 
-Note: the `63a2ff40` runs above predated per-job monotonic overlap timestamps;
-strict runs on this revision and later additionally record
-`started_at_monotonic` / `finished_at_monotonic` per job and require
-`concurrent_overlap_observed=true` (`overlap_seconds > 0`) so a two-worker
-setting cannot qualify serial execution.
-
 ### Historical Results (Earlier Pre-Round-4 `49 s` Runs)
 
-> **Historical:** The `49 s` figures below are from earlier pre-Round-4 runs
-> (`wagyu-smash-burger.jpg` + `seared-salmon-risotto.jpg`) retained for
-> reference only; see the latest raw bounded `standard-1` summaries above
-> (`64.196 s` / `2,514.23 MiB` and `52.597 s` / `2,209.61 MiB`).
+> **Historical (`passed=false` under current harness):** The `49 s` figures
+> below are from earlier pre-Round-4 runs (`wagyu-smash-burger.jpg` +
+> `seared-salmon-risotto.jpg`) retained for historical reference only; they
+> likewise lack monotonic overlap timings, evaluation environment markers, and
+> approved non-captured fixture digests.
 
 | Metric | Historical Run 1 | Historical Run 2 (diagnostic repeat) |
 | --- | --- | --- |
@@ -152,22 +189,52 @@ setting cannot qualify serial execution.
 | Peak cgroup memory (`memory.peak`) | `2,290,679,808 B` (`2,184.56 MiB` / `2.13 GiB`) | `2,302,619,648 B` (`2,195.95 MiB` / `2.14 GiB`) |
 | Container memory limit (`memory.max`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) | `4,294,967,296 B` (`4,096 MiB` / `4.00 GiB`) |
 | OOM / max events (`memory.events`) | `oom=0`, `oom_kill=0`, `max=0` | `oom=0`, `oom_kill=0`, `max=0` |
-| Exit code / preview status | Exit `0`; both `status="ready"` | Exit `0`; both `status="ready"` |
+| Exit code / preview status | Exit `0`; both `status="ready"` (historical; `passed=false` under current harness) | Exit `0`; both `status="ready"` (historical; `passed=false` under current harness) |
 | Depth relief produced | Both `true` (`depth-anything-v2-small`, `33x33`) | Both `true` (`depth-anything-v2-small`, `33x33`) |
 | Output WebP sizes (`640x360`) | `30,276 B` / `35,596 B` | `30,276 B` / `35,596 B` |
 | Deterministic asset IDs | `portion_a2e2e5b438fa3afc870414356c6ca82f` / `portion_f134e26856268ba7b94bda2d31da23f3` | Identical |
 
-### Conclusion & Memory Headroom
+### Qualification Status & Pending Evidence
 
-Both latest raw `63a2ff40` passes completed with **0 OOM kills**,
-`passed=true`, `limit_checks.passed=true`, `oom_checks.passed=true`,
-`qualifying_checks.passed=true`, and **both previews `ready`**, peaking at
-`2,514.23 MiB` (~`2.46 GiB`, ~`61.38%` of the `4 GiB` `standard-1` ceiling,
-leaving ~`1.54 GiB` of headroom) on Burger + Salmon and `2,209.61 MiB`
-(~`2.16 GiB`, ~`53.95%` of the `4 GiB` ceiling) on Burger + Ribeye. Because
-two concurrent full-pipeline jobs fit comfortably within `4 GiB`,
-`PROCESSING_SLOTS = 2` remains valid without adding an extra serialization
-semaphore in `cutout.py`.
+- **Current `standard-1` capacity qualification: Pending.**
+- The historical `63a2ff40` passes observed `0` OOM kills and peaked at
+  `2,514.23 MiB` (~`2.46 GiB`) on Burger + Salmon and `2,209.61 MiB`
+  (~`2.16 GiB`) on Burger + Ribeye on that older revision, but rechecking
+  those records against the current harness yields **`passed=false`** because
+  they lack monotonic overlap timings, required evaluation environment
+  markers, and vetted non-captured fixture digests.
+- Do not treat the historical `63a2ff40` figures as current `standard-1`
+  qualification for ISNet. Attach a fresh constrained `standard-1` run on
+  approved non-captured fixtures (`APPROVED_EVAL_FIXTURE_SHA256S`) with the
+  exact harness/source SHA, immutable image ID, approved input digests,
+  monotonic overlap timings, and cgroup counters, and clear the ADR 0004
+  checkpoint licence gate before enabling ISNet for captured dish photos.
+- Production/default and captured-dish uploads remain pinned to `u2netp`
+  (`INCLUDE_ISNET=0`, `allow_eval_isnet=False`).
+
+## Vetted Non-Captured Fixture Digest Allowlist (ADR 0004)
+
+To keep the ADR 0004 capture-processing licence gate intact,
+`processing/eval/benchmark_dish_previews.py` pins an explicit SHA-256
+allowlist (`APPROVED_EVAL_FIXTURE_SHA256S`) of 100% synthetic, Pillow-generated
+opaque non-captured fixtures committed under `processing/eval/fixtures/`:
+
+| Approved Fixture | Dimensions | Bytes | Pinned SHA-256 |
+| --- | --- | --- | --- |
+| `processing/eval/fixtures/synthetic-studio-plate.jpg` | `1024x768` | `31254` | `99a38963a6301b604789fe0064775a71ffd45b97b2d847c4afea2fa8f4a22736` |
+| `processing/eval/fixtures/synthetic-tabletop-bowl.jpg` | `1024x768` | `51990` | `fdfe7e8580b1ba3367193004261cad19c5918c53e5351feded08040eaaf7c040` |
+
+Before starting any worker or calling `ingest_dish_photo(..., allow_eval_isnet=True)`,
+the harness hashes every supplied input file and verifies that **every**
+computed SHA-256 is in `APPROVED_EVAL_FIXTURE_SHA256S`. If any input is
+missing, modified, unknown, or a captured dish photo (outside the allowlist),
+the harness fails closed immediately (exit code `1`, `passed=false`,
+`diagnostic_passed=false`, `fixture_checks.passed=false`, clear error in the
+summary JSON and stderr) and **never** invokes `ingest_dish_photo` — even when
+`--allow-unconstrained` is passed. Inside `_run_one`, the file digest is
+re-verified against `APPROVED_EVAL_FIXTURE_SHA256S` and bound via
+`expected_sha256` in `ingest_dish_photo` so a post-check file swap cannot
+reach experimental ISNet inference.
 
 ## Reproducing Locally
 
@@ -177,68 +244,51 @@ the caller must explicitly supply both a recognized evaluation environment
 marker (`EXTRACTION_ENVIRONMENT` or `APP_ENV` in `{eval, evaluation, benchmark}`
 with no conflicting non-evaluation value) and `PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1`
 (otherwise the harness fails closed with a clear error before running jobs).
-For non-captured benchmark inputs, it passes `allow_eval_isnet=True` and fails
-closed (non-zero exit code) unless every photo reaches `status="ready"` with
-`isnet-general-use` + `isnet-hybrid-v1`, at least 2 distinct input SHA-256
-content digests run concurrently (`concurrency >= 2`) with actual observed
-wall-clock overlap across at least 2 simultaneously active distinct input
-digests (`concurrent_overlap_observed=true`, `overlap_seconds > 0`)
-and depth relief enabled, cgroup v2 limits match `standard-1`
-(`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
+Every input photo's SHA-256 must match `APPROVED_EVAL_FIXTURE_SHA256S`
+(`fixture_checks.passed=true`) before the harness sets `allow_eval_isnet=True`.
+The harness fails closed (non-zero exit code) unless every photo reaches
+`status="ready"` with `isnet-general-use` + `isnet-hybrid-v1`, at least 2
+distinct approved input SHA-256 content digests run concurrently
+(`concurrency >= 2`) with actual observed wall-clock overlap across at least 2
+simultaneously active distinct input digests (`concurrent_overlap_observed=true`,
+`overlap_seconds > 0`) and depth relief enabled, cgroup v2 limits match
+`standard-1` (`cpu.max == "50000 100000"`, `memory.max == 4294967296`,
 `memory.swap.max == 0`), and `memory.events` is readable with `oom == 0` and
 `oom_kill == 0`. Pass `--allow-unconstrained` only for local diagnostic runs
-outside a bounded container: `diagnostic_passed` is reported separately while
-top-level `passed` remains `false` whenever strict qualifying workload
+outside a bounded container: `fixture_checks` and observed OOM checks remain
+enforced, while `diagnostic_passed` is reported separately and top-level
+`passed` remains `false` whenever strict qualifying workload
 (`qualifying_checks.passed`), container-limit (`limit_checks.passed`), or
 readable zero-OOM (`oom_checks.events_readable && oom == 0 && oom_kill == 0`)
-criteria are not met (and observed OOM events still fail). Note that
-`qualifying_checks.passed` evaluates the workload shape (≥2 distinct inputs,
-`concurrency >= 2`, `concurrent_overlap_observed`, depth enabled), whereas
-`limit_checks.passed` evaluates the `standard-1` cgroup v2 ceiling independently.
+criteria are not met.
 
 Because the harness derives deterministic `dish_id` and `revision_id` values
 (and therefore `asset_id`) from each input's basename and position, preserve
 the original basenames and argument order when mounting inputs. The script
-automatically records each input's `index`, `basename`, `input_bytes`, and
-`sha256` digest in the summary JSON (`inputs[]` and `jobs[].input_sha256`);
-record these input SHA-256 digests alongside the raw JSON summaries (and
-verify them with `sha256sum` before mounting).
+automatically records each input's `index`, `basename`, `input_bytes`,
+`sha256`, `approved_fixture`, and `approved_fixture_id` in the summary JSON
+(`inputs[]` and `jobs[].input_sha256`).
 
-Primary burger + salmon replay (preserving original basenames and order):
+Constrained `standard-1` run on the committed vetted non-captured synthetic
+fixtures (record `git rev-parse HEAD`, immutable image ID via `docker image inspect --format '{{.Id}}'`,
+and the full JSON summary when attaching fresh qualification evidence):
 
 ```sh
-sha256sum /abs/path/to/wagyu-smash-burger.jpg /abs/path/to/seared-salmon-risotto.jpg
+git rev-parse HEAD
+sha256sum processing/eval/fixtures/synthetic-studio-plate.jpg processing/eval/fixtures/synthetic-tabletop-bowl.jpg
 docker build --build-arg INCLUDE_ISNET=1 -t peekaplate-processing:isnet-hybrid-bench -f processing/Dockerfile processing/
+docker image inspect --format '{{.Id}}' peekaplate-processing:isnet-hybrid-bench
 docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e EXTRACTION_ENVIRONMENT=evaluation \
   -e PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 \
   -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
-  -v "/abs/path/to/wagyu-smash-burger.jpg:/inputs/wagyu-smash-burger.jpg:ro" \
-  -v "/abs/path/to/seared-salmon-risotto.jpg:/inputs/seared-salmon-risotto.jpg:ro" \
+  -v "$(pwd)/processing/eval/fixtures/synthetic-studio-plate.jpg:/inputs/synthetic-studio-plate.jpg:ro" \
+  -v "$(pwd)/processing/eval/fixtures/synthetic-tabletop-bowl.jpg:/inputs/synthetic-tabletop-bowl.jpg:ro" \
   -v "/abs/path/to/output:/output" \
   --entrypoint /app/.venv/bin/python \
   peekaplate-processing:isnet-hybrid-bench \
   /bench/benchmark_dish_previews.py \
-  --run-label run1 --output-dir /output \
-  /inputs/wagyu-smash-burger.jpg /inputs/seared-salmon-risotto.jpg
-```
-
-Burger + ribeye replay (preserving original basenames and order):
-
-```sh
-sha256sum /abs/path/to/wagyu-smash-burger.jpg /abs/path/to/ribeye_2_input.webp
-docker run --rm --cpus=0.5 --memory=4g --memory-swap=4g \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e EXTRACTION_ENVIRONMENT=evaluation \
-  -e PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1 \
-  -v "$(pwd)/processing/eval/benchmark_dish_previews.py:/bench/benchmark_dish_previews.py:ro" \
-  -v "/abs/path/to/wagyu-smash-burger.jpg:/inputs/wagyu-smash-burger.jpg:ro" \
-  -v "/abs/path/to/ribeye_2_input.webp:/inputs/ribeye_2_input.webp:ro" \
-  -v "/abs/path/to/output:/output" \
-  --entrypoint /app/.venv/bin/python \
-  peekaplate-processing:isnet-hybrid-bench \
-  /bench/benchmark_dish_previews.py \
-  --run-label burger-ribeye-run1 --output-dir /output \
-  /inputs/wagyu-smash-burger.jpg /inputs/ribeye_2_input.webp
+  --run-label approved-fixtures-run1 --output-dir /output \
+  /inputs/synthetic-studio-plate.jpg /inputs/synthetic-tabletop-bowl.jpg
 ```

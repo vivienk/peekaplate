@@ -12,9 +12,9 @@ from peekaplate_processing.portion_ingestion import ingest_dish_photo
 from peekaplate_processing.sources import MAX_SOURCE_BYTES
 
 
-# Concurrent jobs per container. Two simultaneous full-pipeline jobs (ISNet hybrid cutout +
-# Depth Anything V2 Small + WebP) peak near 2.46 GiB cgroup RAM (docs/isnet-hybrid-benchmark.md),
-# fitting standard-1 (4 GiB, 1/2 vCPU) with ~1.54 GiB headroom.
+# Concurrent jobs per container. Production/captured uploads remain pinned to u2netp.
+# Historical 63a2ff40 ISNet+depth runs peaked near 2.46 GiB cgroup RAM under standard-1 (4 GiB);
+# current ISNet capacity qualification remains pending (docs/isnet-hybrid-benchmark.md).
 PROCESSING_SLOTS = 2
 
 

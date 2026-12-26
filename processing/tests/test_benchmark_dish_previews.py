@@ -1,7 +1,9 @@
+import hashlib
 import importlib.util
 import io
 import json
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -14,6 +16,10 @@ from PIL import Image
 
 from peekaplate_processing.cutout import DISH_MODEL, EXPERIMENTAL_ISNET_ENV, REFINEMENT_VERSION
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_FIXTURES_DIR = Path(__file__).resolve().parents[1] / "eval" / "fixtures"
+_STUDIO_FIXTURE = _FIXTURES_DIR / "synthetic-studio-plate.jpg"
+_TABLETOP_FIXTURE = _FIXTURES_DIR / "synthetic-tabletop-bowl.jpg"
 _SCRIPT_PATH = Path(__file__).resolve().parents[1] / "eval" / "benchmark_dish_previews.py"
 _SPEC = importlib.util.spec_from_file_location("benchmark_dish_previews", _SCRIPT_PATH)
 benchmark_dish_previews = importlib.util.module_from_spec(_SPEC)
@@ -88,12 +94,10 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.photo = self.root / "burger.jpg"
-        self.photo2 = self.root / "salmon.jpg"
-        with Image.new("RGB", (64, 48), (180, 120, 80)) as img:
-            img.save(self.photo, format="JPEG")
-        with Image.new("RGB", (64, 48), (60, 140, 200)) as img2:
-            img2.save(self.photo2, format="JPEG")
+        self.photo = self.root / "synthetic-studio-plate.jpg"
+        self.photo2 = self.root / "synthetic-tabletop-bowl.jpg"
+        shutil.copyfile(_STUDIO_FIXTURE, self.photo)
+        shutil.copyfile(_TABLETOP_FIXTURE, self.photo2)
         self.out_dir = self.root / "out"
 
     def tearDown(self):
@@ -165,6 +169,9 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertTrue(summary["diagnostic_passed"])
         self.assertFalse(summary["diagnostic_run"])
         self.assertTrue(summary["all_ready"])
+        self.assertTrue(summary["fixture_checks"]["passed"])
+        self.assertEqual(summary["fixture_checks"]["approved_inputs_count"], 2)
+        self.assertEqual(summary["fixture_checks"]["unapproved_inputs"], [])
         self.assertTrue(summary["limit_checks"]["passed"])
         self.assertTrue(summary["oom_checks"]["passed"])
         self.assertTrue(summary["qualifying_checks"]["passed"])
@@ -173,7 +180,11 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertTrue(summary["qualifying_checks"]["min_distinct_inputs_ok"])
         self.assertEqual(summary["qualifying_checks"]["distinct_input_digests_actual"], 2)
         self.assertEqual(len(summary["inputs"]), 2)
-        self.assertEqual([item["basename"] for item in summary["inputs"]], ["burger.jpg", "salmon.jpg"])
+        self.assertEqual(
+            [item["basename"] for item in summary["inputs"]],
+            ["synthetic-studio-plate.jpg", "synthetic-tabletop-bowl.jpg"],
+        )
+        self.assertTrue(all(item["approved_fixture"] is True for item in summary["inputs"]))
         self.assertNotEqual(summary["inputs"][0]["sha256"], summary["inputs"][1]["sha256"])
         self.assertEqual(summary["jobs"][0]["input_sha256"], summary["inputs"][0]["sha256"])
         self.assertEqual(summary["jobs"][1]["input_sha256"], summary["inputs"][1]["sha256"])
@@ -182,6 +193,85 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertEqual(self._last_ingest_mock.call_count, 2)
         for call in self._last_ingest_mock.call_args_list:
             self.assertIs(call.kwargs.get("allow_eval_isnet"), True)
+            self.assertIn(
+                call.kwargs.get("expected_sha256"),
+                benchmark_dish_previews.APPROVED_EVAL_FIXTURE_SHA256S,
+            )
+
+    def test_approved_eval_fixture_allowlist_matches_committed_opaque_synthetic_fixtures(self):
+        self.assertGreaterEqual(len(benchmark_dish_previews.APPROVED_EVAL_FIXTURE_SHA256S), 2)
+        for expected_digest, rel_path in benchmark_dish_previews.APPROVED_EVAL_FIXTURES.items():
+            fixture_path = _REPO_ROOT / rel_path
+            self.assertTrue(fixture_path.is_file(), f"Missing approved fixture {rel_path}")
+            actual_digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+            self.assertEqual(actual_digest, expected_digest)
+            with Image.open(fixture_path) as image:
+                with image.convert("RGBA") as rgba:
+                    min_alpha, max_alpha = rgba.getchannel("A").getextrema()
+                self.assertEqual(
+                    (min_alpha, max_alpha),
+                    (255, 255),
+                    f"Approved fixture {rel_path} must be opaque so ISNet cutout executes",
+                )
+
+    def test_rejects_unknown_or_unapproved_photo_and_never_reaches_experimental_ingestion(self):
+        unknown_photo = self.root / "captured-customer-dish.jpg"
+        with Image.new("RGB", (64, 48), (180, 120, 80)) as img:
+            img.save(unknown_photo, format="JPEG")
+        unknown_photo2 = self.root / "another-unknown-dish.jpg"
+        with Image.new("RGB", (64, 48), (60, 140, 200)) as img2:
+            img2.save(unknown_photo2, format="JPEG")
+        tampered_fixture = self.root / "tampered-studio-plate.jpg"
+        tampered_fixture.write_bytes(self.photo.read_bytes() + b"\x00")
+        missing_photo = self.root / "missing-photo.jpg"
+
+        cases = [
+            ("unknown_pair", [unknown_photo, unknown_photo2], 2),
+            ("mixed_approved_and_unknown", [self.photo, unknown_photo], 1),
+            ("tampered_fixture_copy", [self.photo, tampered_fixture], 1),
+            ("missing_input_file", [self.photo, missing_photo], 1),
+        ]
+        for label, bad_inputs, expected_unapproved in cases:
+            for extra_args in ((), ("--allow-unconstrained",)):
+                with self.subTest(case=label, extra_args=extra_args):
+                    code, summary = self._run_main(
+                        _valid_cgroup(), extra_args=extra_args, inputs=bad_inputs
+                    )
+                    self.assertEqual(code, 1)
+                    self.assertFalse(summary["passed"])
+                    self.assertFalse(summary["diagnostic_passed"])
+                    self.assertFalse(summary["all_ready"])
+                    self.assertFalse(summary["fixture_checks"]["passed"])
+                    self.assertEqual(
+                        len(summary["fixture_checks"]["unapproved_inputs"]),
+                        expected_unapproved,
+                    )
+                    self.assertEqual(summary["jobs"], [])
+                    self.assertIn("Rejected unapproved benchmark input(s)", summary["error"])
+                    self.assertIn("APPROVED_EVAL_FIXTURE_SHA256S", summary["error"])
+                    self.assertIn("Rejected unapproved benchmark input(s)", self._last_stderr)
+                    self._last_ingest_mock.assert_not_called()
+
+    def test_run_one_refuses_unapproved_photo_and_spoofed_digest(self):
+        unknown_photo = self.root / "unvetted-capture.jpg"
+        with Image.new("RGB", (64, 48), (180, 120, 80)) as img:
+            img.save(unknown_photo, format="JPEG")
+        approved_digest = next(iter(benchmark_dish_previews.APPROVED_EVAL_FIXTURE_SHA256S))
+
+        with patch.object(benchmark_dish_previews, "ingest_dish_photo") as ingest_mock:
+            with self.assertRaisesRegex(ValueError, "unapproved input"):
+                benchmark_dish_previews._run_one(
+                    0, unknown_photo, self.out_dir, use_depth=True
+                )
+            with self.assertRaisesRegex(ValueError, "Input digest mismatch"):
+                benchmark_dish_previews._run_one(
+                    0,
+                    unknown_photo,
+                    self.out_dir,
+                    use_depth=True,
+                    input_sha256=approved_digest,
+                )
+            ingest_mock.assert_not_called()
 
     def test_requires_caller_provided_eval_env_and_opt_in_without_manufacturing_them(self):
         missing_cases = [

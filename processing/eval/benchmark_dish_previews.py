@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import sys
 import time
+from types import MappingProxyType
 import uuid
 
 from peekaplate_processing.cutout import (
@@ -32,6 +33,17 @@ EXPECTED_MEMORY_MAX_BYTES = 4_294_967_296
 EXPECTED_MEMORY_SWAP_MAX_BYTES = 0
 EXPECTED_MIN_INPUTS = 2
 EXPECTED_MIN_CONCURRENCY = 2
+
+# Pinned SHA-256 allowlist of vetted, 100% synthetic non-captured evaluation
+# fixtures (ADR 0004). Experimental ISNet opt-in (allow_eval_isnet=True) is
+# strictly refused for any input outside this allowlist.
+APPROVED_EVAL_FIXTURES = MappingProxyType(
+    {
+        "99a38963a6301b604789fe0064775a71ffd45b97b2d847c4afea2fa8f4a22736": "processing/eval/fixtures/synthetic-studio-plate.jpg",
+        "fdfe7e8580b1ba3367193004261cad19c5918c53e5351feded08040eaaf7c040": "processing/eval/fixtures/synthetic-tabletop-bowl.jpg",
+    }
+)
+APPROVED_EVAL_FIXTURE_SHA256S: frozenset[str] = frozenset(APPROVED_EVAL_FIXTURES)
 
 
 def _read_text(path: Path) -> str | None:
@@ -96,6 +108,48 @@ def _read_cgroup_metrics() -> dict:
     return metrics
 
 
+def is_approved_eval_fixture_sha256(digest: str | None) -> bool:
+    """Return True iff digest matches a vetted non-captured evaluation fixture."""
+    return isinstance(digest, str) and digest in APPROVED_EVAL_FIXTURE_SHA256S
+
+
+def _validate_approved_eval_fixtures(input_records: list[dict]) -> tuple[bool, dict, str | None]:
+    """Verify every supplied input digest is in APPROVED_EVAL_FIXTURE_SHA256S (fail closed)."""
+    unapproved: list[dict] = []
+    for item in input_records:
+        digest = item.get("sha256")
+        if not is_approved_eval_fixture_sha256(digest):
+            unapproved.append(
+                {
+                    "index": item.get("index"),
+                    "basename": item.get("basename"),
+                    "sha256": digest,
+                }
+            )
+    all_approved = len(unapproved) == 0
+    fixture_checks = {
+        "enforced": True,
+        "allowlist_size": len(APPROVED_EVAL_FIXTURE_SHA256S),
+        "inputs_checked": len(input_records),
+        "approved_inputs_count": len(input_records) - len(unapproved),
+        "unapproved_inputs": unapproved,
+        "passed": all_approved,
+    }
+    if all_approved:
+        return True, fixture_checks, None
+    bad_descriptions = [
+        f"#{item['index']} ({item['basename']}, sha256={item['sha256'] or 'unreadable'})"
+        for item in unapproved
+    ]
+    error = (
+        "Rejected unapproved benchmark input(s): "
+        + ", ".join(bad_descriptions)
+        + ". Experimental ISNet evaluation opt-in is restricted to vetted non-captured "
+        "fixture digests in APPROVED_EVAL_FIXTURE_SHA256S (ADR 0004)."
+    )
+    return False, fixture_checks, error
+
+
 def _run_one(
     index: int,
     photo_path: Path,
@@ -104,6 +158,17 @@ def _run_one(
     use_depth: bool,
     input_sha256: str | None = None,
 ) -> dict:
+    actual_sha256 = _sha256_file(photo_path)
+    if input_sha256 is not None and actual_sha256 != input_sha256:
+        raise ValueError(
+            f"Input digest mismatch for {photo_path.name}: "
+            f"expected {input_sha256}, got {actual_sha256 or 'unreadable'}."
+        )
+    if not is_approved_eval_fixture_sha256(actual_sha256):
+        raise ValueError(
+            f"Refusing experimental ISNet opt-in for unapproved input {photo_path.name} "
+            f"(sha256={actual_sha256 or 'unreadable'})."
+        )
     dish_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-dish:{index}:{photo_path.name}")
     revision_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-rev:{index}:{photo_path.name}")
     started_at_monotonic = time.monotonic()
@@ -117,7 +182,7 @@ def _run_one(
             revision_id=revision_id,
             output_root=output_root,
             capture_evidence=f"Benchmark photo {photo_path.name}; not for publication",
-            expected_sha256=input_sha256,
+            expected_sha256=actual_sha256,
             normalize_angle=use_depth,
             use_original_angle=use_depth,
             allow_eval_isnet=True,
@@ -131,7 +196,7 @@ def _run_one(
         "input_index": index,
         "input": photo_path.name,
         "input_bytes": photo_path.stat().st_size if photo_path.is_file() else None,
-        "input_sha256": input_sha256 if input_sha256 is not None else _sha256_file(photo_path),
+        "input_sha256": actual_sha256,
         "started_at_monotonic": started_at_monotonic,
         "finished_at_monotonic": finished_at_monotonic,
         "wall_seconds": elapsed,
@@ -356,19 +421,26 @@ def main(argv=None) -> int:
     workers = len(args.inputs) if args.concurrency is None else args.concurrency
     use_depth = not args.skip_depth
     cgroup_before = _read_cgroup_metrics()
-    input_records = [
-        {
-            "index": idx,
-            "basename": path.name,
-            "input_bytes": path.stat().st_size if path.is_file() else None,
-            "sha256": _sha256_file(path),
-        }
-        for idx, path in enumerate(args.inputs)
-    ]
+    input_records = []
+    for idx, path in enumerate(args.inputs):
+        digest = _sha256_file(path)
+        input_records.append(
+            {
+                "index": idx,
+                "basename": path.name,
+                "input_bytes": path.stat().st_size if path.is_file() else None,
+                "sha256": digest,
+                "approved_fixture": is_approved_eval_fixture_sha256(digest),
+                "approved_fixture_id": APPROVED_EVAL_FIXTURES.get(digest) if digest else None,
+            }
+        )
 
     eval_config_ok, eval_config_error = _validate_eval_environment()
-    if not eval_config_ok:
-        print(eval_config_error, file=sys.stderr)
+    fixtures_ok, fixture_checks, fixtures_error = _validate_approved_eval_fixtures(input_records)
+    if not eval_config_ok or not fixtures_ok:
+        preflight_errors = [err for err in (eval_config_error, fixtures_error) if err]
+        combined_error = " ".join(preflight_errors)
+        print(combined_error, file=sys.stderr)
         cgroup_after = _read_cgroup_metrics()
         limit_checks, oom_checks = evaluate_container_checks(
             cgroup_after, allow_unconstrained=args.allow_unconstrained
@@ -388,8 +460,9 @@ def main(argv=None) -> int:
             "depth_enabled": use_depth,
             "total_wall_seconds": 0.0,
             "all_ready": False,
-            "error": eval_config_error,
+            "error": combined_error,
             "inputs": input_records,
+            "fixture_checks": fixture_checks,
             "limit_checks": limit_checks,
             "oom_checks": oom_checks,
             "qualifying_checks": qualifying_checks,
@@ -459,11 +532,12 @@ def main(argv=None) -> int:
     )
     qualifying_passed = (
         all_ready
+        and fixture_checks["passed"]
         and limit_checks["passed"]
         and strict_oom_ok
         and qualifying_checks["passed"]
     )
-    diagnostic_passed = all_ready and oom_checks["passed"]
+    diagnostic_passed = all_ready and fixture_checks["passed"] and oom_checks["passed"]
     exit_ok = diagnostic_passed if args.allow_unconstrained else qualifying_passed
     summary = {
         "run_label": args.run_label,
@@ -473,6 +547,7 @@ def main(argv=None) -> int:
         "total_wall_seconds": total_wall,
         "all_ready": all_ready,
         "inputs": input_records,
+        "fixture_checks": fixture_checks,
         "limit_checks": limit_checks,
         "oom_checks": oom_checks,
         "qualifying_checks": qualifying_checks,

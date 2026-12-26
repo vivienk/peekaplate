@@ -548,8 +548,9 @@ images bake and SHA-256 verify only `u2netp.onnx` and
 `depth-anything-v2-small.onnx`; pass `--build-arg INCLUDE_ISNET=1` for
 experimental ISNet benchmark builds under the `standard-1` (4 GiB RAM, 0.5 vCPU)
 container limit. See `docs/isnet-hybrid-benchmark.md`
-for the 2-photo concurrent full-pipeline container benchmark
-(`processing/eval/benchmark_dish_previews.py`) and the ADR 0004 checkpoint
+for the vetted non-captured fixture allowlist (`APPROVED_EVAL_FIXTURE_SHA256S`)
+enforced by `processing/eval/benchmark_dish_previews.py`, the pending
+`standard-1` capacity qualification status, and the ADR 0004 checkpoint
 licence blocker (`xuebinqin/DIS` `#150`).
 The model changes alpha only; original food pixels and the source-photo fallback remain.
 Existing transparent PR147 photos bypass inference and retain their exact bytes.

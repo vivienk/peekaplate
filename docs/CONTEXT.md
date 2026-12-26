@@ -1073,7 +1073,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "processing",
       "status": "foundation",
-      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets stay publication-ineligible. Angle normalization and manual references share one ingestion path; missing normalization falls back explicitly. Approved compositions feed Tripo. Captured dish uploads and icons stay pinned to u2netp; experimental ISNet requires allow_eval_isnet=True, PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1, an eval env, INCLUDE_ISNET=1, and a non-symlink SHA-256-verified checkpoint loaded via an offline ONNX session. Compositions require pinned depth and reject clipped edges.",
+      "summary": "Vision drafts retain source links and private attempts. V4 retries one transient 429 with a new budget reservation, grounds ingredients/prices in printed text, excludes priced add-ons and leaves currency for review. Vision uses strict V4Batch and cannot upgrade allergen/diet confidence. Ingredient artwork and QA scoring retain provenance and frozen-byte mappings. Asset helpers verify hashes; Tripo restricts downloads and avoids ambiguous retries. Generated assets stay publication-ineligible. Angle normalization and manual references share one ingestion path; missing normalization falls back explicitly. Approved compositions feed Tripo. Captured dish uploads and icons stay pinned to u2netp; experimental ISNet requires allow_eval_isnet=True (benchmark restricted to vetted synthetic fixture digests), opt-in, eval env, INCLUDE_ISNET=1, and offline SHA-256-verified checkpoint. Capacity qualification stays pending. Compositions require pinned depth and reject clipped edges.",
       "paths": [
         "processing/.gitignore",
         "processing/.python-version",
@@ -1199,6 +1199,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/test_cutout.py",
         "processing/tests/test_portion_ingestion.py",
         "processing/eval/benchmark_dish_previews.py",
+        "processing/eval/fixtures/README.md",
+        "processing/tests/test_benchmark_dish_previews.py",
         "docs/isnet-hybrid-benchmark.md",
         "processing/src/peekaplate_processing/prepare_assets.py",
         "processing/src/peekaplate_processing/provider_budget.py",
@@ -1226,7 +1228,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "6cc7c0555c36392d153ec56637421de95e021f24ed6b2b6c2af61eaeccf54200"
+      "sourceFingerprint": "30645f689c2db3f1e226bbb1a200804b477db164de1364c91d77572da57cea59"
     },
     {
       "id": "assets",
@@ -1319,30 +1321,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Run database and static checks, then verify hosted confirmation-to-generation with the configured scheduler and provider. This change does not fix provider failures or retry failed reservations."
     },
     {
-      "date": "2026-12-23",
+      "date": "2026-12-26",
       "modules": [
         "processing",
         "diner"
       ],
-      "summary": "Closed Astra 6.3 blockers on feat/dish-cutout-isnet-hybrid: cutout.py now reads pre-provisioned ISNet checkpoints once from a non-symlink regular file (O_NOFOLLOW/S_ISREG), verifies SHA-256 in memory, and builds an offline-only ONNX Runtime DisSession subclass without ever calling rembg.new_session or download_models; added explicit allow_eval_isnet=False gate on automatic_mask and ingest_dish_photo (and portion_service.py) so captured dish photos stay pinned to u2netp even in opted-in eval environments while benchmark_dish_previews.py opts in solely for non-captured evaluation inputs; removed benchmark env-manufacturing fallback so callers must explicitly supply eval env + opt-in; updated compute_job_overlap to require >=2 simultaneously active distinct input digests, reject bool timestamps, and prevent 0.0/True rounding mismatches; aligned portion_service.py headroom comment (2.46 GiB / ~1.54 GiB) and docs/isnet-hybrid-benchmark.md.",
+      "summary": "Addressed PR #377 Draft re-review findings on feat/dish-cutout-isnet-hybrid: committed two opaque synthetic non-captured fixtures under processing/eval/fixtures/ and pinned APPROVED_EVAL_FIXTURE_SHA256S in benchmark_dish_previews.py so any unknown, tampered, or captured photo fails closed before allow_eval_isnet=True or ingest_dish_photo is ever called (with negative and positive regression tests); relabeled posted 63a2ff40 benchmark runs in docs/isnet-hybrid-benchmark.md as historical (passed=false under current harness) and marked current standard-1 ISNet capacity qualification Pending.",
       "files": [
-        "processing/src/peekaplate_processing/cutout.py",
-        "processing/src/peekaplate_processing/portion_ingestion.py",
-        "processing/src/peekaplate_processing/portion_service.py",
-        "processing/src/peekaplate_processing/ingredient_icon_service.py",
-        "processing/Dockerfile",
         "processing/eval/benchmark_dish_previews.py",
-        "docs/isnet-hybrid-benchmark.md",
-        "processing/README.md",
-        "docs/screen9-portion-publish.md",
-        "processing/tests/test_cutout.py",
-        "processing/tests/test_portion_ingestion.py",
-        "processing/tests/test_portion_service.py",
-        "processing/tests/test_ingredient_icon_service.py",
+        "processing/eval/fixtures/README.md",
+        "processing/eval/fixtures/synthetic-studio-plate.jpg",
+        "processing/eval/fixtures/synthetic-tabletop-bowl.jpg",
         "processing/tests/test_benchmark_dish_previews.py",
-        "frontend/diner/src/menu/fixture-assets/portion-fixtures.json"
+        "docs/isnet-hybrid-benchmark.md",
+        "processing/src/peekaplate_processing/portion_service.py",
+        "processing/README.md"
       ],
-      "next": "Resolve ADR 0004 checkpoint licence gate (xuebinqin/DIS #150) before processing captured dish photos with ISNet, and rerun strict overlap-enforced benchmarks when re-baselining."
+      "next": "Resolve ADR 0004 checkpoint licence gate (xuebinqin/DIS #150) before processing captured dish photos with ISNet, and attach a fresh constrained standard-1 run on APPROVED_EVAL_FIXTURE_SHA256S with exact source SHA, immutable image ID, input digests, monotonic overlap timings, and cgroup counters."
     },
     {
       "date": "2026-12-11",
