@@ -47,8 +47,12 @@ import {
 } from './owner-menu';
 import {
   approvePrivatePortion,
+  claimPrivateDishPhoto,
   exportApprovedPrivatePortion,
+  failClaimedPrivateDishPhoto,
+  markPrivateDishPhotoQueued,
   PortionProcessingError,
+  portionFailureLog,
   portionHash,
   previewKey,
   privatePreviewImage,
@@ -374,7 +378,103 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
     if (useOriginalAngle && scope.composition.reference_photo_id)
       return c.json({ error: 'alternate_photo_mismatch' }, 409);
     c.header('Cache-Control', 'no-store');
+    const composition = {
+      ...scope.composition,
+      useOriginalAngle,
+      requireGeneratedAngle: c.req.query('reference') === 'generated',
+    };
     try {
+      if (c.env.PORTION_QUEUE) {
+        const claimed = await claimPrivateDishPhoto({
+          bucket: scope.bucket,
+          venueId: scope.venue,
+          draftId: scope.draftId,
+          photoId: scope.photoId,
+          sourceHash: scope.photo.source_hash,
+          composition,
+          phase: 'dispatching',
+        });
+        if (claimed.record.status !== 'processing') {
+          const approval = await readPrivatePortionApproval(
+            scope.bucket,
+            scope.key,
+            claimed.record,
+          );
+          return c.json({
+            portionReview: {
+              ...claimed.record,
+              reviewToken: claimed.record.portion ? portionHash(claimed.record.portion) : null,
+              approved: Boolean(approval),
+            },
+          });
+        }
+        if (!claimed.claimEtag) {
+          if (claimed.record.phase === 'dispatching') {
+            throw new PortionProcessingError(
+              'portion_dispatch_in_progress',
+              'service_unavailable',
+              'storage',
+            );
+          }
+          return c.json(
+            { portionReview: { ...claimed.record, reviewToken: null, approved: false } },
+            202,
+          );
+        }
+        try {
+          await c.env.PORTION_QUEUE.send({
+            venueId: scope.venue,
+            draftId: scope.draftId,
+            photoId: scope.photoId,
+            sourceKey: scope.photo.storage_key,
+            sourceHash: scope.photo.source_hash,
+            sourceSize: scope.photo.size_bytes,
+            composition,
+            claimEtag: claimed.claimEtag,
+            ...(claimed.dispatchId ? { dispatchId: claimed.dispatchId } : {}),
+          });
+        } catch (enqueueError) {
+          await failClaimedPrivateDishPhoto({
+            bucket: scope.bucket,
+            venueId: scope.venue,
+            draftId: scope.draftId,
+            photoId: scope.photoId,
+            sourceHash: scope.photo.source_hash,
+            composition,
+            claimEtag: claimed.claimEtag,
+            reason: 'service_unavailable',
+            dispatchId: claimed.dispatchId,
+            acceptedAt: claimed.record.started_at,
+            ...(claimed.record.status === 'processing' ? { progress: claimed.record } : {}),
+          }).catch(() => {});
+          throw new PortionProcessingError(
+            enqueueError instanceof Error ? enqueueError.message : 'portion_queue_unavailable',
+            'service_unavailable',
+            'storage',
+          );
+        }
+        const acked = await markPrivateDishPhotoQueued({
+          bucket: scope.bucket,
+          venueId: scope.venue,
+          draftId: scope.draftId,
+          photoId: scope.photoId,
+          sourceHash: scope.photo.source_hash,
+          composition,
+          claimEtag: claimed.claimEtag,
+          progress: claimed.record,
+        });
+        if (acked.status !== 'processing') {
+          const approval = await readPrivatePortionApproval(scope.bucket, scope.key, acked);
+          return c.json({
+            portionReview: {
+              ...acked,
+              reviewToken: acked.portion ? portionHash(acked.portion) : null,
+              approved: Boolean(approval),
+            },
+          });
+        }
+        return c.json({ portionReview: { ...acked, reviewToken: null, approved: false } }, 202);
+      }
       const pending = processPrivateDishPhoto({
         env: c.env,
         bucket: scope.bucket,
@@ -384,11 +484,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         sourceKey: scope.photo.storage_key,
         sourceHash: scope.photo.source_hash,
         sourceSize: scope.photo.size_bytes,
-        composition: {
-          ...scope.composition,
-          useOriginalAngle,
-          requireGeneratedAngle: c.req.query('reference') === 'generated',
-        },
+        composition,
       });
       // Cloudflare waitUntil allows up to 30s for processing and R2 writes after disconnect.
       // The console polls GET for the pending marker and the saved record or failure.
@@ -414,14 +510,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
           ? error
           : new PortionProcessingError('unexpected', 'processing_failed', 'storage');
       // Allowlisted labels only: no identities, URLs, provider text or credentials.
-      console.error(
-        JSON.stringify({
-          event: 'portion_failed',
-          stage: failure.stage,
-          reason: failure.reason,
-          upstreamStatus: failure.upstreamStatus ?? null,
-        }),
-      );
+      console.error(portionFailureLog(failure, 'portion_failed'));
       return c.json(
         { error: 'portion_processing_unavailable', failureReason: failure.reason },
         failure.reason === 'processing_timeout' ? 504 : 503,
@@ -431,8 +520,25 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
 
   app.get('/venues/:venueId/drafts/:draftId/photos/:photoId/portion', async (c) => {
     const scope = await portionScope(c);
-    const state = await readPortionState(scope.bucket, scope.key);
     c.header('Cache-Control', 'no-store');
+    let state: Awaited<ReturnType<typeof readPortionState>>;
+    try {
+      state = await readPortionState(
+        scope.bucket,
+        scope.key,
+        scope.key.includes('/composition-v3/')
+          ? { ...scope.composition, requireGeneratedAngle: true }
+          : scope.key.includes('/composition-v')
+            ? scope.composition
+            : undefined,
+      );
+    } catch (error) {
+      if (error instanceof PortionProcessingError) {
+        console.error(portionFailureLog(error, 'portion_read_failed'));
+        return c.json({ error: 'portion_processing_unavailable' }, 503);
+      }
+      throw error;
+    }
     if (!state) return c.json({ error: 'not_found' }, 404);
     if (state.status === 'processing')
       return c.json({ portionReview: { ...state, reviewToken: null, approved: false } });

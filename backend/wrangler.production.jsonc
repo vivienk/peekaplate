@@ -19,6 +19,10 @@
       {
         "binding": "INGESTION_QUEUE",
         "queue": "peekaplate-production-menu-ingestion"
+      },
+      {
+        "binding": "PORTION_QUEUE",
+        "queue": "peekaplate-production-portion-generation"
       }
     ],
     "consumers": [
@@ -38,6 +42,14 @@
         "max_retries": 3,
         "dead_letter_queue": "peekaplate-production-menu-ingestion-dlq",
         "retry_delay": 60
+      },
+      {
+        "queue": "peekaplate-production-portion-generation",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        // Reconciles #354's max_retries: 0: 2 retries enable pre-submission crash and active-lease recovery;
+        // CAS submitted phase + angle idempotency key prevent paid double-spend.
+        "max_retries": 2
       }
     ]
   },

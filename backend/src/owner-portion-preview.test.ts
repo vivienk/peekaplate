@@ -1,24 +1,46 @@
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, URL } from 'node:url';
 import { Hono } from 'hono';
 import type { Client } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unstable_dev } from 'wrangler';
-import type { Bindings } from './index';
+
+vi.mock('cloudflare:workers', () => ({
+  DurableObject: class {
+    constructor(
+      public ctx: unknown,
+      public env: unknown,
+    ) {}
+  },
+}));
+
+import { portionLayerName } from '@peekaplate/contracts/portion';
+import { type Bindings, createWorker, queue as workerQueue } from './index';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
   approvePrivatePortion,
   busyRetrySchedule,
+  claimPrivateDishPhoto,
+  DISPATCH_PORTION_TTL_MS,
+  EXECUTING_RECOVERY_WINDOW_MS,
   exportApprovedPrivatePortion,
+  markPrivateDishPhotoQueued,
   PENDING_PORTION_TTL_MS,
   PortionProcessingError,
+  type PortionProgress,
+  type PortionQueueMessage,
+  type PrivatePreview,
   previewKey,
   privatePreviewImage,
   privatePreviewSurface,
   processPrivateDishPhoto,
+  QUEUED_PORTION_TTL_MS,
+  readPortionState,
   readPrivatePortion,
   readPrivatePortionApproval,
 } from './owner-portion-preview';
+import { type AngleEnv, angleRoute, PortionAngleGenerator } from './portion-angle-provider';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const source = new TextEncoder().encode('synthetic-source');
@@ -892,4 +914,5706 @@ it('does not persist unrecognized processor diagnostics', async () => {
   const record = await processOnce(input);
   expect(record).toMatchObject({ status: 'failed', failureReason: 'processing_failed' });
   expect(JSON.stringify(record)).not.toContain('PRIVATE_PROVIDER_DETAIL');
+});
+
+describe('portion background queue', () => {
+  it('returns 202 processing on POST .../portion when PORTION_QUEUE is bound and finishes via Worker queue()', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const res = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({
+      portionReview: { status: 'processing', reviewToken: null, approved: false },
+    });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceKey: 'source',
+      sourceHash,
+      sourceSize: source.byteLength,
+      claimEtag: expect.any(String),
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(ack).toHaveBeenCalledOnce();
+    expect(retry).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review' });
+  });
+
+  it('reaches needs_review via queue() even when the originating HTTP request is aborted', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    const abortController = new AbortController();
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+        abortController.abort();
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const req = new Request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer staff-token' },
+        signal: abortController.signal,
+      },
+    );
+    await Promise.resolve(app.request(req, undefined, base.env as Bindings)).catch(() => undefined);
+    expect(abortController.signal.aborted).toBe(true);
+    expect(queued).toHaveLength(1);
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    await workerQueue(
+      {
+        queue: 'peekaplate-production-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(ack).toHaveBeenCalledOnce();
+    expect(retry).not.toHaveBeenCalled();
+    const stored = await readPrivatePortion(
+      base.bucket,
+      previewKey(id(1), id(2), id(3), sourceHash, {}),
+    );
+    expect(stored).toMatchObject({ status: 'needs_review' });
+  });
+
+  it('claims execution atomically at dequeue so concurrent duplicate deliveries invoke the processor once and produce one ready result', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+
+    let releaseProcessor!: () => void;
+    const processorGate = new Promise<void>((resolve) => {
+      releaseProcessor = resolve;
+    });
+    const fetcher = vi.fn(async () => {
+      await processorGate;
+      return Response.json(readyPayload());
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const res = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(res.status).toBe(202);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.dispatchId).toEqual(expect.any(String));
+
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    const worker = createWorker();
+
+    // Deliver the exact same message concurrently from two consumers.
+    const deliveries = Promise.all([
+      worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+        },
+        base.env,
+      ),
+      worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      ),
+    ]);
+
+    // Let both deliveries race through dequeue and atomic claim before releasing the processor.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseProcessor();
+    await deliveries;
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    // One delivery claimed execution and ACKed on completion; the losing delivery observed
+    // an active lease and scheduled a delayed retry instead of silently ACKing.
+    const ackCalls = ack1.mock.calls.length + ack2.mock.calls.length;
+    const retryCalls = retry1.mock.calls.length + retry2.mock.calls.length;
+    expect(ackCalls).toBe(1);
+    expect(retryCalls).toBe(1);
+    const retryCall = retry1.mock.calls[0] ?? retry2.mock.calls[0];
+    expect(retryCall?.[0]).toEqual({
+      delaySeconds: expect.any(Number),
+    });
+    const stored = await readPrivatePortion(
+      base.bucket,
+      previewKey(id(1), id(2), id(3), sourceHash, {}),
+    );
+    expect(stored).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    // When the losing delivery's retry arrives after completion, it ACKs cleanly without re-running.
+    const ackRetry = vi.fn();
+    const retryAgain = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackRetry, retry: retryAgain }],
+      },
+      base.env,
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(ackRetry).toHaveBeenCalledTimes(1);
+    expect(retryAgain).not.toHaveBeenCalled();
+  });
+
+  it('rejects a second POST while the first dispatch send is still in flight and recovers after a stalled dispatch expires', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    let releaseFirstSend!: () => void;
+    let firstSendStarted!: () => void;
+    const firstSendStartedPromise = new Promise<void>((resolve) => {
+      firstSendStarted = resolve;
+    });
+    const send = vi
+      .fn<(message: PortionQueueMessage) => Promise<void>>()
+      .mockImplementationOnce(async (message) => {
+        firstSendStarted();
+        await new Promise<void>((resolve) => {
+          releaseFirstSend = resolve;
+        });
+        queued.push(message);
+      })
+      .mockImplementation(async (message) => {
+        queued.push(message);
+      });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = { send };
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+
+    const firstReq = app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    await firstSendStartedPromise;
+
+    // A second POST while the first is still sending must NOT return 202.
+    const secondRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(secondRes.status).toBe(503);
+    expect(await secondRes.json()).toMatchObject({
+      error: 'portion_processing_unavailable',
+      failureReason: 'service_unavailable',
+    });
+
+    // If the first send never completes, the short dispatch TTL makes the slot recoverable.
+    await vi.advanceTimersByTimeAsync(DISPATCH_PORTION_TTL_MS + 1);
+    const stalledState = await readPortionState(
+      base.bucket,
+      previewKey(id(1), id(2), id(3), sourceHash, {}),
+    );
+    expect(stalledState).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+
+    // A new POST reclaims the expired dispatching slot and confirms 202 queued.
+    const retryRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(retryRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Clean up the abandoned first send promise.
+    releaseFirstSend();
+    await firstReq;
+  });
+
+  it('starts the execution lease when claimed by the consumer so delayed queue delivery does not surface as interrupted', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    let releaseProcessor!: () => void;
+    let processorStarted!: () => void;
+    const processorStartedPromise = new Promise<void>((resolve) => {
+      processorStarted = resolve;
+    });
+    const fetcher = vi.fn(async () => {
+      processorStarted();
+      await new Promise<void>((resolve) => {
+        releaseProcessor = resolve;
+      });
+      return Response.json(readyPayload());
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Delay delivery longer than PENDING_PORTION_TTL_MS (360s) while still within QUEUED_PORTION_TTL_MS.
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 60_000);
+    const queuedGet = await app.request(url, { headers }, base.env as Bindings);
+    expect(queuedGet.status).toBe(200);
+    expect(await queuedGet.json()).toMatchObject({
+      portionReview: { status: 'processing' },
+    });
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    const execution = worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+    await processorStartedPromise;
+
+    // 200s into execution (620s since POST): still processing because lease started at dequeue.
+    await vi.advanceTimersByTimeAsync(200_000);
+    const executingGet = await app.request(url, { headers }, base.env as Bindings);
+    expect(executingGet.status).toBe(200);
+    expect(await executingGet.json()).toMatchObject({
+      portionReview: { status: 'processing' },
+    });
+
+    releaseProcessor();
+    await execution;
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review' });
+  });
+
+  it('retries instead of acknowledging on a transient initial status-read error and completes on redelivery', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const postRes = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    const originalGet = base.bucket.get!;
+    let failOnce = true;
+    base.bucket.get = vi.fn(async (key: string) => {
+      if (failOnce && key.endsWith('/record.json')) {
+        failOnce = false;
+        throw new Error('r2_transient_read_failure');
+      }
+      return originalGet(key);
+    });
+
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+      },
+      base.env,
+    );
+
+    expect(retry1).toHaveBeenCalledTimes(1);
+    expect(ack1).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(
+      await readPortionState(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'processing', phase: 'queued' });
+
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+      },
+      base.env,
+    );
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(ack2).toHaveBeenCalledTimes(1);
+    expect(retry2).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review' });
+  });
+
+  it('redacts private identifiers and raw error messages from queue consumer failure logs', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('PRIVATE_UPSTREAM_BODY_SECRET', { status: 503 })),
+    );
+
+    const postRes = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes.status).toBe(202);
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const ack = vi.fn();
+      const retry = vi.fn();
+      const worker = createWorker();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack, retry }],
+        },
+        base.env,
+      );
+
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(retry).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = String(errorSpy.mock.calls[0]?.[0] ?? '');
+      expect(JSON.parse(logged)).toEqual({
+        event: 'portion_queue_failed',
+        stage: 'processor',
+        reason: 'service_unavailable',
+        upstreamStatus: 503,
+      });
+      expect(logged).not.toContain(id(1));
+      expect(logged).not.toContain(id(2));
+      expect(logged).not.toContain(id(3));
+      expect(logged).not.toContain('PRIVATE_UPSTREAM_BODY_SECRET');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('retries transient terminal failure writes and finalizes post-submission outages without repeating paid processing', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const angleDb = new DatabaseSync(':memory:');
+    const angleStorage = {
+      sql: {
+        exec: (query: string, ...bindings: (string | number)[]) => {
+          const rows = angleDb.prepare(query).all(...bindings);
+          return { toArray: () => rows };
+        },
+      },
+      transactionSync: <T>(fn: () => T) => {
+        angleDb.exec('BEGIN');
+        try {
+          const value = fn();
+          angleDb.exec('COMMIT');
+          return value;
+        } catch (error) {
+          angleDb.exec('ROLLBACK');
+          throw error;
+        }
+      },
+      setAlarm: vi.fn(async () => {}),
+      getAlarm: vi.fn(async () => null),
+    };
+    const angleToken = 'synthetic-angle-token-'.repeat(4);
+    const angleEnv = {
+      OPENROUTER_API_KEY: 'synthetic-provider-key',
+      PORTION_ANGLE_SERVICE_TOKEN: angleToken,
+      PORTION_ANGLE_DAILY_LIMIT: '10',
+      ANGLE_CACHE_BUCKET: {
+        get: vi.fn(async () => null),
+        put: vi.fn(async () => {}),
+        delete: vi.fn(async () => {}),
+      },
+    } as unknown as AngleEnv;
+    const angleActor = new PortionAngleGenerator(
+      { storage: angleStorage } as unknown as DurableObjectState,
+      angleEnv,
+    );
+    angleEnv.ANGLE_GENERATOR = { getByName: () => angleActor };
+    const anglePng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const upstreamAngleProvider = vi.fn(async () => new Response('rate limited', { status: 429 }));
+    let angleAttempt = 0;
+    const processorFetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('openrouter.ai')) {
+        return upstreamAngleProvider();
+      }
+      angleAttempt += 1;
+      // Simulate the processor calling the real angle-provider reservation route before failing.
+      const angleReq = new Request('https://host.invalid/v1/portion-angles', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${angleToken}`,
+          'Idempotency-Key': `${'b'.repeat(63)}${angleAttempt}`,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: anglePng,
+      });
+      await angleRoute(angleReq, angleEnv);
+      return new Response('upstream down', { status: 503 });
+    });
+    vi.stubGlobal('fetch', processorFetcher);
+
+    const postRes = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes.status).toBe(202);
+
+    // Case A: 1st terminal failed-record put throws transiently; 2nd put succeeds -> durable failed record + ack.
+    const originalPut = base.bucket.put;
+    let failFirstTerminalWrite = true;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        failFirstTerminalWrite &&
+        typeof value === 'string' &&
+        value.includes('"status":"failed"')
+      ) {
+        failFirstTerminalWrite = false;
+        throw new Error('r2_transient_put_error');
+      }
+      return originalPut(key, value, options);
+    });
+
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+      },
+      base.env,
+    );
+
+    expect(ack1).toHaveBeenCalledTimes(1);
+    expect(retry1).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'service_unavailable' });
+
+    // Case B: sustained R2 write outage on all terminal write attempts after submission -> schedules delayed retry.
+    base.bucket.put = originalPut;
+    const postRes2 = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes2.status).toBe(202);
+    expect(queued).toHaveLength(2);
+    const providerCallsBeforeJob2 = upstreamAngleProvider.mock.calls.length;
+    const budgetUsedBeforeJob2 =
+      (angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+        ?.used ?? 0;
+
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (typeof value === 'string' && value.includes('"status":"failed"')) {
+        throw new Error('r2_persistent_put_error');
+      }
+      return originalPut(key, value, options);
+    });
+
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[1]!, ack: ack2, retry: retry2 }],
+      },
+      base.env,
+    );
+
+    const expectedDelaySeconds = Math.ceil(PENDING_PORTION_TTL_MS / 1000);
+    expect(retry2).toHaveBeenCalledTimes(1);
+    expect(retry2).toHaveBeenCalledWith({ delaySeconds: expectedDelaySeconds });
+    expect(ack2).not.toHaveBeenCalled();
+    expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
+    expect(
+      ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+        ?.used ?? 0) - budgetUsedBeforeJob2,
+    ).toBe(1);
+
+    // Outage clears and the delayed redelivery arrives after the submitted lease expires.
+    base.bucket.put = originalPut;
+    await vi.advanceTimersByTimeAsync(expectedDelaySeconds * 1_000);
+
+    const ack3 = vi.fn();
+    const retry3 = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[1]!, ack: ack3, retry: retry3 }],
+      },
+      base.env,
+    );
+
+    expect(ack3).toHaveBeenCalledTimes(1);
+    expect(retry3).not.toHaveBeenCalled();
+    // Post-submission redelivery MUST NOT invoke the processor/provider or spend daily budget a second time.
+    expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
+    expect(
+      ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+        ?.used ?? 0) - budgetUsedBeforeJob2,
+    ).toBe(1);
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+  });
+
+  it('retries when a transient storage read error occurs after losing the conditional execution-claim race', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const postRes = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(postRes.status).toBe(202);
+
+    const originalPut = base.bucket.put;
+    const originalGet = base.bucket.get!;
+    let failPostRaceRead = false;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (typeof value === 'string' && value.includes('"phase":"executing"')) {
+        // Simulate losing the conditional execution-claim race.
+        failPostRaceRead = true;
+        return null;
+      }
+      return originalPut(key, value, options);
+    });
+    base.bucket.get = vi.fn(async (key: string) => {
+      if (failPostRaceRead && key.endsWith('/record.json')) {
+        failPostRaceRead = false;
+        throw new Error('r2_transient_post_race_read_error');
+      }
+      return originalGet(key);
+    });
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('does not return 202 when a stalled send finishes after another request reclaimed the slot and failed enqueue', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    let releaseFirstSend!: () => void;
+    let firstSendStarted!: () => void;
+    const firstSendStartedPromise = new Promise<void>((resolve) => {
+      firstSendStarted = resolve;
+    });
+    const send = vi
+      .fn<(message: PortionQueueMessage) => Promise<void>>()
+      .mockImplementationOnce(async () => {
+        firstSendStarted();
+        await new Promise<void>((resolve) => {
+          releaseFirstSend = resolve;
+        });
+      })
+      .mockRejectedValueOnce(new Error('queue_enqueue_failed'));
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = { send };
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+
+    const firstReq = app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    await firstSendStartedPromise;
+
+    // Request A's dispatch lease expires; Request B takes over and fails enqueue.
+    await vi.advanceTimersByTimeAsync(DISPATCH_PORTION_TTL_MS + 1);
+    const secondRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(secondRes.status).toBe(503);
+
+    // Request A's stalled send now resolves; it lost ownership and must NOT return 202.
+    releaseFirstSend();
+    const firstRes = await firstReq;
+    expect(firstRes.status).toBe(503);
+    expect(await firstRes.json()).toMatchObject({
+      error: 'portion_processing_unavailable',
+      failureReason: 'service_unavailable',
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(
+      await readPortionState(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({
+      status: 'failed',
+      failureReason: 'service_unavailable',
+    });
+  });
+
+  it('retries a thrown conditional put on queue acknowledgement and returns 503 with recoverable lease on persistent failure', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+
+    // Case A: first queued-ack put throws transiently; single retry succeeds -> 202.
+    const originalPut = base.bucket.put;
+    let failQueuedOnce = true;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (failQueuedOnce && typeof value === 'string' && value.includes('"phase":"queued"')) {
+        failQueuedOnce = false;
+        throw new Error('r2_transient_ack_error');
+      }
+      return originalPut(key, value, options);
+    });
+
+    const okRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(okRes.status).toBe(202);
+    expect(await okRes.json()).toMatchObject({
+      portionReview: { status: 'processing', phase: 'queued', reviewToken: null, approved: false },
+    });
+    expect(queued).toHaveLength(1);
+
+    // Case B: persistent ack put failure -> 503 without resending, dispatch lease expires and stays recoverable.
+    const base2 = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued2: PortionQueueMessage[] = [];
+    base2.env.INGESTION_REPORTS_BUCKET = base2.bucket;
+    base2.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued2.push(message);
+      }),
+    };
+    const originalPut2 = base2.bucket.put;
+    base2.bucket.put = vi.fn(async (key, value, options) => {
+      if (typeof value === 'string' && value.includes('"phase":"queued"')) {
+        throw new Error('r2_persistent_ack_error');
+      }
+      return originalPut2(key, value, options);
+    });
+
+    const failRes = await app.request(url, { method: 'POST', headers }, base2.env as Bindings);
+    expect(failRes.status).toBe(503);
+    expect(await failRes.json()).toMatchObject({
+      error: 'portion_processing_unavailable',
+      failureReason: 'service_unavailable',
+    });
+    expect(queued2).toHaveLength(1);
+
+    // Slot remains in dispatching and recovers after DISPATCH_PORTION_TTL_MS.
+    await vi.advanceTimersByTimeAsync(DISPATCH_PORTION_TTL_MS + 1);
+    base2.bucket.put = originalPut2;
+    const recoveredRes = await app.request(url, { method: 'POST', headers }, base2.env as Bindings);
+    expect(recoveredRes.status).toBe(202);
+    expect(queued2).toHaveLength(2);
+  });
+
+  it('returns 200 with actual reviewToken when a fast consumer completes before producer acknowledgement', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const worker = createWorker();
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        // Simulate a fast consumer finishing before PORTION_QUEUE.send returns to the producer.
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: message, ack: vi.fn(), retry: vi.fn() }],
+          },
+          base.env,
+        );
+      }),
+    };
+
+    const res = await app.request(
+      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+      base.env as Bindings,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      portionReview: {
+        status: string;
+        reviewToken: string | null;
+        approved: boolean;
+        dispatch_id?: string;
+        accepted_at?: string;
+      };
+    };
+    expect(body.portionReview).toMatchObject({
+      status: 'needs_review',
+      approved: false,
+      dispatch_id: expect.any(String),
+      accepted_at: expect.any(String),
+    });
+    expect(body.portionReview.reviewToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers when a worker stops after claiming execution: retries while lease is active, then re-claims and completes after lease expiry', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Simulate worker 1 atomically claiming executing, then stopping abruptly before processing starts.
+    const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+    const queuedSlot = await base.bucket.get!(slotKey);
+    const queuedRecord = JSON.parse(new TextDecoder().decode(await queuedSlot!.arrayBuffer()));
+    await base.bucket.put(
+      slotKey,
+      JSON.stringify({
+        ...queuedRecord,
+        phase: 'executing',
+        execution_started_at: new Date().toISOString(),
+        execution_attempt: 1,
+      }),
+      { onlyIf: { etagMatches: queuedSlot!.etag! } },
+    );
+
+    const worker = createWorker();
+
+    // Early redelivery while worker 1's lease is still active must NOT ACK and drop the job.
+    await vi.advanceTimersByTimeAsync(10_000);
+    const ackEarly = vi.fn();
+    const retryEarly = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackEarly, retry: retryEarly }],
+      },
+      base.env,
+    );
+    expect(ackEarly).not.toHaveBeenCalled();
+    expect(retryEarly).toHaveBeenCalledTimes(1);
+    const retryDelaySeconds = retryEarly.mock.calls[0]?.[0]?.delaySeconds;
+    expect(retryDelaySeconds).toBe(Math.ceil((PENDING_PORTION_TTL_MS - 10_000) / 1000));
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // After the scheduled retry delay, the lease has expired: redelivery re-claims via CAS and completes.
+    await vi.advanceTimersByTimeAsync(retryDelaySeconds * 1_000);
+    const ackRecovered = vi.fn();
+    const retryRecovered = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackRecovered, retry: retryRecovered }],
+      },
+      base.env,
+    );
+    expect(ackRecovered).toHaveBeenCalledTimes(1);
+    expect(retryRecovered).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    // A subsequent duplicate redelivery sees the terminal ready record and ACKs without re-running.
+    const ackDup = vi.fn();
+    const retryDup = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ackDup, retry: retryDup }],
+      },
+      base.env,
+    );
+    expect(ackDup).toHaveBeenCalledTimes(1);
+    expect(retryDup).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents an expired queued job from restarting after GET reports failure', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Advance past the queued wait TTL so GET reports failure and durably marks the slot failed.
+    await vi.advanceTimersByTimeAsync(QUEUED_PORTION_TTL_MS);
+    const getRes = await app.request(url, { headers }, base.env as Bindings);
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toMatchObject({
+      portionReview: { status: 'failed', failureReason: 'processing_interrupted' },
+    });
+
+    // A late-arriving queue delivery must ACK cleanly without invoking the processor or overwriting failure.
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+  });
+
+  it('rejects an expired queued job atomically at dequeue even if GET never persisted the expiry', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(QUEUED_PORTION_TTL_MS);
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+  });
+
+  it('does not drop a live queued job when consumer expiry CAS loses to producer promotion', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    let releaseSend!: () => void;
+    let sendStarted!: () => void;
+    const sendStartedPromise = new Promise<void>((resolve) => {
+      sendStarted = resolve;
+    });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+        sendStarted();
+        await new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        });
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postReq = app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    await sendStartedPromise;
+
+    // Advance past DISPATCH_PORTION_TTL_MS so the consumer initially reads an expired dispatching marker.
+    await vi.advanceTimersByTimeAsync(DISPATCH_PORTION_TTL_MS);
+
+    const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+    const originalPut = base.bucket.put;
+    let promotedBeforeExpiryCas = false;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      // Immediately before the consumer's expiry CAS write, promote dispatching -> queued
+      // (simulating the producer completing promotion right as the consumer attempts expiry).
+      if (
+        !promotedBeforeExpiryCas &&
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"failureReason":"processing_interrupted"')
+      ) {
+        promotedBeforeExpiryCas = true;
+        const current = await base.bucket.get!(slotKey);
+        const currentRecord = JSON.parse(new TextDecoder().decode(await current!.arrayBuffer()));
+        await originalPut(slotKey, JSON.stringify({ ...currentRecord, phase: 'queued' }), {
+          onlyIf: { etagMatches: current!.etag! },
+        });
+      }
+      return originalPut(key, value, options);
+    });
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+
+    expect(promotedBeforeExpiryCas).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    releaseSend();
+    await postReq;
+  });
+
+  it('prevents revival of an expired dispatching marker when GET expiry write fails and producer completes late', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    let releaseSend!: () => void;
+    let sendStarted!: () => void;
+    const sendStartedPromise = new Promise<void>((resolve) => {
+      sendStarted = resolve;
+    });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+        sendStarted();
+        await new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        });
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postReq = app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    await sendStartedPromise;
+
+    // Dispatching TTL expires while PORTION_QUEUE.send() is still delayed.
+    await vi.advanceTimersByTimeAsync(DISPATCH_PORTION_TTL_MS + 1);
+
+    // GET observes the expired dispatching marker, but R2 fails the conditional expiry write.
+    // GET must NOT report definitive failed when durable expiry could not be persisted.
+    const originalPut = base.bucket.put;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (typeof value === 'string' && value.includes('"failureReason":"processing_interrupted"')) {
+        throw new Error('r2_transient_expiry_write_error');
+      }
+      return originalPut(key, value, options);
+    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const getRes = await app.request(url, { headers }, base.env as Bindings);
+      expect(getRes.status).toBe(503);
+      expect(await getRes.json()).toEqual({
+        error: 'portion_processing_unavailable',
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    // Storage recovers and the delayed producer finishes send() and tries to promote to queued.
+    // It must refuse promotion because the dispatching TTL already expired.
+    base.bucket.put = originalPut;
+    releaseSend();
+    const postRes = await postReq;
+    expect(postRes.status).toBe(503);
+    expect(await postRes.json()).toMatchObject({
+      error: 'portion_processing_unavailable',
+      failureReason: 'service_unavailable',
+    });
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+
+    // Subsequent consumer delivery must ACK cleanly without invoking the processor.
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('keeps an expired executing marker non-terminal on GET during the recovery window, then finalizes after full abandonment', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Simulate worker 1 claiming executing and crashing before invoking the processor.
+    const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+    const queuedSlot = await base.bucket.get!(slotKey);
+    const queuedRecord = JSON.parse(new TextDecoder().decode(await queuedSlot!.arrayBuffer()));
+    await base.bucket.put(
+      slotKey,
+      JSON.stringify({
+        ...queuedRecord,
+        phase: 'executing',
+        execution_started_at: new Date().toISOString(),
+        execution_attempt: 1,
+      }),
+      { onlyIf: { etagMatches: queuedSlot!.etag! } },
+    );
+
+    // (a) Right at executing lease expiry, GET and POST keep reporting processing while redelivery can recover.
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS);
+    const getAtExpiry = await app.request(url, { headers }, base.env as Bindings);
+    expect(getAtExpiry.status).toBe(200);
+    expect(await getAtExpiry.json()).toMatchObject({
+      portionReview: { status: 'processing', phase: 'executing' },
+    });
+    const postAtExpiry = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postAtExpiry.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    // Queue redelivery 100ms later re-claims via CAS and recovers to needs_review.
+    await vi.advanceTimersByTimeAsync(100);
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(
+      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    // (b) On a second job with no redelivery, after PENDING_PORTION_TTL_MS + EXECUTING_RECOVERY_WINDOW_MS,
+    // GET durably finalizes failed / processing_interrupted.
+    const base2 = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued2: PortionQueueMessage[] = [];
+    base2.env.INGESTION_REPORTS_BUCKET = base2.bucket;
+    base2.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued2.push(message);
+      }),
+    };
+    const postRes2 = await app.request(url, { method: 'POST', headers }, base2.env as Bindings);
+    expect(postRes2.status).toBe(202);
+    const slot2 = await base2.bucket.get!(slotKey);
+    const record2 = JSON.parse(new TextDecoder().decode(await slot2!.arrayBuffer()));
+    await base2.bucket.put(
+      slotKey,
+      JSON.stringify({
+        ...record2,
+        phase: 'executing',
+        execution_started_at: new Date().toISOString(),
+        execution_attempt: 1,
+      }),
+      { onlyIf: { etagMatches: slot2!.etag! } },
+    );
+
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + EXECUTING_RECOVERY_WINDOW_MS - 1);
+    const getBeforeAbandon = await app.request(url, { headers }, base2.env as Bindings);
+    expect(await getBeforeAbandon.json()).toMatchObject({
+      portionReview: { status: 'processing', phase: 'executing' },
+    });
+
+    await vi.advanceTimersByTimeAsync(1);
+    const getAfterAbandon = await app.request(url, { headers }, base2.env as Bindings);
+    expect(getAfterAbandon.status).toBe(200);
+    expect(await getAfterAbandon.json()).toMatchObject({
+      portionReview: { status: 'failed', failureReason: 'processing_interrupted' },
+    });
+    expect(
+      await readPrivatePortion(base2.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+  });
+
+  it('proceeds to the processor and finishes needs_review when the submitted conditional put commits in R2 and then throws', async () => {
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+    const originalPut = base.bucket.put;
+    const originalGet = base.bucket.get!;
+    let simulatedLostSubmittedAck = false;
+    let remainingReconcileReadFailures = 2;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        !simulatedLostSubmittedAck &&
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"phase":"submitted"')
+      ) {
+        simulatedLostSubmittedAck = true;
+        await originalPut(key, value, options);
+        throw new Error('r2_submitted_ack_lost');
+      }
+      return originalPut(key, value, options);
+    });
+    base.bucket.get = vi.fn(async (key: string) => {
+      if (simulatedLostSubmittedAck && key === slotKey && remainingReconcileReadFailures > 0) {
+        remainingReconcileReadFailures -= 1;
+        throw new Error('r2_transient_reconcile_get_error');
+      }
+      return originalGet(key);
+    });
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const worker = createWorker();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack, retry }],
+      },
+      base.env,
+    );
+
+    expect(simulatedLostSubmittedAck).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(
+      await readPortionState(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+  });
+
+  it('retries a transient needs_review write failure and reconciles a lost needs_review ack without discarding the preview', async () => {
+    const app = portionApp();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+
+    // (a) Transient 1st needs_review write failure recovers on retry to needs_review.
+    const base1 = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+    const queued1: PortionQueueMessage[] = [];
+    base1.env.INGESTION_REPORTS_BUCKET = base1.bucket;
+    base1.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued1.push(message);
+      }),
+    };
+    const fetcher1 = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher1);
+    expect(
+      (await app.request(url, { method: 'POST', headers }, base1.env as Bindings)).status,
+    ).toBe(202);
+
+    const originalPut1 = base1.bucket.put;
+    let failedNeedsReviewOnce = false;
+    base1.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        !failedNeedsReviewOnce &&
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"status":"needs_review"')
+      ) {
+        failedNeedsReviewOnce = true;
+        throw new Error('r2_needs_review_transient');
+      }
+      return originalPut1(key, value, options);
+    });
+
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    await createWorker().queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued1[0]!, ack: ack1, retry: retry1 }],
+      },
+      base1.env,
+    );
+    expect(failedNeedsReviewOnce).toBe(true);
+    expect(fetcher1).toHaveBeenCalledTimes(1);
+    expect(ack1).toHaveBeenCalledTimes(1);
+    expect(retry1).not.toHaveBeenCalled();
+    expect(
+      await readPortionState(base1.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    // (b) Lost needs_review write ack where R2 actually committed reconciles cleanly to needs_review.
+    const base2 = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+    const queued2: PortionQueueMessage[] = [];
+    base2.env.INGESTION_REPORTS_BUCKET = base2.bucket;
+    base2.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued2.push(message);
+      }),
+    };
+    const fetcher2 = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher2);
+    expect(
+      (await app.request(url, { method: 'POST', headers }, base2.env as Bindings)).status,
+    ).toBe(202);
+
+    const originalPut2 = base2.bucket.put;
+    let lostNeedsReviewAck = false;
+    base2.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        !lostNeedsReviewAck &&
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"status":"needs_review"')
+      ) {
+        lostNeedsReviewAck = true;
+        await originalPut2(key, value, options);
+        throw new Error('r2_needs_review_ack_lost');
+      }
+      return originalPut2(key, value, options);
+    });
+
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    await createWorker().queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued2[0]!, ack: ack2, retry: retry2 }],
+      },
+      base2.env,
+    );
+    expect(lostNeedsReviewAck).toBe(true);
+    expect(fetcher2).toHaveBeenCalledTimes(1);
+    expect(ack2).toHaveBeenCalledTimes(1);
+    expect(retry2).not.toHaveBeenCalled();
+    expect(
+      await readPortionState(base2.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+
+    // (c) Exhausted transient needs_review writes never overwrite the slot with terminal failed.
+    const base3 = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+    const queued3: PortionQueueMessage[] = [];
+    base3.env.INGESTION_REPORTS_BUCKET = base3.bucket;
+    base3.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued3.push(message);
+      }),
+    };
+    const fetcher3 = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher3);
+    expect(
+      (await app.request(url, { method: 'POST', headers }, base3.env as Bindings)).status,
+    ).toBe(202);
+
+    const originalPut3 = base3.bucket.put;
+    let needsReviewWriteFailures = 0;
+    base3.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"status":"needs_review"')
+      ) {
+        needsReviewWriteFailures += 1;
+        throw new Error('r2_needs_review_outage');
+      }
+      return originalPut3(key, value, options);
+    });
+
+    const ack3 = vi.fn();
+    const retry3 = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await createWorker().queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued3[0]!, ack: ack3, retry: retry3 }],
+        },
+        base3.env,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(needsReviewWriteFailures).toBe(3);
+    expect(ack3).not.toHaveBeenCalled();
+    expect(retry3).toHaveBeenCalledTimes(1);
+    // Slot remains in submitted rather than being overwritten with terminal failed.
+    expect(
+      await readPortionState(base3.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'processing', phase: 'submitted' });
+  });
+
+  it('renews the PENDING_PORTION_TTL_MS lease at submission so a slow source read does not truncate post-submission TTL', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+
+    let releaseProcessor!: () => void;
+    let processorCalled!: () => void;
+    const processorCalledPromise = new Promise<void>((resolve) => {
+      processorCalled = resolve;
+    });
+    const fetcher = vi.fn(async () => {
+      processorCalled();
+      await new Promise<void>((resolve) => {
+        releaseProcessor = resolve;
+      });
+      return Response.json(readyPayload());
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    expect((await app.request(url, { method: 'POST', headers }, base.env as Bindings)).status).toBe(
+      202,
+    );
+
+    // Simulate a 200s slow source read after executing claim, before submitted transition.
+    const originalGet = base.bucket.get!;
+    let slowedSourceRead = false;
+    base.bucket.get = vi.fn(async (key: string) => {
+      if (!slowedSourceRead && key === queued[0]!.sourceKey) {
+        slowedSourceRead = true;
+        await new Promise((resolve) => setTimeout(resolve, 200_000));
+      }
+      return originalGet(key);
+    });
+
+    const worker = createWorker();
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const run1 = worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+      },
+      base.env,
+    );
+
+    await vi.advanceTimersByTimeAsync(200_000);
+    await processorCalledPromise;
+
+    // Advance 170s past submission (370s past executing_started_at, > PENDING_PORTION_TTL_MS from executing,
+    // but 190s still remaining in the renewed post-submission PENDING_PORTION_TTL_MS lease).
+    await vi.advanceTimersByTimeAsync(170_000);
+
+    // readPortionState must still see the submitted job as active processing.
+    expect(
+      await readPortionState(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'processing', phase: 'submitted' });
+
+    // A duplicate delivery arriving now must defer for the remaining ~190s of the submitted lease.
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(ack2).not.toHaveBeenCalled();
+    expect(retry2).toHaveBeenCalledWith({
+      delaySeconds: Math.ceil((PENDING_PORTION_TTL_MS - 170_000) / 1000),
+    });
+
+    releaseProcessor();
+    await run1;
+    expect(ack1).toHaveBeenCalledTimes(1);
+    expect(
+      await readPortionState(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+    ).toMatchObject({ status: 'needs_review', foreground_sha256: fgHash });
+  });
+
+  it('does not mutate a newer expired dispatch when a superseded worker loses its conditional claim', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const postA = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postA.status).toBe(202);
+    expect(queued).toHaveLength(1);
+    const dispatchA = queued[0]!;
+
+    const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+    const originalPut = base.bucket.put;
+    let releaseWorkerAClaim!: () => void;
+    let workerAClaimPaused!: () => void;
+    const workerAClaimPausedPromise = new Promise<void>((resolve) => {
+      workerAClaimPaused = resolve;
+    });
+    let pausedOnce = false;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        !pausedOnce &&
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"phase":"executing"')
+      ) {
+        pausedOnce = true;
+        workerAClaimPaused();
+        await new Promise<void>((resolve) => {
+          releaseWorkerAClaim = resolve;
+        });
+      }
+      return originalPut(key, value, options);
+    });
+
+    // Worker A reads Dispatch A (queued) and stalls right before its conditional executing claim.
+    const ackA = vi.fn();
+    const retryA = vi.fn();
+    const worker = createWorker();
+    const workerARun = worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: dispatchA, ack: ackA, retry: retryA }],
+      },
+      base.env,
+    );
+    await workerAClaimPausedPromise;
+
+    // Dispatch B replaces the slot as dispatching, then expires past DISPATCH_PORTION_TTL_MS.
+    const dispatchBId = id(99);
+    const dispatchBStartedAt = new Date().toISOString();
+    await originalPut(
+      slotKey,
+      JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: dispatchBStartedAt,
+        phase: 'dispatching',
+        dispatch_id: dispatchBId,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(DISPATCH_PORTION_TTL_MS + 1);
+
+    // Worker A resumes, loses its conditional claim, sees Dispatch B, and ACKs without mutating Dispatch B.
+    releaseWorkerAClaim();
+    await workerARun;
+
+    expect(ackA).toHaveBeenCalledTimes(1);
+    expect(retryA).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const rawStored = await base.bucket.get!(slotKey);
+    const storedRecord = JSON.parse(new TextDecoder().decode(await rawStored!.arrayBuffer()));
+    expect(storedRecord).toMatchObject({
+      status: 'processing',
+      phase: 'dispatching',
+      dispatch_id: dispatchBId,
+      started_at: dispatchBStartedAt,
+    });
+  });
+
+  it.each(['executing', 'submitted'] as const)(
+    'does not let a stale execution attempt adopt a replacement attempt ETag and overwrite live %s state',
+    async (replacementPhase) => {
+      vi.useFakeTimers();
+      const app = portionApp();
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const queued: PortionQueueMessage[] = [];
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      base.env.PORTION_QUEUE = {
+        send: vi.fn(async (message: PortionQueueMessage) => {
+          queued.push(message);
+        }),
+      };
+      const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/bg.svg')) return new Response(bgBytes);
+        if (url.endsWith('/dish.webp')) return new Response(fgBytes);
+        return Response.json(readyPayload());
+      });
+      vi.stubGlobal('fetch', fetcher);
+
+      const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+      const headers = { Authorization: 'Bearer staff-token' };
+      const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+      expect(postRes.status).toBe(202);
+      expect(queued).toHaveLength(1);
+
+      const slotKey = `${previewKey(id(1), id(2), id(3), sourceHash, {})}/record.json`;
+      const originalGet = base.bucket.get!;
+      const originalPut = base.bucket.put;
+      let releaseAttempt1SourceRead!: () => void;
+      let attempt1Paused!: () => void;
+      const attempt1PausedPromise = new Promise<void>((resolve) => {
+        attempt1Paused = resolve;
+      });
+      let failAttempt1SourceRead = true;
+      base.bucket.get = vi.fn(async (key: string) => {
+        if (failAttempt1SourceRead && key === queued[0]!.sourceKey) {
+          failAttempt1SourceRead = false;
+          attempt1Paused();
+          await new Promise<void>((resolve) => {
+            releaseAttempt1SourceRead = resolve;
+          });
+          throw new Error('stale_attempt_source_read_failed');
+        }
+        return originalGet(key);
+      });
+
+      const worker = createWorker();
+      const ack1 = vi.fn();
+      const retry1 = vi.fn();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let attempt1Run!: Promise<void>;
+      try {
+        attempt1Run = worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+          },
+          base.env,
+        );
+        await attempt1PausedPromise;
+
+        // Advance past execution lease expiry so attempt 2 reclaims the same dispatch_id.
+        await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+        const nowIso = new Date().toISOString();
+        await originalPut(
+          slotKey,
+          JSON.stringify({
+            status: 'processing',
+            photo_sha256: sourceHash,
+            dish_id: id(2),
+            draft_revision_id: id(3),
+            started_at: nowIso,
+            execution_started_at: nowIso,
+            execution_attempt: 2,
+            phase: replacementPhase,
+            ...(replacementPhase === 'submitted' ? { submitted_at: nowIso } : {}),
+            dispatch_id: queued[0]!.dispatchId,
+          }),
+        );
+
+        // Attempt 1 wakes up, fails its source read, and must NOT adopt attempt 2's ETag or overwrite it.
+        releaseAttempt1SourceRead();
+        await attempt1Run;
+      } finally {
+        errorSpy.mockRestore();
+      }
+
+      expect(ack1).toHaveBeenCalledTimes(1);
+      expect(retry1).not.toHaveBeenCalled();
+
+      const rawStored = await originalGet(slotKey);
+      const storedRecord = JSON.parse(new TextDecoder().decode(await rawStored!.arrayBuffer()));
+      expect(storedRecord).toMatchObject({
+        status: 'processing',
+        phase: replacementPhase,
+        execution_attempt: 2,
+        dispatch_id: queued[0]!.dispatchId,
+      });
+    },
+  );
+
+  it('recovers a durable validated needs_review result on redelivery without repeating paid processing even after lease expiry', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const slotKey = `${baseKey}/record.json`;
+
+    for (const expireLeaseBeforeRedelivery of [false, true]) {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const queued: PortionQueueMessage[] = [];
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      base.env.PORTION_QUEUE = {
+        send: vi.fn(async (message: PortionQueueMessage) => {
+          queued.push(message);
+        }),
+      };
+      const fetcher = vi.fn(async () => Response.json(readyPayload()));
+      vi.stubGlobal('fetch', fetcher);
+
+      const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+      expect(postRes.status).toBe(202);
+      expect(queued).toHaveLength(1);
+
+      const originalPut = base.bucket.put;
+      let blockNeedsReviewRecordWrites = true;
+      let needsReviewWriteFailures = 0;
+      base.bucket.put = vi.fn(async (key, value, options) => {
+        if (
+          blockNeedsReviewRecordWrites &&
+          key === slotKey &&
+          typeof value === 'string' &&
+          value.includes('"status":"needs_review"')
+        ) {
+          needsReviewWriteFailures += 1;
+          throw new Error('r2_needs_review_outage');
+        }
+        return originalPut(key, value, options);
+      });
+
+      const worker = createWorker();
+      const ack1 = vi.fn();
+      const retry1 = vi.fn();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+          },
+          base.env,
+        );
+      } finally {
+        errorSpy.mockRestore();
+      }
+
+      expect(needsReviewWriteFailures).toBe(3);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(ack1).not.toHaveBeenCalled();
+      expect(retry1).toHaveBeenCalledWith({ delaySeconds: 5 });
+
+      // End the R2 outage and optionally advance past the full execution lease TTL.
+      blockNeedsReviewRecordWrites = false;
+      if (expireLeaseBeforeRedelivery) {
+        await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+      }
+
+      const ack2 = vi.fn();
+      const retry2 = vi.fn();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      );
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(ack2).toHaveBeenCalledTimes(1);
+      expect(retry2).not.toHaveBeenCalled();
+      expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        foreground_sha256: fgHash,
+        dispatch_id: queued[0]!.dispatchId,
+      });
+    }
+  });
+
+  it('rechecks execution lease before executing -> submitted CAS after a slow source read with no competing worker', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const slotKey = `${baseKey}/record.json`;
+
+    // (a) Slow source read expires execution lease within recovery window (no competing worker):
+    // do NOT invoke processor; route through reclaim so redelivery completes cleanly.
+    const base1 = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued1: PortionQueueMessage[] = [];
+    base1.env.INGESTION_REPORTS_BUCKET = base1.bucket;
+    base1.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued1.push(message);
+      }),
+    };
+    const fetcher1 = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher1);
+
+    expect(
+      (await app.request(url, { method: 'POST', headers }, base1.env as Bindings)).status,
+    ).toBe(202);
+    expect(queued1).toHaveLength(1);
+
+    const originalGet1 = base1.bucket.get!;
+    let delayFirstSourceRead = true;
+    let releaseSourceRead!: () => void;
+    let sourceReadPaused!: () => void;
+    const sourceReadPausedPromise = new Promise<void>((resolve) => {
+      sourceReadPaused = resolve;
+    });
+    base1.bucket.get = vi.fn(async (key: string) => {
+      if (delayFirstSourceRead && key === queued1[0]!.sourceKey) {
+        delayFirstSourceRead = false;
+        sourceReadPaused();
+        await new Promise<void>((resolve) => {
+          releaseSourceRead = resolve;
+        });
+      }
+      return originalGet1(key);
+    });
+
+    const worker = createWorker();
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const run1 = worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued1[0]!, ack: ack1, retry: retry1 }],
+        },
+        base1.env,
+      );
+      await sourceReadPausedPromise;
+      await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+      releaseSourceRead();
+      await run1;
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(fetcher1).not.toHaveBeenCalled();
+    expect(ack1).not.toHaveBeenCalled();
+    expect(retry1).toHaveBeenCalledTimes(1);
+    const midSlot = JSON.parse(
+      new TextDecoder().decode(await (await originalGet1(slotKey))!.arrayBuffer()),
+    );
+    expect(midSlot).toMatchObject({
+      status: 'processing',
+      phase: 'executing',
+      execution_attempt: 1,
+      dispatch_id: queued1[0]!.dispatchId,
+    });
+
+    // Redelivery reclaims the expired executing lease, invokes processor once, and finishes.
+    const ack1Reclaim = vi.fn();
+    const retry1Reclaim = vi.fn();
+    await worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued1[0]!, ack: ack1Reclaim, retry: retry1Reclaim }],
+      },
+      base1.env,
+    );
+    expect(fetcher1).toHaveBeenCalledTimes(1);
+    expect(ack1Reclaim).toHaveBeenCalledTimes(1);
+    expect(retry1Reclaim).not.toHaveBeenCalled();
+    expect(await readPortionState(base1.bucket, baseKey)).toMatchObject({
+      status: 'needs_review',
+      foreground_sha256: fgHash,
+    });
+
+    // (b) Slow source read exceeds both execution lease and recovery window (no competing worker):
+    // do NOT invoke processor; finalize as processing_interrupted and ack.
+    const base2 = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued2: PortionQueueMessage[] = [];
+    base2.env.INGESTION_REPORTS_BUCKET = base2.bucket;
+    base2.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued2.push(message);
+      }),
+    };
+    const fetcher2 = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher2);
+
+    expect(
+      (await app.request(url, { method: 'POST', headers }, base2.env as Bindings)).status,
+    ).toBe(202);
+    expect(queued2).toHaveLength(1);
+
+    const originalGet2 = base2.bucket.get!;
+    let delaySecondSourceRead = true;
+    let releaseSourceRead2!: () => void;
+    let sourceReadPaused2!: () => void;
+    const sourceReadPausedPromise2 = new Promise<void>((resolve) => {
+      sourceReadPaused2 = resolve;
+    });
+    base2.bucket.get = vi.fn(async (key: string) => {
+      if (delaySecondSourceRead && key === queued2[0]!.sourceKey) {
+        delaySecondSourceRead = false;
+        sourceReadPaused2();
+        await new Promise<void>((resolve) => {
+          releaseSourceRead2 = resolve;
+        });
+      }
+      return originalGet2(key);
+    });
+
+    const ack2 = vi.fn();
+    const retry2 = vi.fn();
+    const run2 = worker.queue(
+      {
+        queue: 'peekaplate-staging-portion-generation',
+        messages: [{ body: queued2[0]!, ack: ack2, retry: retry2 }],
+      },
+      base2.env,
+    );
+    await sourceReadPausedPromise2;
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + EXECUTING_RECOVERY_WINDOW_MS + 1);
+    releaseSourceRead2();
+    await run2;
+
+    expect(fetcher2).not.toHaveBeenCalled();
+    expect(ack2).toHaveBeenCalledTimes(1);
+    expect(retry2).not.toHaveBeenCalled();
+    expect(await readPortionState(base2.bucket, baseKey)).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+  });
+
+  it('recovers durable needs_review on replacement POST after lease expiry without repeating processing', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const slotKey = `${baseKey}/record.json`;
+
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+
+    const post1 = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(post1.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    const originalPut = base.bucket.put;
+    let blockNeedsReviewRecordWrites = true;
+    let needsReviewWriteFailures = 0;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        blockNeedsReviewRecordWrites &&
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"status":"needs_review"')
+      ) {
+        needsReviewWriteFailures += 1;
+        throw new Error('r2_needs_review_outage');
+      }
+      return originalPut(key, value, options);
+    });
+
+    const worker = createWorker();
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+        },
+        base.env,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(needsReviewWriteFailures).toBe(3);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(ack1).not.toHaveBeenCalled();
+    expect(retry1).toHaveBeenCalledWith({ delaySeconds: 5 });
+
+    // End outage and expire the submitted lease before any redelivery arrives.
+    blockNeedsReviewRecordWrites = false;
+    await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1);
+
+    // Replacement POST must recover the durable needs_review result via CAS and NOT re-enqueue.
+    const post2 = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(post2.status).toBe(200);
+    expect(await post2.json()).toMatchObject({
+      portionReview: {
+        status: 'needs_review',
+        foreground_sha256: fgHash,
+        dispatch_id: queued[0]!.dispatchId,
+      },
+    });
+    expect(queued).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+      status: 'needs_review',
+      foreground_sha256: fgHash,
+      dispatch_id: queued[0]!.dispatchId,
+    });
+  });
+
+  it('rechecks durable result after crossing lease expiry on redelivery instead of finalizing processing_interrupted', async () => {
+    vi.useFakeTimers();
+    const app = portionApp();
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token' };
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const slotKey = `${baseKey}/record.json`;
+
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const queued: PortionQueueMessage[] = [];
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    base.env.PORTION_QUEUE = {
+      send: vi.fn(async (message: PortionQueueMessage) => {
+        queued.push(message);
+      }),
+    };
+    let releaseProcessor!: () => void;
+    let processorStarted!: () => void;
+    const processorStartedPromise = new Promise<void>((resolve) => {
+      processorStarted = resolve;
+    });
+    const fetcher = vi.fn(async () => {
+      processorStarted();
+      await new Promise<void>((resolve) => {
+        releaseProcessor = resolve;
+      });
+      return Response.json(readyPayload());
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const postRes = await app.request(url, { method: 'POST', headers }, base.env as Bindings);
+    expect(postRes.status).toBe(202);
+    expect(queued).toHaveLength(1);
+
+    const originalGet = base.bucket.get!;
+    const originalPut = base.bucket.put;
+    let blockNeedsReviewRecordWrites = true;
+    base.bucket.put = vi.fn(async (key, value, options) => {
+      if (
+        blockNeedsReviewRecordWrites &&
+        key === slotKey &&
+        typeof value === 'string' &&
+        value.includes('"status":"needs_review"')
+      ) {
+        throw new Error('r2_needs_review_outage');
+      }
+      return originalPut(key, value, options);
+    });
+
+    const worker = createWorker();
+    const ack1 = vi.fn();
+    const retry1 = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // Worker 1 claims executing -> submitted and pauses inside processor.
+      const run1 = worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+        },
+        base.env,
+      );
+      await processorStartedPromise;
+
+      // Advance to just before lease expiry.
+      await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS - 100);
+
+      // Pause duplicate worker 2 while reading the (still absent) durable result key.
+      const resultKey = `${baseKey}/results/${queued[0]!.dispatchId}-1.json`;
+      let pauseFirstResultRead = true;
+      let releaseDuplicateResultRead!: () => void;
+      let duplicateResultReadPaused!: () => void;
+      const duplicateResultReadPausedPromise = new Promise<void>((resolve) => {
+        duplicateResultReadPaused = resolve;
+      });
+      base.bucket.get = vi.fn(async (key: string) => {
+        if (pauseFirstResultRead && key === resultKey) {
+          pauseFirstResultRead = false;
+          duplicateResultReadPaused();
+          await new Promise<void>((resolve) => {
+            releaseDuplicateResultRead = resolve;
+          });
+          // Duplicate observed null before expiry.
+          return null;
+        }
+        return originalGet(key);
+      });
+
+      const ack2 = vi.fn();
+      const retry2 = vi.fn();
+      const run2 = worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      );
+      await duplicateResultReadPausedPromise;
+
+      // Original worker finishes processor, persists durable result, and fails all 3 marker writes.
+      releaseProcessor();
+      await run1;
+      expect(ack1).not.toHaveBeenCalled();
+      expect(retry1).toHaveBeenCalledWith({ delaySeconds: 5 });
+
+      // Outage ends and lease expires while duplicate is still returning from its pre-expiry read.
+      blockNeedsReviewRecordWrites = false;
+      await vi.advanceTimersByTimeAsync(200);
+      releaseDuplicateResultRead();
+      await run2;
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(ack2).toHaveBeenCalledTimes(1);
+      expect(retry2).not.toHaveBeenCalled();
+      expect(await readPortionState(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        foreground_sha256: fgHash,
+        dispatch_id: queued[0]!.dispatchId,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('rejects malformed durable results (original normalization in generated slot or missing relief) during recovery', async () => {
+    vi.useFakeTimers();
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const generatedKey = previewKey(id(1), id(2), id(3), sourceHash, {}, 3);
+    const dispatchId = id(99);
+    const expiredAt = new Date(Date.now() - PENDING_PORTION_TTL_MS - 1_000).toISOString();
+    const submittedMarker = {
+      status: 'processing' as const,
+      photo_sha256: sourceHash,
+      dish_id: id(2),
+      draft_revision_id: id(3),
+      started_at: expiredAt,
+      execution_started_at: expiredAt,
+      submitted_at: expiredAt,
+      phase: 'submitted' as const,
+      dispatch_id: dispatchId,
+      execution_attempt: 1,
+    };
+    const validPortion = readyPayload().portion;
+    await base.bucket.put(`${generatedKey}/0-background.svg`, bgBytes.buffer as ArrayBuffer);
+    await base.bucket.put(`${generatedKey}/1-foreground.webp`, fgBytes.buffer as ArrayBuffer);
+
+    // (a) Original normalization stored in a composition-v3/generated slot must be rejected.
+    await base.bucket.put(`${generatedKey}/record.json`, JSON.stringify(submittedMarker));
+    await base.bucket.put(
+      `${generatedKey}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: {
+          ...validPortion,
+          composition: {
+            ...validPortion.composition,
+            normalization: 'original',
+          },
+        },
+      }),
+    );
+    expect(await readPortionState(base.bucket, generatedKey)).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+
+    // (b) Missing depth relief in a composition slot must be rejected.
+    await base.bucket.put(`${generatedKey}/record.json`, JSON.stringify(submittedMarker));
+    await base.bucket.put(
+      `${generatedKey}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: {
+          ...validPortion,
+          layers: validPortion.layers.map((layer) => {
+            const { relief: _relief, ...withoutRelief } = layer;
+            return withoutRelief;
+          }),
+        },
+      }),
+    );
+    expect(await readPortionState(base.bucket, generatedKey)).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+  });
+
+  it('recovers and promotes a generated durable result before rejecting a conflicting angle=original replacement claim with one processor call', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(98);
+    const expiredAt = new Date(Date.now() - PENDING_PORTION_TTL_MS - 1_000).toISOString();
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    const submittedMarker = {
+      status: 'processing' as const,
+      photo_sha256: sourceHash,
+      dish_id: id(2),
+      draft_revision_id: id(3),
+      started_at: expiredAt,
+      execution_started_at: expiredAt,
+      submitted_at: expiredAt,
+      phase: 'submitted' as const,
+      dispatch_id: dispatchId,
+      execution_attempt: 1,
+    };
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(`${slotPrefix}/record.json`, JSON.stringify(submittedMarker));
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+
+    // An explicit angle=original replacement claim sharing the v2 key must promote the valid
+    // generated durable result and then reject with another_angle_already_processed instead of
+    // overwriting the slot or invoking the processor again.
+    await expect(
+      claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: { useOriginalAngle: true },
+        phase: 'dispatching',
+      }),
+    ).rejects.toThrow('another_angle_already_processed');
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'needs_review',
+      dispatch_id: dispatchId,
+      foreground_sha256: fgHash,
+    });
+  });
+
+  it('keeps durable result recoverable across the GET expiry race on subsequent GET, retry POST, and queue redelivery with 1 processor call', async () => {
+    vi.useFakeTimers();
+    const queued: PortionQueueMessage[] = [];
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+      PORTION_QUEUE: {
+        send: async (message: PortionQueueMessage) => {
+          queued.push(message);
+        },
+      },
+    });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {});
+    const recordKey = `${baseKey}/record.json`;
+
+    let releaseProcessor!: () => void;
+    const processorPaused = new Promise<void>((resolve) => {
+      releaseProcessor = resolve;
+    });
+    let notifyProcessorEntered!: () => void;
+    const processorEntered = new Promise<void>((resolve) => {
+      notifyProcessorEntered = resolve;
+    });
+    const fetcher = vi.fn(async () => {
+      notifyProcessorEntered();
+      await processorPaused;
+      return Response.json(readyPayload());
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const claimed = await claimPrivateDishPhoto({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      phase: 'dispatching',
+    });
+    expect(claimed.claimEtag).toBeTruthy();
+    expect(claimed.dispatchId).toBeTruthy();
+    await base.env.PORTION_QUEUE!.send({
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceKey: base.sourceKey,
+      sourceHash,
+      sourceSize: base.sourceSize,
+      composition: {},
+      claimEtag: claimed.claimEtag!,
+      dispatchId: claimed.dispatchId!,
+    });
+    await markPrivateDishPhotoQueued({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      claimEtag: claimed.claimEtag!,
+      progress: claimed.record as PortionProgress,
+    });
+
+    let blockNeedsReviewRecordWrites = true;
+    let pauseInterruptedWrite = false;
+    let notifyGetPausedBeforeInterruptedPut!: () => void;
+    const getPausedBeforeInterruptedPut = new Promise<void>((resolve) => {
+      notifyGetPausedBeforeInterruptedPut = resolve;
+    });
+    let releaseGetInterruptedPut!: () => void;
+    const getInterruptedPutGate = new Promise<void>((resolve) => {
+      releaseGetInterruptedPut = resolve;
+    });
+    const origPut = base.bucket.put.bind(base.bucket);
+    base.bucket.put = (async (k: string, value: unknown, options?: unknown) => {
+      if (
+        k === recordKey &&
+        typeof value === 'string' &&
+        value.includes('"status":"needs_review"') &&
+        blockNeedsReviewRecordWrites
+      ) {
+        throw new Error('r2_transient_marker_outage');
+      }
+      if (
+        pauseInterruptedWrite &&
+        k === recordKey &&
+        typeof value === 'string' &&
+        value.includes('"failureReason":"processing_interrupted"')
+      ) {
+        pauseInterruptedWrite = false;
+        notifyGetPausedBeforeInterruptedPut();
+        await getInterruptedPutGate;
+      }
+      return origPut(k, value as ArrayBuffer | string, options as never);
+    }) as typeof base.bucket.put;
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const worker = createWorker();
+      const ack1 = vi.fn();
+      const retry1 = vi.fn();
+      const run1 = worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+        },
+        base.env,
+      );
+      await processorEntered;
+
+      // Expire the submitted lease while the processor is finishing.
+      await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1_000);
+
+      // GET reads the expired submitted marker and sees an empty durable result slot,
+      // then pauses right before writing processing_interrupted.
+      pauseInterruptedWrite = true;
+      const racedGet = readPortionState(base.bucket, baseKey, {});
+      await getPausedBeforeInterruptedPut;
+
+      // Worker finishes processor, saves durable result, and fails all 3 record.json writes.
+      releaseProcessor();
+      await run1;
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(retry1).toHaveBeenCalledWith({ delaySeconds: 5 });
+
+      // Raced GET wins the expiry CAS, rechecks the durable result committed while its
+      // expiry write was in flight, and promotes/returns needs_review directly (not failed).
+      blockNeedsReviewRecordWrites = false;
+      releaseGetInterruptedPut();
+      const racedGetResult = await racedGet;
+      expect(racedGetResult).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        foreground_sha256: fgHash,
+      });
+      expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+      });
+
+      const interruptedRaw = JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: claimed.dispatchId,
+        execution_attempt: 1,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_interrupted',
+        message: 'Processing failed; original photo retained.',
+      });
+
+      // (a) Subsequent GET against a persisted processing_interrupted marker recovers needs_review via CAS.
+      await origPut(recordKey, interruptedRaw);
+      expect(await readPortionState(base.bucket, baseKey, {})).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        foreground_sha256: fgHash,
+      });
+      expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+      });
+
+      // (b) Subsequent retry POST recovers and promotes needs_review without re-dispatching.
+      await origPut(recordKey, interruptedRaw);
+      const retryClaim = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      expect(retryClaim.claimEtag).toBeNull();
+      expect(retryClaim.record).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        foreground_sha256: fgHash,
+      });
+      expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+      });
+
+      // (c) Queue redelivery recovers and promotes needs_review and acks with 1 processor call total.
+      await origPut(recordKey, interruptedRaw);
+      const ack2 = vi.fn();
+      const retry2 = vi.fn();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      );
+      expect(ack2).toHaveBeenCalledTimes(1);
+      expect(retry2).not.toHaveBeenCalled();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        foreground_sha256: fgHash,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('promotes needs_review and rejects conflicting angle=original retry POST against a raced processing_interrupted marker', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(97);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_interrupted',
+        message: 'Processing failed; original photo retained.',
+      }),
+    );
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+
+    await expect(
+      claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: { useOriginalAngle: true },
+        phase: 'dispatching',
+      }),
+    ).rejects.toThrow('another_angle_already_processed');
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'needs_review',
+      dispatch_id: dispatchId,
+      foreground_sha256: fgHash,
+    });
+  });
+
+  it('fails closed with retryable 503 on transient R2 read error during processing_interrupted durable check without starting a second dispatch', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(96);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const resultPath = `${slotPrefix}/results/${dispatchId}-1.json`;
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_interrupted',
+        message: 'Processing failed; original photo retained.',
+      }),
+    );
+
+    const origGet = base.bucket.get!.bind(base.bucket);
+    base.bucket.get = async (k: string) => {
+      if (k === resultPath) throw new Error('r2_transient_read_error');
+      return origGet(k);
+    };
+
+    await expect(
+      claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      }),
+    ).rejects.toMatchObject({
+      reason: 'service_unavailable',
+      retryable: true,
+    });
+
+    await expect(readPortionState(base.bucket, slotPrefix, {})).rejects.toMatchObject({
+      reason: 'service_unavailable',
+      retryable: true,
+    });
+
+    // Marker must remain untouched (no new dispatching claim written).
+    base.bucket.get = origGet;
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+      dispatch_id: dispatchId,
+      execution_attempt: 1,
+    });
+  });
+
+  it('leaves non-interrupted failures retryable without promoting unrelated durable results', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(95);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        failureReason: 'processing_failed',
+        message: 'Processing failed; original photo retained.',
+      }),
+    );
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_failed',
+    });
+    const claimed = await claimPrivateDishPhoto({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      phase: 'dispatching',
+    });
+    expect(claimed.claimEtag).toBeTruthy();
+    expect(claimed.record).toMatchObject({ status: 'processing', phase: 'dispatching' });
+  });
+
+  it('carries prior interrupted identity across replacement dispatch so a late durable result never triggers a second processor call (same-angle and angle=original)', async () => {
+    for (const retryComposition of [{}, { useOriginalAngle: true }] as const) {
+      vi.useFakeTimers();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const queued: PortionQueueMessage[] = [];
+        const base = fixture({
+          APP_ENV: 'staging',
+          OWNER_WORKFLOW_ENABLED: 'true',
+          PORTION_QUEUE: {
+            send: async (message: PortionQueueMessage) => {
+              queued.push(message);
+            },
+          },
+        });
+        base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+        const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+        const recordKey = `${baseKey}/record.json`;
+        const worker = createWorker();
+        const ready = readyPayload();
+
+        const claimed1 = await claimPrivateDishPhoto({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: {},
+          phase: 'dispatching',
+        });
+        expect(claimed1.claimEtag).toBeTruthy();
+        expect(claimed1.dispatchId).toBeTruthy();
+        const durablePath1 = `${baseKey}/results/${claimed1.dispatchId}-1.json`;
+
+        const msg1: PortionQueueMessage = {
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          claimEtag: claimed1.claimEtag!,
+          dispatchId: claimed1.dispatchId,
+        };
+        queued.push(msg1);
+        await markPrivateDishPhotoQueued({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: {},
+          claimEtag: claimed1.claimEtag!,
+          progress: claimed1.record as PortionProgress,
+        });
+
+        let workerPausedBeforeDurableWrite!: () => void;
+        const workerAtDurableWrite = new Promise<void>((resolve) => {
+          workerPausedBeforeDurableWrite = resolve;
+        });
+        let releaseWorkerDurableWrite!: () => void;
+        const workerDurableWriteGate = new Promise<void>((resolve) => {
+          releaseWorkerDurableWrite = resolve;
+        });
+
+        let retryPausedBeforeClaimPut!: () => void;
+        const retryAtClaimPut = new Promise<void>((resolve) => {
+          retryPausedBeforeClaimPut = resolve;
+        });
+        let releaseRetryClaimPut!: () => void;
+        const retryClaimPutGate = new Promise<void>((resolve) => {
+          releaseRetryClaimPut = resolve;
+        });
+        let pauseNextDispatchingPut = false;
+
+        const origPut = base.bucket.put.bind(base.bucket);
+        base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+          if (k === durablePath1) {
+            workerPausedBeforeDurableWrite();
+            await workerDurableWriteGate;
+            return origPut(k, value as never, options as never);
+          }
+          if (k === recordKey && typeof value === 'string' && pauseNextDispatchingPut) {
+            const parsed = JSON.parse(value) as { status?: string; phase?: string };
+            if (parsed.status === 'processing' && parsed.phase === 'dispatching') {
+              pauseNextDispatchingPut = false;
+              retryPausedBeforeClaimPut();
+              await retryClaimPutGate;
+            }
+          }
+          return origPut(k, value as never, options as never);
+        };
+
+        const fetcher = vi.fn().mockResolvedValue(Response.json(ready));
+        vi.stubGlobal('fetch', fetcher);
+
+        const ack1 = vi.fn();
+        const retry1 = vi.fn();
+        const run1 = worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: msg1, ack: ack1, retry: retry1 }],
+          },
+          base.env,
+        );
+
+        // Step 1: Worker 1 stores layers and pauses right before durable result write.
+        await workerAtDurableWrite;
+        expect(fetcher).toHaveBeenCalledTimes(1);
+
+        // Step 2: GET expires submitted marker as processing_interrupted.
+        await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1_000);
+        expect(await readPortionState(base.bucket, baseKey, {})).toMatchObject({
+          status: 'failed',
+          failureReason: 'processing_interrupted',
+          dispatch_id: claimed1.dispatchId,
+          execution_attempt: 1,
+        });
+
+        // Step 3: Retry POST reads empty durable slot and pauses right before claiming replacement.
+        pauseNextDispatchingPut = true;
+        const retryClaimPromise = claimPrivateDishPhoto({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: retryComposition,
+          phase: 'dispatching',
+        });
+        await retryAtClaimPut;
+
+        // Step 4: Worker 1 persists durable needs_review (loses record.json CAS against interrupted marker).
+        releaseWorkerDurableWrite();
+        await run1;
+        expect(fetcher).toHaveBeenCalledTimes(1);
+
+        // Step 5: Retry POST replaces processing_interrupted with dispatching carrying prior_interrupted_*.
+        releaseRetryClaimPut();
+        const claimed2 = await retryClaimPromise;
+        expect(claimed2.claimEtag).toBeTruthy();
+        expect(claimed2.record).toMatchObject({
+          status: 'processing',
+          phase: 'dispatching',
+          prior_interrupted_dispatch_id: claimed1.dispatchId,
+          prior_interrupted_execution_attempt: 1,
+        });
+
+        await markPrivateDishPhotoQueued({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: retryComposition,
+          claimEtag: claimed2.claimEtag!,
+          progress: claimed2.record as PortionProgress,
+        });
+
+        // Queue consumer dequeues replacement message: must promote prior durable result and NEVER call processor again.
+        const msg2: PortionQueueMessage = {
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: retryComposition,
+          claimEtag: claimed2.claimEtag!,
+          dispatchId: claimed2.dispatchId,
+        };
+        const ack2 = vi.fn();
+        const retry2 = vi.fn();
+        await worker.queue(
+          {
+            queue: 'peekaplate-staging-portion-generation',
+            messages: [{ body: msg2, ack: ack2, retry: retry2 }],
+          },
+          base.env,
+        );
+
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(ack2).toHaveBeenCalledTimes(1);
+        expect(retry2).not.toHaveBeenCalled();
+        expect(await readPrivatePortion(base.bucket, baseKey)).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: claimed1.dispatchId,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        errorSpy.mockRestore();
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('recovers needs_review when two concurrent GETs race on an expired submitted marker and converts CAS-loss read errors to retryable 503', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchId = id(94);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const recordKey = `${slotPrefix}/record.json`;
+      const durablePath = `${slotPrefix}/results/${dispatchId}-1.json`;
+      const validPortion = readyPayload().portion;
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      const expiredSubmitted = JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: new Date(Date.now() - PENDING_PORTION_TTL_MS - 5_000).toISOString(),
+        execution_started_at: new Date(Date.now() - PENDING_PORTION_TTL_MS - 5_000).toISOString(),
+        submitted_at: new Date(Date.now() - PENDING_PORTION_TTL_MS - 5_000).toISOString(),
+        phase: 'submitted',
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+      });
+      await base.bucket.put(recordKey, expiredSubmitted);
+
+      const durableRecord = JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      });
+
+      let get1PausedBeforePut!: () => void;
+      const get1AtPut = new Promise<void>((resolve) => {
+        get1PausedBeforePut = resolve;
+      });
+      let releaseGet1Put!: () => void;
+      const get1PutGate = new Promise<void>((resolve) => {
+        releaseGet1Put = resolve;
+      });
+
+      let get2PausedBeforePut!: () => void;
+      const get2AtPut = new Promise<void>((resolve) => {
+        get2PausedBeforePut = resolve;
+      });
+      let releaseGet2Put!: () => void;
+      const get2PutGate = new Promise<void>((resolve) => {
+        releaseGet2Put = resolve;
+      });
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      let pauseInterrupted = true;
+      let pauseFirstNeedsReview = true;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey && typeof value === 'string') {
+          const parsed = JSON.parse(value) as { status?: string; failureReason?: string };
+          if (parsed.failureReason === 'processing_interrupted' && pauseInterrupted) {
+            pauseInterrupted = false;
+            get1PausedBeforePut();
+            await get1PutGate;
+          } else if (parsed.status === 'needs_review' && pauseFirstNeedsReview) {
+            pauseFirstNeedsReview = false;
+            get2PausedBeforePut();
+            await get2PutGate;
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      // GET #1 sees empty durable slot and pauses before writing processing_interrupted.
+      const get1Promise = readPortionState(base.bucket, slotPrefix, {});
+      await get1AtPut;
+
+      // Durable result now appears; GET #2 validates it and pauses before writing needs_review.
+      await origPut(durablePath, durableRecord);
+      const get2Promise = readPortionState(base.bucket, slotPrefix, {});
+      await get2AtPut;
+
+      // GET #1 wins the expiry CAS, rechecks the durable result that committed while its
+      // expiry write was in flight, and promotes/returns needs_review directly (not failed).
+      releaseGet1Put();
+      await expect(get1Promise).resolves.toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchId,
+        foreground_sha256: fgHash,
+      });
+
+      // GET #2 loses its first CAS against GET #1, reads the promoted needs_review winner, and returns needs_review.
+      releaseGet2Put();
+      await expect(get2Promise).resolves.toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchId,
+        foreground_sha256: fgHash,
+      });
+      expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchId,
+      });
+
+      // Also verify transient R2 read error on CAS-loss readPreviewSlot throws retryable 503.
+      await origPut(recordKey, expiredSubmitted);
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let recordGets = 0;
+      base.bucket.put = async () => null;
+      base.bucket.get = async (k: string) => {
+        if (k === recordKey) {
+          recordGets += 1;
+          if (recordGets === 2) throw new Error('r2_cas_loss_read_error');
+        }
+        return origGet(k);
+      };
+      await expect(readPortionState(base.bucket, slotPrefix, {})).rejects.toMatchObject({
+        reason: 'service_unavailable',
+        stage: 'storage',
+        retryable: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects durable results with mismatched execution_attempt, invalid execution_attempt, or non-UUID dispatch_id', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchId = id(93);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+
+    const writeInterrupted = (markerDispatchId?: string) =>
+      base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          ...(markerDispatchId ? { dispatch_id: markerDispatchId } : {}),
+          execution_attempt: 1,
+          accepted_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+
+    const makeDurable = (overrides: Record<string, unknown>) =>
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+        ...overrides,
+      });
+
+    // (1) Mismatched execution_attempt (2 vs 1)
+    await writeInterrupted(dispatchId);
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      makeDurable({ dispatch_id: dispatchId, execution_attempt: 2 }),
+    );
+    expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+
+    // (2) Invalid execution_attempt (0)
+    await writeInterrupted(dispatchId);
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchId}-1.json`,
+      makeDurable({ dispatch_id: dispatchId, execution_attempt: 0 }),
+    );
+    expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+
+    // (3) Non-UUID dispatch_id when progress has no dispatch_id
+    await writeInterrupted(undefined);
+    await base.bucket.put(
+      `${slotPrefix}/results/attempt-1.json`,
+      makeDurable({ dispatch_id: 'not-a-uuid', execution_attempt: 1 }),
+    );
+    expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+    });
+  });
+
+  it('acks conflicting-angle queue deliveries cleanly when recoverSubmittedResult promotes a durable result', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const dispatchId = id(92);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const validPortion = readyPayload().portion;
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: new Date().toISOString(),
+          execution_started_at: new Date().toISOString(),
+          submitted_at: new Date().toISOString(),
+          phase: 'submitted',
+          dispatch_id: dispatchId,
+          execution_attempt: 1,
+        }),
+      );
+      await base.bucket.put(
+        `${slotPrefix}/results/${dispatchId}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: dispatchId,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+
+      const worker = createWorker();
+      const ack = vi.fn();
+      const retry = vi.fn();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [
+            {
+              body: {
+                venueId: id(1),
+                draftId: id(2),
+                photoId: id(3),
+                sourceKey: base.sourceKey,
+                sourceHash,
+                sourceSize: base.sourceSize,
+                composition: { useOriginalAngle: true },
+                dispatchId,
+              },
+              ack,
+              retry,
+            },
+          ],
+        },
+        base.env,
+      );
+
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(retry).not.toHaveBeenCalled();
+      expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchId,
+        foreground_sha256: fgHash,
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('consumer failExpiredMarker recovers or preserves prior interrupted identity when an expired replacement is dequeued before GET', async () => {
+    const priorDispatchId = id(93);
+    const replacementDispatchId = id(94);
+    const expiredStartedAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const validPortion = readyPayload().portion;
+
+    // Subcase A: prior durable result already exists when expired replacement is dequeued.
+    {
+      const base = fixture();
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: expiredStartedAt,
+          phase: 'queued',
+          dispatch_id: replacementDispatchId,
+          prior_interrupted_dispatch_id: priorDispatchId,
+          prior_interrupted_execution_attempt: 1,
+        }),
+      );
+      await base.bucket.put(
+        `${slotPrefix}/results/${priorDispatchId}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const result = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: replacementDispatchId,
+        });
+        expect(result).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: priorDispatchId,
+          foreground_sha256: fgHash,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    // Subcase B: prior durable result lands after failExpiredMarker expires the replacement.
+    {
+      const base = fixture();
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: expiredStartedAt,
+          phase: 'queued',
+          dispatch_id: replacementDispatchId,
+          prior_interrupted_dispatch_id: priorDispatchId,
+          prior_interrupted_execution_attempt: 1,
+        }),
+      );
+      const result = await processPrivateDishPhoto({
+        env: base.env,
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceKey: base.sourceKey,
+        sourceHash,
+        sourceSize: base.sourceSize,
+        composition: {},
+        dispatchId: replacementDispatchId,
+      });
+      expect(result).toMatchObject({
+        status: 'failed',
+        failureReason: 'processing_interrupted',
+        dispatch_id: priorDispatchId,
+        execution_attempt: 1,
+      });
+
+      // Late durable result lands after expiry; GET recovers it.
+      await base.bucket.put(
+        `${slotPrefix}/results/${priorDispatchId}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+      expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: priorDispatchId,
+        foreground_sha256: fgHash,
+      });
+    }
+  });
+
+  it('producer dispatch expiry preserves prior interrupted identity and recovers durable results if already written', async () => {
+    const priorDispatchId = id(95);
+    const replacementDispatchId = id(96);
+    const expiredStartedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    const validPortion = readyPayload().portion;
+
+    // Subcase A: no durable result yet -> expired marker preserves prior interrupted identity.
+    {
+      const base = fixture();
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const progress = {
+        status: 'processing' as const,
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: expiredStartedAt,
+        phase: 'dispatching' as const,
+        dispatch_id: replacementDispatchId,
+        prior_interrupted_dispatch_id: priorDispatchId,
+        prior_interrupted_execution_attempt: 1,
+      };
+      const putResult = await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify(progress),
+      );
+      const claimEtag =
+        putResult && typeof putResult === 'object' && 'etag' in putResult
+          ? String(putResult.etag)
+          : '';
+
+      await expect(
+        markPrivateDishPhotoQueued({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: {},
+          claimEtag,
+          progress,
+        }),
+      ).rejects.toThrow('portion_dispatch_expired');
+
+      expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+        status: 'failed',
+        failureReason: 'processing_interrupted',
+        dispatch_id: priorDispatchId,
+        execution_attempt: 1,
+      });
+    }
+
+    // Subcase B: prior durable result already exists -> markPrivateDishPhotoQueued promotes and returns it.
+    {
+      const base = fixture();
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      const progress = {
+        status: 'processing' as const,
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: expiredStartedAt,
+        phase: 'dispatching' as const,
+        dispatch_id: replacementDispatchId,
+        prior_interrupted_dispatch_id: priorDispatchId,
+        prior_interrupted_execution_attempt: 1,
+      };
+      const putResult = await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify(progress),
+      );
+      const claimEtag =
+        putResult && typeof putResult === 'object' && 'etag' in putResult
+          ? String(putResult.etag)
+          : '';
+      await base.bucket.put(
+        `${slotPrefix}/results/${priorDispatchId}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+
+      const result = await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag,
+        progress,
+      });
+      expect(result).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: priorDispatchId,
+        foreground_sha256: fgHash,
+      });
+    }
+  });
+
+  it('replacement expiry does not inherit replacement dispatch_id when prior interrupted attempt had no dispatch_id', async () => {
+    const base = fixture();
+    const replacementDispatchId = id(97);
+    const expiredStartedAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: expiredStartedAt,
+        phase: 'queued',
+        dispatch_id: replacementDispatchId,
+        prior_interrupted_execution_attempt: 1,
+      }),
+    );
+
+    const expired = await readPortionState(base.bucket, slotPrefix, {});
+    expect(expired).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+      execution_attempt: 1,
+    });
+    expect(expired?.dispatch_id).toBeUndefined();
+
+    // Durable result for the prior attempt (without dispatch_id) lives at results/attempt-1.json.
+    await base.bucket.put(
+      `${slotPrefix}/results/attempt-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        execution_attempt: 1,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+      status: 'needs_review',
+      foreground_sha256: fgHash,
+    });
+  });
+
+  it('persists attempt-scoped immutable assets and durable result when GET expires submitted before any layer write', async () => {
+    vi.useFakeTimers();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const queued: PortionQueueMessage[] = [];
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+        PORTION_QUEUE: {
+          send: async (message: PortionQueueMessage) => {
+            queued.push(message);
+          },
+        },
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const baseKey = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const ready = readyPayload();
+      const bgLayerName = portionLayerName(ready.portion, 0);
+      const fgLayerName = portionLayerName(ready.portion, 1);
+
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      expect(claimed.claimEtag).toBeTruthy();
+      expect(claimed.dispatchId).toBeTruthy();
+      const attemptPrefix = `attempts/${claimed.dispatchId}-1`;
+
+      const msg: PortionQueueMessage = {
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceKey: base.sourceKey,
+        sourceHash,
+        sourceSize: base.sourceSize,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        dispatchId: claimed.dispatchId,
+      };
+      await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+
+      let processorEntered!: () => void;
+      const processorEnteredPromise = new Promise<void>((resolve) => {
+        processorEntered = resolve;
+      });
+      let releaseProcessor!: () => void;
+      const processorGate = new Promise<void>((resolve) => {
+        releaseProcessor = resolve;
+      });
+      const fetcher = vi.fn(async () => {
+        processorEntered();
+        await processorGate;
+        return Response.json(ready);
+      });
+      vi.stubGlobal('fetch', fetcher);
+
+      const worker = createWorker();
+      const ack = vi.fn();
+      const retry = vi.fn();
+      const workerPromise = worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: msg, ack, retry }],
+        },
+        base.env,
+      );
+
+      // Pause inside processor BEFORE any layer or durable result write has happened.
+      await processorEnteredPromise;
+      expect(await base.bucket.get!(`${baseKey}/${attemptPrefix}/${bgLayerName}`)).toBeNull();
+      expect(await base.bucket.get!(`${baseKey}/${attemptPrefix}/${fgLayerName}`)).toBeNull();
+
+      // GET expires the submitted marker BEFORE any layer write.
+      await vi.advanceTimersByTimeAsync(PENDING_PORTION_TTL_MS + 1_000);
+      expect(await readPortionState(base.bucket, baseKey, {})).toMatchObject({
+        status: 'failed',
+        failureReason: 'processing_interrupted',
+        dispatch_id: claimed.dispatchId,
+        execution_attempt: 1,
+      });
+
+      // Release processor: worker still persists attempt-scoped immutable layers and durable result.
+      releaseProcessor();
+      await workerPromise;
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(await base.bucket.get!(`${baseKey}/${attemptPrefix}/${bgLayerName}`)).not.toBeNull();
+      expect(await base.bucket.get!(`${baseKey}/${attemptPrefix}/${fgLayerName}`)).not.toBeNull();
+      expect(await base.bucket.get!(`${baseKey}/${bgLayerName}`)).toBeNull();
+      expect(await base.bucket.get!(`${baseKey}/${fgLayerName}`)).toBeNull();
+
+      // Subsequent GET recovers and promotes needs_review with attempt-scoped asset_prefix.
+      const recovered = await readPortionState(base.bucket, baseKey, {});
+      expect(recovered).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: claimed.dispatchId,
+        execution_attempt: 1,
+        asset_prefix: attemptPrefix,
+        foreground_sha256: fgHash,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      // Preview image, surface, approval, and export all read the attempt-scoped assets cleanly.
+      const readyRecord = recovered as PrivatePreview;
+      const imageBytes = await privatePreviewImage(base.bucket, baseKey, readyRecord);
+      expect(imageBytes).not.toBeNull();
+      expect(new TextDecoder().decode(imageBytes!)).toContain(
+        Buffer.from(fgBytes).toString('base64'),
+      );
+      const surface = await privatePreviewSurface(base.bucket, baseKey, readyRecord);
+      expect(surface?.layers).toHaveLength(2);
+      await approvePrivatePortion(
+        base.bucket,
+        baseKey,
+        id(4),
+        surface!.reviewToken,
+        surface!.reviewToken,
+      );
+      const exported = await exportApprovedPrivatePortion(base.bucket, baseKey);
+      expect(exported.layers.map((layer) => layer.name)).toEqual([bgLayerName, fgLayerName]);
+
+      // Reject path-traversal or cross-attempt asset_prefix values.
+      await base.bucket.put(
+        `${baseKey}/record.json`,
+        JSON.stringify({ ...readyRecord, asset_prefix: '../escape' }),
+      );
+      await expect(readPrivatePortion(base.bucket, baseKey)).rejects.toThrow('invalid_record');
+      await base.bucket.put(
+        `${baseKey}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: claimed.dispatchId,
+          execution_attempt: 1,
+          failureReason: 'processing_interrupted',
+        }),
+      );
+      await base.bucket.put(
+        `${baseKey}/results/${claimed.dispatchId}-1.json`,
+        JSON.stringify({ ...readyRecord, asset_prefix: `attempts/${id(88)}-1` }),
+      );
+      expect(await readPortionState(base.bucket, baseKey, {})).toMatchObject({
+        status: 'failed',
+        failureReason: 'processing_interrupted',
+      });
+    } finally {
+      errorSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves prior interrupted attempt pointer on failed replacement source read and recovers old durable result landing during or after the read', async () => {
+    const validPortion = readyPayload().portion;
+    const bgLayerName = portionLayerName(validPortion, 0);
+    const fgLayerName = portionLayerName(validPortion, 1);
+
+    // Subcase A: old durable result lands DURING the replacement's failed source read -> recovered immediately.
+    {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const priorDispatchId = id(71);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const priorAttemptPrefix = `attempts/${priorDispatchId}-1`;
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          accepted_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      expect(claimed.claimEtag).toBeTruthy();
+      await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+
+      const origGet = base.bucket.get!.bind(base.bucket);
+      const origPut = base.bucket.put.bind(base.bucket);
+      base.bucket.get = async (k: string) => {
+        if (k === base.sourceKey) {
+          // Old worker's attempt-scoped assets and durable result land while source read fails.
+          await origPut(
+            `${slotPrefix}/${priorAttemptPrefix}/${bgLayerName}`,
+            bgBytes.buffer as ArrayBuffer,
+          );
+          await origPut(
+            `${slotPrefix}/${priorAttemptPrefix}/${fgLayerName}`,
+            fgBytes.buffer as ArrayBuffer,
+          );
+          await origPut(
+            `${slotPrefix}/results/${priorDispatchId}-1.json`,
+            JSON.stringify({
+              status: 'needs_review',
+              photo_sha256: sourceHash,
+              dish_id: id(2),
+              draft_revision_id: id(3),
+              dispatch_id: priorDispatchId,
+              execution_attempt: 1,
+              asset_prefix: priorAttemptPrefix,
+              updated_at: new Date().toISOString(),
+              foreground_sha256: fgHash,
+              foreground_size: fgBytes.byteLength,
+              portion: validPortion,
+            }),
+          );
+          return null;
+        }
+        return origGet(k);
+      };
+
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const result = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: claimed.dispatchId,
+        });
+        expect(result).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: priorDispatchId,
+          asset_prefix: priorAttemptPrefix,
+          foreground_sha256: fgHash,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: priorDispatchId,
+          asset_prefix: priorAttemptPrefix,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    // Subcase B: old durable result lands AFTER failed replacement source read persists failed -> subsequent GET recovers it.
+    {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const priorDispatchId = id(72);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const priorAttemptPrefix = `attempts/${priorDispatchId}-1`;
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          accepted_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      expect(claimed.claimEtag).toBeTruthy();
+      await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+
+      // Remove source so replacement fails in the source stage before old durable result exists.
+      await base.bucket.delete!(base.sourceKey);
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        await expect(
+          processPrivateDishPhoto({
+            env: base.env,
+            bucket: base.bucket,
+            venueId: id(1),
+            draftId: id(2),
+            photoId: id(3),
+            sourceKey: base.sourceKey,
+            sourceHash,
+            sourceSize: base.sourceSize,
+            composition: {},
+            dispatchId: claimed.dispatchId,
+          }),
+        ).rejects.toThrow('source_unavailable');
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      // Persisted failed record preserves prior_interrupted_* pointer.
+      expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+        status: 'failed',
+        failureReason: 'processing_failed',
+        dispatch_id: claimed.dispatchId,
+        prior_interrupted_dispatch_id: priorDispatchId,
+        prior_interrupted_execution_attempt: 1,
+      });
+
+      // Old attempt's assets and durable result now land; subsequent GET recovers and promotes needs_review.
+      await base.bucket.put(
+        `${slotPrefix}/${priorAttemptPrefix}/${bgLayerName}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${priorAttemptPrefix}/${fgLayerName}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/results/${priorDispatchId}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          asset_prefix: priorAttemptPrefix,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+
+      const recovered = await readPortionState(base.bucket, slotPrefix, {});
+      expect(recovered).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: priorDispatchId,
+        asset_prefix: priorAttemptPrefix,
+        foreground_sha256: fgHash,
+      });
+      const readyRecord = recovered as PrivatePreview;
+      expect(await privatePreviewImage(base.bucket, slotPrefix, readyRecord)).not.toBeNull();
+      expect(await privatePreviewSurface(base.bucket, slotPrefix, readyRecord)).not.toBeNull();
+    }
+  });
+
+  it('rejects cross-attempt asset_prefix on record.json in readPreviewSlot and malformed prior_interrupted fields in readDurableValidatedResult', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchA = id(61);
+    const dispatchB = id(62);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    const bgLayerName = portionLayerName(validPortion, 0);
+    const fgLayerName = portionLayerName(validPortion, 1);
+
+    // (1) Legacy record without asset_prefix remains valid.
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'needs_review',
+      dispatch_id: dispatchA,
+    });
+
+    // (2) Cross-attempt asset_prefix on record.json (syntactically valid prefix for another attempt) is rejected.
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        asset_prefix: `attempts/${dispatchB}-1`,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+    await expect(readPrivatePortion(base.bucket, slotPrefix)).rejects.toThrow('invalid_record');
+
+    // (3) asset_prefix present without execution_attempt is rejected.
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        asset_prefix: `attempts/${dispatchA}-1`,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+    await expect(readPrivatePortion(base.bucket, slotPrefix)).rejects.toThrow('invalid_record');
+
+    // (4) Exact matching asset_prefix is accepted.
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        asset_prefix: `attempts/${dispatchA}-1`,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+    expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+      status: 'needs_review',
+      asset_prefix: `attempts/${dispatchA}-1`,
+    });
+
+    // (5) Durable result with malformed prior_interrupted_dispatch_id or prior_interrupted_execution_attempt is rejected.
+    await base.bucket.put(
+      `${slotPrefix}/attempts/${dispatchA}-1/${bgLayerName}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/attempts/${dispatchA}-1/${fgLayerName}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'failed',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        failureReason: 'processing_interrupted',
+      }),
+    );
+    for (const badFields of [
+      { prior_interrupted_dispatch_id: 'not-a-uuid' },
+      { prior_interrupted_execution_attempt: 0 },
+      { prior_interrupted_execution_attempt: 1.5 },
+    ]) {
+      await base.bucket.put(
+        `${slotPrefix}/results/${dispatchA}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: dispatchA,
+          execution_attempt: 1,
+          asset_prefix: `attempts/${dispatchA}-1`,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+          ...badFields,
+        }),
+      );
+      expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+        status: 'failed',
+        failureReason: 'processing_interrupted',
+      });
+    }
+  });
+
+  it('re-enters recovery when a competing GET loses expiry CAS and reads failed before the winner promotes, and returns null if deleted', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchId = id(63);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const recordKey = `${slotPrefix}/record.json`;
+      const attemptPrefix = `attempts/${dispatchId}-1`;
+      const durablePath = `${slotPrefix}/results/${dispatchId}-1.json`;
+      const validPortion = readyPayload().portion;
+      await base.bucket.put(
+        `${slotPrefix}/${attemptPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${attemptPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      const expiredSubmitted = JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: new Date(Date.now() - PENDING_PORTION_TTL_MS - 5_000).toISOString(),
+        execution_started_at: new Date(Date.now() - PENDING_PORTION_TTL_MS - 5_000).toISOString(),
+        submitted_at: new Date(Date.now() - PENDING_PORTION_TTL_MS - 5_000).toISOString(),
+        phase: 'submitted',
+        dispatch_id: dispatchId,
+        execution_attempt: 1,
+      });
+      await base.bucket.put(recordKey, expiredSubmitted);
+
+      let get1AtExpiryPut!: () => void;
+      const get1AtExpiryPutPromise = new Promise<void>((resolve) => {
+        get1AtExpiryPut = resolve;
+      });
+      let releaseGet1ExpiryPut!: () => void;
+      const get1ExpiryPutGate = new Promise<void>((resolve) => {
+        releaseGet1ExpiryPut = resolve;
+      });
+
+      let get2AtExpiryPut!: () => void;
+      const get2AtExpiryPutPromise = new Promise<void>((resolve) => {
+        get2AtExpiryPut = resolve;
+      });
+      let releaseGet2ExpiryPut!: () => void;
+      const get2ExpiryPutGate = new Promise<void>((resolve) => {
+        releaseGet2ExpiryPut = resolve;
+      });
+
+      let get1AtPromotePut!: () => void;
+      const get1AtPromotePutPromise = new Promise<void>((resolve) => {
+        get1AtPromotePut = resolve;
+      });
+      let releaseGet1PromotePut!: () => void;
+      const get1PromotePutGate = new Promise<void>((resolve) => {
+        releaseGet1PromotePut = resolve;
+      });
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      let expiryPutCount = 0;
+      let pausedPromoteOnce = false;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey && typeof value === 'string') {
+          const parsed = JSON.parse(value) as { status?: string; failureReason?: string };
+          if (parsed.failureReason === 'processing_interrupted') {
+            expiryPutCount += 1;
+            if (expiryPutCount === 1) {
+              get1AtExpiryPut();
+              await get1ExpiryPutGate;
+            } else if (expiryPutCount === 2) {
+              get2AtExpiryPut();
+              await get2ExpiryPutGate;
+            }
+          } else if (parsed.status === 'needs_review' && !pausedPromoteOnce) {
+            pausedPromoteOnce = true;
+            get1AtPromotePut();
+            await get1PromotePutGate;
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      // Both GET #1 and GET #2 read expired submitted, miss durable result, and pause before writing failed.
+      const get1Promise = readPortionState(base.bucket, slotPrefix, {});
+      await get1AtExpiryPutPromise;
+      const get2Promise = readPortionState(base.bucket, slotPrefix, {});
+      await get2AtExpiryPutPromise;
+
+      // Durable result commits now.
+      await origPut(
+        durablePath,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: dispatchId,
+          execution_attempt: 1,
+          asset_prefix: attemptPrefix,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+
+      // GET #1 wins expiry CAS (writes failed) and pauses right before promoting needs_review.
+      releaseGet1ExpiryPut();
+      await get1AtPromotePutPromise;
+
+      // GET #2 loses expiry CAS, reads failed BEFORE GET #1 promotes, re-enters recovery, and returns needs_review!
+      releaseGet2ExpiryPut();
+      await expect(get2Promise).resolves.toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchId,
+        asset_prefix: attemptPrefix,
+        foreground_sha256: fgHash,
+      });
+
+      // Release GET #1 -> also resolves to needs_review cleanly.
+      releaseGet1PromotePut();
+      await expect(get1Promise).resolves.toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchId,
+        asset_prefix: attemptPrefix,
+        foreground_sha256: fgHash,
+      });
+
+      // Concurrent deletion on expiry CAS loss returns null (not an unpersisted failed record).
+      base.bucket.put = origPut;
+      await origPut(recordKey, expiredSubmitted);
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey) {
+          await base.bucket.delete!(recordKey);
+          return null;
+        }
+        return origPut(k, value as never, options as never);
+      };
+      expect(await readPortionState(base.bucket, slotPrefix, {})).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves and recovers priorInterruptedRef when processor returns HTTP 200 fallback_retained / portion: null', async () => {
+    const validPortion = readyPayload().portion;
+    const bgLayerName = portionLayerName(validPortion, 0);
+    const fgLayerName = portionLayerName(validPortion, 1);
+
+    const setupReplacement = async (priorDispatchId: string) => {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const priorAttemptPrefix = `attempts/${priorDispatchId}-1`;
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          accepted_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+      const writePriorDurable = async (putFn: typeof base.bucket.put) => {
+        await putFn(
+          `${slotPrefix}/${priorAttemptPrefix}/${bgLayerName}`,
+          bgBytes.buffer as ArrayBuffer,
+        );
+        await putFn(
+          `${slotPrefix}/${priorAttemptPrefix}/${fgLayerName}`,
+          fgBytes.buffer as ArrayBuffer,
+        );
+        await putFn(
+          `${slotPrefix}/results/${priorDispatchId}-1.json`,
+          JSON.stringify({
+            status: 'needs_review',
+            photo_sha256: sourceHash,
+            dish_id: id(2),
+            draft_revision_id: id(3),
+            dispatch_id: priorDispatchId,
+            execution_attempt: 1,
+            asset_prefix: priorAttemptPrefix,
+            updated_at: new Date().toISOString(),
+            foreground_sha256: fgHash,
+            foreground_size: fgBytes.byteLength,
+            portion: validPortion,
+          }),
+        );
+      };
+      return { base, slotPrefix, priorAttemptPrefix, claimed, writePriorDurable };
+    };
+
+    // Subcase A: prior durable result lands DURING HTTP 200 fallback_retained -> recovered before writing failed.
+    {
+      const priorDispatchId = id(64);
+      const { base, slotPrefix, priorAttemptPrefix, claimed, writePriorDurable } =
+        await setupReplacement(priorDispatchId);
+      const origPut = base.bucket.put.bind(base.bucket);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          await writePriorDurable(origPut);
+          return Response.json({
+            status: 'fallback_retained',
+            portion: null,
+            publication_eligible: false,
+            reason: 'cutout_unavailable',
+          });
+        }),
+      );
+      try {
+        const result = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: claimed.dispatchId,
+        });
+        expect(result).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: priorDispatchId,
+          asset_prefix: priorAttemptPrefix,
+          foreground_sha256: fgHash,
+        });
+        expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: priorDispatchId,
+          asset_prefix: priorAttemptPrefix,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    // Subcase B: prior durable result lands BETWEEN pre-write check and finish(failed) -> post-write recovery promotes immediately.
+    {
+      const priorDispatchId = id(65);
+      const { base, slotPrefix, priorAttemptPrefix, claimed, writePriorDurable } =
+        await setupReplacement(priorDispatchId);
+      const origPut = base.bucket.put.bind(base.bucket);
+      let injectedDuringFailedPut = false;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        const res = await origPut(k, value as never, options as never);
+        if (
+          !injectedDuringFailedPut &&
+          k === `${slotPrefix}/record.json` &&
+          typeof value === 'string'
+        ) {
+          const parsed = JSON.parse(value) as { status?: string };
+          if (parsed.status === 'failed') {
+            injectedDuringFailedPut = true;
+            await writePriorDurable(origPut);
+          }
+        }
+        return res;
+      };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({
+            status: 'fallback_retained',
+            portion: null,
+            publication_eligible: false,
+            reason: 'cutout_unavailable',
+          }),
+        ),
+      );
+      try {
+        const result = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: claimed.dispatchId,
+        });
+        expect(injectedDuringFailedPut).toBe(true);
+        expect(result).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: priorDispatchId,
+          asset_prefix: priorAttemptPrefix,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    // Subcase C: prior durable result lands AFTER HTTP 200 fallback_retained persists failed -> pointer preserved & GET recovers.
+    {
+      const priorDispatchId = id(66);
+      const { base, slotPrefix, priorAttemptPrefix, claimed, writePriorDurable } =
+        await setupReplacement(priorDispatchId);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({
+            status: 'fallback_retained',
+            portion: null,
+            publication_eligible: false,
+            reason: 'cutout_unavailable',
+          }),
+        ),
+      );
+      try {
+        const result = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: claimed.dispatchId,
+        });
+        expect(result).toMatchObject({
+          status: 'failed',
+          dispatch_id: claimed.dispatchId,
+          prior_interrupted_dispatch_id: priorDispatchId,
+          prior_interrupted_execution_attempt: 1,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      await writePriorDurable(base.bucket.put.bind(base.bucket));
+      expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: priorDispatchId,
+        asset_prefix: priorAttemptPrefix,
+        foreground_sha256: fgHash,
+      });
+    }
+  });
+
+  it('retains both replacement and prior identities when a submitted replacement expires and recovers prior durable result on GET', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchA = id(67);
+    const dispatchB = id(68);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const attemptPrefixA = `attempts/${dispatchA}-1`;
+    const validPortion = readyPayload().portion;
+    const expiredAt = new Date(Date.now() - PENDING_PORTION_TTL_MS - 5_000).toISOString();
+
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: expiredAt,
+        execution_started_at: expiredAt,
+        submitted_at: expiredAt,
+        phase: 'submitted',
+        dispatch_id: dispatchB,
+        execution_attempt: 1,
+        prior_interrupted_dispatch_id: dispatchA,
+        prior_interrupted_execution_attempt: 1,
+      }),
+    );
+
+    // Replacement B expires before either A or B's durable result arrives.
+    const expired = await readPortionState(base.bucket, slotPrefix, {});
+    expect(expired).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+      dispatch_id: dispatchB,
+      execution_attempt: 1,
+      prior_interrupted_dispatch_id: dispatchA,
+      prior_interrupted_execution_attempt: 1,
+    });
+
+    // Now attempt A's attempt-scoped assets and durable result arrive -> GET recovers A's needs_review!
+    await base.bucket.put(
+      `${slotPrefix}/${attemptPrefixA}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${attemptPrefixA}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchA}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        asset_prefix: attemptPrefixA,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    const recovered = await readPortionState(base.bucket, slotPrefix, {});
+    expect(recovered).toMatchObject({
+      status: 'needs_review',
+      dispatch_id: dispatchA,
+      execution_attempt: 1,
+      asset_prefix: attemptPrefixA,
+      foreground_sha256: fgHash,
+    });
+  });
+
+  it('retries transient bucket.get after queued layer put-ack-loss and keeps record.json submitted on persistent read failure', async () => {
+    const ready = readyPayload();
+    const bgLayerName = portionLayerName(ready.portion, 0);
+
+    // Subcase A: persistent transient bucket.get failure -> keeps record.json submitted and throws retryable needs_review_write_failed.
+    {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+
+      const layerPath = `${slotPrefix}/attempts/${claimed.dispatchId}-1/${bgLayerName}`;
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let layerPutAttempts = 0;
+      let layerGetAttempts = 0;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === layerPath) {
+          layerPutAttempts += 1;
+          if (layerPutAttempts === 1) {
+            // Simulate put-ack-loss: object is written to R2, then ack throws.
+            await origPut(k, value as never, options as never);
+            throw new Error('r2_put_ack_lost');
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+      base.bucket.get = async (k: string) => {
+        if (k === layerPath) {
+          layerGetAttempts += 1;
+          throw new Error('r2_transient_get_failure');
+        }
+        return origGet(k);
+      };
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json(ready)),
+      );
+      try {
+        await expect(
+          processPrivateDishPhoto({
+            env: base.env,
+            bucket: base.bucket,
+            venueId: id(1),
+            draftId: id(2),
+            photoId: id(3),
+            sourceKey: base.sourceKey,
+            sourceHash,
+            sourceSize: base.sourceSize,
+            composition: {},
+            dispatchId: claimed.dispatchId,
+          }),
+        ).rejects.toMatchObject({
+          message: 'needs_review_write_failed',
+          reason: 'service_unavailable',
+          stage: 'storage',
+          retryable: true,
+        });
+        expect(layerPutAttempts).toBe(2);
+        expect(layerGetAttempts).toBe(3);
+
+        // record.json MUST remain processing / submitted (not overwritten with failed).
+        base.bucket.get = origGet;
+        expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+          status: 'processing',
+          phase: 'submitted',
+          dispatch_id: claimed.dispatchId,
+          execution_attempt: 1,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    // Subcase B: transient bucket.get fails once then succeeds on retry -> completes needs_review cleanly.
+    {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+
+      const layerPath = `${slotPrefix}/attempts/${claimed.dispatchId}-1/${bgLayerName}`;
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let layerPutAttempts = 0;
+      let layerGetAttempts = 0;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === layerPath) {
+          layerPutAttempts += 1;
+          if (layerPutAttempts === 1) {
+            await origPut(k, value as never, options as never);
+            throw new Error('r2_put_ack_lost');
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+      base.bucket.get = async (k: string) => {
+        if (k === layerPath) {
+          layerGetAttempts += 1;
+          if (layerGetAttempts === 1) {
+            throw new Error('r2_transient_get_failure');
+          }
+        }
+        return origGet(k);
+      };
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json(ready)),
+      );
+      try {
+        const result = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: claimed.dispatchId,
+        });
+        expect(layerGetAttempts).toBe(2);
+        expect(result).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: claimed.dispatchId,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it('preserves both interrupted identities A and B through claim C so A completing after C claims recovers without a processor call', async () => {
+    const base = fixture({
+      APP_ENV: 'staging',
+      OWNER_WORKFLOW_ENABLED: 'true',
+    });
+    const dispatchA = id(98);
+    const dispatchB = id(99);
+    const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+    const validPortion = readyPayload().portion;
+    const attemptPrefixA = `attempts/${dispatchA}-1`;
+
+    // Replacement B reached submitted while carrying prior interrupted attempt A, then expired before either durable result landed.
+    const expiredStartedAt = new Date(Date.now() - PENDING_PORTION_TTL_MS - 10_000).toISOString();
+    await base.bucket.put(
+      `${slotPrefix}/record.json`,
+      JSON.stringify({
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: expiredStartedAt,
+        execution_started_at: expiredStartedAt,
+        submitted_at: expiredStartedAt,
+        phase: 'submitted',
+        dispatch_id: dispatchB,
+        execution_attempt: 1,
+        prior_interrupted_dispatch_id: dispatchA,
+        prior_interrupted_execution_attempt: 1,
+      }),
+    );
+
+    // GET expires B -> marker retains both B and A.
+    const expiredB = await readPortionState(base.bucket, slotPrefix, {});
+    expect(expiredB).toMatchObject({
+      status: 'failed',
+      failureReason: 'processing_interrupted',
+      dispatch_id: dispatchB,
+      execution_attempt: 1,
+      prior_interrupted_dispatch_id: dispatchA,
+      prior_interrupted_execution_attempt: 1,
+    });
+
+    // Claim C starts a new replacement dispatch -> must preserve BOTH B and A in prior_interrupted_attempts.
+    const claimedC = await claimPrivateDishPhoto({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      phase: 'dispatching',
+    });
+    expect(claimedC.claimEtag).toBeTruthy();
+    expect(claimedC.dispatchId).toBeTruthy();
+    expect(claimedC.record).toMatchObject({
+      status: 'processing',
+      phase: 'dispatching',
+      prior_interrupted_dispatch_id: dispatchB,
+      prior_interrupted_execution_attempt: 1,
+      prior_interrupted_attempts: [
+        { dispatch_id: dispatchB, execution_attempt: 1 },
+        { dispatch_id: dispatchA, execution_attempt: 1 },
+      ],
+    });
+    await markPrivateDishPhotoQueued({
+      bucket: base.bucket,
+      venueId: id(1),
+      draftId: id(2),
+      photoId: id(3),
+      sourceHash,
+      composition: {},
+      claimEtag: claimedC.claimEtag!,
+      progress: claimedC.record as PortionProgress,
+    });
+
+    // Now original attempt A completes and persists its attempt-scoped assets + durable result AFTER C claimed.
+    await base.bucket.put(
+      `${slotPrefix}/${attemptPrefixA}/${portionLayerName(validPortion, 0)}`,
+      bgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/${attemptPrefixA}/${portionLayerName(validPortion, 1)}`,
+      fgBytes.buffer as ArrayBuffer,
+    );
+    await base.bucket.put(
+      `${slotPrefix}/results/${dispatchA}-1.json`,
+      JSON.stringify({
+        status: 'needs_review',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        asset_prefix: attemptPrefixA,
+        updated_at: new Date().toISOString(),
+        foreground_sha256: fgHash,
+        foreground_size: fgBytes.byteLength,
+        portion: validPortion,
+      }),
+    );
+
+    // Consumer dequeues C -> recovers A's durable result without invoking the processor.
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      const recovered = await processPrivateDishPhoto({
+        env: base.env,
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceKey: base.sourceKey,
+        sourceHash,
+        sourceSize: base.sourceSize,
+        composition: {},
+        dispatchId: claimedC.dispatchId,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(recovered).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchA,
+        asset_prefix: attemptPrefixA,
+        foreground_sha256: fgHash,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('retries post-submitted prior-result lookup in place, rolls back to reclaimable queued state on persistent failure, and runs processor exactly once across redelivery', async () => {
+    const ready = readyPayload();
+    const setupPriorInterruptedReplacement = async (priorDispatchId: string) => {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        phase: 'dispatching',
+      });
+      await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+      return { base, slotPrefix, claimed };
+    };
+
+    // Subcase A: transient pre-submit prior-result read fails twice, succeeds on 3rd in-place retry -> processor runs once without redelivery.
+    {
+      const priorDispatchId = id(101);
+      const { base, slotPrefix, claimed } = await setupPriorInterruptedReplacement(priorDispatchId);
+      const priorResultPath = `${slotPrefix}/results/${priorDispatchId}-1.json`;
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let sourceRead = false;
+      let preSubmitReads = 0;
+      base.bucket.get = async (k: string) => {
+        if (k === base.sourceKey) sourceRead = true;
+        if (k === priorResultPath && sourceRead) {
+          preSubmitReads += 1;
+          if (preSubmitReads <= 2) {
+            throw new Error('r2_transient_prior_read');
+          }
+        }
+        return origGet(k);
+      };
+      const fetchSpy = vi.fn(async () => Response.json(ready));
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const result = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: claimed.dispatchId,
+        });
+        expect(preSubmitReads).toBe(3);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(result).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: claimed.dispatchId,
+          execution_attempt: 1,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    // Subcase B: all 3 in-place pre-submit lookups fail -> never writes submitted, rolls back to reclaimable queued state before redelivery; redelivery runs processor exactly once.
+    {
+      const priorDispatchId = id(102);
+      const { base, slotPrefix, claimed } = await setupPriorInterruptedReplacement(priorDispatchId);
+      const priorResultPath = `${slotPrefix}/results/${priorDispatchId}-1.json`;
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let submittedWritten = false;
+      let sourceRead = false;
+      let preSubmitReads = 0;
+      let injectTransientError = true;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === `${slotPrefix}/record.json` && typeof value === 'string') {
+          const parsed = JSON.parse(value) as { phase?: string };
+          if (parsed.phase === 'submitted' && injectTransientError) submittedWritten = true;
+        }
+        return origPut(k, value as never, options as never);
+      };
+      base.bucket.get = async (k: string) => {
+        if (k === base.sourceKey) sourceRead = true;
+        if (k === priorResultPath && sourceRead && injectTransientError) {
+          preSubmitReads += 1;
+          throw new Error('r2_transient_prior_read');
+        }
+        return origGet(k);
+      };
+      const fetchSpy = vi.fn(async () => Response.json(ready));
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        // First delivery exhausts all 3 in-place pre-submit lookup retries, never writes submitted, rolls back to queued, and requests retry without invoking processor.
+        await expect(
+          processPrivateDishPhoto({
+            env: base.env,
+            bucket: base.bucket,
+            venueId: id(1),
+            draftId: id(2),
+            photoId: id(3),
+            sourceKey: base.sourceKey,
+            sourceHash,
+            sourceSize: base.sourceSize,
+            composition: {},
+            dispatchId: claimed.dispatchId,
+          }),
+        ).rejects.toMatchObject({
+          message: 'prior_result_recovery_failed',
+          reason: 'service_unavailable',
+          stage: 'storage',
+          retryable: true,
+        });
+        expect(submittedWritten).toBe(false);
+        expect(preSubmitReads).toBe(3);
+        expect(fetchSpy).not.toHaveBeenCalled();
+
+        // record.json must be rolled back to a reclaimable queued state with submitted_at/execution_started_at cleared.
+        const rolledBack = await readPortionState(base.bucket, slotPrefix, {});
+        expect(rolledBack).toMatchObject({
+          status: 'processing',
+          phase: 'queued',
+          dispatch_id: claimed.dispatchId,
+          execution_attempt: 1,
+          prior_interrupted_dispatch_id: priorDispatchId,
+          prior_interrupted_execution_attempt: 1,
+        });
+        expect((rolledBack as PortionProgress).submitted_at).toBeUndefined();
+        expect((rolledBack as PortionProgress).execution_started_at).toBeUndefined();
+
+        // Immediate redelivery (without waiting out the execution lease) reclaims and runs processor exactly once.
+        injectTransientError = false;
+        const redelivered = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: claimed.dispatchId,
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(redelivered).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: claimed.dispatchId,
+          execution_attempt: 2,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it('markPrivateDishPhotoQueued recognizes a ready winner promoted from a carried prior attempt and still enforces composition validation', async () => {
+    const validPortion = readyPayload().portion;
+    const setupCarriedDispatch = async (
+      priorDispatchId: string,
+      composition: Record<string, unknown> = {},
+    ) => {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const slotPrefix = previewKey(
+        id(1),
+        id(2),
+        id(3),
+        sourceHash,
+        composition,
+        composition.requireGeneratedAngle ? 3 : 2,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+      const claimed = await claimPrivateDishPhoto({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition,
+        phase: 'dispatching',
+      });
+      return { base, slotPrefix, claimed };
+    };
+
+    // Subcase A: consumer promotes carried prior attempt's needs_review before producer acks enqueue -> returns ready preview.
+    {
+      const priorDispatchId = id(103);
+      const { base, slotPrefix, claimed } = await setupCarriedDispatch(priorDispatchId, {});
+      const priorAttemptPrefix = `attempts/${priorDispatchId}-1`;
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          asset_prefix: priorAttemptPrefix,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+
+      const acked = await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag: claimed.claimEtag!,
+        progress: claimed.record as PortionProgress,
+      });
+      expect(acked).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: priorDispatchId,
+        execution_attempt: 1,
+        asset_prefix: priorAttemptPrefix,
+        foreground_sha256: fgHash,
+      });
+    }
+
+    // Subcase B: carried prior attempt's needs_review violates requested composition (useOriginalAngle vs generated) -> throws another_angle_already_processed.
+    {
+      const priorDispatchId = id(104);
+      const { base, slotPrefix, claimed } = await setupCarriedDispatch(priorDispatchId, {
+        useOriginalAngle: true,
+      });
+      const priorAttemptPrefix = `attempts/${priorDispatchId}-1`;
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: priorDispatchId,
+          execution_attempt: 1,
+          asset_prefix: priorAttemptPrefix,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+
+      await expect(
+        markPrivateDishPhotoQueued({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: { useOriginalAngle: true },
+          claimEtag: claimed.claimEtag!,
+          progress: claimed.record as PortionProgress,
+        }),
+      ).rejects.toThrow('another_angle_already_processed');
+    }
+
+    // Subcase C: ready winner from an uncarried dispatch still fails with portion_queue_ack_lost.
+    {
+      const priorDispatchId = id(105);
+      const unrelatedDispatchId = id(106);
+      const { base, slotPrefix, claimed } = await setupCarriedDispatch(priorDispatchId, {});
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: unrelatedDispatchId,
+          execution_attempt: 1,
+          asset_prefix: `attempts/${unrelatedDispatchId}-1`,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+
+      await expect(
+        markPrivateDishPhotoQueued({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: {},
+          claimEtag: claimed.claimEtag!,
+          progress: claimed.record as PortionProgress,
+        }),
+      ).rejects.toMatchObject({ message: 'portion_queue_ack_lost' });
+    }
+  });
+
+  it('returns null from readPortionState when recovery promotion CAS loses because the slot disappeared (initial and post-expiry branches)', async () => {
+    const validPortion = readyPayload().portion;
+    const bgLayerName = portionLayerName(validPortion, 0);
+    const fgLayerName = portionLayerName(validPortion, 1);
+    const writeDurableAttempt = async (
+      bucket: NonNullable<Bindings['INGESTION_REPORTS_BUCKET']>,
+      slotPrefix: string,
+      dispatchId: string,
+    ) => {
+      const attemptPrefix = `attempts/${dispatchId}-1`;
+      await bucket.put(
+        `${slotPrefix}/${attemptPrefix}/${bgLayerName}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await bucket.put(
+        `${slotPrefix}/${attemptPrefix}/${fgLayerName}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      await bucket.put(
+        `${slotPrefix}/results/${dispatchId}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: dispatchId,
+          execution_attempt: 1,
+          asset_prefix: attemptPrefix,
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+    };
+
+    // Subcase A: initial interruptedLookups recovery branch loses CAS and slot is deleted -> returns null.
+    {
+      const base = fixture();
+      const dispatchA = id(107);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: dispatchA,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+      await writeDurableAttempt(base.bucket, slotPrefix, dispatchA);
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origDelete = base.bucket.delete!.bind(base.bucket);
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === `${slotPrefix}/record.json`) {
+          await origDelete(k);
+          return null;
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      expect(await readPortionState(base.bucket, slotPrefix, {})).toBeNull();
+    }
+
+    // Subcase B: post-expiry recovery branch loses promotion CAS and slot is deleted -> returns null.
+    {
+      const base = fixture();
+      const dispatchA = id(108);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const expiredAt = new Date(Date.now() - PENDING_PORTION_TTL_MS - 10_000).toISOString();
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: expiredAt,
+          execution_started_at: expiredAt,
+          submitted_at: expiredAt,
+          phase: 'submitted',
+          dispatch_id: dispatchA,
+          execution_attempt: 1,
+        }),
+      );
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origDelete = base.bucket.delete!.bind(base.bucket);
+      let recordPutCount = 0;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === `${slotPrefix}/record.json`) {
+          recordPutCount += 1;
+          if (recordPutCount === 1) {
+            // 1st put persists expiry; durable result lands immediately after before post-expiry recheck.
+            const res = await origPut(k, value as never, options as never);
+            await writeDurableAttempt(
+              { ...base.bucket, put: origPut } as NonNullable<Bindings['INGESTION_REPORTS_BUCKET']>,
+              slotPrefix,
+              dispatchA,
+            );
+            return res;
+          }
+          // 2nd put (post-expiry promotion) loses CAS because slot was deleted.
+          await origDelete(k);
+          return null;
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      expect(await readPortionState(base.bucket, slotPrefix, {})).toBeNull();
+      expect(recordPutCount).toBe(2);
+    }
+
+    // Subcase C: claimPrivateDishPhoto recovery promotion loses CAS and slot is deleted -> does not advertise phantom needs_review.
+    {
+      const base = fixture();
+      const dispatchA = id(109);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'failed',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          dispatch_id: dispatchA,
+          execution_attempt: 1,
+          updated_at: new Date().toISOString(),
+          failureReason: 'processing_interrupted',
+          message: 'Processing failed; original photo retained.',
+        }),
+      );
+      await writeDurableAttempt(base.bucket, slotPrefix, dispatchA);
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origDelete = base.bucket.delete!.bind(base.bucket);
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === `${slotPrefix}/record.json`) {
+          await origDelete(k);
+          return null;
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      await expect(
+        claimPrivateDishPhoto({
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceHash,
+          composition: {},
+          phase: 'dispatching',
+        }),
+      ).rejects.toMatchObject({
+        message: 'portion_claim_contended',
+        reason: 'service_unavailable',
+        retryable: true,
+      });
+    }
+  });
+
+  it('keeps pre-submit recovery in reclaimable executing phase, revalidates lease/ownership after slow lookup, and populates legacy execution_attempt', async () => {
+    // Subcase A: delayed prior-result lookup outlives execution lease while a replacement claims the slot -> original worker never invokes processor.
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchA = id(110);
+      const dispatchB = id(111);
+      const dispatchC = id(112);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      await base.bucket.put(
+        `${slotPrefix}/record.json`,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: new Date().toISOString(),
+          phase: 'queued',
+          dispatch_id: dispatchB,
+          prior_interrupted_dispatch_id: dispatchA,
+          prior_interrupted_execution_attempt: 1,
+        }),
+      );
+
+      let atPreSubmitLookup!: () => void;
+      const preSubmitLookupPromise = new Promise<void>((resolve) => {
+        atPreSubmitLookup = resolve;
+      });
+      let releasePreSubmitLookup!: () => void;
+      const preSubmitLookupGate = new Promise<void>((resolve) => {
+        releasePreSubmitLookup = resolve;
+      });
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let priorGets = 0;
+      base.bucket.get = async (k: string) => {
+        if (k === `${slotPrefix}/results/${dispatchA}-1.json`) {
+          priorGets += 1;
+          // 1st get is pre-claim dequeue check, 2nd get is pre-submit check after source read.
+          if (priorGets === 2) {
+            atPreSubmitLookup();
+            await preSubmitLookupGate;
+          }
+        }
+        return origGet(k);
+      };
+
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const workerB = processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: dispatchB,
+        });
+        await preSubmitLookupPromise;
+
+        // Lease expires while worker B is stuck in prior-result lookup, and replacement C claims the slot.
+        vi.advanceTimersByTime(PENDING_PORTION_TTL_MS + 5_000);
+        await base.bucket.put(
+          `${slotPrefix}/record.json`,
+          JSON.stringify({
+            status: 'processing',
+            photo_sha256: sourceHash,
+            dish_id: id(2),
+            draft_revision_id: id(3),
+            started_at: new Date().toISOString(),
+            execution_started_at: new Date().toISOString(),
+            phase: 'executing',
+            dispatch_id: dispatchC,
+            execution_attempt: 1,
+          }),
+        );
+
+        releasePreSubmitLookup();
+        await expect(workerB).rejects.toMatchObject({
+          message: 'execution_lease_expired',
+          retryable: true,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Subcase B: legacy durable result omitting execution_attempt gets execution_attempt populated on promotion so markPrivateDishPhotoQueued accepts it.
+    {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchA = id(113);
+      const dispatchB = id(114);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const validPortion = readyPayload().portion;
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 0)}`,
+        bgBytes.buffer as ArrayBuffer,
+      );
+      await base.bucket.put(
+        `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
+        fgBytes.buffer as ArrayBuffer,
+      );
+      // Legacy durable result omits both dispatch_id and execution_attempt.
+      await base.bucket.put(
+        `${slotPrefix}/results/${dispatchA}-1.json`,
+        JSON.stringify({
+          status: 'needs_review',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          updated_at: new Date().toISOString(),
+          foreground_sha256: fgHash,
+          foreground_size: fgBytes.byteLength,
+          portion: validPortion,
+        }),
+      );
+      const progress: PortionProgress = {
+        status: 'processing',
+        photo_sha256: sourceHash,
+        dish_id: id(2),
+        draft_revision_id: id(3),
+        started_at: new Date().toISOString(),
+        phase: 'dispatching',
+        dispatch_id: dispatchB,
+        prior_interrupted_dispatch_id: dispatchA,
+        prior_interrupted_execution_attempt: 1,
+      };
+      const putClaim = await base.bucket.put(`${slotPrefix}/record.json`, JSON.stringify(progress));
+      const claimEtag =
+        putClaim && typeof putClaim === 'object' && 'etag' in putClaim ? String(putClaim.etag) : '';
+
+      // Consumer recovers and promotes the legacy durable result before producer acks enqueue.
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const consumerResult = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId: dispatchB,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(consumerResult).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: dispatchA,
+          execution_attempt: 1,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      const acked = await markPrivateDishPhotoQueued({
+        bucket: base.bucket,
+        venueId: id(1),
+        draftId: id(2),
+        photoId: id(3),
+        sourceHash,
+        composition: {},
+        claimEtag,
+        progress,
+      });
+      expect(acked).toMatchObject({
+        status: 'needs_review',
+        dispatch_id: dispatchA,
+        execution_attempt: 1,
+        foreground_sha256: fgHash,
+      });
+    }
+  });
 });
