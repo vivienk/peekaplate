@@ -729,13 +729,16 @@ test('live reduced-motion preference immediately centers and updates instruction
   await openPortion(page);
   await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
   const stage = page.getByRole('group', { name: 'Charred Leeks portion preview' });
-  await stage.focus();
-  await stage.press('ArrowRight');
+  const card = page.locator('.pp-portion__css');
+  await stage.dispatchEvent('keydown', { key: 'ArrowRight', bubbles: true });
+  await expect(card).toHaveAttribute('style', /rotateY\(0\.5deg\)/);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('.pp-portion__status')).toContainText('Motion is reduced');
-  const still = hash(await page.locator('.pp-portion__css').screenshot());
-  await stage.press('ArrowRight');
-  expect(hash(await page.locator('.pp-portion__css').screenshot())).toBe(still);
+  await expect(card).toHaveAttribute('style', /rotateY\(0deg\)/);
+  await expect(card).toHaveCSS('transform', 'none');
+  await stage.dispatchEvent('keydown', { key: 'ArrowRight', bubbles: true });
+  await expect(card).toHaveAttribute('style', /rotateY\(0deg\)/);
+  await expect(card).toHaveCSS('transform', 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(page.locator('.pp-portion__status')).toHaveText(
     'Approximate 2.5D preview — not actual size. Drag to tilt the plate.',

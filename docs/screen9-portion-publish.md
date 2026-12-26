@@ -116,8 +116,15 @@ Tripo or billable 3D calls are involved.
 
 The existing extraction Worker forwards only the authenticated portion-upload
 route to its existing container. It passes a private scratch root; the image
-installs the locked `service` and `cutout` extras and includes the
-checksum-verified U2NETP model, readable by its non-root runtime. Each request
+installs the locked `service` and `cutout` extras and pre-bakes the `u2netp`
+model alongside the pinned depth model by default (`ARG INCLUDE_ISNET=0`),
+readable by its non-root runtime within the `standard-1` (4 GiB RAM, 0.5 vCPU)
+container limit. Experimental `isnet-general-use` dish cutouts require `--build-arg INCLUDE_ISNET=1`,
+`PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT=1`, an explicitly recognized evaluation
+environment (`eval`/`evaluation`/`benchmark`), and a pre-provisioned SHA-256-verified
+checkpoint in `U2NET_HOME` (captured dish photos stay on `u2netp` until ADR 0004
+checkpoint licence clearance);
+ingredient icons remain pinned to `u2netp` (20 s timeout, `refine=False`). Each request
 removes its temporary directory. Input is bounded to 12 MB, the response to
 300 KB, and the complete request/body deadline to 220 seconds. The existing
 two-attempt paid extraction budget is unchanged; cutout generation is CPU-only.

@@ -12,8 +12,9 @@ from peekaplate_processing.portion_ingestion import ingest_dish_photo
 from peekaplate_processing.sources import MAX_SOURCE_BYTES
 
 
-# Concurrent jobs per container. A job peaks near 475 MB (segmentation child) and mostly
-# waits on the remote angle call; two fit standard-1 (4 GiB, 1/2 vCPU) with headroom.
+# Concurrent jobs per container. Production/captured uploads remain pinned to u2netp.
+# Historical 63a2ff40 ISNet+depth runs peaked near 2.46 GiB cgroup RAM under standard-1 (4 GiB);
+# current ISNet capacity qualification remains pending (docs/isnet-hybrid-benchmark.md).
 PROCESSING_SLOTS = 2
 
 
@@ -80,7 +81,9 @@ def register_portion_routes(app, *, authorized, reply, root, retain_artifacts=Tr
                     output_root = (root if retain_artifacts else workdir) / 'portions'
                     directory, record = processor(input_path=source, dish_id=dish_id,
                         revision_id=revision_id, output_root=output_root,
-                        capture_evidence='Private local photo upload; review required', serving_width_mm=serving_width, plate_calibration=plate, **options)
+                        capture_evidence='Private local photo upload; review required',
+                        serving_width_mm=serving_width, plate_calibration=plate,
+                        allow_eval_isnet=False, **options)
                     # Delivery is bounded by the 180KB portion contract. Never expose disk paths.
                     layers = {}
                     if record['portion']:

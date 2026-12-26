@@ -30,7 +30,8 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                       capture_evidence, mask_path=None, expected_sha256=None,
                       budget_bytes=MAX_BUDGET, serving_width_mm=None, plate_calibration=None,
                       normalize_angle=False, reference_path=None, reference_photo_id=None,
-                      angle_provider=None, use_original_angle=False):
+                      angle_provider=None, use_original_angle=False,
+                      allow_eval_isnet=False):
     """Create/reuse an immutable review artifact from one ingested photo.
 
     Mask dimensions refer to the EXIF-oriented source, not a resized T0 variant.
@@ -104,7 +105,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
         if needs_cutout:
             from peekaplate_processing.cutout import automatic_mask
             try:
-                mask_bytes, automatic = automatic_mask(image)
+                mask_bytes, automatic = automatic_mask(image, allow_eval_isnet=bool(allow_eval_isnet))
             except ExtractionError:
                 segmentation_failed = True
     recipe = 'photo-to-portion-v6-45-degree' if composition and composition['normalization'] == 'generated' else RECIPE

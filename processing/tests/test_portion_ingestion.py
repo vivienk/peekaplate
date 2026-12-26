@@ -5,10 +5,13 @@ import unittest
 from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageDraw
 
+from peekaplate_processing.cutout import refine_dish_mask
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.portion_ingestion import digest, ingest_dish_photo, main
 from peekaplate_processing.prepare_assets import main as prepare_photo
@@ -106,6 +109,140 @@ class PortionIngestionTests(unittest.TestCase):
             photo.save(reference)
         _, result = self.ingest(normalize_angle=True, reference_path=reference)
         self.assertEqual(result['status'], 'ready')
+
+    def test_studio_napkin_repaired_composition_succeeds_cleanly(self):
+        photo = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(photo)
+        draw.rectangle((222, 109, 319, 131), fill=(252, 252, 252))
+        draw.ellipse((150 - 82, 120 - 76, 150 + 82, 120 + 76), fill=(252, 252, 252))
+        draw.ellipse((110, 82, 190, 158), fill=(165, 75, 45))
+        photo.save(self.source, format='PNG')
+
+        raw = Image.new('L', (320, 240), 0)
+        ImageDraw.Draw(raw).ellipse((150 - 82, 120 - 76, 150 + 82, 120 + 76), fill=255)
+        refined = Image.fromarray(refine_dish_mask(np.asarray(photo), np.asarray(raw)), mode='L')
+        mask_buf = io.BytesIO()
+        refined.save(mask_buf, format='PNG')
+        photo.close()
+        raw.close()
+        refined.close()
+
+        with patch(
+            'peekaplate_processing.cutout.automatic_mask',
+            return_value=(mask_buf.getvalue(), {'model': 'isnet-general-use'}),
+        ):
+            _, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'ready')
+        self.assertIsNotNone(result['portion'])
+
+    def test_genuine_source_clipping_after_refinement_still_fails_closed(self):
+        photo = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(photo)
+        draw.ellipse((80, 120, 240, 260), fill=(252, 252, 252))
+        draw.ellipse((115, 145, 205, 225), fill=(165, 75, 45))
+        photo.save(self.source, format='PNG')
+
+        raw = Image.new('L', (320, 240), 0)
+        ImageDraw.Draw(raw).ellipse((80, 120, 240, 260), fill=255)
+        refined = Image.fromarray(refine_dish_mask(np.asarray(photo), np.asarray(raw)), mode='L')
+        mask_buf = io.BytesIO()
+        refined.save(mask_buf, format='PNG')
+        photo.close()
+        raw.close()
+        refined.close()
+
+        with patch(
+            'peekaplate_processing.cutout.automatic_mask',
+            return_value=(mask_buf.getvalue(), {'model': 'isnet-general-use'}),
+        ):
+            directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'composition_subject_clipped')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
+    def test_clipped_white_plate_soft_rim_after_refinement_fails_closed(self):
+        photo = Image.new('RGB', (320, 240), (218, 218, 218))
+        draw = ImageDraw.Draw(photo)
+        draw.ellipse((80, 120, 240, 260), fill=(252, 252, 252))
+        draw.ellipse((95, 130, 225, 228), fill=(165, 75, 45))
+        photo.save(self.source, format='PNG')
+
+        raw = Image.new('L', (320, 240), 0)
+        rdraw = ImageDraw.Draw(raw)
+        rdraw.ellipse((80, 120, 240, 260), fill=96)
+        rdraw.ellipse((95, 130, 225, 228), fill=255)
+        refined = Image.fromarray(refine_dish_mask(np.asarray(photo), np.asarray(raw)), mode='L')
+        mask_buf = io.BytesIO()
+        refined.save(mask_buf, format='PNG')
+        photo.close()
+        raw.close()
+        refined.close()
+
+        with patch(
+            'peekaplate_processing.cutout.automatic_mask',
+            return_value=(mask_buf.getvalue(), {'model': 'isnet-general-use'}),
+        ):
+            directory, result = self.ingest(normalize_angle=True, use_original_angle=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'composition_subject_clipped')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
+    def test_lanczos_upscaled_soft_bottom_clipping_fails_closed(self):
+        with Image.new('RGB', (2048, 1536), (218, 218, 218)) as photo:
+            photo.save(self.source, format='PNG')
+
+        def fake_run(command, **kwargs):
+            root = Path(command[-1])
+            arr = np.zeros((768, 1024), dtype=np.uint8)
+            arr[200:767, 200:800] = 255
+            arr[767, 200:800] = 48
+            seed = Image.fromarray(arr, mode='L')
+            seed.save(root / 'seed_mask.png')
+            seed.save(root / 'mask.png')
+            (root / 'model.json').write_text(
+                json.dumps({'model': 'isnet-general-use', 'refinement': 'isnet-hybrid-v1'})
+            )
+            return SimpleNamespace(returncode=0)
+
+        ckpt = self.root / 'isnet-general-use.onnx'
+        ckpt.write_bytes(b'ok')
+        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
+                patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
+                patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+            directory, result = self.ingest(normalize_angle=True, use_original_angle=True, allow_eval_isnet=True)
+        self.assertEqual(result['status'], 'fallback_retained')
+        self.assertEqual(result['reason'], 'composition_subject_clipped')
+        self.assertIsNone(result['portion'])
+        self.assertEqual((directory / result['fallback']).read_bytes(), self.source.read_bytes())
+
+    def test_lanczos_overshoot_on_both_masks_does_not_trigger_false_subject_clipped(self):
+        with Image.new('RGB', (320, 240), (218, 218, 218)) as photo:
+            photo.save(self.source, format='PNG')
+
+        def fake_run(command, **kwargs):
+            root = Path(command[-1])
+            base_small = Image.new('L', (80, 60), 0)
+            base_small.paste(255, (15, 10, 78, 50))
+            base_small.paste(0, (78, 10, 79, 50))
+            base_small.paste(31, (79, 10, 80, 50))
+            base_small.save(root / 'seed_mask.png')
+            base_small.save(root / 'mask.png')
+            (root / 'model.json').write_text(
+                json.dumps({'model': 'isnet-general-use', 'refinement': 'isnet-hybrid-v1'})
+            )
+            return SimpleNamespace(returncode=0)
+
+        ckpt = self.root / 'isnet-general-use.onnx'
+        ckpt.write_bytes(b'ok')
+        with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
+                patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
+                patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_run):
+            _, result = self.ingest(normalize_angle=True, use_original_angle=True, allow_eval_isnet=True)
+        self.assertEqual(result['status'], 'ready')
+        self.assertIsNone(result['reason'])
+        self.assertIsNotNone(result['portion'])
 
     def test_angle_standard_identity_is_stable_and_separate_from_legacy(self):
         provider = Mock()
@@ -285,6 +422,163 @@ class PortionIngestionTests(unittest.TestCase):
             code = main(['--batch', str(batch), '--source-root', str(self.root), '--output-root', str(self.root / 'out')])
         self.assertEqual(code, 2)
         self.assertFalse((self.root / 'out').exists())
+
+    def test_single_pixel_border_contact_survives_upscale_and_fails_closed(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from peekaplate_processing.cutout import _preserve_border_contact_after_resize
+
+        for border_alpha in (32, 40):
+            source_arr = np.zeros((768, 1024), dtype=np.uint8)
+            source_arr[200:767, 200:800] = 255
+            source_arr[767, 500] = border_alpha
+            with Image.fromarray(source_arr, mode='L') as src_mask:
+                with src_mask.resize((2048, 1536), Image.Resampling.LANCZOS) as lanczos:
+                    restored = _preserve_border_contact_after_resize(src_mask, lanczos, {'bottom'})
+                    try:
+                        self.assertGreaterEqual(int(np.asarray(restored)[-1, :].max()), border_alpha)
+                    finally:
+                        restored.close()
+
+            photo_path = self.root / f'single-px-{border_alpha}.png'
+            with Image.new('RGB', (2048, 1536), (205, 205, 205)) as photo:
+                photo.save(photo_path, format='PNG')
+
+            def fake_worker(command, **kwargs):
+                root = Path(command[-1])
+                Image.fromarray(source_arr, mode='L').save(root / 'mask.png')
+                Image.fromarray(source_arr, mode='L').save(root / 'seed_mask.png')
+                (root / 'model.json').write_text(json.dumps({
+                    'engine': 'rembg-2.0.67',
+                    'model': 'isnet-general-use',
+                    'refinement': 'isnet-hybrid-v1',
+                }))
+                return SimpleNamespace(returncode=0)
+
+            ckpt = self.root / 'isnet-general-use.onnx'
+            ckpt.write_bytes(b'ok')
+            with patch.dict('os.environ', {'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1', 'EXTRACTION_ENVIRONMENT': 'evaluation', 'U2NET_HOME': str(self.root)}, clear=True), \
+                 patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', digest(b'ok')), \
+                 patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker), \
+                 patch('peekaplate_processing.portion_depth.estimate_relief', return_value=None):
+                _, result = ingest_dish_photo(
+                    input_path=photo_path,
+                    output_root=self.root / f'out-single-px-{border_alpha}',
+                    dish_id=DISH,
+                    revision_id=REVISION,
+                    capture_evidence='Synthetic single-pixel border clipping',
+                    normalize_angle=True,
+                    use_original_angle=True,
+                    allow_eval_isnet=True,
+                )
+            self.assertEqual(result['status'], 'fallback_retained')
+            self.assertEqual(result['reason'], 'composition_subject_clipped')
+
+    def test_default_production_u2netp_dish_preserves_border_protection(self):
+        from peekaplate_processing.cutout import _border_contact_edges, _resize_mask_to_source
+
+        cases = [
+            ('overshoot_31', 31, True, True, 'ready', None),
+            ('single_32', 32, False, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('single_40', 40, False, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('wide_48', 48, True, False, 'fallback_retained', 'composition_subject_clipped'),
+            ('single_96', 96, False, False, 'fallback_retained', 'composition_subject_clipped'),
+        ]
+        for label, border_alpha, wide, with_trough, expected_status, expected_reason in cases:
+            with self.subTest(case=label):
+                source_arr = np.zeros((768, 1024), dtype=np.uint8)
+                if with_trough:
+                    # Sharp opaque drop to 0 trough at row 766 + alpha=31 at row 767 triggers
+                    # raw Lanczos overshoot >= 32 on the bottom edge before clamping.
+                    source_arr[200:766, 200:800] = 255
+                    source_arr[766, 200:800] = 0
+                else:
+                    source_arr[200:767, 200:800] = 255
+                if wide:
+                    source_arr[767, 200:800] = border_alpha
+                else:
+                    source_arr[767, 500] = border_alpha
+                if with_trough:
+                    with Image.fromarray(source_arr, mode='L') as src_mask:
+                        self.assertEqual(_border_contact_edges(src_mask), set())
+                        with _resize_mask_to_source(src_mask, (2048, 1536)) as raw_upscaled:
+                            self.assertGreaterEqual(int(np.asarray(raw_upscaled)[-1, :].max()), 32)
+                            self.assertIn('bottom', _border_contact_edges(raw_upscaled))
+                photo_path = self.root / f'prod-u2netp-{label}.png'
+                with Image.new('RGB', (2048, 1536), (205, 205, 205)) as photo:
+                    photo.save(photo_path, format='PNG')
+
+                def fake_worker(command, **kwargs):
+                    root = Path(command[-1])
+                    Image.fromarray(source_arr, mode='L').save(root / 'mask.png')
+                    (root / 'model.json').write_text(json.dumps({
+                        'engine': 'rembg-2.0.67',
+                        'model': 'u2netp',
+                        'refinement': 'none',
+                    }))
+                    return SimpleNamespace(returncode=0)
+
+                with patch.dict('os.environ', {'EXTRACTION_ENVIRONMENT': 'production'}, clear=True), \
+                     patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker), \
+                     patch('peekaplate_processing.portion_depth.estimate_relief', return_value=None):
+                    _, result = ingest_dish_photo(
+                        input_path=photo_path,
+                        output_root=self.root / f'out-prod-{label}',
+                        dish_id=DISH,
+                        revision_id=REVISION,
+                        capture_evidence='Synthetic production u2netp border check',
+                        normalize_angle=True,
+                        use_original_angle=True,
+                    )
+                self.assertEqual(result['status'], expected_status)
+                if expected_reason is not None:
+                    self.assertEqual(result['reason'], expected_reason)
+
+    def test_captured_dish_upload_stays_on_u2netp_even_in_opted_in_evaluation_env(self):
+        photo_path = self.root / 'captured-opaque.png'
+        with Image.new('RGB', (120, 90), (200, 150, 100)) as photo:
+            photo.save(photo_path, format='PNG')
+
+        ckpt = self.root / 'isnet-general-use.onnx'
+        ckpt.write_bytes(b'verified-isnet-checkpoint')
+        ckpt_sha = digest(b'verified-isnet-checkpoint')
+        commands = []
+
+        def fake_worker(command, **kwargs):
+            commands.append(list(command))
+            root = Path(command[-1])
+            mask = Image.new('L', (120, 90), 0)
+            mask.paste(255, (25, 20, 95, 70))
+            mask.save(root / 'mask.png')
+            chosen_model = command[command.index('--model') + 1]
+            (root / 'model.json').write_text(json.dumps({
+                'engine': 'rembg-2.0.67',
+                'model': chosen_model,
+            }))
+            return SimpleNamespace(returncode=0)
+
+        eval_env = {
+            'EXTRACTION_ENVIRONMENT': 'evaluation',
+            'PEEKAPLATE_EXPERIMENTAL_ISNET_CUTOUT': '1',
+            'PEEKAP_DISH_CUTOUT_MODEL': 'isnet-general-use',
+            'U2NET_HOME': str(self.root),
+        }
+        with patch.dict('os.environ', eval_env, clear=True), \
+                patch('peekaplate_processing.cutout.DISH_MODEL_SHA256', ckpt_sha), \
+                patch('peekaplate_processing.cutout.subprocess.run', side_effect=fake_worker):
+            _, result = ingest_dish_photo(
+                input_path=photo_path,
+                output_root=self.root / 'out-captured-eval-env',
+                dish_id=DISH,
+                revision_id=REVISION,
+                capture_evidence='Captured restaurant dish photo',
+            )
+
+        self.assertEqual(result['status'], 'ready')
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][commands[0].index('--model') + 1], 'u2netp')
+        self.assertNotIn('--refine', commands[0])
+        self.assertEqual(result['provenance']['segmentation']['model'], 'u2netp')
 
 
 if __name__ == '__main__':
