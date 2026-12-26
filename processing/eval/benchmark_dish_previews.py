@@ -15,7 +15,9 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
+import tempfile
 import time
 from types import MappingProxyType
 import uuid
@@ -27,6 +29,7 @@ from peekaplate_processing.cutout import (
     _is_evaluation_env,
 )
 from peekaplate_processing.portion_ingestion import ingest_dish_photo
+from peekaplate_processing.sources import MAX_SOURCE_BYTES
 
 EXPECTED_CPU_MAX = "50000 100000"
 EXPECTED_MEMORY_MAX_BYTES = 4_294_967_296
@@ -62,24 +65,86 @@ def _parse_int(value: str | None) -> int | None:
         return None
 
 
-def _safe_file_size(path: Path) -> int | None:
+def _read_bounded_regular_file(path: Path) -> bytes | None:
+    """Read a non-symlink regular file once with a strict MAX_SOURCE_BYTES bound."""
+    target = Path(path)
     try:
-        return path.stat().st_size if path.is_file() else None
+        if target.is_symlink():
+            return None
     except OSError:
         return None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(os.fspath(target), flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or not (0 < st.st_size <= MAX_SOURCE_BYTES):
+            os.close(fd)
+            return None
+        handle = os.fdopen(fd, "rb")
+    except OSError:
+        os.close(fd)
+        return None
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        with handle:
+            data = handle.read(MAX_SOURCE_BYTES + 1)
+    except OSError:
+        return None
+    if not data or len(data) > MAX_SOURCE_BYTES:
+        return None
+    return data
+
+
+def _safe_file_size(path: Path) -> int | None:
+    data = _read_bounded_regular_file(path)
+    return len(data) if data is not None else None
 
 
 def _sha256_file(path: Path) -> str | None:
-    digest = hashlib.sha256()
+    data = _read_bounded_regular_file(path)
+    return hashlib.sha256(data).hexdigest() if data is not None else None
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    """Atomically write JSON via a sibling temp file and os.replace."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = json.dumps(payload, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".summary-",
+        suffix=".tmp",
+        dir=target.parent,
+    )
+    tmp_path = Path(tmp_name)
+    fd_owned = True
     try:
-        if not path.is_file():
-            return None
-        with path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(65536), b""):
-                digest.update(chunk)
-    except OSError:
-        return None
-    return digest.hexdigest()
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd_owned = False
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+    except BaseException:
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _read_cgroup_metrics() -> dict:
@@ -165,7 +230,9 @@ def _run_one(
     use_depth: bool,
     input_sha256: str | None = None,
 ) -> dict:
-    actual_sha256 = _sha256_file(photo_path)
+    data = _read_bounded_regular_file(photo_path)
+    actual_sha256 = hashlib.sha256(data).hexdigest() if data is not None else None
+    input_bytes = len(data) if data is not None else None
     rehash_error: str | None = None
     rehash_reason: str | None = None
     if input_sha256 is not None and actual_sha256 != input_sha256:
@@ -180,12 +247,12 @@ def _run_one(
             f"Refusing experimental ISNet opt-in for unapproved input {photo_path.name} "
             f"(sha256={actual_sha256 or 'unreadable'})."
         )
-    if rehash_error is not None:
+    if rehash_error is not None or data is None or actual_sha256 is None:
         now = time.monotonic()
         return {
             "input_index": index,
             "input": photo_path.name,
-            "input_bytes": _safe_file_size(photo_path),
+            "input_bytes": input_bytes,
             "input_sha256": actual_sha256,
             "expected_sha256": input_sha256,
             "fixture_check_passed": False,
@@ -193,8 +260,8 @@ def _run_one(
             "finished_at_monotonic": now,
             "wall_seconds": 0.0,
             "status": "failed",
-            "reason": rehash_reason,
-            "error": rehash_error,
+            "reason": rehash_reason or "input_missing",
+            "error": rehash_error or f"Unreadable input {photo_path.name}.",
         }
 
     dish_id = uuid.uuid5(uuid.NAMESPACE_URL, f"benchmark-dish:{index}:{photo_path.name}")
@@ -203,30 +270,49 @@ def _run_one(
     error_message = None
     record = None
     artifact_dir = None
+    fixture_check_passed = True
+    failure_reason: str | None = None
     try:
-        artifact_dir, record = ingest_dish_photo(
-            input_path=photo_path,
-            dish_id=dish_id,
-            revision_id=revision_id,
-            output_root=output_root,
-            capture_evidence=f"Benchmark photo {photo_path.name}; not for publication",
-            expected_sha256=actual_sha256,
-            normalize_angle=use_depth,
-            use_original_angle=use_depth,
-            allow_eval_isnet=True,
-        )
+        output_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".staged-input-", dir=output_root) as staged_dir:
+            staged_input_path = Path(staged_dir) / photo_path.name
+            staged_input_path.write_bytes(data)
+            artifact_dir, record = ingest_dish_photo(
+                input_path=staged_input_path,
+                dish_id=dish_id,
+                revision_id=revision_id,
+                output_root=output_root,
+                capture_evidence=f"Benchmark photo {photo_path.name}; not for publication",
+                expected_sha256=actual_sha256,
+                normalize_angle=use_depth,
+                use_original_angle=use_depth,
+                allow_eval_isnet=True,
+            )
     except Exception as exc:  # pragma: no cover - diagnostic capture
         error_message = f"{type(exc).__name__}: {exc}"
+        if "hash conflict" in str(exc).lower():
+            fixture_check_passed = False
+            failure_reason = "input_digest_mismatch"
     finished_at_monotonic = time.monotonic()
     elapsed = round(finished_at_monotonic - started_at_monotonic, 3)
+
+    if record is not None:
+        record_source_sha256 = (record.get("provenance") or {}).get("source_sha256")
+        if record_source_sha256 is not None and record_source_sha256 != actual_sha256:
+            fixture_check_passed = False
+            failure_reason = "input_digest_mismatch"
+            error_message = (
+                f"Ingestion source digest mismatch for {photo_path.name}: "
+                f"expected {actual_sha256}, got {record_source_sha256}."
+            )
 
     entry: dict = {
         "input_index": index,
         "input": photo_path.name,
-        "input_bytes": _safe_file_size(photo_path),
+        "input_bytes": input_bytes,
         "input_sha256": actual_sha256,
         "expected_sha256": input_sha256,
-        "fixture_check_passed": True,
+        "fixture_check_passed": fixture_check_passed,
         "started_at_monotonic": started_at_monotonic,
         "finished_at_monotonic": finished_at_monotonic,
         "wall_seconds": elapsed,
@@ -241,8 +327,8 @@ def _run_one(
         entry.update(
             {
                 "asset_id": record.get("asset_id"),
-                "status": record.get("status"),
-                "reason": record.get("reason"),
+                "status": "failed" if not fixture_check_passed else record.get("status"),
+                "reason": failure_reason if not fixture_check_passed else record.get("reason"),
                 "width": portion.get("width"),
                 "height": portion.get("height"),
                 "dish_webp_bytes": (record.get("files") or {}).get("dish.webp", {}).get("size_bytes"),
@@ -254,7 +340,7 @@ def _run_one(
                 "artifact_dir": str(artifact_dir) if artifact_dir else None,
             }
         )
-        if artifact_dir is not None and (artifact_dir / "dish.webp").is_file():
+        if fixture_check_passed and artifact_dir is not None and (artifact_dir / "dish.webp").is_file():
             asset_id = record.get("asset_id") or f"job-{index:02d}"
             safe_stem = photo_path.stem[:48]
             exported = output_root / f"{index:02d}-{safe_stem}-{asset_id}.dish.webp"
@@ -267,7 +353,7 @@ def _run_one(
                 entry["error"] = f"{type(exc).__name__}: {exc}"
     elif error_message is not None:
         entry["status"] = "failed"
-        entry["reason"] = "ingestion_exception"
+        entry["reason"] = failure_reason or "ingestion_exception"
     return entry
 
 
@@ -438,6 +524,29 @@ def evaluate_qualifying_checks(
     }
 
 
+def _worker_exception_entry(
+    index: int,
+    photo_path: Path,
+    expected_sha256: str | None,
+    exc: Exception,
+) -> dict:
+    now = time.monotonic()
+    return {
+        "input_index": index,
+        "input": photo_path.name,
+        "input_bytes": _safe_file_size(photo_path),
+        "input_sha256": None,
+        "expected_sha256": expected_sha256,
+        "fixture_check_passed": False,
+        "started_at_monotonic": now,
+        "finished_at_monotonic": now,
+        "wall_seconds": 0.0,
+        "status": "failed",
+        "reason": "worker_exception",
+        "error": f"{type(exc).__name__}: {exc}",
+    }
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="*", type=Path, help="Input dish photo paths.")
@@ -453,20 +562,68 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    workers = len(args.inputs) if args.concurrency is None else args.concurrency
+    use_depth = not args.skip_depth
+    summary_path = args.output_dir / f"{args.run_label}-summary.json"
+    env_snapshot = {
+        "U2NET_HOME": os.environ.get("U2NET_HOME"),
+        "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
+        "PORTION_DEPTH_MODEL": os.environ.get("PORTION_DEPTH_MODEL"),
+        EXPERIMENTAL_ISNET_ENV: os.environ.get(EXPERIMENTAL_ISNET_ENV),
+        "EXTRACTION_ENVIRONMENT": os.environ.get("EXTRACTION_ENVIRONMENT"),
+        "APP_ENV": os.environ.get("APP_ENV"),
+    }
+    placeholder_summary = {
+        "run_label": args.run_label,
+        "diagnostic_run": bool(args.allow_unconstrained),
+        "concurrency": workers,
+        "depth_enabled": use_depth,
+        "total_wall_seconds": 0.0,
+        "all_ready": False,
+        "error": "Benchmark run incomplete or aborted before final summary.",
+        "inputs": [],
+        "fixture_checks": {
+            "enforced": True,
+            "allowlist_size": len(APPROVED_EVAL_FIXTURE_SHA256S),
+            "inputs_checked": 0,
+            "approved_inputs_count": 0,
+            "unapproved_inputs": [],
+            "passed": False,
+        },
+        "limit_checks": {
+            "enforced": not args.allow_unconstrained,
+            "passed": False,
+        },
+        "oom_checks": {
+            "enforced": not args.allow_unconstrained,
+            "passed": False,
+        },
+        "qualifying_checks": {
+            "enforced": not args.allow_unconstrained,
+            "passed": False,
+        },
+        "diagnostic_passed": False,
+        "passed": False,
+        "env": env_snapshot,
+        "cgroup_before": {},
+        "cgroup_after": {},
+        "jobs": [],
+    }
+    _write_json_atomic(summary_path, placeholder_summary)
+
     artifacts_root = args.output_dir / "artifacts"
     artifacts_root.mkdir(parents=True, exist_ok=True)
 
-    workers = len(args.inputs) if args.concurrency is None else args.concurrency
-    use_depth = not args.skip_depth
     cgroup_before = _read_cgroup_metrics()
     input_records = []
     for idx, path in enumerate(args.inputs):
-        digest = _sha256_file(path)
+        data = _read_bounded_regular_file(path)
+        digest = hashlib.sha256(data).hexdigest() if data is not None else None
         input_records.append(
             {
                 "index": idx,
                 "basename": path.name,
-                "input_bytes": _safe_file_size(path),
+                "input_bytes": len(data) if data is not None else None,
                 "sha256": digest,
                 "approved_fixture": is_approved_eval_fixture_sha256(digest),
                 "approved_fixture_id": APPROVED_EVAL_FIXTURES.get(digest) if digest else None,
@@ -506,20 +663,12 @@ def main(argv=None) -> int:
             "qualifying_checks": qualifying_checks,
             "diagnostic_passed": False,
             "passed": False,
-            "env": {
-                "U2NET_HOME": os.environ.get("U2NET_HOME"),
-                "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
-                "PORTION_DEPTH_MODEL": os.environ.get("PORTION_DEPTH_MODEL"),
-                EXPERIMENTAL_ISNET_ENV: os.environ.get(EXPERIMENTAL_ISNET_ENV),
-                "EXTRACTION_ENVIRONMENT": os.environ.get("EXTRACTION_ENVIRONMENT"),
-                "APP_ENV": os.environ.get("APP_ENV"),
-            },
+            "env": env_snapshot,
             "cgroup_before": cgroup_before,
             "cgroup_after": cgroup_after,
             "jobs": [],
         }
-        summary_path = args.output_dir / f"{args.run_label}-summary.json"
-        summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        _write_json_atomic(summary_path, summary)
         print(json.dumps(summary, indent=2))
         return 1
 
@@ -527,44 +676,33 @@ def main(argv=None) -> int:
     if workers < 1 or not args.inputs:
         results = []
     else:
+        results_by_idx: list[dict | None] = [None] * len(args.inputs)
+        submitted: list[tuple[int, Path, object]] = []
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [
-                (
-                    idx,
-                    path,
-                    pool.submit(
+            for idx, path in enumerate(args.inputs):
+                try:
+                    future = pool.submit(
                         _run_one,
                         idx,
                         path,
                         artifacts_root,
                         use_depth=use_depth,
                         input_sha256=input_records[idx]["sha256"],
-                    ),
-                )
-                for idx, path in enumerate(args.inputs)
-            ]
-            results = []
-            for idx, path, future in futures:
-                try:
-                    results.append(future.result())
-                except Exception as exc:  # pragma: no cover - defensive worker fallback
-                    now = time.monotonic()
-                    results.append(
-                        {
-                            "input_index": idx,
-                            "input": path.name,
-                            "input_bytes": _safe_file_size(path),
-                            "input_sha256": None,
-                            "expected_sha256": input_records[idx]["sha256"],
-                            "fixture_check_passed": False,
-                            "started_at_monotonic": now,
-                            "finished_at_monotonic": now,
-                            "wall_seconds": 0.0,
-                            "status": "failed",
-                            "reason": "worker_exception",
-                            "error": f"{type(exc).__name__}: {exc}",
-                        }
                     )
+                except Exception as exc:
+                    results_by_idx[idx] = _worker_exception_entry(
+                        idx, path, input_records[idx]["sha256"], exc
+                    )
+                else:
+                    submitted.append((idx, path, future))
+            for idx, path, future in submitted:
+                try:
+                    results_by_idx[idx] = future.result()
+                except Exception as exc:  # pragma: no cover - defensive worker fallback
+                    results_by_idx[idx] = _worker_exception_entry(
+                        idx, path, input_records[idx]["sha256"], exc
+                    )
+        results = [item for item in results_by_idx if item is not None]
     total_wall = round(time.perf_counter() - started, 3)
 
     rehash_failures: list[dict] = []
@@ -673,8 +811,7 @@ def main(argv=None) -> int:
         "cgroup_after": cgroup_after,
         "jobs": results,
     }
-    summary_path = args.output_dir / f"{args.run_label}-summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    _write_json_atomic(summary_path, summary)
     print(json.dumps(summary, indent=2))
     return 0 if exit_ok else 1
 

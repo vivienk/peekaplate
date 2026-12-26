@@ -4,10 +4,12 @@ import io
 import json
 import os
 import shutil
+import stat
 import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +17,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from peekaplate_processing.cutout import DISH_MODEL, EXPERIMENTAL_ISNET_ENV, REFINEMENT_VERSION
+from peekaplate_processing.errors import ExtractionError
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FIXTURES_DIR = Path(__file__).resolve().parents[1] / "eval" / "fixtures"
@@ -297,7 +300,7 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
 
     def test_fixture_changed_or_deleted_before_rehash_overwrites_previous_passing_summary(self):
         summary_path = self.out_dir / "test-summary.json"
-        orig_sha256_file = benchmark_dish_previews._sha256_file
+        orig_read_regular = benchmark_dish_previews._read_bounded_regular_file
 
         for failure_mode in ("mutated", "deleted"):
             for extra_args in ((), ("--allow-unconstrained",)):
@@ -328,11 +331,11 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
                                         target.write_bytes(target.read_bytes() + b"\x00")
                                     else:
                                         target.unlink()
-                        return orig_sha256_file(path)
+                        return orig_read_regular(path)
 
                     with patch.object(
                         benchmark_dish_previews,
-                        "_sha256_file",
+                        "_read_bounded_regular_file",
                         side_effect=tamper_before_rehash,
                     ):
                         code, summary = self._run_main(
@@ -382,21 +385,23 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
                                     self.photo2.write_bytes(self.photo2.read_bytes() + b"\x00")
                                 else:
                                     self.photo2.unlink()
-                    return orig_sha256_file(path)
+                    return orig_read_regular(path)
 
                 with patch.object(
                     benchmark_dish_previews,
-                    "_sha256_file",
+                    "_read_bounded_regular_file",
                     side_effect=tamper_second_before_rehash,
                 ):
                     code, summary = self._run_main(_valid_cgroup(), overlap=False)
 
                 self.assertEqual(code, 1)
+                self.assertEqual(self._last_ingest_mock.call_count, 1)
                 called_paths = [
                     Path(call.kwargs["input_path"])
                     for call in self._last_ingest_mock.call_args_list
                 ]
                 self.assertNotIn(self.photo2, called_paths)
+                self.assertEqual([p.name for p in called_paths], [self.photo.name])
                 disk_summary = json.loads(summary_path.read_text(encoding="utf-8"))
                 self.assertFalse(disk_summary["passed"])
                 self.assertFalse(disk_summary["diagnostic_passed"])
@@ -788,6 +793,296 @@ class BenchmarkDishPreviewsTests(unittest.TestCase):
         self.assertTrue(observed)
         self.assertGreater(overlap_s, 0.0)
         self.assertEqual(overlap_s, 1e-6)
+
+    def test_rejects_symlinks_and_fifos_at_preflight_and_run_one(self):
+        symlink_approved = self.root / "symlink-approved.jpg"
+        symlink_approved.symlink_to(self.photo)
+        dangling_symlink = self.root / "dangling-symlink.jpg"
+        dangling_symlink.symlink_to(self.root / "does-not-exist.jpg")
+        empty_file = self.root / "empty.jpg"
+        empty_file.write_bytes(b"")
+        fifo_path = self.root / "named-pipe.jpg"
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(fifo_path)
+
+        approved_digest = benchmark_dish_previews._sha256_file(self.photo)
+        self.assertIn(approved_digest, benchmark_dish_previews.APPROVED_EVAL_FIXTURE_SHA256S)
+
+        # Direct helper checks must fail closed without hanging or following symlinks.
+        rejected_paths = [symlink_approved, dangling_symlink, empty_file]
+        if hasattr(os, "mkfifo"):
+            rejected_paths.append(fifo_path)
+        for bad_path in rejected_paths:
+            with self.subTest(helper_path=bad_path.name):
+                self.assertIsNone(benchmark_dish_previews._read_bounded_regular_file(bad_path))
+                self.assertIsNone(benchmark_dish_previews._sha256_file(bad_path))
+                self.assertIsNone(benchmark_dish_previews._safe_file_size(bad_path))
+
+        # Bounded read rejects regular files exceeding MAX_SOURCE_BYTES.
+        with patch.object(benchmark_dish_previews, "MAX_SOURCE_BYTES", 16):
+            self.assertIsNone(benchmark_dish_previews._read_bounded_regular_file(self.photo))
+            self.assertIsNone(benchmark_dish_previews._sha256_file(self.photo))
+            self.assertIsNone(benchmark_dish_previews._safe_file_size(self.photo))
+
+        # Preflight rejects symlinks (including one targeting an approved fixture) and FIFOs.
+        preflight_cases = [
+            ("symlink_to_approved", [self.photo2, symlink_approved]),
+            ("dangling_symlink", [self.photo, dangling_symlink]),
+        ]
+        if hasattr(os, "mkfifo"):
+            preflight_cases.append(("fifo", [self.photo, fifo_path]))
+        for label, bad_inputs in preflight_cases:
+            for extra_args in ((), ("--allow-unconstrained",)):
+                with self.subTest(preflight=label, extra_args=extra_args):
+                    code, summary = self._run_main(
+                        _valid_cgroup(), extra_args=extra_args, inputs=bad_inputs
+                    )
+                    self.assertEqual(code, 1)
+                    self.assertFalse(summary["passed"])
+                    self.assertFalse(summary["diagnostic_passed"])
+                    self.assertFalse(summary["all_ready"])
+                    self.assertFalse(summary["fixture_checks"]["passed"])
+                    self.assertEqual(summary["jobs"], [])
+                    self._last_ingest_mock.assert_not_called()
+
+        # Direct _run_one calls reject symlinks targeting approved fixtures and FIFOs even with matching expected digest.
+        with patch.object(benchmark_dish_previews, "ingest_dish_photo") as ingest_mock:
+            for bad_path in rejected_paths:
+                with self.subTest(run_one=bad_path.name):
+                    result = benchmark_dish_previews._run_one(
+                        0,
+                        bad_path,
+                        self.out_dir,
+                        use_depth=True,
+                        input_sha256=approved_digest,
+                    )
+                    self.assertEqual(result["status"], "failed")
+                    self.assertEqual(result["reason"], "input_missing")
+                    self.assertFalse(result["fixture_check_passed"])
+                    self.assertIsNone(result["input_sha256"])
+                    self.assertIsNone(result["input_bytes"])
+            ingest_mock.assert_not_called()
+
+    def test_post_rehash_external_file_swap_cannot_reach_ingest_or_leave_fixture_checks_passed(self):
+        approved_bytes = self.photo.read_bytes()
+        approved_digest = hashlib.sha256(approved_bytes).hexdigest()
+        unapproved_bytes = approved_bytes + b"tampered-external-payload"
+        orig_read_regular = benchmark_dish_previews._read_bounded_regular_file
+        observed_staged: dict = {}
+
+        def swap_external_after_rehash(path):
+            result = orig_read_regular(path)
+            if Path(path) == self.photo and result is not None:
+                # Simulate post-rehash swap of the external path before ingest_dish_photo runs.
+                self.photo.write_bytes(unapproved_bytes)
+            return result
+
+        fake_ingest = _make_fake_ingest()
+
+        def inspecting_ingest(input_path, dish_id, revision_id, output_root, **kwargs):
+            staged_path = Path(input_path)
+            observed_staged["path"] = staged_path
+            observed_staged["parent"] = staged_path.parent
+            observed_staged["parent_mode"] = stat.S_IMODE(staged_path.parent.stat().st_mode)
+            observed_staged["bytes"] = staged_path.read_bytes()
+            observed_staged["expected_sha256"] = kwargs.get("expected_sha256")
+            return fake_ingest(input_path, dish_id, revision_id, output_root, **kwargs)
+
+        with patch.object(
+            benchmark_dish_previews,
+            "_read_bounded_regular_file",
+            side_effect=swap_external_after_rehash,
+        ), patch.object(
+            benchmark_dish_previews,
+            "ingest_dish_photo",
+            side_effect=inspecting_ingest,
+        ):
+            entry = benchmark_dish_previews._run_one(
+                0,
+                self.photo,
+                self.out_dir / "artifacts",
+                use_depth=True,
+                input_sha256=approved_digest,
+            )
+
+        # Ingestion only ever saw the private staged copy with the verified approved bytes,
+        # never the swapped external file, and the staged temp directory was cleaned up.
+        self.assertEqual(entry["status"], "ready")
+        self.assertTrue(entry["fixture_check_passed"])
+        self.assertNotEqual(observed_staged["path"], self.photo)
+        self.assertEqual(observed_staged["path"].name, self.photo.name)
+        self.assertEqual(observed_staged["parent"].parent, self.out_dir / "artifacts")
+        self.assertTrue(observed_staged["parent"].name.startswith(".staged-input-"))
+        self.assertEqual(observed_staged["parent_mode"] & 0o077, 0)
+        self.assertEqual(observed_staged["bytes"], approved_bytes)
+        self.assertNotEqual(observed_staged["bytes"], unapproved_bytes)
+        self.assertEqual(
+            hashlib.sha256(observed_staged["bytes"]).hexdigest(),
+            approved_digest,
+        )
+        self.assertEqual(observed_staged["expected_sha256"], approved_digest)
+        self.assertFalse(observed_staged["parent"].exists())
+
+        # Any subsequent run on the swapped external file fails closed with fixture_checks.passed=False.
+        code_after_swap, summary_after_swap = self._run_main(_valid_cgroup(), overlap=False)
+        self.assertEqual(code_after_swap, 1)
+        self.assertFalse(summary_after_swap["passed"])
+        self.assertFalse(summary_after_swap["diagnostic_passed"])
+        self.assertFalse(summary_after_swap["fixture_checks"]["passed"])
+        self._last_ingest_mock.assert_not_called()
+
+        # Defense-in-depth: if ingest_dish_photo ever reports a hash conflict, it must never
+        # leave fixture_checks.passed=True or retain a prior passing summary.
+        shutil.copyfile(_STUDIO_FIXTURE, self.photo)
+        shutil.copyfile(_TABLETOP_FIXTURE, self.photo2)
+        seed_code, seed_summary = self._run_main(_valid_cgroup())
+        self.assertEqual(seed_code, 0)
+        self.assertTrue(seed_summary["passed"])
+
+        caller_env = {
+            "EXTRACTION_ENVIRONMENT": "evaluation",
+            EXPERIMENTAL_ISNET_ENV: "1",
+        }
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch.dict(os.environ, caller_env, clear=True), \
+                patch.object(benchmark_dish_previews, "_read_cgroup_metrics", return_value=_valid_cgroup()), \
+                patch.object(
+                    benchmark_dish_previews,
+                    "ingest_dish_photo",
+                    side_effect=ExtractionError("Photo source hash conflict."),
+                ), \
+                redirect_stdout(stdout), \
+                redirect_stderr(stderr):
+            code = benchmark_dish_previews.main(
+                [
+                    "--run-label",
+                    "test",
+                    "--output-dir",
+                    str(self.out_dir),
+                    str(self.photo),
+                    str(self.photo2),
+                ]
+            )
+        summary_path = self.out_dir / "test-summary.json"
+        disk_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        self.assertEqual(code, 1)
+        self.assertFalse(disk_summary["passed"])
+        self.assertFalse(disk_summary["diagnostic_passed"])
+        self.assertFalse(disk_summary["all_ready"])
+        self.assertFalse(disk_summary["fixture_checks"]["passed"])
+        for job in disk_summary["jobs"]:
+            self.assertEqual(job["status"], "failed")
+            self.assertEqual(job["reason"], "input_digest_mismatch")
+            self.assertFalse(job["fixture_check_passed"])
+
+    def test_startup_placeholder_and_worker_or_submit_exceptions_overwrite_passing_summary(self):
+        summary_path = self.out_dir / "test-summary.json"
+        caller_env = {
+            "EXTRACTION_ENVIRONMENT": "evaluation",
+            EXPERIMENTAL_ISNET_ENV: "1",
+        }
+
+        def seed_passing_summary():
+            seed_code, seed_summary = self._run_main(_valid_cgroup())
+            self.assertEqual(seed_code, 0)
+            self.assertTrue(seed_summary["passed"])
+            self.assertTrue(json.loads(summary_path.read_text(encoding="utf-8"))["passed"])
+
+        # 1. Abrupt mid-run abort before final summary write still leaves fail-closed placeholder on disk.
+        seed_passing_summary()
+        with patch.dict(os.environ, caller_env, clear=True), \
+                patch.object(
+                    benchmark_dish_previews,
+                    "_read_cgroup_metrics",
+                    side_effect=SystemExit(137),
+                ):
+            with self.assertRaises(SystemExit) as cm:
+                benchmark_dish_previews.main(
+                    [
+                        "--run-label",
+                        "test",
+                        "--output-dir",
+                        str(self.out_dir),
+                        str(self.photo),
+                        str(self.photo2),
+                    ]
+                )
+            self.assertEqual(cm.exception.code, 137)
+        placeholder = json.loads(summary_path.read_text(encoding="utf-8"))
+        self.assertFalse(placeholder["passed"])
+        self.assertFalse(placeholder["diagnostic_passed"])
+        self.assertFalse(placeholder["all_ready"])
+        self.assertTrue(placeholder["fixture_checks"]["enforced"])
+        self.assertFalse(placeholder["fixture_checks"]["passed"])
+        self.assertEqual(
+            placeholder["error"],
+            "Benchmark run incomplete or aborted before final summary.",
+        )
+        self.assertEqual(list(self.out_dir.glob(".summary-*.tmp")), [])
+
+        # 2. Unhandled _run_one exception overwrites pre-existing passed=true summary.
+        for extra_args in ((), ("--allow-unconstrained",)):
+            with self.subTest(case="unhandled_run_one_exception", extra_args=extra_args):
+                seed_passing_summary()
+                with patch.object(
+                    benchmark_dish_previews,
+                    "_run_one",
+                    side_effect=RuntimeError("unexpected worker crash"),
+                ):
+                    code, summary = self._run_main(
+                        _valid_cgroup(), extra_args=extra_args, overlap=False
+                    )
+                self.assertEqual(code, 1)
+                disk_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                self.assertEqual(disk_summary, summary)
+                self.assertFalse(disk_summary["passed"])
+                self.assertFalse(disk_summary["diagnostic_passed"])
+                self.assertFalse(disk_summary["all_ready"])
+                self.assertFalse(disk_summary["fixture_checks"]["passed"])
+                self.assertEqual(len(disk_summary["jobs"]), 2)
+                for job in disk_summary["jobs"]:
+                    self.assertEqual(job["status"], "failed")
+                    self.assertEqual(job["reason"], "worker_exception")
+                    self.assertFalse(job["fixture_check_passed"])
+                    self.assertIn("unexpected worker crash", job["error"])
+
+        # 3. ThreadPoolExecutor.submit RuntimeError overwrites pre-existing passed=true summary
+        # (both when every submit fails and when a partial submit fails).
+        orig_submit = ThreadPoolExecutor.submit
+        for mode in ("all_submit_fail", "second_submit_fail"):
+            for extra_args in ((), ("--allow-unconstrained",)):
+                with self.subTest(case=mode, extra_args=extra_args):
+                    seed_passing_summary()
+                    calls = {"count": 0}
+
+                    def failing_submit(pool_self, fn, *args, **kwargs):
+                        calls["count"] += 1
+                        if mode == "all_submit_fail" or calls["count"] == 2:
+                            raise RuntimeError("cannot schedule new futures after shutdown")
+                        return orig_submit(pool_self, fn, *args, **kwargs)
+
+                    with patch.object(ThreadPoolExecutor, "submit", autospec=True, side_effect=failing_submit):
+                        code, summary = self._run_main(
+                            _valid_cgroup(), extra_args=extra_args, overlap=False
+                        )
+                    self.assertEqual(code, 1)
+                    disk_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    self.assertEqual(disk_summary, summary)
+                    self.assertFalse(disk_summary["passed"])
+                    self.assertFalse(disk_summary["diagnostic_passed"])
+                    self.assertFalse(disk_summary["all_ready"])
+                    self.assertFalse(disk_summary["fixture_checks"]["passed"])
+                    self.assertEqual(len(disk_summary["jobs"]), 2)
+                    failed_jobs = [
+                        job for job in disk_summary["jobs"] if job["reason"] == "worker_exception"
+                    ]
+                    expected_failed = 2 if mode == "all_submit_fail" else 1
+                    self.assertEqual(len(failed_jobs), expected_failed)
+                    for job in failed_jobs:
+                        self.assertEqual(job["status"], "failed")
+                        self.assertFalse(job["fixture_check_passed"])
+                        self.assertIn("cannot schedule new futures after shutdown", job["error"])
 
 
 if __name__ == "__main__":

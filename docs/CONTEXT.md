@@ -1228,7 +1228,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "18cdce33ace0f3e6e252f4ba56d46ed7ce55a49cf1b19aa740ed1fa7b3d7732a"
+      "sourceFingerprint": "8148416062631281388c4c0f02b54bb85e760252cafd0cc88377ee7be5b0b4fd"
     },
     {
       "id": "assets",
@@ -1326,7 +1326,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing",
         "diner"
       ],
-      "summary": "Addressed PR #377 Draft re-review findings on feat/dish-cutout-isnet-hybrid: committed two opaque synthetic non-captured fixtures under processing/eval/fixtures/ and pinned APPROVED_EVAL_FIXTURE_SHA256S in benchmark_dish_previews.py so any unknown, tampered, or captured photo fails closed before allow_eval_isnet=True or ingest_dish_photo is ever called; if a checked fixture changes or disappears before _run_one rehashes it, _run_one returns a failed job record without calling ingestion and main() overwrites any prior summary for that run label with passed=false/diagnostic_passed=false/fixture_checks.passed=false; relabeled posted 63a2ff40 benchmark runs in docs/isnet-hybrid-benchmark.md as historical (passed=false under current harness), made the qualification procedure prospective, and marked current standard-1 ISNet capacity qualification Pending.",
+      "summary": "Addressed PR #377 Draft re-review findings on feat/dish-cutout-isnet-hybrid: committed two opaque synthetic non-captured fixtures under processing/eval/fixtures/ and pinned APPROVED_EVAL_FIXTURE_SHA256S in benchmark_dish_previews.py; enforced non-symlink bounded regular-file reads (O_NOFOLLOW | O_NONBLOCK, MAX_SOURCE_BYTES) and private staged temp input under output_root in _run_one so ingestion never re-opens external caller paths; wrote an atomic fail-closed placeholder summary at startup and caught pool.submit and worker exceptions as structured failed jobs so prior passing summaries can never persist; relabeled historical 63a2ff40 runs in docs/isnet-hybrid-benchmark.md and kept standard-1 ISNet capacity qualification Pending.",
       "files": [
         "processing/eval/benchmark_dish_previews.py",
         "processing/eval/fixtures/README.md",
