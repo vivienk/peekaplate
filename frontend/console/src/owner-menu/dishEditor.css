@@ -149,6 +149,14 @@
   margin: 12px 0;
 }
 
+/* Phones: two columns left each boundary field about 100px wide, so the labels broke over three
+ * lines. One column gives each field the full width. */
+@media (max-width: 30rem) {
+  .pp-serving-calibration__edges {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .pp-serving-calibration .s09-check {
   min-height: 44px;
   align-items: flex-start;

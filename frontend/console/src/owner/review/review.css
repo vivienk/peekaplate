@@ -56,8 +56,9 @@
   flex-direction: column;
   gap: calc(var(--pp-space-32) * 2); /* Figma gap 64px */
   padding: var(--pp-space-80);
+  border: 1px solid color-mix(in srgb, var(--pp-color-white) 80%, transparent); /* Figma card/border-white */
   border-radius: var(--pp-radius-24);
-  background: var(--pp-color-white);
+  background: var(--pp-role-surface-container); /* Figma color/surface-container, not pure white */
   box-shadow: var(--owner-pending-shadow-menu);
 }
 
@@ -66,6 +67,8 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--pp-space-16);
+  /* Figma: the title block sits 48 above the table (card gap 64 - 16). */
+  margin-block-end: calc(var(--pp-space-16) * -1);
 }
 .review-card h1 {
   margin: 0;
@@ -310,7 +313,10 @@
 /* "Menu verified" pop-up (Figma): centred card, orange check, title, one line, one full-width pill.
  * Sizes are read from the Figma screenshot, not the frame; confirm with design. */
 .review-verified {
-  width: min(100% - var(--pp-space-32), 25.5rem);
+  /* border-box so the padding is inside the width: on a phone the card keeps 16px beside it instead
+   * of running 32px past the screen. 29.5rem keeps the desktop card at its previous 472px. */
+  box-sizing: border-box;
+  width: min(100% - var(--pp-space-32), 29.5rem);
   margin: auto;
   padding: var(--pp-space-32);
   border: 0;
@@ -397,7 +403,65 @@
     padding: var(--pp-space-24) var(--pp-space-16);
     gap: var(--pp-space-24);
   }
+  .review-head {
+    margin-block-end: 0; /* the 48px title gap above is for the 64px desktop card gap */
+  }
   .review-topbar {
     padding: var(--pp-space-16) var(--pp-space-16) 0;
+  }
+}
+
+/* Phones: five columns do not fit, and a sideways scroll hid Category, Price and Status. Each dish
+ * becomes a small card instead: the name, then category and price, then status and the actions.
+ * The header row stays in the page for screen readers. */
+@media (max-width: 599px) {
+  .review-table {
+    min-width: 0;
+  }
+  .review-table,
+  .review-table tbody {
+    display: block;
+  }
+  .review-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .review-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "dish dish"
+      "category price"
+      "status actions";
+    gap: var(--pp-space-4) var(--pp-space-12);
+    align-items: center;
+    padding: var(--pp-space-12) 0;
+  }
+  .review-table tbody th.review-dish {
+    display: block;
+    grid-area: dish;
+    padding: 0;
+  }
+  .review-table tbody td {
+    display: block;
+    padding: 0;
+    white-space: normal;
+  }
+  .review-table tbody td:nth-child(2) {
+    grid-area: category;
+  }
+  .review-table tbody td:nth-child(3) {
+    grid-area: price;
+    text-align: end;
+  }
+  .review-table tbody td:nth-child(4) {
+    grid-area: status;
+  }
+  .review-table tbody td:nth-child(5) {
+    grid-area: actions;
   }
 }
