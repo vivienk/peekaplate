@@ -6543,7 +6543,7 @@ describe('portion background queue', () => {
         `${slotPrefix}/${portionLayerName(validPortion, 1)}`,
         fgBytes.buffer as ArrayBuffer,
       );
-      // Legacy durable result omits execution_attempt.
+      // Legacy durable result omits both dispatch_id and execution_attempt.
       await base.bucket.put(
         `${slotPrefix}/results/${dispatchA}-1.json`,
         JSON.stringify({
@@ -6551,7 +6551,6 @@ describe('portion background queue', () => {
           photo_sha256: sourceHash,
           dish_id: id(2),
           draft_revision_id: id(3),
-          dispatch_id: dispatchA,
           updated_at: new Date().toISOString(),
           foreground_sha256: fgHash,
           foreground_size: fgBytes.byteLength,

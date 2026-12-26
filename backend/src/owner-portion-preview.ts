@@ -476,7 +476,9 @@ async function readDurableValidatedResult(
     record.photo_sha256 !== progress.photo_sha256 ||
     record.dish_id !== progress.dish_id ||
     record.draft_revision_id !== progress.draft_revision_id ||
-    (progress.dispatch_id !== undefined && record.dispatch_id !== progress.dispatch_id) ||
+    (progress.dispatch_id !== undefined &&
+      record.dispatch_id !== undefined &&
+      record.dispatch_id !== progress.dispatch_id) ||
     (record.dispatch_id !== undefined &&
       (typeof record.dispatch_id !== 'string' || !id.test(record.dispatch_id))) ||
     (record.execution_attempt !== undefined &&
@@ -499,11 +501,20 @@ async function readDurableValidatedResult(
   ) {
     return null;
   }
+  const normalizedRecord: PrivatePreview = {
+    ...record,
+    ...(record.execution_attempt === undefined
+      ? { execution_attempt: progress.execution_attempt }
+      : {}),
+    ...(record.dispatch_id === undefined && progress.dispatch_id !== undefined
+      ? { dispatch_id: progress.dispatch_id }
+      : {}),
+  };
   if (
-    record.asset_prefix !== undefined &&
-    (!isValidAssetPrefix(record.asset_prefix) ||
-      record.asset_prefix !== attemptAssetPrefix(progress) ||
-      record.asset_prefix !== attemptAssetPrefix(record))
+    normalizedRecord.asset_prefix !== undefined &&
+    (!isValidAssetPrefix(normalizedRecord.asset_prefix) ||
+      normalizedRecord.asset_prefix !== attemptAssetPrefix(progress) ||
+      normalizedRecord.asset_prefix !== attemptAssetPrefix(normalizedRecord))
   ) {
     return null;
   }
@@ -550,15 +561,7 @@ async function readDurableValidatedResult(
   if (foregroundSha !== record.foreground_sha256 || foregroundSize !== record.foreground_size) {
     return null;
   }
-  return {
-    ...record,
-    ...(record.execution_attempt === undefined
-      ? { execution_attempt: progress.execution_attempt }
-      : {}),
-    ...(record.dispatch_id === undefined && progress.dispatch_id !== undefined
-      ? { dispatch_id: progress.dispatch_id }
-      : {}),
-  };
+  return normalizedRecord;
 }
 
 function preservedInterruptedIdentity(progress: PortionProgress): {
