@@ -7046,4 +7046,195 @@ describe('portion background queue', () => {
       });
     }
   });
+
+  it('reconciles and rolls back or finalizes when a thrown submitted PUT crosses 360s or 480s after transient readback failures', async () => {
+    const ready = readyPayload();
+
+    // Subcase A (360s..480s): submitted PUT commits in R2 and throws after advancing past PENDING_PORTION_TTL_MS,
+    // while the 3 immediate catch readbacks fail transiently; next iteration reconciles submitted and rolls back
+    // to queued so redelivery invokes the processor exactly once.
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchId = id(115);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const recordKey = `${slotPrefix}/record.json`;
+      await base.bucket.put(
+        recordKey,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: new Date().toISOString(),
+          phase: 'queued',
+          dispatch_id: dispatchId,
+        }),
+      );
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let injectedPutThrow = false;
+      let failedCatchReadbacks = 0;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey && typeof value === 'string' && !injectedPutThrow) {
+          const parsed = JSON.parse(value) as { phase?: string };
+          if (parsed.phase === 'submitted') {
+            injectedPutThrow = true;
+            await origPut(k, value as never, options as never);
+            vi.advanceTimersByTime(PENDING_PORTION_TTL_MS + 5_000);
+            throw new Error('r2_put_ack_lost_after_expiry');
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+      base.bucket.get = async (k: string) => {
+        if (k === recordKey && injectedPutThrow && failedCatchReadbacks < 3) {
+          failedCatchReadbacks += 1;
+          throw new Error('r2_transient_readback_blip');
+        }
+        return origGet(k);
+      };
+
+      const fetchSpy = vi.fn(async () => Response.json(ready));
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        await expect(
+          processPrivateDishPhoto({
+            env: base.env,
+            bucket: base.bucket,
+            venueId: id(1),
+            draftId: id(2),
+            photoId: id(3),
+            sourceKey: base.sourceKey,
+            sourceHash,
+            sourceSize: base.sourceSize,
+            composition: {},
+            dispatchId,
+          }),
+        ).rejects.toMatchObject({
+          message: 'execution_lease_expired',
+          retryable: true,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(failedCatchReadbacks).toBe(3);
+
+        // Marker must be rolled back to reclaimable queued (NOT stuck in submitted).
+        expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+          status: 'processing',
+          phase: 'queued',
+          dispatch_id: dispatchId,
+        });
+
+        // Redelivery reclaims and invokes the processor exactly once.
+        const completed = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId,
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(completed).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: dispatchId,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Subcase B (>= 480s, no queue headroom): submitted PUT commits and throws past PENDING_PORTION_TTL_MS + EXECUTING_RECOVERY_WINDOW_MS
+    // with 3 failed catch readbacks; worker reconciles and durably finalizes processing_interrupted (never returning active status:'processing').
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchId = id(116);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const recordKey = `${slotPrefix}/record.json`;
+      await base.bucket.put(
+        recordKey,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          // Near the end of QUEUED_PORTION_TTL_MS so no queue headroom remains after expiry.
+          started_at: new Date(Date.now() - QUEUED_PORTION_TTL_MS + 10_000).toISOString(),
+          phase: 'queued',
+          dispatch_id: dispatchId,
+        }),
+      );
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      const origGet = base.bucket.get!.bind(base.bucket);
+      let injectedPutThrow = false;
+      let failedCatchReadbacks = 0;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey && typeof value === 'string' && !injectedPutThrow) {
+          const parsed = JSON.parse(value) as { phase?: string };
+          if (parsed.phase === 'submitted') {
+            injectedPutThrow = true;
+            await origPut(k, value as never, options as never);
+            vi.advanceTimersByTime(PENDING_PORTION_TTL_MS + EXECUTING_RECOVERY_WINDOW_MS + 5_000);
+            throw new Error('r2_put_ack_lost_after_unrecoverable_expiry');
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+      base.bucket.get = async (k: string) => {
+        if (k === recordKey && injectedPutThrow && failedCatchReadbacks < 3) {
+          failedCatchReadbacks += 1;
+          throw new Error('r2_transient_readback_blip');
+        }
+        return origGet(k);
+      };
+
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const finalized = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(finalized).toMatchObject({
+          status: 'failed',
+          failureReason: 'processing_interrupted',
+          dispatch_id: dispatchId,
+        });
+        expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+          status: 'failed',
+          failureReason: 'processing_interrupted',
+          dispatch_id: dispatchId,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

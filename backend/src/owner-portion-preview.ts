@@ -2140,6 +2140,13 @@ export async function processPrivateDishPhoto(input: {
     }
     if (isQueuedExecution && claimedProgress) {
       const originalExecutingProgress = claimedProgress;
+      const isSameExecutionRecord = (
+        value: PrivatePreview | PortionProgress,
+      ): value is PortionProgress =>
+        value.status === 'processing' &&
+        (!activeDispatchId || value.dispatch_id === activeDispatchId) &&
+        value.execution_attempt === originalExecutingProgress.execution_attempt &&
+        value.execution_started_at === originalExecutingProgress.execution_started_at;
       const finalizeExpiredUnrecoverableExecuting = async (): Promise<
         PrivatePreview | PortionProgress
       > => {
@@ -2152,41 +2159,48 @@ export async function processPrivateDishPhoto(input: {
           failureReason: 'processing_interrupted',
           message: 'Processing failed; original photo retained.',
         };
-        let finalized: Awaited<ReturnType<Bucket['put']>>;
-        try {
-          finalized = await finish(JSON.stringify(interrupted));
-        } catch {
-          throw new PortionProcessingError(
-            'execution_lease_expired',
-            'service_unavailable',
-            'storage',
-            undefined,
-            true,
-          );
+        const serializedInterrupted = JSON.stringify(interrupted);
+        for (let finalizeAttempt = 0; finalizeAttempt < 3; finalizeAttempt += 1) {
+          let finalized: Awaited<ReturnType<Bucket['put']>> = null;
+          let putThrew = false;
+          try {
+            finalized = await finish(serializedInterrupted);
+          } catch {
+            putThrew = true;
+          }
+          if (!putThrew && finalized !== null) return interrupted;
+          let current: Awaited<ReturnType<typeof readPreviewSlot>> = null;
+          try {
+            current = await readPreviewSlot(bucket, key);
+          } catch {
+            continue;
+          }
+          if (current?.value.status === 'needs_review') return checkReady(current.value);
+          if (current?.etag && isSameExecutionRecord(current.value)) {
+            claimEtag = current.etag;
+            claimedProgress = current.value;
+            continue;
+          }
+          if (!putThrew) {
+            return current?.value ?? interrupted;
+          }
+          if (current?.value.status === 'failed') return current.value;
+          if (
+            current?.value.status === 'processing' &&
+            activeDispatchId &&
+            current.value.dispatch_id !== activeDispatchId
+          ) {
+            return current.value;
+          }
         }
-        if (finalized !== null) return interrupted;
-        let winner: PrivatePreview | PortionProgress | undefined;
-        try {
-          winner = (await readPreviewSlot(bucket, key))?.value;
-        } catch {
-          throw new PortionProcessingError(
-            'execution_lease_expired',
-            'service_unavailable',
-            'storage',
-            undefined,
-            true,
-          );
-        }
-        if (winner?.status === 'needs_review') return checkReady(winner);
-        return winner ?? interrupted;
+        throw new PortionProcessingError(
+          'execution_lease_expired',
+          'service_unavailable',
+          'storage',
+          undefined,
+          true,
+        );
       };
-      const isSameExecutionRecord = (
-        value: PrivatePreview | PortionProgress,
-      ): value is PortionProgress =>
-        value.status === 'processing' &&
-        (!activeDispatchId || value.dispatch_id === activeDispatchId) &&
-        value.execution_attempt === originalExecutingProgress.execution_attempt &&
-        value.execution_started_at === originalExecutingProgress.execution_started_at;
       // Durably mark submission immediately before invoking the processor/paid angle
       // provider so slot ownership & lease freshness are atomically revalidated right
       // before the first fetch, and post-submission crashes never re-invoke paid work.
@@ -2198,9 +2212,42 @@ export async function processPrivateDishPhoto(input: {
       const serializedSubmitted = JSON.stringify(submitted);
       let committedSubmitted = false;
       let hadThrownPut = false;
+      const reconcileThrownSubmitted = async (): Promise<
+        | { status: 'ready'; record: PrivatePreview }
+        | { status: 'submitted' }
+        | { status: 'not_submitted' }
+      > => {
+        for (let readAttempt = 0; readAttempt < 3; readAttempt += 1) {
+          try {
+            const current = await readPreviewSlot(bucket, key);
+            if (current?.value.status === 'needs_review') {
+              return { status: 'ready', record: checkReady(current.value) };
+            }
+            if (
+              current?.etag &&
+              isSameExecutionRecord(current.value) &&
+              current.value.phase === 'submitted'
+            ) {
+              claimEtag = current.etag;
+              claimedProgress = current.value;
+              committedSubmitted = true;
+              return { status: 'submitted' };
+            }
+            return { status: 'not_submitted' };
+          } catch {
+            // Retry transient reconciliation readback errors.
+          }
+        }
+        return { status: 'not_submitted' };
+      };
       const maxSubmittedCasAttempts = 3;
       for (let casAttempt = 0; casAttempt < maxSubmittedCasAttempts; casAttempt += 1) {
         if (!processingFresh(originalExecutingProgress)) {
+          if (hadThrownPut) {
+            const reconciled = await reconcileThrownSubmitted();
+            if (reconciled.status === 'ready') return reconciled.record;
+            if (reconciled.status === 'submitted') break;
+          }
           if (executingRecoverable(originalExecutingProgress)) {
             throw new PortionProcessingError(
               'execution_lease_expired',
@@ -2306,6 +2353,10 @@ export async function processPrivateDishPhoto(input: {
         claimedProgress = submitted;
         committedSubmitted = true;
         break;
+      }
+      if (!committedSubmitted && !processingFresh(originalExecutingProgress) && hadThrownPut) {
+        const reconciled = await reconcileThrownSubmitted();
+        if (reconciled.status === 'ready') return reconciled.record;
       }
       if (!committedSubmitted) {
         if (!processingFresh(originalExecutingProgress)) {
