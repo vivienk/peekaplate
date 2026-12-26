@@ -6256,6 +6256,7 @@ for (const failure of [409, 503, 'surface'] as const) {
     ];
 
     let requests = 0;
+    let imageReads = 0;
     let surfaceReads = 0;
     let editorOpened = false;
     let writes = 0;
@@ -6326,8 +6327,22 @@ for (const failure of [409, 503, 'surface'] as const) {
             },
           });
         }
-        if (url.pathname.endsWith('/image'))
+        if (url.pathname.endsWith('/image')) {
+          if (editorOpened && failure === 503) {
+            imageReads++;
+            if (imageReads === 1) {
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+              return route.fulfill({
+                status: 503,
+                json: { error: 'unavailable' },
+                headers,
+              });
+            }
+          }
           return route.fulfill({ body: image, contentType: 'image/webp', headers });
+        }
         if (!editorOpened)
           return route.fulfill({
             headers,
@@ -6342,18 +6357,13 @@ for (const failure of [409, 503, 'surface'] as const) {
             },
           });
         requests++;
-        if (
-          failure !== 'surface' &&
-          ((failure === 503 && requests <= 3) || (failure === 409 && requests === 1))
-        ) {
-          if (requests === 1) {
-            await new Promise<void>((resolve) => {
-              release = resolve;
-            });
-          }
+        if (failure === 409 && requests === 1) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
           return route.fulfill({
-            status: failure,
-            json: { error: failure === 409 ? 'version_conflict' : 'unavailable' },
+            status: 409,
+            json: { error: 'version_conflict' },
             headers,
           });
         }
@@ -6403,8 +6413,11 @@ for (const failure of [409, 503, 'surface'] as const) {
     );
     expect(state.drafts[venue.venueId]![0]!.name).toBe('Fictional Lentil Soup');
     expect(state.drafts[venue.venueId]![0]!.draft_version).toBe(2);
+    if (failure === 503) {
+      expect(imageReads).toBe(2);
+    }
     expect(writes).toBe(0);
-    expect(requests).toBe(failure === 503 ? 4 : 2);
+    expect(requests).toBe(2);
   });
 }
 
