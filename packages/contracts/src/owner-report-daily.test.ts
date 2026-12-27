@@ -7,6 +7,7 @@ import {
   OwnerReportRangeSummarySchema,
   OwnerReportSummarySchema,
   ownerReportDayMidnight,
+  ownerReportMidnight,
 } from './owner-report';
 
 const missing = { value: null, status: 'MISSING' };
@@ -149,6 +150,43 @@ it('validates Pacific calendar-day ranges across 23h/24h/25h DST days and reject
   ]) {
     expect(OwnerReportRangeRequestSchema.safeParse(bad).success).toBe(false);
   }
+});
+
+it('allows a clipped 180-day Pacific range with 181 comparison dates across fall-back', () => {
+  const start = Date.parse('2026-05-08T07:00:00Z');
+  const end = Date.parse('2026-11-04T07:55:00Z');
+  const previous = start - (end - start);
+  const iso = (time: number) => new Date(time).toISOString();
+  function days(from: number, to: number) {
+    const rows = [];
+    for (let cursor = from; cursor < to; ) {
+      const next = Math.min(ownerReportMidnight(new Date(cursor), 1).getTime(), to);
+      rows.push(bucket(iso(cursor), iso(next)));
+      cursor = next;
+    }
+    return rows;
+  }
+  const current = days(start, end);
+  const baseline = days(previous, start);
+  expect([current.length, baseline.length]).toEqual([180, 181]);
+  const report = {
+    periods: {
+      current: { start_time: iso(start), end_time: iso(end) },
+      baseline: { start_time: iso(previous), end_time: iso(start) },
+    },
+    current: metrics,
+    baseline: metrics,
+    daily_opens: { current, baseline },
+  };
+  expect(OwnerReportPacificRangeSummarySchema.safeParse(report).success).toBe(true);
+  expect(OwnerReportRangeSummarySchema.safeParse(report).success).toBe(false);
+  expect(
+    OwnerReportPacificRangeSummarySchema.safeParse({
+      ...report,
+      periods: { ...report.periods, current: report.periods.baseline },
+      daily_opens: { current: baseline, baseline },
+    }).success,
+  ).toBe(false);
 });
 
 it('validates Pacific daily buckets across 23h and 25h DST transitions', () => {

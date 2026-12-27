@@ -214,7 +214,7 @@ describe('private angle generation', () => {
   });
   it('never extends an operator over-cap exception to an ordinary owner retry', async () => {
     const s = setup('1');
-    s.provider.mockResolvedValueOnce(new Response('synthetic refusal', { status: 429 }));
+    s.provider.mockResolvedValueOnce(new Response('synthetic refusal', { status: 400 }));
     expect((await angleRoute(s.request(), s.env)).status).toBe(502);
     Object.assign(s.env, {
       PORTION_ANGLE_RECOVERY_REQUEST_ID: 'a'.repeat(64),
@@ -360,7 +360,7 @@ describe('private angle generation', () => {
     expect(Buffer.from(await retried.arrayBuffer())).toEqual(output);
     expect(s.provider).toHaveBeenCalledTimes(2);
     expect(s.db.prepare('SELECT status FROM attempts').all()).toEqual([{ status: 'ready' }]);
-    expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 2 });
+    expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
     // A ready receipt replays for free.
     expect((await angleRoute(s.request(), s.env)).status).toBe(200);
     expect(s.provider).toHaveBeenCalledTimes(2);
@@ -460,7 +460,7 @@ describe('private angle generation', () => {
   });
   it('reports the daily cap separately and does not spend budget on a refused retry', async () => {
     const s = setup('1');
-    s.provider.mockResolvedValueOnce(new Response('rate limited', { status: 429 }));
+    s.provider.mockResolvedValueOnce(new Response('bad request', { status: 400 }));
     expect((await angleRoute(s.request(), s.env)).status).toBe(502);
     const capped = await angleRoute(s.request(), s.env);
     expect(capped.status).toBe(429);
@@ -543,6 +543,51 @@ describe('private angle generation', () => {
     expect((await angleRoute(s.request(), s.env)).status).toBe(200);
     expect(s.provider).toHaveBeenCalledTimes(2);
   });
+  it.each([401, 402, 403, 429, 503])(
+    'refunds daily_budget when provider returns %i while still returning 502 angle_unavailable',
+    async (status) => {
+      const s = setup();
+      s.provider.mockResolvedValueOnce(new Response('provider failure', { status }));
+      const res = await angleRoute(s.request(), s.env);
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'angle_unavailable' });
+      expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 0 });
+    },
+  );
+  it('keeps daily_budget at 1 on timeout, network error, and 200 with invalid image/body', async () => {
+    const abort = setup();
+    abort.provider.mockRejectedValueOnce(
+      new DOMException('The operation was aborted', 'AbortError'),
+    );
+    expect((await angleRoute(abort.request(), abort.env)).status).toBe(502);
+    expect(abort.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
+
+    const network = setup();
+    network.provider.mockRejectedValueOnce(new TypeError('fetch failed'));
+    expect((await angleRoute(network.request(), network.env)).status).toBe(502);
+    expect(network.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
+
+    const invalidBody = setup();
+    invalidBody.provider.mockResolvedValueOnce(new Response('not-json', { status: 200 }));
+    expect((await angleRoute(invalidBody.request(), invalidBody.env)).status).toBe(502);
+    expect(invalidBody.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
+
+    const invalidImage = setup();
+    invalidImage.provider.mockResolvedValueOnce(
+      Response.json({
+        data: [
+          { b64_json: Buffer.from('not-an-image').toString('base64'), media_type: 'image/png' },
+        ],
+      }),
+    );
+    expect((await angleRoute(invalidImage.request(), invalidImage.env)).status).toBe(502);
+    expect(invalidImage.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
+  });
+  it('counts a successful call as 1 in daily_budget', async () => {
+    const s = setup();
+    expect((await angleRoute(s.request(), s.env)).status).toBe(200);
+    expect(s.db.prepare('SELECT used FROM daily_budget').get()).toEqual({ used: 1 });
+  });
 });
 
 describe('angle provider workerd integration', () => {
@@ -608,7 +653,11 @@ describe('angle provider workerd integration', () => {
         const locked = await call('b');
         expect(locked.status).toBe(409);
         expect(await locked.json()).toEqual({ error: 'angle_attempt_unavailable' });
-        expect((await call('c')).status).toBe(429);
+        // 429 and 503 were refunded, so only 1 of 3 daily units is used ('a' success).
+        expect((await call('c')).status).toBe(200);
+        expect((await call('d')).status).toBe(200);
+        // Daily cap of 3 is now exhausted (1 for 'a', 1 for 'c', 1 for 'd').
+        expect((await call('e')).status).toBe(429);
       } finally {
         await worker.stop();
         await rm(directory, { recursive: true, force: true });

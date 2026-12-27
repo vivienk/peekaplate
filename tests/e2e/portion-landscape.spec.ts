@@ -105,7 +105,7 @@ for (const { supported, landscape } of [
     await portal.getByRole('button', { name: 'Return to AR', exact: true }).click();
     await expect(portal.locator('.pp-ar__original')).toBeHidden();
     await portal.getByText('Adjust view', { exact: true }).click();
-    await expect(portal.getByRole('slider', { name: 'Tilt dish' })).toHaveAttribute('max', '3');
+    await expect(portal.getByRole('slider', { name: 'Tilt dish' })).toHaveAttribute('max', '5');
     await page.screenshot({
       path: testInfo.outputPath(`portion-landscape-${supported}-${landscape}.png`),
     });

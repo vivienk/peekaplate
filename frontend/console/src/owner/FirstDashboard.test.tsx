@@ -4,8 +4,8 @@ import { FirstDashboard, FirstDashboardTopbar } from './FirstDashboard';
 import type { OwnerSetup } from './setup';
 
 const noop = () => {};
-// 11 pm local: later than midnight UTC in Toronto, so a UTC date would wrongly say Nov 12.
-const today = new Date(2026, 10, 11, 23);
+// 7 pm in San Francisco on Nov 11, already Nov 12 in UTC and further east: the chip must say Nov 11.
+const today = new Date('2026-11-12T03:00:00Z');
 const render = (setup: OwnerSetup, showPublishSuccess = false) =>
   renderToStaticMarkup(
     <FirstDashboard
@@ -78,6 +78,20 @@ describe('FirstDashboard (S12 first dashboard arrival, S6-FE-14 onboarding)', ()
     const withPeriod = text(render({ ...published, reportPeriod: 'Nov 2–8, 2026' }));
     expect(withPeriod).toContain('Nov 2–8, 2026');
     expect(withPeriod).not.toContain('Nov 11, 2026');
+  });
+
+  // LT-15: the chip labels San Francisco report days, whatever the viewer's or runner's time zone.
+  it('dates the chip in the owner report time zone, not the browser time zone', () => {
+    const html = renderToStaticMarkup(
+      <FirstDashboard
+        setup={figmaState}
+        onOpenStep={noop}
+        onNavigate={noop}
+        today={new Date('2026-12-14T07:30:00Z')}
+      />,
+    );
+    expect(html).toContain('<time class="owner-chip" dateTime="2026-12-13">Dec 13, 2026</time>');
+    expect(html).not.toContain('Dec 14');
   });
 
   it('lists Restaurant Setup last in the sidebar', () => {

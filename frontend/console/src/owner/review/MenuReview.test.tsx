@@ -182,4 +182,44 @@ describe('ReviewDishes (S10 Menu Review)', () => {
   it('shows + Add dish', () => {
     expect(text(render(initialReview([dish()])))).toContain('+ Add dish');
   });
+
+  it('never pauses the Dish restored notice timer for stale Undo keyboard focus', async () => {
+    const { shouldPauseNoticeTimer } = await import('./MenuReview');
+    expect(
+      shouldPauseNoticeTimer({
+        notice: 'removed',
+        hovered: false,
+        keyboardFocused: true,
+        phase: 'shown',
+        completing: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPauseNoticeTimer({
+        notice: 'restored',
+        hovered: false,
+        keyboardFocused: true,
+        phase: 'shown',
+        completing: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPauseNoticeTimer({
+        notice: 'restored',
+        hovered: false,
+        keyboardFocused: false,
+        phase: 'shown',
+        completing: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPauseNoticeTimer({
+        notice: 'restored',
+        hovered: true,
+        keyboardFocused: false,
+        phase: 'shown',
+        completing: false,
+      }),
+    ).toBe(true);
+  });
 });

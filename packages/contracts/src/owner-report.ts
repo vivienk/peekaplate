@@ -289,10 +289,7 @@ function summarySchema(
   includePortions = allowSmallCounts,
   pacificBuckets = false,
 ) {
-  const buckets = z
-    .array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) }))
-    .min(1)
-    .max(maxBuckets);
+  const buckets = z.array(summaryWindow.extend({ opens: summaryCount(allowSmallCounts) })).min(1);
   return z
     .strictObject({
       periods: z.strictObject({ current: summaryWindow, baseline: summaryWindow }),
@@ -300,8 +297,9 @@ function summarySchema(
       baseline: summaryMetrics(allowSmallCounts, allowSmallPortions, includePortions),
       daily_opens: z
         .strictObject({
-          current: buckets,
-          baseline: buckets,
+          current: buckets.max(maxBuckets),
+          // Across DST, the preceding equal-duration interval can touch one extra date.
+          baseline: buckets.max(pacificBuckets ? maxBuckets + 1 : maxBuckets),
         })
         .optional(),
     })
