@@ -533,7 +533,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "69963eedbdc23c5a676a2f2b3470187cdaa1b727205a3d4628f68fb518ed7804"
+      "sourceFingerprint": "5c742239f6d55d832ee80e04b8f92dd7bc7894dc419d4ecd1ecb5bb98a5b0d6a"
     },
     {
       "id": "backend",
@@ -1266,20 +1266,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-12-11",
       "modules": [
-        "console",
-        "backend"
-      ],
-      "summary": "Dish Performance downloads CSV for the selected interval via the shared authorised report reader. Automatic refresh failures preserve values only for the same owner and venue. A transfer interrupted after headers is a transient error. CSV and refresh warnings display independently.",
-      "files": [
-        "frontend/console/src/owner-dashboard/report-data.tsx",
-        "backend/src/index.ts",
-        "backend/src/owner-report-range.test.ts"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch before release."
-    },
-    {
-      "date": "2026-12-11",
-      "modules": [
         "console"
       ],
       "summary": "Keep printed price options in Review Dishes and drafts. Ask the owner to choose an amount when only printed options are available. Publication still requires a valid price.",
@@ -1417,6 +1403,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Check 390px keyboard navigation and mobile review labels alongside each owner layout change."
+    },
+    {
+      "date": "2026-12-21",
+      "modules": [
+        "console"
+      ],
+      "summary": "S10 Remove and Undo show at once: Remove is queued on click and the row fades out (180 ms); commands run one at a time in click order, and only each dish's latest click settles its display. Verification waits for the queue and a confirming read. A failed command reads the server row, so a saved Remove with a lost response is still undone, and a failed restore keeps Undo. The Dish removed notice is a compact floating snackbar for 4 s, so the table no longer moves.",
+      "files": [
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/review/MenuReview.tsx",
+        "frontend/console/src/owner/review/review.css",
+        "tests/e2e/owner-workspace.spec.ts",
+        "tests/e2e/menu-review.spec.ts"
+      ],
+      "next": "Check the snackbar position beside the owner shell on staging; OCR all-caps text is a separate change."
     }
   ]
 }
