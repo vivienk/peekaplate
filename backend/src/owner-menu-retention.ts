@@ -37,6 +37,13 @@ const portionFiles = [
   'dish.webp',
   ...Array.from({ length: 6 }, (_, index) => `layer-${index}.webp`),
 ];
+const retentionUuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const retentionAttemptIdPattern = `(?:${retentionUuidPattern}|attempt)-[1-9][0-9]*`;
+const retentionPortionLayerPattern = '(?:background\\.svg|dish\\.webp|layer-[0-5]\\.webp)';
+const portionResultRegex = new RegExp(`^results/${retentionAttemptIdPattern}\\.json$`);
+const portionAttemptLayerRegex = new RegExp(
+  `^attempts/${retentionAttemptIdPattern}/${retentionPortionLayerPattern}$`,
+);
 
 async function* listRetentionObjects(storage: StagingRetentionOptions['storage'], prefix: string) {
   let cursor: string | undefined;
@@ -55,15 +62,37 @@ async function* listRetentionObjects(storage: StagingRetentionOptions['storage']
 
 async function listPortionFiles(storage: StagingRetentionOptions['storage'], prefix: string) {
   const listed = new Map<string, RetentionObject>();
+  const resultFiles = new Map<string, RetentionObject>();
+  const attemptLayerFiles = new Map<string, RetentionObject>();
   for await (const object of listRetentionObjects(storage, prefix)) {
     const filename = object.key.slice(prefix.length);
-    if (portionFiles.includes(filename)) listed.set(filename, object);
+    if (portionFiles.includes(filename)) {
+      listed.set(filename, object);
+    } else if (portionResultRegex.test(filename)) {
+      resultFiles.set(filename, object);
+    } else if (portionAttemptLayerRegex.test(filename)) {
+      attemptLayerFiles.set(filename, object);
+    }
   }
-  // Remove approval, then invalidate the cache before deleting any layer it references.
-  return portionFiles.flatMap((filename) => {
+  const orderedResults = [...resultFiles.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, object]) => object);
+  const orderedAttemptLayers = [...attemptLayerFiles.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, object]) => object);
+  // Remove approval, then record and durable results before deleting any layer they reference.
+  const ordered: RetentionObject[] = [];
+  for (const filename of ['approval.json', 'record.json']) {
     const object = listed.get(filename);
-    return object ? [object] : [];
-  });
+    if (object) ordered.push(object);
+  }
+  ordered.push(...orderedResults);
+  for (const filename of portionFiles.slice(2)) {
+    const object = listed.get(filename);
+    if (object) ordered.push(object);
+  }
+  ordered.push(...orderedAttemptLayers);
+  return ordered;
 }
 
 export async function cleanupStagedMenuPhotos({
@@ -94,7 +123,7 @@ export async function cleanupStagedMenuPhotos({
     throw new Error('invalid_menu_retention');
   }
   if (promotedDays === undefined && rejectedDays === 0 && orphanDays === 0) return result;
-  const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+  const uuid = retentionUuidPattern;
   const draftScope = `(?<venueId>${uuid})/(?<draftId>${uuid})`;
   const sourceHashPattern = '(?<sourceHash>[0-9a-f]{64})';
   const scans = [
@@ -107,7 +136,7 @@ export async function cleanupStagedMenuPhotos({
     scans.push({
       prefix: 'private-portions/',
       pattern: new RegExp(
-        `^private-portions/${draftScope}/(?<photoId>${uuid})/${sourceHashPattern}/(?:(?:composition-v[12]/(?:generated|${uuid})|composition-v3/generated)/)?(?:approval\\.json|background\\.svg|dish\\.webp|layer-[0-5]\\.webp|record\\.json)$`,
+        `^(?<slotPrefix>private-portions/${draftScope}/(?<photoId>${uuid})/${sourceHashPattern}/(?:(?:composition-v[12]/(?:generated|${uuid})|composition-v3/generated)/)?)(?:approval\\.json|record\\.json|${retentionPortionLayerPattern}|results/${retentionAttemptIdPattern}\\.json|attempts/${retentionAttemptIdPattern}/${retentionPortionLayerPattern})$`,
       ),
     });
   }
@@ -115,7 +144,7 @@ export async function cleanupStagedMenuPhotos({
     date !== undefined && Date.now() - new Date(date).getTime() >= days * 86_400_000;
   for (const { prefix, pattern } of scans) {
     const privatePortion = prefix === 'private-portions/';
-    let lastPortionPrefix: string | undefined;
+    const processedPortionPrefixes = new Set<string>();
     for await (const object of listRetentionObjects(storage, prefix)) {
       const scope = pattern.exec(object.key)?.groups;
       if (!scope) {
@@ -123,12 +152,10 @@ export async function cleanupStagedMenuPhotos({
         result.retained++;
         continue;
       }
-      const { venueId, draftId, sourceHash, photoId } = scope;
-      const artifactPrefix = privatePortion
-        ? object.key.slice(0, object.key.lastIndexOf('/') + 1)
-        : '';
-      if (artifactPrefix && artifactPrefix === lastPortionPrefix) continue;
-      lastPortionPrefix = artifactPrefix;
+      const { venueId, draftId, sourceHash, photoId, slotPrefix } = scope;
+      const artifactPrefix = privatePortion ? (slotPrefix ?? '') : '';
+      if (artifactPrefix && processedPortionPrefixes.has(artifactPrefix)) continue;
+      if (artifactPrefix) processedPortionPrefixes.add(artifactPrefix);
       let candidates = [object];
       let category: 'promotedDeleted' | 'rejectedDeleted' | 'orphansDeleted' | undefined;
       let deleted = 0;

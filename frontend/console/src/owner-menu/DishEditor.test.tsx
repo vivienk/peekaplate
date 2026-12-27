@@ -46,6 +46,31 @@ const render = (props: Partial<DishEditorProps> = {}) =>
   );
 
 describe('live Screen 9 on the authored #172 presentation', () => {
+  it('replaces generation with a photo hint while a preview awaits review', () => {
+    const html = render({
+      portionReview: { status: 'needs_review', approved: false, previewUrl: 'blob:preview' },
+      onGeneratePortion: noop,
+      onApprovePortion: noop,
+    });
+    expect(html).not.toContain('Generate 2.5D preview');
+    expect(html).toContain('To get a different angle, upload a different photo.');
+    expect(html).toContain('Approve 2.5D preview');
+  });
+
+  it('offers generation when there is no preview', () => {
+    const html = render({ onGeneratePortion: noop });
+    expect(html).toContain('Generate 2.5D preview');
+    expect(html).not.toContain('To get a different angle');
+  });
+
+  it('offers depth generation for an approved preview without a surface', () => {
+    const html = render({
+      portionReview: { status: 'needs_review', approved: true, previewUrl: 'blob:preview' },
+      onGeneratePortion: noop,
+    });
+    expect(html).toContain('Generate depth preview');
+    expect(html).not.toContain('To get a different angle');
+  });
   it('confirms only the matching saved original and does not require a people count', () => {
     const value = {
       ...emptyManualDish(),
@@ -657,6 +682,111 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     );
   });
 
+  it('preserves a saved alternatePhoto on text-only edits even when a failed or blocked generated preview is shown', () => {
+    const onChange = vi.fn();
+    const alternatePhoto = {
+      photoId: '00000000-0000-4000-8000-000000000222',
+      sourcePhotoId: calibrationPhotoId,
+    };
+    const value = {
+      ...emptyManualDish(),
+      name: 'Garden Soup',
+      photoId: calibrationPhotoId,
+      alternatePhoto,
+    };
+    const html = render({
+      value,
+      onChange,
+      portionReview: {
+        status: 'needs_review',
+        previewUrl: 'blob:generated-preview',
+        approvalBlocked: true,
+      },
+      onApprovePortion: noop,
+    });
+    expect(html).toContain('Approve 2.5D preview');
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>Approve 2\.5D preview<\/button>/);
+    const props = captured.props!;
+    props.setEd({ ...props.ed, draft: { ...props.ed.draft, name: 'Garden Soup Revised' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Garden Soup Revised',
+        photoId: calibrationPhotoId,
+        alternatePhoto,
+      }),
+    );
+  });
+
+  it('exposes an explicit owner action to switch from a saved alternatePhoto to a ready generated preview', () => {
+    captured.buttons = [];
+    const onUseGeneratedPortion = vi.fn();
+    const alternatePhoto = {
+      photoId: '00000000-0000-4000-8000-000000000222',
+      sourcePhotoId: calibrationPhotoId,
+    };
+    const value = {
+      ...emptyManualDish(),
+      name: 'Garden Soup',
+      photoId: calibrationPhotoId,
+      alternatePhoto,
+    };
+    const html = render({
+      value,
+      portionReview: {
+        status: 'needs_review',
+        previewUrl: 'blob:generated-preview',
+        approvalBlocked: true,
+      },
+      onApprovePortion: noop,
+      onUseGeneratedPortion,
+    });
+    expect(html).toContain('Use generated 2.5D preview');
+    expect(html).toContain(
+      'This dish still uses its saved alternate photo. Switch to this generated 2.5D preview, save the dish, then reopen to approve it.',
+    );
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>Approve 2\.5D preview<\/button>/);
+    const switchButton = captured.buttons.find((b) => b.children === 'Use generated 2.5D preview');
+    expect(switchButton).toBeDefined();
+    switchButton!.onClick?.({} as never);
+    expect(onUseGeneratedPortion).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Use generated 2.5D preview available when the generated preview is already approved', () => {
+    captured.buttons = [];
+    const onUseGeneratedPortion = vi.fn();
+    const alternatePhoto = {
+      photoId: '00000000-0000-4000-8000-000000000222',
+      sourcePhotoId: calibrationPhotoId,
+    };
+    const value = {
+      ...emptyManualDish(),
+      name: 'Garden Soup',
+      photoId: calibrationPhotoId,
+      alternatePhoto,
+    };
+    const html = render({
+      value,
+      portionReview: {
+        status: 'needs_review',
+        previewUrl: 'blob:generated-preview',
+        approved: true,
+        approvalBlocked: true,
+      },
+      onApprovePortion: noop,
+      onUseGeneratedPortion,
+    });
+    expect(html).toContain('Approved for publication review');
+    expect(html).toContain('Use generated 2.5D preview');
+    expect(html).toContain(
+      'This dish still uses its saved alternate photo. Switch to this generated 2.5D preview and save the dish to use it.',
+    );
+    expect(html).not.toContain('Approve 2.5D preview');
+    const switchButton = captured.buttons.find((b) => b.children === 'Use generated 2.5D preview');
+    expect(switchButton).toBeDefined();
+    switchButton!.onClick?.({} as never);
+    expect(onUseGeneratedPortion).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the ingredient-name suggestions when the AI check fails', async () => {
     captured.buttons = [];
     const onChange = vi.fn();
@@ -674,6 +804,53 @@ describe('live Screen 9 on the authored #172 presentation', () => {
         allergens: { status: 'proposed', items: ['milk'] },
         allergenSources: { milk: ['Butter'] },
       }),
+    );
+  });
+
+  it('labels vision-model transcriptions honestly instead of claiming printed menu OCR', () => {
+    const session = reviewSession();
+    const ocrItem = session.items[0]!;
+    const ocrHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, ocrItem),
+    });
+    expect(ocrHtml).toContain('Printed on the menu: 8.50 / 12.50 CAD');
+    expect(ocrHtml).not.toContain('Read by AI from your menu photo');
+    expect(ocrHtml).not.toContain(
+      'Check the name, price, description and ingredients against your menu before approving.',
+    );
+
+    const visionItem = structuredClone(ocrItem);
+    visionItem.candidate.original.review_warnings = [
+      'Transcribed by a vision model without OCR: name, price, description and ingredients are unverified, and boxes are approximate model proposals.',
+    ];
+    const visionHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, visionItem),
+    });
+    expect(visionHtml).not.toContain('Printed on the menu');
+    expect(visionHtml).toContain('Read by AI from your menu photo: 8.50 / 12.50 CAD');
+    visionItem.effective.price_text = '9.50 CAD';
+    const editedHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, visionItem),
+    });
+    expect(editedHtml).toContain('Owner-edited price text: 9.50 CAD');
+    expect(editedHtml).not.toContain('Read by AI from your menu photo: 9.50 CAD');
+    expect(visionHtml).toContain(
+      'Check the name, price, description and ingredients against your menu before approving.',
+    );
+
+    const visionNoPrice = structuredClone(visionItem);
+    visionNoPrice.effective.price_text = null;
+    const visionNoPriceHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, visionNoPrice),
+    });
+    expect(visionNoPriceHtml).not.toContain('Printed on the menu');
+    expect(visionNoPriceHtml).not.toContain('Read by AI from your menu photo:');
+    expect(visionNoPriceHtml).toContain(
+      'Check the name, price, description and ingredients against your menu before approving.',
     );
   });
 });

@@ -1,3 +1,7 @@
+import {
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
+} from '@peekaplate/contracts/owner-report';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { fetchOwnerReport, type ReportState, reportUrl } from './report-api';
@@ -8,7 +12,7 @@ const API = 'https://api.example.test/';
 const VENUE = UNEEZA_REPORT.venue_id;
 
 function respond(status: number, body: unknown = {}) {
-  return vi.fn(async () => new Response(JSON.stringify(body), { status }));
+  return vi.fn(async (_url?: RequestInfo | URL) => new Response(JSON.stringify(body), { status }));
 }
 
 function request(fetch: ReturnType<typeof vi.fn>, overrides = {}) {
@@ -80,6 +84,74 @@ describe('fetchOwnerReport (S3-RES-03)', () => {
     expect(await request(fetch, { range })).toEqual({ kind: 'invalid' });
     const url = new URL(String(fetch.mock.calls[1]?.[0]));
     expect(Object.fromEntries(url.searchParams)).toEqual({ source: 'synthetic', ...range });
+  });
+
+  it('sends time_zone for Pacific range requests and allows clipped 25-hour DST days', async () => {
+    const range = {
+      start_time: '2026-11-01T07:00:00.000Z',
+      end_time: '2026-11-02T08:00:00.000Z',
+      time_zone: OWNER_REPORT_TIME_ZONE,
+    };
+    const clippedEnd = '2026-11-01T07:10:00.000Z';
+    const missing = { value: null, status: 'MISSING' as const };
+    const counts = {
+      menu_sessions: missing,
+      dish_opens: missing,
+      avg_interaction_time_seconds: missing,
+      portion_previews_shown: missing,
+      verified_orders: missing,
+    };
+    const pacificReport = {
+      ...UNEEZA_REPORT,
+      report_metadata: {
+        ...UNEEZA_REPORT.report_metadata,
+        calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
+        generated_at: clippedEnd,
+        date_window: {
+          start_time: range.start_time,
+          end_time: clippedEnd,
+          duration_hours: 0,
+        },
+        freshness: { last_event_ingested_at: null, is_stale: null },
+      },
+      summary: {
+        periods: {
+          current: { start_time: range.start_time, end_time: clippedEnd },
+          baseline: { start_time: '2026-11-01T06:50:00.000Z', end_time: range.start_time },
+        },
+        current: counts,
+        baseline: counts,
+        daily_opens: {
+          current: [{ start_time: range.start_time, end_time: clippedEnd, opens: missing }],
+          baseline: [
+            { start_time: '2026-11-01T06:50:00.000Z', end_time: range.start_time, opens: missing },
+          ],
+        },
+      },
+    };
+    const fetch = respond(200, pacificReport);
+    expect(await request(fetch, { range })).toMatchObject({ kind: 'ready' });
+    const url = new URL(String(fetch.mock.calls[0]?.[0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      source: 'synthetic',
+      start_time: range.start_time,
+      end_time: range.end_time,
+      time_zone: OWNER_REPORT_TIME_ZONE,
+    });
+
+    // Rejects a UTC-range response when a Pacific range was requested.
+    expect(
+      await request(
+        respond(200, {
+          ...pacificReport,
+          report_metadata: {
+            ...pacificReport.report_metadata,
+            calculation_version: 'owner.utc-range.v1',
+          },
+        }),
+        { range },
+      ),
+    ).toEqual({ kind: 'invalid' });
   });
 
   it('limits the production console to live data for the signed-in restaurant', async () => {

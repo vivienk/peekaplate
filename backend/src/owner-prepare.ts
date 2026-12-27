@@ -191,6 +191,25 @@ export const assetUrl = (origin: string, venueId: string, photoId: string, hash:
 export const logoUrl = (origin: string, venueId: string, hash: string, extension: string) =>
   `${origin}${PREPARED_ASSET_PATH}/${venueId}/logo/${hash}.${extension}`;
 
+/**
+ * Diner tabs follow the console's category rule (category-field.tsx mergeCategories): trimmed,
+ * case-insensitive, first spelling wins, first-seen order kept. No category becomes "Menu".
+ */
+export function groupByMenuCategory<T>(
+  items: readonly T[],
+  categoryOf: (item: T) => string | null | undefined,
+): { name: string; items: T[] }[] {
+  const groups = new Map<string, { name: string; items: T[] }>();
+  for (const item of items) {
+    const name = categoryOf(item)?.trim() || 'Menu';
+    const key = name.toLowerCase();
+    const group = groups.get(key) ?? { name, items: [] };
+    group.items.push(item);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 function portionStorage(storage: PreparedStorage) {
   return {
     get: async (key: string) => {
@@ -579,21 +598,33 @@ export async function prepareOwnerMenu(
     }
   }
 
+  const grouped = groupByMenuCategory(
+    approved.flatMap((draft) => {
+      const source = sources.get(draft.published_dish_id);
+      return source ? [source] : [];
+    }),
+    (source) => source.approvedCategory,
+  );
+  // The producer requires each dish's approved category to equal its tab name, so a dish saved
+  // as "Mains" under the "MAINS" tab is passed on with the tab's spelling.
+  const bundleSources = new Map(sources);
   const byCategory = new Map<string, MenuBundleRequest['categories'][number]['dishes']>();
-  for (const draft of approved) {
-    const source = sources.get(draft.published_dish_id);
-    if (!source) continue;
-    const category = source.approvedCategory ?? 'Menu';
-    const list = byCategory.get(category) ?? [];
-    list.push({
-      dish_id: source.dishId,
-      allergens: null,
-      dietary: [],
-      image_alt: `Photo of ${source.name.trim()}`.slice(0, 500),
-      t0_asset_id: null,
-      ...(portions.has(source.dishId) ? { portion: portions.get(source.dishId)!.portion } : {}),
-    });
-    byCategory.set(category, list);
+  for (const { name, items } of grouped) {
+    byCategory.set(
+      name,
+      items.map((source) => {
+        if (source.approvedCategory != null && source.approvedCategory !== name)
+          bundleSources.set(source.dishId, { ...source, approvedCategory: name });
+        return {
+          dish_id: source.dishId,
+          allergens: null,
+          dietary: [],
+          image_alt: `Photo of ${source.name.trim()}`.slice(0, 500),
+          t0_asset_id: null,
+          ...(portions.has(source.dishId) ? { portion: portions.get(source.dishId)!.portion } : {}),
+        };
+      }),
+    );
   }
   const request = MenuBundleRequestSchema.safeParse({
     schema_version: 1,
@@ -615,7 +646,7 @@ export async function prepareOwnerMenu(
   // 3. The existing producer: same bytes, IDs, hashes and completeness rules as the operator path.
   let produced: Awaited<ReturnType<typeof produceMenuBundle>>;
   try {
-    produced = await produceMenuBundle(request.data, sources, new Map(), {
+    produced = await produceMenuBundle(request.data, bundleSources, new Map(), {
       ownerPhotos: photos,
       ownerPortions: portions,
       ownerVisuals: angles,

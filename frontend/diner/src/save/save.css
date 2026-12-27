@@ -220,7 +220,8 @@ main:has(> .pp-saved-screen) {
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 12px;
+  /* Figma Saved_Populated: the saved dish cards are 16 apart. */
+  gap: 16px;
 }
 
 /* Saved dish card (DishCard_Saved, 691:7715; Azoz QA report 03, V1/V2): 120px tall, #2D3038,

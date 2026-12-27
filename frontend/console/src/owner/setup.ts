@@ -24,6 +24,11 @@ export interface OwnerSetup {
   detailsStatus: DetailsStatus;
   /** At least one dish was saved through S06–S10. */
   menuAdded: boolean | null;
+  /**
+   * The saved menu was verified, as the Setup API reports it. Preparation rejects an unverified
+   * menu, so only a verified one is "ready to publish". Missing or null means unknown.
+   */
+  menuVerified?: boolean | null;
   /** Publication of the menu to diners was confirmed by the API (Step 3). */
   published: boolean | null;
   /** Label of the latest report period, only when a report exists (never a placeholder). */
@@ -102,7 +107,21 @@ function statusOf(id: StepId, state: StepState): StepView['status'] {
   if (id === 'details' && state === 'done') return { text: 'Verified', tone: 'success' };
   if (id === 'menu' && state === 'done') return { text: 'Added', tone: 'success' };
   if (id === 'publish' && state === 'current') return { text: 'Not published', tone: 'warning' };
+  if (id === 'publish' && state === 'done') return { text: 'Published', tone: 'success' };
   return null;
+}
+
+/** Step 3 text follows the publish state; the other steps keep one description (LT-10). */
+const PUBLISHED_DESCRIPTION = 'Your menu is published. Change it from the Menu page.';
+const READY_TO_PUBLISH = 'Ready to publish. Nothing is published unless you choose to.';
+// A saved draft may still be unverified; preparation would reject it, so do not promise publishing.
+const READY_TO_REVIEW = 'Ready to review your menu. Nothing is published unless you choose to.';
+
+function descriptionOf(id: StepId, state: StepState, setup: OwnerSetup): string {
+  if (id === 'publish' && state === 'done') return PUBLISHED_DESCRIPTION;
+  if (id === 'publish' && state === 'current')
+    return setup.menuVerified === true ? READY_TO_PUBLISH : READY_TO_REVIEW;
+  return STEP_TEXT[id].description;
 }
 
 function lockedReasonOf(setup: OwnerSetup): string {
@@ -129,7 +148,7 @@ export function setupSteps(setup: OwnerSetup): StepView[] {
       id,
       number: (index + 1) as StepView['number'],
       title: text.title,
-      description: text.description,
+      description: descriptionOf(id, state, setup),
       state,
       status: statusOf(id, state),
       action: actionOf(id, state),
