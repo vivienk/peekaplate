@@ -995,8 +995,9 @@
     flex-wrap: wrap;
   }
 
-  .pp-onboard__portal-label,
-  .pp-onboard__venue {
+  /* Only the short "Owner Portal" label is cut with an ellipsis. A long restaurant name wraps in the
+   * space the flex row leaves it (see .pp-onboard__venue), so it is never hidden. */
+  .pp-onboard__portal-label {
     max-width: 10rem;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -101,6 +101,13 @@ const SAMPLES: Record<string, { label: string; items: MenuItem[]; fails?: boolea
     fails: true,
   },
   empty: { label: 'No dishes', items: [] },
+  // A dish with neither a category nor a price, for the phone layout's two "Not found" values.
+  twoMissing: {
+    label: 'A dish is missing category and price',
+    items: sampleItems('fixes').map((item) =>
+      item.id === 'avotoast' ? { ...item, cat: '', price: '' } : item,
+    ),
+  },
 };
 
 type View = 'review' | 'form' | 'saved' | 'verified';

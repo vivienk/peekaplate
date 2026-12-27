@@ -768,7 +768,9 @@ body:has(.owner-root) {
     flex-direction: row;
     gap: var(--pp-space-8);
     overflow-x: auto;
-    padding-bottom: var(--pp-space-4);
+    /* 4px on every side: a scroller clips what is outside it, so the outward focus outline needs
+     * this room at the leading, top and bottom edges. */
+    padding: var(--pp-space-4);
   }
   .owner-nav li {
     flex: none;

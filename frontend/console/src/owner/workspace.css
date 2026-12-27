@@ -285,6 +285,12 @@
   .owner-workspace .owner-sidebar {
     flex: none;
     border-right: 0;
+    /* The slim phone strip (owner.css) needs the 22px desktop gap and top padding above to give way. */
+    gap: var(--pp-space-8);
+    padding-top: var(--pp-space-12);
+  }
+  .owner-workspace .owner-nav-label {
+    margin-bottom: 0;
   }
   .owner-workspace .owner-ask-ai {
     flex: none;

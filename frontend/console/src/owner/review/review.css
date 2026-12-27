@@ -458,6 +458,19 @@
     grid-area: price;
     text-align: end;
   }
+  /* Each value carries its own small label on the same line, so a dish missing both reads "Category
+   * Not found" and "Price Not found", not two identical values. The table header cells stay in the
+   * page, so assistive technology still gets the column names; the label is hidden from it (`/ ""`)
+   * so the name is not read twice where that syntax is supported. */
+  .review-table tbody td[data-label]::before {
+    content: attr(data-label) " ";
+    content: attr(data-label) " " / "";
+    display: inline;
+    color: var(--pp-role-on-surface-variant);
+    font-size: var(--pp-font-size-small);
+    line-height: var(--pp-line-height-small);
+    font-weight: var(--pp-font-weight-medium);
+  }
   .review-table tbody td:nth-child(4) {
     grid-area: status;
   }

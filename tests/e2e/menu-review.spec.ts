@@ -174,3 +174,40 @@ for (const [name, size] of [
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+test('on a phone, each value in a dish card has its own label, so two missing values are not identical', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(demo);
+  await page.getByLabel('Menu state').selectOption('twoMissing');
+
+  // Avocado Toast has neither a category nor a price: both read "Not found" in the card.
+  const row = page.locator('tr', { hasText: 'Avocado Toast' });
+  const cells = row.locator('td[data-label]');
+  await expect(cells).toHaveCount(2);
+  await expect(cells.nth(0)).toHaveText(/Not found/);
+  await expect(cells.nth(1)).toHaveText(/Not found/);
+
+  // The visible label comes from the cell's data-label (a ::before) and sits on the same line as the
+  // value, so the two missing values read "Category Not found" and "Price Not found".
+  const labels = await cells.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const before = getComputedStyle(node, '::before');
+      return { content: before.content, display: before.display };
+    }),
+  );
+  expect(labels[0]?.content).toContain('Category');
+  expect(labels[1]?.content).toContain('Price');
+  expect(labels[0]?.display).toBe('inline');
+  expect(labels[1]?.display).toBe('inline');
+
+  // The header row stays in the page, so each column still has its name for assistive technology.
+  await expect(page.locator('thead th')).toHaveCount(5);
+
+  // No sideways scrolling on the card layout.
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+});
