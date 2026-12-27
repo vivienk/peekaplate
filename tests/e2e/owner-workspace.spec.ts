@@ -2782,6 +2782,45 @@ test('late identity restoration cannot reopen a workspace after another tab sign
   await expect(page.locator('.owner-shell')).toHaveCount(0);
 });
 
+test('phone workspace keeps every keyboard-focused tab and its outline inside the scroller', async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(context);
+  await signIn(page, 'owner@example.test', false);
+  await expect(
+    page.getByRole('button', { name: 'Start: Add your menu', exact: true }),
+  ).toBeVisible();
+  const tabs = page.getByRole('navigation', { name: 'Workspace' }).getByRole('button');
+  const count = await tabs.count();
+  expect(count).toBeGreaterThan(1);
+  await tabs.first().focus();
+  for (let i = 0; i < count; i++) {
+    if (i > 0) await page.keyboard.press('Tab');
+    const tab = tabs.nth(i);
+    await expect(tab).toBeFocused();
+    await expect
+      .poll(() =>
+        tab.evaluate((button) => {
+          const item = button.getBoundingClientRect();
+          const strip = button.closest('ul')!.getBoundingClientRect();
+          const style = getComputedStyle(button);
+          const outline = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+          return Math.round(
+            Math.min(
+              item.left - strip.left,
+              strip.right - item.right,
+              item.top - strip.top,
+              strip.bottom - item.bottom,
+            ) - outline,
+          );
+        }),
+      )
+      .toBeGreaterThanOrEqual(0);
+  }
+});
+
 test('workspace supports keyboard, narrow screens and accessible labels', async ({
   context,
   page,

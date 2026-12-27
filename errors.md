@@ -6963,3 +6963,7 @@ Explicitly typed `initialProcessing` in `frontend/console/src/owner/portion-poll
 ### 2026-12-19 — LT-05 PR #373 review-fix lint observation (resolved)
 
 Wrapped the long `getByRole` call in the new `tests/e2e/owner-workspace.spec.ts` test to match Biome formatting. Verified with `pnpm check && pnpm verify build` (PASS).
+
+### 2026-12-27 — Phone workspace keyboard focus (#375)
+
+At 390px, native tabbing left some controls partially outside the horizontal strip even after scrolling settled. On keyboard focus, center the active button only in an overflowing strip. The phone workspace regression in `tests/e2e/owner-workspace.spec.ts` verifies that each tab and its focus outline fit inside the visible strip.
