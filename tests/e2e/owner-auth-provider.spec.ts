@@ -139,14 +139,17 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
   await provider(page, {}, productionOrigin);
   const venue = { venueId: user.id, name: 'Synthetic Corner Cafe', permission: 'owner' };
   let releaseVenues: () => void = () => {};
-  const venuesHeld = new Promise<void>((resolve) => {
-    releaseVenues = resolve;
-  });
-  let holdVenues = false;
+  let venuesHeld: Promise<void> | undefined;
+  let venueFailure = false;
   let venuesRequested: () => void = () => {};
-  const venuesPending = new Promise<void>((resolve) => {
-    venuesRequested = resolve;
-  });
+  const holdVenueLookup = () => {
+    venuesHeld = new Promise<void>((resolve) => {
+      releaseVenues = resolve;
+    });
+    return new Promise<void>((resolve) => {
+      venuesRequested = resolve;
+    });
+  };
   await page.route('https://api.peekaplate.app/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const headers = {
@@ -155,10 +158,11 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
     };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (pathname === '/staff/venues') {
-      if (holdVenues) {
+      if (venuesHeld) {
         venuesRequested();
         await venuesHeld;
       }
+      if (venueFailure) return route.fulfill({ headers, status: 503, json: {} });
       return route.fulfill({ headers, json: { actorId: user.id, venues: [venue] } });
     }
     if (pathname.endsWith('/setup'))
@@ -181,7 +185,12 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
   await page.goto(`${productionOrigin}/overview`);
   await enterEmail(page);
   await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  const resumePending = holdVenueLookup();
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await resumePending;
+  await expect(page).toHaveURL(`${productionOrigin}/overview`);
+  await expect(page).toHaveTitle('PeekaPlate · Loading');
+  releaseVenues();
   await expect(page).toHaveTitle('PeekaPlate · Overview');
 
   // Cold load with the saved session: record every title from the moment the document exists, and
@@ -213,7 +222,7 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
     }
     await route.fallback();
   });
-  holdVenues = true;
+  const venuesPending = holdVenueLookup();
   await page.goto(`${productionOrigin}/overview`, { waitUntil: 'commit' });
   await firstScript;
   await expect(page).toHaveTitle('PeekaPlate');
@@ -226,6 +235,13 @@ test('a signed-in cold load of Overview never titles the tab Owner sign in', asy
   const titles = await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles);
   expect(titles).not.toContain('PeekaPlate · Owner sign in');
   expect(titles.at(-1)).toBe('PeekaPlate · Overview');
+
+  venueFailure = true;
+  await page.reload();
+  await expect(
+    page.getByRole('heading', { name: 'Restaurant workspace unavailable' }),
+  ).toBeVisible();
+  await expect(page).toHaveTitle('PeekaPlate · Restaurant workspace unavailable');
 });
 
 test('production deep links resume after sign-in and keep orientation through browser history', async ({

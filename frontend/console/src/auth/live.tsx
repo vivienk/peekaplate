@@ -96,8 +96,10 @@ function LiveOwnerAuth({ auth }: { auth: OwnerAuthRuntime }) {
         if (current) {
           const page = requestedPage.current;
           requestedPage.current = undefined;
-          if (page && window.location.pathname === OWNER_AUTH_PATH)
+          if (page && window.location.pathname === OWNER_AUTH_PATH) {
+            document.title = 'PeekaPlate · Loading';
             window.history.replaceState(window.history.state, '', OWNER_PAGE_PATHS[page]);
+          }
           setMessage('');
         }
         setOwner(current);
