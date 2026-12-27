@@ -75,10 +75,31 @@ function harness(response = report) {
       { headers: { Authorization: 'Bearer test-token', Origin: origin } },
       env,
     );
-  return { get, readOwnerReport };
+  const csv = (query: string, env = enabled) =>
+    app.request(
+      `${reportPath.replace('dishes?', 'dishes/export?')}&${query}`,
+      { headers: { Authorization: 'Bearer test-token', Origin: origin } },
+      env,
+    );
+  return { get, readOwnerReport, csv };
 }
 
 describe('explicit owner date ranges', () => {
+  it('uses the displayed range for owner CSVs and rejects invalid or disabled windows', async () => {
+    const { csv, readOwnerReport } = harness();
+    expect((await csv('history=all')).status).toBe(400);
+    expect((await csv('start_time=bad')).status).toBe(400);
+    expect(
+      (await csv(dates, { ...enabled, OWNER_REPORT_DATE_RANGES_ENABLED: 'false' })).status,
+    ).toBe(503);
+    expect(readOwnerReport).not.toHaveBeenCalled();
+    const exported = await csv(dates);
+    expect(exported.status).toBe(200);
+    expect(exported.headers.get('Content-Type')).toContain('text/csv');
+    expect(readOwnerReport).toHaveBeenCalledWith(actor, venue, now, enabled, 'synthetic', current);
+    expect((await harness({ ...report, venue_id: actor }).csv(dates)).status).toBe(503);
+  });
+
   it('addresses the exact selected window and exposes the capability to the owner console', async () => {
     const { get, readOwnerReport } = harness();
     const response = await get(dates);

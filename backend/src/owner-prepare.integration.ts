@@ -578,17 +578,61 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
           `${generatedKey}/record.json`,
           new TextEncoder().encode(
             JSON.stringify({
+              status: 'processing',
+              photo_sha256: photo.source_hash,
+              dish_id: draft,
+              draft_revision_id: photo.id,
+              started_at: new Date().toISOString(),
+            }),
+          ).buffer as ArrayBuffer,
+        );
+        // An in-flight v3 retry must preserve the approved v2 portion in the prepared bundle.
+        const duringRetry = await prepare(venue);
+        const duringRetryDish = dishes(await bundleOf(venue, duringRetry.menuRevisionId))[0]!;
+        expect(duringRetryDish.complete && duringRetryDish.portion?.layers[1]?.sha256).toBe(
+          portion.layers[1]!.sha256,
+        );
+        // A transient v3 API failure also preserves the approved v2 portion in the prepared bundle.
+        objects.set(
+          `${generatedKey}/record.json`,
+          new TextEncoder().encode(
+            JSON.stringify({
               status: 'failed',
+              failureReason: 'processing_timeout',
               photo_sha256: photo.source_hash,
               dish_id: draft,
               draft_revision_id: photo.id,
             }),
           ).buffer as ArrayBuffer,
         );
-        // A private failed automatic attempt cannot revoke an already-published v2 original.
+        const afterTransientFailure = await prepare(venue);
+        const afterTransientDish = dishes(
+          await bundleOf(venue, afterTransientFailure.menuRevisionId),
+        )[0]!;
+        expect(afterTransientDish.complete && afterTransientDish.portion?.layers[1]?.sha256).toBe(
+          portion.layers[1]!.sha256,
+        );
+        // A completed unapproved v3 failure still blocks republishing legacy v2 while keeping the already-published asset readable.
+        objects.set(
+          `${generatedKey}/record.json`,
+          new TextEncoder().encode(
+            JSON.stringify({
+              status: 'failed',
+              failureReason: 'processing_failed',
+              photo_sha256: photo.source_hash,
+              dish_id: draft,
+              draft_revision_id: photo.id,
+            }),
+          ).buffer as ArrayBuffer,
+        );
         expect(
           (await readPreparedAsset(runtime, storage, venue, photo.id, foreground.sha256))?.bytes,
         ).toEqual(layers[1]!.bytes);
+        const afterContentFailure = await prepare(venue);
+        const afterContentDish = dishes(
+          await bundleOf(venue, afterContentFailure.menuRevisionId),
+        )[0]!;
+        expect(afterContentDish.complete && afterContentDish.portion).toBeUndefined();
         objects.delete(`${generatedKey}/record.json`);
       }
       expect(

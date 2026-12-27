@@ -64,6 +64,10 @@ only. CORS does not grant membership or bypass authorization.
    embedded source snapshot or provider credentials are needed in the browser.
    Use its extraction/candidate IDs with the [review API](review-api.md) for
    corrections. A missing, oversized or tampered artifact blocks review.
+   The console reads profile and setup while it reads jobs and then drafts (jobs
+   always before drafts), opens review sessions concurrently (at most four in
+   flight), and shows Overview and Setup before the sessions return. Menu list,
+   editor, review and publish views wait for the sessions (`workspace-load.ts`).
 
 Existing single-file `POST /venues/:venueId/menus/uploads` remains compatible and
 now enforces the PDF page limit. `POST /venues/:venueId/menus/url` accepts
