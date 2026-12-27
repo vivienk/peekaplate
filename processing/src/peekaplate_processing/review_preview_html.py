@@ -15,7 +15,7 @@ REVIEW_HTML = '''<!doctype html>
 'use strict';
 var stage=document.getElementById('stage'),card=document.getElementById('card'),dish=document.getElementById('dish'),original=document.getElementById('original'),status=document.getElementById('status'),compare=document.getElementById('compare');
 var query=matchMedia('(prefers-reduced-motion: reduce)'),ready=false,showOriginal=false,x=0,y=0,drag=null;
-function render(){var off=query.matches||showOriginal||!ready;card.style.transform='perspective(900px) rotateX('+ (off?0:-y*3)+'deg) rotateY('+(off?0:x*3)+'deg)';dish.style.transform='translate('+(off?0:x*5)+'px,'+(off?0:y*3)+'px)';}
+function render(){var off=query.matches||showOriginal||!ready;card.style.transform='perspective(900px) rotateX('+ (off?0:-y*5)+'deg) rotateY('+(off?0:x*5)+'deg)';dish.style.transform='translate('+(off?0:x*5)+'px,'+(off?0:y*3)+'px)';}
 function reset(){drag=null;x=0;y=0;stage.classList.remove('tracking');render();}
 function allowed(){return ready&&!showOriginal&&!query.matches;}
 function clamp(n){return Math.max(-1,Math.min(1,n));}
