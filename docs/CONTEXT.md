@@ -535,7 +535,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns authenticated restaurant-scoped menu, publication, observations and reports. Dietary selections/clears reach bundles only via approved revisions. Production day aggregates use the first eligible event; batch freshness stays unknown until queue-drain watermarks exist. Owner AI requires checked fresh report references. CI checks templates; operator supplies isolated production binding. Portion-only deploy requires matching source origin; OCR transport is separate. Composition approvals use reference-bound keys and verify layers, preserving legacy reads. Tenant ingredient art uses current corrections and approves only verified public labels. Private previews preserve accepted state, hide unsaved staging identities, select automatic references explicitly and persist typed failures. Approval/export require active saved photo; approval maps stale/surface/not-ready errors to 409 and unexpected failures to 503. One scoped recovery for an unexpired failure shares the gateway.",
+      "summary": "Worker owns authenticated restaurant-scoped menus, publication, observations and reports. Dietary changes reach bundles only via approved revisions. Day aggregates use the first eligible event. Batch freshness awaits queue-drain watermarks. Owner AI requires checked fresh report references. CI checks templates. Operators supply isolated production bindings. Portion-only deploy requires matching source origin. OCR transport is separate. Composition approvals verify reference-bound layers and preserve legacy reads. Ingredient art uses current tenant corrections and verified public labels. Private previews preserve accepted state, hide unsaved staging identities, select explicit references and persist typed failures. Angle provider 401/402/403/429/5xx refund local daily allowance. Approval/export require the active photo. Approval conflicts return 409 and unexpected failures 503. One scoped recovery for an unexpired failure shares the gateway.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -839,7 +839,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "2ec59be7126961afb1da1b8d73fc1c6e26c89726a2bc847c2f3bd4ac65503cca"
+      "sourceFingerprint": "6cd12c2d80b0cfb34ae318237e2c388c44b8120f57594f1bb3383a4168ac6183"
     },
     {
       "id": "database",
@@ -1261,21 +1261,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "Suggest allergens checks saved ingredients, the description and pending input. Only the owner confirms. Preserve proposals supported by another source. The shared matcher incorporates #339’s chained, trailing, comma-separated and free-of exclusions without dropping separate foods or positive mentions.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "frontend/console/src/owner-menu/dishForm.ts",
-        "frontend/console/src/owner-menu/dishForm.test.ts"
-      ],
-      "next": "Check review suggestions and the saved dish after a pending phrase changes."
-    },
-    {
       "date": "2026-12-01",
       "modules": [
         "backend",
@@ -1404,6 +1389,18 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Re-review and merge LT-12 (#351) after CI passes."
+    },
+    {
+      "date": "2026-12-16",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-03 refunds the daily 2.5D angle-provider budget on definite provider error statuses (401, 402, 403, 429, 5xx) while still returning 502 angle_unavailable and leaving daily cap enforcement intact.",
+      "files": [
+        "backend/src/portion-angle-provider.ts",
+        "backend/src/portion-angle-provider.test.ts"
+      ],
+      "next": "Review and merge PR to develop."
     }
   ]
 }
