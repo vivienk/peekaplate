@@ -10,6 +10,7 @@
 import {
   type ApproveDishDraftRequest,
   type CandidateCorrectedFields,
+  isVisionTranscribedWarning,
   type OwnerDishFields,
   OwnerDishFieldsSchema,
   type PublicMenuDietaryCode,
@@ -51,7 +52,10 @@ export type DishForm = {
     reviewVersion: number;
     // The printed price as read ("8.50 / 12.50 CAD"), shown when no single amount was found.
     priceText: string | null;
+    priceTextEdited?: boolean;
     currencyDefaulted?: boolean;
+    // True when a vision model transcribed the menu photo without OCR.
+    readByAi?: boolean;
     // Fields OCR could not read or the owner marked incomplete, highlighted on the form.
     uncertainFields: string[];
     rejected: boolean;
@@ -501,7 +505,14 @@ export function dishFromReviewItem(
       candidateId: review.candidateId,
       reviewVersion: review.version,
       priceText: effective.price_text ?? null,
+      ...(effective.price_text != null &&
+        effective.price_text !== item.candidate.original.price_text && {
+          priceTextEdited: true,
+        }),
       ...(!effective.price_currency && { currencyDefaulted: true }),
+      ...(item.candidate.original.review_warnings.some(isVisionTranscribedWarning) && {
+        readByAi: true,
+      }),
       uncertainFields: [...uncertain],
       rejected: review.reviewStatus === 'rejected',
     },

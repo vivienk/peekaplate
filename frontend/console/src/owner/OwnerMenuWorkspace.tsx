@@ -24,8 +24,7 @@ import {
   newIdempotencyKey,
   OwnerMenuApiError,
   type OwnerMenuClient,
-  PORTION_MAX_POLLS,
-  PORTION_POLL_MS,
+  PORTION_TIMEOUT_MS,
   sha256Hex,
 } from '../owner-menu/api';
 import { DishEditor } from '../owner-menu/DishEditor';
@@ -40,8 +39,10 @@ import {
 } from '../owner-menu/dishForm';
 import { evidenceExcerpts } from '../owner-menu/evidence';
 import {
+  cancelOutcomeMessage,
   errorMessage,
   menuProcessingState,
+  PROCESSING_CANCELLED,
   portionFailureMessage,
   portionProcessingFailureMessage,
 } from '../owner-menu/jobs';
@@ -65,6 +66,12 @@ import './review/review.css';
 import { useHeadingFocus } from '../onboarding/useHeadingFocus';
 
 type Active = { client: OwnerMenuClient; controller: AbortController };
+// Views that build forms and commands from review sessions. LT-08: only these open sessions;
+// edit builds its extracted form from its own session call and waits only on the first load.
+const SESSION_VIEWS: readonly string[] = ['list', 'review', 'publish'];
+// Views that keep a Menu entry's review sessions; leaving them for Overview or Setup ends it.
+const MENU_VIEWS: readonly string[] = [...SESSION_VIEWS, 'edit'];
+const FIRST_LOAD_VIEWS: readonly string[] = ['list', 'review', 'edit', 'publish'];
 type Editing = {
   draft: DishDraft | null;
   id: string;
@@ -160,6 +167,1140 @@ function SavedDishThumbnail({
   );
 }
 
+export const PORTION_POLL_INTERVAL_MS = 3_000;
+export const PORTION_POLL_LIMIT_MS = PORTION_TIMEOUT_MS;
+
+type ReopenedPortionCandidate = {
+  status: string;
+  acceptedAt?: string | undefined;
+  updatedAt?: string | undefined;
+};
+
+function portionOrderTimestamp(record: ReopenedPortionCandidate | null | undefined): number {
+  if (!record) return Number.NaN;
+  const raw = record.acceptedAt ?? record.updatedAt;
+  return raw ? Date.parse(raw) : Number.NaN;
+}
+
+function isTransientPortionReadError(error: unknown): boolean {
+  return error instanceof OwnerMenuApiError && error.status === 503 && !error.failureReason;
+}
+
+function isGeneratedPortionNewer(
+  generated: ReopenedPortionCandidate,
+  alternate: ReopenedPortionCandidate | null,
+): boolean {
+  if (!alternate) return true;
+  const generatedTs = portionOrderTimestamp(generated);
+  const alternateTs = portionOrderTimestamp(alternate);
+  const hasBothTimestamps = Number.isFinite(generatedTs) && Number.isFinite(alternateTs);
+  return hasBothTimestamps
+    ? generatedTs !== alternateTs
+      ? generatedTs > alternateTs
+      : generated.status === 'processing' && alternate.status !== 'processing'
+    : (generated.status === 'processing' && alternate.status !== 'processing') ||
+        (Number.isFinite(generatedTs) && !Number.isFinite(alternateTs));
+}
+
+function waitForReopenRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new OwnerMenuApiError(0, 'aborted'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new OwnerMenuApiError(0, 'aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function sleepAbortable(waitMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, waitMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function resolveReopenedPortionRead<T extends ReopenedPortionCandidate | null>({
+  savedAlternate,
+  formAlternateCleared,
+  read,
+  signal,
+  maxRetries = 2,
+  retryDelayMs = 250,
+  deadline,
+  limitMs = PORTION_POLL_LIMIT_MS,
+  now = Date.now,
+}: {
+  savedAlternate: boolean;
+  formAlternateCleared: boolean;
+  read: (
+    automaticReference: boolean,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ) => Promise<T>;
+  signal?: AbortSignal;
+  maxRetries?: number;
+  retryDelayMs?: number;
+  deadline?: number;
+  limitMs?: number;
+  now?: () => number;
+}): Promise<{ first: T; automaticReference: boolean; unresolvedGenerated?: true }> {
+  const effectiveDeadline = deadline ?? now() + limitMs;
+  const readWithRetry = async (automaticReference: boolean): Promise<T> => {
+    for (let attempt = 0; ; attempt += 1) {
+      if (signal?.aborted) {
+        throw new OwnerMenuApiError(0, 'aborted');
+      }
+      const remaining = effectiveDeadline - now();
+      if (remaining <= 0) {
+        throw new OwnerMenuApiError(0, 'timeout');
+      }
+      try {
+        return await read(automaticReference, {
+          ...(signal ? { signal } : {}),
+          timeoutMs: remaining,
+        });
+      } catch (error) {
+        if (signal?.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        if (attempt < maxRetries && isTransientPortionReadError(error)) {
+          const waitRemaining = effectiveDeadline - now();
+          if (waitRemaining <= 0) {
+            throw error;
+          }
+          await waitForReopenRetry(Math.min(retryDelayMs * (attempt + 1), waitRemaining), signal);
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
+  if (savedAlternate && formAlternateCleared) {
+    return { first: await readWithRetry(true), automaticReference: true };
+  }
+  if (savedAlternate) {
+    const [generatedResult, alternateResult] = await Promise.allSettled([
+      readWithRetry(true),
+      readWithRetry(false),
+    ]);
+    if (generatedResult.status === 'rejected' && alternateResult.status === 'rejected') {
+      throw alternateResult.reason;
+    }
+    const generated = generatedResult.status === 'fulfilled' ? generatedResult.value : null;
+    const alternate = alternateResult.status === 'fulfilled' ? alternateResult.value : null;
+    if (generatedResult.status === 'rejected' && !alternate) {
+      throw generatedResult.reason;
+    }
+    if (alternateResult.status === 'rejected' && !generated) {
+      throw alternateResult.reason;
+    }
+    if (generated && isGeneratedPortionNewer(generated, alternate)) {
+      return { first: generated, automaticReference: true };
+    }
+    return {
+      first: alternate as T,
+      automaticReference: false,
+      ...(generatedResult.status === 'rejected' &&
+      isTransientPortionReadError(generatedResult.reason)
+        ? { unresolvedGenerated: true as const }
+        : {}),
+    };
+  }
+  return { first: await readWithRetry(false), automaticReference: false };
+}
+
+export async function pollPortionReview<T extends { status: string } | null>({
+  first,
+  read,
+  onProcessing,
+  signal,
+  intervalMs = PORTION_POLL_INTERVAL_MS,
+  limitMs = PORTION_POLL_LIMIT_MS,
+  deadline,
+  now = Date.now,
+}: {
+  first?: T | undefined;
+  read: (options: { signal: AbortSignal; timeoutMs: number }) => Promise<T>;
+  onProcessing?: () => void;
+  signal: AbortSignal;
+  intervalMs?: number;
+  limitMs?: number;
+  deadline?: number;
+  now?: () => number;
+}): Promise<T> {
+  const effectiveDeadline = deadline ?? now() + limitMs;
+  let result: T;
+  if (first === undefined) {
+    let initial: T;
+    for (;;) {
+      const initialBudget = effectiveDeadline - now();
+      if (signal.aborted || initialBudget <= 0) return null as T;
+      try {
+        initial = await read({ signal, timeoutMs: initialBudget });
+        break;
+      } catch (error) {
+        if (signal.aborted) return null as T;
+        if (
+          error instanceof OwnerMenuApiError &&
+          error.code === 'timeout' &&
+          effectiveDeadline - now() <= 0
+        ) {
+          return null as T;
+        }
+        if (isTransientPortionReadError(error)) {
+          const remaining = effectiveDeadline - now();
+          if (remaining <= 0) throw error;
+          await sleepAbortable(Math.min(intervalMs, remaining), signal);
+          if (signal.aborted) return null as T;
+          continue;
+        }
+        throw error;
+      }
+    }
+    result = initial;
+  } else {
+    result = first;
+  }
+  while (result?.status === 'processing') {
+    if (signal.aborted) return result;
+    onProcessing?.();
+    const remaining = effectiveDeadline - now();
+    if (remaining <= 0) return result;
+    await sleepAbortable(Math.min(intervalMs, remaining), signal);
+    if (signal.aborted) return result;
+    const readBudget = effectiveDeadline - now();
+    if (readBudget <= 0) return result;
+    try {
+      result = await read({ signal, timeoutMs: readBudget });
+    } catch (error) {
+      if (signal.aborted) return result;
+      if (
+        error instanceof OwnerMenuApiError &&
+        error.code === 'timeout' &&
+        effectiveDeadline - now() <= 0
+      ) {
+        return result;
+      }
+      if (isTransientPortionReadError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return result;
+}
+
+export async function reopenAndPollPortionReview<T extends ReopenedPortionCandidate | null>({
+  savedAlternate,
+  formAlternateCleared,
+  read,
+  onResolved,
+  onProcessing,
+  signal,
+  intervalMs = PORTION_POLL_INTERVAL_MS,
+  limitMs = PORTION_POLL_LIMIT_MS,
+  maxRetries = 2,
+  retryDelayMs = 250,
+  now = Date.now,
+}: {
+  savedAlternate: boolean;
+  formAlternateCleared: boolean;
+  read: (
+    automaticReference: boolean,
+    options: { signal: AbortSignal; timeoutMs: number },
+  ) => Promise<T>;
+  onResolved?: (result: T, automaticReference: boolean) => void | boolean | Promise<void | boolean>;
+  onProcessing?: (automaticReference: boolean) => void;
+  signal: AbortSignal;
+  intervalMs?: number;
+  limitMs?: number;
+  maxRetries?: number;
+  retryDelayMs?: number;
+  now?: () => number;
+}): Promise<{ result: T; automaticReference: boolean }> {
+  const deadline = now() + limitMs;
+  if (!savedAlternate || formAlternateCleared) {
+    const automaticReference = savedAlternate && formAlternateCleared;
+    let first: T;
+    try {
+      const discovery = await resolveReopenedPortionRead({
+        savedAlternate,
+        formAlternateCleared,
+        signal,
+        maxRetries,
+        retryDelayMs,
+        deadline,
+        now,
+        read: (useAutomaticReference, options) =>
+          read(useAutomaticReference, {
+            signal,
+            timeoutMs: options?.timeoutMs ?? Math.max(1, deadline - now()),
+          }),
+      });
+      first = discovery.first;
+    } catch (error) {
+      if (signal.aborted) {
+        throw new OwnerMenuApiError(0, 'aborted');
+      }
+      if (!isTransientPortionReadError(error)) {
+        throw error;
+      }
+      let lastTransientError: unknown = error;
+      let recovered: T | undefined;
+      for (;;) {
+        if (signal.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        const remaining = deadline - now();
+        if (remaining <= 0) {
+          throw lastTransientError;
+        }
+        await sleepAbortable(Math.min(intervalMs, remaining), signal);
+        if (signal.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        const readBudget = deadline - now();
+        if (readBudget <= 0) {
+          throw lastTransientError;
+        }
+        try {
+          recovered = await read(automaticReference, {
+            signal,
+            timeoutMs: readBudget,
+          });
+          break;
+        } catch (pollError) {
+          if (signal.aborted) {
+            throw new OwnerMenuApiError(0, 'aborted');
+          }
+          if (
+            pollError instanceof OwnerMenuApiError &&
+            pollError.code === 'timeout' &&
+            deadline - now() <= 0
+          ) {
+            throw lastTransientError;
+          }
+          if (isTransientPortionReadError(pollError)) {
+            lastTransientError = pollError;
+            continue;
+          }
+          throw pollError;
+        }
+      }
+      first = recovered as T;
+    }
+    const primaryResult = await pollPortionReview({
+      first,
+      read: (pollOptions) => read(automaticReference, pollOptions),
+      onProcessing: () => onProcessing?.(automaticReference),
+      signal,
+      intervalMs,
+      deadline,
+      now,
+    });
+    await onResolved?.(primaryResult, automaticReference);
+    return { result: primaryResult, automaticReference };
+  }
+  // Start both the saved-alternate read and the generated read independently under one
+  // shared 340-second deadline so a slow or 503-retrying generated GET never delays
+  // displaying the saved alternate.
+  const alternateController = new AbortController();
+  const generatedController = new AbortController();
+  const abortBoth = () => {
+    alternateController.abort();
+    generatedController.abort();
+  };
+  if (signal.aborted) {
+    abortBoth();
+    throw new OwnerMenuApiError(0, 'aborted');
+  }
+  signal.addEventListener('abort', abortBoth, { once: true });
+
+  const readWithRetry = async (
+    automaticReference: boolean,
+    laneSignal: AbortSignal,
+  ): Promise<T> => {
+    for (let attempt = 0; ; attempt += 1) {
+      if (laneSignal.aborted) {
+        throw new OwnerMenuApiError(0, 'aborted');
+      }
+      const remaining = deadline - now();
+      if (remaining <= 0) {
+        throw new OwnerMenuApiError(0, 'timeout');
+      }
+      try {
+        return await read(automaticReference, {
+          signal: laneSignal,
+          timeoutMs: remaining,
+        });
+      } catch (error) {
+        if (laneSignal.aborted) {
+          throw new OwnerMenuApiError(0, 'aborted');
+        }
+        if (attempt < maxRetries && isTransientPortionReadError(error)) {
+          const waitRemaining = deadline - now();
+          if (waitRemaining <= 0) {
+            throw error;
+          }
+          await waitForReopenRetry(
+            Math.min(retryDelayMs * (attempt + 1), waitRemaining),
+            laneSignal,
+          );
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
+
+  let latestAlternate: T | null = null;
+  let alternateInitialSettled = false;
+  let alternateApplying = false;
+  let alternateInitialError: unknown;
+  let hasAlternateInitialError = false;
+  let alternateError: unknown;
+  let hasAlternateError = false;
+  let resolveAlternateInitial!: () => void;
+  const alternateInitialReady = new Promise<void>((resolve) => {
+    resolveAlternateInitial = resolve;
+  });
+
+  let latestGenerated: T | null = null;
+  const currentGenerated = (): ReopenedPortionCandidate | null => latestGenerated;
+  const currentAlternate = (): ReopenedPortionCandidate | null => latestAlternate;
+  let generatedEmitted = false;
+  let generatedApplied = false;
+  let promotedGenerated = false;
+  let alternateSupersededGenerated = false;
+  let alternateApplied = false;
+  let alternateApplyPromise: Promise<void> | null = null;
+  let generatedInitialError: unknown;
+  let hasGeneratedInitialError = false;
+  let generatedOnResolvedError: unknown;
+  let hasGeneratedOnResolvedError = false;
+  let lastEmittedState:
+    | { kind: 'processing'; automaticReference: boolean }
+    | { kind: 'resolved'; automaticReference: boolean; result: T }
+    | null = null;
+  const emitProcessing = (automaticReference: boolean) => {
+    lastEmittedState = { kind: 'processing', automaticReference };
+    onProcessing?.(automaticReference);
+  };
+  const recordResolved = (
+    result: T,
+    automaticReference: boolean,
+    applied: void | boolean,
+  ): boolean => {
+    if (applied === false) {
+      return false;
+    }
+    lastEmittedState = { kind: 'resolved', automaticReference, result };
+    if (!automaticReference) {
+      alternateApplied = (result as ReopenedPortionCandidate | null)?.status === 'needs_review';
+    } else {
+      alternateApplied = false;
+    }
+    return true;
+  };
+  const emitResolved = async (result: T, automaticReference: boolean): Promise<boolean> => {
+    const applied = await onResolved?.(result, automaticReference);
+    return recordResolved(result, automaticReference, applied);
+  };
+  const tryEmitGenerated = async (result: T): Promise<boolean> => {
+    try {
+      generatedEmitted = true;
+      const applied = await emitResolved(result, true);
+      if (applied) {
+        generatedApplied = true;
+        return true;
+      }
+      return false;
+    } catch (error) {
+      if (!alternateSupersededGenerated && !signal.aborted) {
+        hasGeneratedOnResolvedError = true;
+        generatedOnResolvedError = error;
+      }
+      return false;
+    }
+  };
+  const hasAppliedAlternate = () =>
+    alternateApplied ||
+    (lastEmittedState?.kind === 'resolved' &&
+      lastEmittedState.automaticReference === false &&
+      (lastEmittedState.result as ReopenedPortionCandidate | null)?.status === 'needs_review');
+  const ensureAlternateResolved = async (): Promise<boolean> => {
+    if (signal.aborted || latestAlternate === null) return false;
+    if (
+      lastEmittedState?.kind === 'resolved' &&
+      lastEmittedState.automaticReference === false &&
+      lastEmittedState.result === latestAlternate
+    ) {
+      return true;
+    }
+    return await emitResolved(latestAlternate as T, false);
+  };
+
+  const alternateLane = (async () => {
+    let firstAlt: T;
+    try {
+      firstAlt = await readWithRetry(false, alternateController.signal);
+    } catch (error) {
+      if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+        hasAlternateInitialError = true;
+        alternateInitialError = error;
+      }
+      alternateInitialSettled = true;
+      resolveAlternateInitial();
+      return;
+    }
+    latestAlternate = firstAlt;
+    alternateInitialSettled = true;
+    resolveAlternateInitial();
+
+    if (promotedGenerated || signal.aborted || alternateController.signal.aborted) {
+      return;
+    }
+    if (!firstAlt) {
+      return;
+    }
+    // If generated already resolved faster with a newer/preferred terminal result, never overwrite it.
+    // When generated is still processing, let a ready saved alternate render during polling.
+    const generatedSnapshot = currentGenerated();
+    if (generatedSnapshot && isGeneratedPortionNewer(generatedSnapshot, firstAlt)) {
+      if (generatedSnapshot.status !== 'processing') {
+        promotedGenerated = true;
+        alternateController.abort();
+        return;
+      }
+      if (firstAlt.status !== 'needs_review') {
+        return;
+      }
+    }
+    if (generatedSnapshot && !isGeneratedPortionNewer(generatedSnapshot, firstAlt)) {
+      alternateSupersededGenerated = true;
+      generatedController.abort();
+    }
+    try {
+      const alternateResult =
+        firstAlt.status === 'processing'
+          ? await pollPortionReview({
+              first: firstAlt,
+              read: (pollOptions) => read(false, pollOptions),
+              onProcessing: () => {
+                if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+                  emitProcessing(false);
+                }
+              },
+              signal: alternateController.signal,
+              intervalMs,
+              deadline,
+              now,
+            })
+          : firstAlt;
+      latestAlternate = alternateResult;
+      const postPollGenerated = currentGenerated();
+      if (
+        !promotedGenerated &&
+        !signal.aborted &&
+        !alternateController.signal.aborted &&
+        (!postPollGenerated ||
+          (postPollGenerated.status === 'processing' &&
+            alternateResult?.status === 'needs_review') ||
+          !isGeneratedPortionNewer(postPollGenerated, alternateResult))
+      ) {
+        const outcome = onResolved?.(alternateResult, false);
+        if (outcome && typeof (outcome as PromiseLike<void | boolean>).then === 'function') {
+          alternateApplying = true;
+          let resolveAlternateApply!: () => void;
+          const applyPromise = new Promise<void>((resolve) => {
+            resolveAlternateApply = resolve;
+          });
+          if (alternateResult?.status === 'needs_review') {
+            alternateApplyPromise = applyPromise;
+          }
+          try {
+            recordResolved(alternateResult, false, await outcome);
+          } catch (error) {
+            if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+              hasAlternateError = true;
+              alternateError = error;
+            }
+          } finally {
+            alternateApplying = false;
+            if (alternateApplyPromise === applyPromise) {
+              alternateApplyPromise = null;
+            }
+            resolveAlternateApply();
+          }
+        } else {
+          recordResolved(alternateResult, false, outcome as void | boolean);
+        }
+      }
+    } catch (error) {
+      if (!promotedGenerated && !signal.aborted && !alternateController.signal.aborted) {
+        hasAlternateError = true;
+        alternateError = error;
+      }
+    }
+  })();
+
+  const generatedLane = (async (): Promise<T | null> => {
+    let generated: T | null = null;
+    let fromContinuation = false;
+    try {
+      generated = await readWithRetry(true, generatedController.signal);
+    } catch (error) {
+      if (signal.aborted || generatedController.signal.aborted) return null;
+      if (isTransientPortionReadError(error)) {
+        // Keep retrying generated status within the shared deadline independently of
+        // whether saved-alternate preview metadata exists or returned 404.
+        fromContinuation = true;
+        let lastTransientError: unknown = error;
+        for (;;) {
+          if (signal.aborted || generatedController.signal.aborted) return null;
+          const remaining = deadline - now();
+          if (remaining <= 0) {
+            hasGeneratedInitialError = true;
+            generatedInitialError = lastTransientError;
+            return null;
+          }
+          await sleepAbortable(Math.min(intervalMs, remaining), generatedController.signal);
+          if (signal.aborted || generatedController.signal.aborted) return null;
+          const readBudget = deadline - now();
+          if (readBudget <= 0) {
+            hasGeneratedInitialError = true;
+            generatedInitialError = lastTransientError;
+            return null;
+          }
+          try {
+            generated = await read(true, {
+              signal: generatedController.signal,
+              timeoutMs: readBudget,
+            });
+            break;
+          } catch (pollError) {
+            if (signal.aborted || generatedController.signal.aborted) return null;
+            if (
+              pollError instanceof OwnerMenuApiError &&
+              pollError.code === 'timeout' &&
+              deadline - now() <= 0
+            ) {
+              hasGeneratedInitialError = true;
+              generatedInitialError = lastTransientError;
+              return null;
+            }
+            if (isTransientPortionReadError(pollError)) {
+              lastTransientError = pollError;
+              continue;
+            }
+            hasGeneratedInitialError = true;
+            generatedInitialError = pollError;
+            return null;
+          }
+        }
+      } else {
+        hasGeneratedInitialError = true;
+        generatedInitialError = error;
+        return null;
+      }
+    }
+
+    if (signal.aborted || generatedController.signal.aborted || !generated) {
+      return null;
+    }
+    if (alternateInitialSettled && !isGeneratedPortionNewer(generated, latestAlternate)) {
+      return null;
+    }
+
+    latestGenerated = generated;
+    if (generated.status === 'processing') {
+      const alternateSnapshot = currentAlternate();
+      if (
+        alternateInitialSettled &&
+        alternateSnapshot &&
+        alternateSnapshot.status !== 'needs_review' &&
+        !fromContinuation
+      ) {
+        promotedGenerated = true;
+        alternateController.abort();
+      }
+      let finalGenerated: T;
+      try {
+        finalGenerated = await pollPortionReview({
+          first: generated,
+          read: (pollOptions) => read(true, pollOptions),
+          onProcessing: () => {
+            if (
+              !(fromContinuation && hasAppliedAlternate()) &&
+              !alternateSupersededGenerated &&
+              !alternateApplying &&
+              !signal.aborted &&
+              !generatedController.signal.aborted
+            ) {
+              emitProcessing(true);
+            }
+          },
+          signal: generatedController.signal,
+          intervalMs,
+          deadline,
+          now,
+        });
+      } catch (error) {
+        if (fromContinuation && hasAppliedAlternate()) return null;
+        if (
+          !alternateSupersededGenerated &&
+          !signal.aborted &&
+          !generatedController.signal.aborted
+        ) {
+          hasGeneratedInitialError = true;
+          generatedInitialError = error;
+        }
+        return null;
+      }
+      if (signal.aborted || generatedController.signal.aborted || alternateSupersededGenerated) {
+        return null;
+      }
+      if (!finalGenerated) {
+        return null;
+      }
+      // Allow an already-started alternate asset load to settle under its own timeout
+      // before falling back to generated processing/unavailable or applying generated assets.
+      if (
+        (finalGenerated.status === 'processing' || finalGenerated.status === 'needs_review') &&
+        alternateApplyPromise
+      ) {
+        await alternateApplyPromise;
+        if (signal.aborted || generatedController.signal.aborted || alternateSupersededGenerated) {
+          return null;
+        }
+      }
+      if (finalGenerated.status === 'processing' && !hasAlternateError && hasAppliedAlternate()) {
+        return null;
+      }
+      if (fromContinuation && !isGeneratedPortionNewer(finalGenerated, latestAlternate)) {
+        return null;
+      }
+      if (
+        alternateInitialSettled &&
+        latestAlternate &&
+        !isGeneratedPortionNewer(finalGenerated, latestAlternate)
+      ) {
+        return null;
+      }
+      latestGenerated = finalGenerated;
+      if (
+        alternateInitialSettled &&
+        (finalGenerated.status !== 'needs_review' || currentAlternate()?.status !== 'needs_review')
+      ) {
+        promotedGenerated = true;
+        alternateController.abort();
+      }
+      const applied = await tryEmitGenerated(finalGenerated);
+      if (applied && alternateInitialSettled) {
+        promotedGenerated = true;
+        alternateController.abort();
+      }
+      return finalGenerated;
+    }
+
+    if (generated.status === 'needs_review' && alternateApplyPromise) {
+      await alternateApplyPromise;
+      if (signal.aborted || generatedController.signal.aborted || alternateSupersededGenerated) {
+        return null;
+      }
+    }
+    if (
+      alternateInitialSettled &&
+      (generated.status !== 'needs_review' || currentAlternate()?.status !== 'needs_review')
+    ) {
+      promotedGenerated = true;
+      alternateController.abort();
+    }
+    const applied = await tryEmitGenerated(generated);
+    if (applied && alternateInitialSettled) {
+      promotedGenerated = true;
+      alternateController.abort();
+    }
+    return generated;
+  })();
+
+  try {
+    const finalGenerated = await generatedLane;
+    if (finalGenerated && !alternateSupersededGenerated && !signal.aborted) {
+      if (!alternateInitialSettled) {
+        await alternateInitialReady;
+        if (
+          !signal.aborted &&
+          latestAlternate &&
+          !isGeneratedPortionNewer(finalGenerated, latestAlternate)
+        ) {
+          await alternateLane;
+          if (hasAlternateError && !signal.aborted) throw alternateError;
+          await ensureAlternateResolved();
+          return { result: latestAlternate as T, automaticReference: false };
+        }
+      }
+      promotedGenerated = true;
+      alternateController.abort();
+      await alternateLane;
+      const fallbackAlternate = () =>
+        finalGenerated.status === 'needs_review' &&
+        !hasAlternateError &&
+        (latestAlternate as ReopenedPortionCandidate | null)?.status === 'needs_review'
+          ? (latestAlternate as T)
+          : null;
+      const tryFallbackToAlternate = async (): Promise<T | null> => {
+        const kept = fallbackAlternate();
+        if (kept === null || signal.aborted) return null;
+        try {
+          const applied = await ensureAlternateResolved();
+          return applied ? kept : null;
+        } catch {
+          return null;
+        }
+      };
+      if (hasGeneratedOnResolvedError && !signal.aborted) {
+        const kept = await tryFallbackToAlternate();
+        if (kept !== null) {
+          return { result: kept, automaticReference: false };
+        }
+        throw generatedOnResolvedError;
+      }
+      if (!generatedEmitted && !signal.aborted) {
+        const applied = await tryEmitGenerated(finalGenerated);
+        if (!applied && hasGeneratedOnResolvedError && !signal.aborted) {
+          const kept = await tryFallbackToAlternate();
+          if (kept !== null) {
+            return { result: kept, automaticReference: false };
+          }
+          throw generatedOnResolvedError;
+        }
+      }
+      if (!generatedApplied && !signal.aborted) {
+        const kept = await tryFallbackToAlternate();
+        if (kept !== null) {
+          return { result: kept, automaticReference: false };
+        }
+      }
+      return { result: finalGenerated, automaticReference: true };
+    }
+    await alternateLane;
+    if (signal.aborted) {
+      if (latestAlternate !== null) {
+        return { result: latestAlternate as T, automaticReference: false };
+      }
+      if (latestGenerated !== null) {
+        return { result: latestGenerated as T, automaticReference: true };
+      }
+      throw new OwnerMenuApiError(0, 'aborted');
+    }
+    if (hasAlternateError) {
+      throw alternateError;
+    }
+    if (latestAlternate !== null) {
+      await ensureAlternateResolved();
+      return { result: latestAlternate as T, automaticReference: false };
+    }
+    if (hasAlternateInitialError && hasGeneratedInitialError) {
+      throw alternateInitialError;
+    }
+    if (hasGeneratedInitialError) {
+      throw generatedInitialError;
+    }
+    if (hasAlternateInitialError) {
+      throw alternateInitialError;
+    }
+    await emitResolved(null as T, false);
+    return { result: null as T, automaticReference: false };
+  } finally {
+    abortBoth();
+    signal.removeEventListener('abort', abortBoth);
+  }
+}
+
+export function applyPortionApprovalResult<
+  T extends {
+    status: string;
+    reviewToken?: string | undefined;
+    automaticReference?: boolean | undefined;
+    approved?: boolean | undefined;
+  },
+>(
+  previous: T | undefined,
+  approvedReviewToken: string,
+  approvedAutomaticReference: boolean | undefined,
+  conflictMessage?: string,
+): T | { status: 'unavailable'; message: string } | undefined {
+  if (
+    previous?.status === 'needs_review' &&
+    previous.reviewToken === approvedReviewToken &&
+    previous.automaticReference === approvedAutomaticReference
+  ) {
+    if (conflictMessage) return { status: 'unavailable', message: conflictMessage };
+    return { ...previous, approved: true };
+  }
+  return previous;
+}
+
+export function createPortionReviewApplier<
+  TResult extends {
+    status: 'processing' | 'needs_review' | 'failed';
+    approved: boolean;
+    hasRelief?: boolean;
+    reviewToken?: string | undefined;
+    failureReason?: Parameters<typeof portionProcessingFailureMessage>[0];
+  } | null,
+>({
+  signal,
+  isCurrent,
+  readImage,
+  readSurface,
+  setPortionReview,
+  onAutomaticReferenceChange,
+  onOperationLoad,
+  createObjectURL = (blob: Blob) => URL.createObjectURL(blob),
+  revokeObjectURL = (url: string) => URL.revokeObjectURL(url),
+}: {
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+  readImage: (
+    reviewToken: string,
+    automaticReference: boolean,
+    options: { signal: AbortSignal },
+  ) => Promise<Blob>;
+  readSurface: (
+    reviewToken: string,
+    automaticReference: boolean,
+    options: { signal: AbortSignal },
+  ) => Promise<PortionSurface>;
+  setPortionReview: (
+    next:
+      | {
+          status: 'unavailable' | 'processing' | 'needs_review' | 'failed';
+          previewUrl?: string;
+          surface?: PortionSurface;
+          message?: string;
+          approved?: boolean;
+          reviewToken?: string;
+          automaticReference?: boolean;
+        }
+      | undefined,
+  ) => void;
+  onAutomaticReferenceChange?: (automaticReference: boolean) => void;
+  onOperationLoad?: () => void;
+  createObjectURL?: (blob: Blob) => string;
+  revokeObjectURL?: (url: string) => void;
+}) {
+  let latestApplyId = 0;
+  let waitingApplyId = 0;
+  let previewUrl: string | null = null;
+  let activeFetchController: AbortController | null = null;
+  let activeAlternateApply: Promise<void> | null = null;
+  let appliedState: {
+    status: 'needs_review';
+    automaticReference: boolean;
+    reviewToken: string;
+    approved: boolean;
+    hasRelief: boolean;
+  } | null = null;
+
+  const cancelActiveFetch = () => {
+    activeFetchController?.abort();
+    activeFetchController = null;
+  };
+
+  const hasVisibleAlternate = () =>
+    appliedState?.status === 'needs_review' && !appliedState.automaticReference;
+
+  const onProcessing = (useAutomaticReference: boolean) => {
+    if (signal.aborted || !isCurrent()) return;
+    if (useAutomaticReference && hasVisibleAlternate()) {
+      return;
+    }
+    waitingApplyId += 1;
+    latestApplyId += 1;
+    cancelActiveFetch();
+    appliedState = null;
+    onAutomaticReferenceChange?.(useAutomaticReference);
+    setPortionReview({
+      status: 'processing',
+      automaticReference: useAutomaticReference,
+    });
+  };
+
+  const apply = async (result: TResult, useAutomaticReference: boolean): Promise<boolean> => {
+    if (signal.aborted || !isCurrent()) return false;
+    if (
+      useAutomaticReference &&
+      activeAlternateApply &&
+      (result?.status === 'needs_review' || result?.status === 'processing')
+    ) {
+      const waitId = ++waitingApplyId;
+      await activeAlternateApply;
+      if (signal.aborted || !isCurrent() || waitId !== waitingApplyId) {
+        return false;
+      }
+    }
+    waitingApplyId += 1;
+    const applyId = ++latestApplyId;
+    cancelActiveFetch();
+    const keepVisibleAlternate = () => useAutomaticReference && hasVisibleAlternate();
+    if (!result) {
+      appliedState = null;
+      onAutomaticReferenceChange?.(useAutomaticReference);
+      setPortionReview(undefined);
+      return true;
+    }
+    onOperationLoad?.();
+    if (result.status === 'processing') {
+      if (keepVisibleAlternate()) return false;
+      appliedState = null;
+      onAutomaticReferenceChange?.(useAutomaticReference);
+      setPortionReview({
+        status: 'unavailable',
+        automaticReference: useAutomaticReference,
+        message:
+          '2.5D generation is still running. Reopen this dish in a few minutes to see the preview.',
+      });
+      return true;
+    }
+    if (result.status === 'failed') {
+      appliedState = null;
+      onAutomaticReferenceChange?.(useAutomaticReference);
+      setPortionReview({
+        status: 'failed',
+        automaticReference: useAutomaticReference,
+        message: portionProcessingFailureMessage(result.failureReason),
+      });
+      return true;
+    }
+    if (!result.reviewToken) {
+      if (keepVisibleAlternate()) return false;
+      throw new Error('portion_review_unavailable');
+    }
+    if (
+      previewUrl !== null &&
+      appliedState?.status === 'needs_review' &&
+      appliedState.automaticReference === useAutomaticReference &&
+      appliedState.reviewToken === result.reviewToken &&
+      appliedState.approved === Boolean(result.approved) &&
+      appliedState.hasRelief === Boolean(result.hasRelief)
+    ) {
+      return true;
+    }
+    const fetchController = new AbortController();
+    activeFetchController = fetchController;
+    const onParentAbort = () => fetchController.abort();
+    signal.addEventListener('abort', onParentAbort, { once: true });
+    const fetchSignal = fetchController.signal;
+    let resolveAlternateApply = () => {};
+    let ownAlternateApply: Promise<void> | null = null;
+    if (!useAutomaticReference) {
+      ownAlternateApply = new Promise<void>((resolve) => {
+        resolveAlternateApply = resolve;
+      });
+      activeAlternateApply = ownAlternateApply;
+    }
+    try {
+      if (signal.aborted || fetchSignal.aborted || !isCurrent() || applyId !== latestApplyId) {
+        return false;
+      }
+      const blob = await readImage(result.reviewToken, useAutomaticReference, {
+        signal: fetchSignal,
+      });
+      if (signal.aborted || fetchSignal.aborted || !isCurrent() || applyId !== latestApplyId) {
+        return false;
+      }
+      const surface = result.hasRelief
+        ? await readSurface(result.reviewToken, useAutomaticReference, {
+            signal: fetchSignal,
+          })
+        : undefined;
+      if (signal.aborted || fetchSignal.aborted || !isCurrent() || applyId !== latestApplyId) {
+        return false;
+      }
+      const nextPreviewUrl = createObjectURL(blob);
+      if (previewUrl) revokeObjectURL(previewUrl);
+      previewUrl = nextPreviewUrl;
+      appliedState = {
+        status: 'needs_review',
+        automaticReference: useAutomaticReference,
+        reviewToken: result.reviewToken,
+        approved: Boolean(result.approved),
+        hasRelief: Boolean(result.hasRelief),
+      };
+      onAutomaticReferenceChange?.(useAutomaticReference);
+      setPortionReview({
+        status: 'needs_review',
+        previewUrl: nextPreviewUrl,
+        ...(surface ? { surface } : {}),
+        approved: result.approved,
+        reviewToken: result.reviewToken,
+        automaticReference: useAutomaticReference,
+      });
+      return true;
+    } catch (error) {
+      if (signal.aborted || fetchSignal.aborted || applyId !== latestApplyId || !isCurrent()) {
+        return false;
+      }
+      if (keepVisibleAlternate()) {
+        return false;
+      }
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', onParentAbort);
+      if (activeFetchController === fetchController) {
+        activeFetchController = null;
+      }
+      if (ownAlternateApply && activeAlternateApply === ownAlternateApply) {
+        activeAlternateApply = null;
+      }
+      resolveAlternateApply();
+    }
+  };
+
+  const dispose = () => {
+    waitingApplyId += 1;
+    latestApplyId += 1;
+    cancelActiveFetch();
+    appliedState = null;
+    if (previewUrl) {
+      revokeObjectURL(previewUrl);
+      previewUrl = null;
+    }
+  };
+
+  return { apply, onProcessing, dispose };
+}
+
+export function approvePortionErrorMessage(reason: unknown): string | null {
+  if (!(reason instanceof OwnerMenuApiError) || reason.status !== 409) return null;
+  switch (reason.code) {
+    case 'stale_portion_review':
+      return 'This preview changed. Reopen the dish to see the latest one.';
+    case 'surface_review_required':
+      return 'Check the depth surface, then approve.';
+    case 'portion_not_ready':
+      return 'The preview is not ready yet.';
+    default:
+      return null;
+  }
+}
+
 export function OwnerMenuWorkspace({
   active = true,
   apiBase,
@@ -214,6 +1355,7 @@ export function OwnerMenuWorkspace({
     selection.current = null;
   }, []);
   const readGeneration = useRef(0);
+  const commandGeneration = useRef<number | null>(null);
   const urlAttempt = useRef<{ url: string; key: string } | null>(null);
   const photoAttempt = useRef<{ file: File; key: string } | null>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
@@ -225,7 +1367,22 @@ export function OwnerMenuWorkspace({
   const [loaded, setLoaded] = useState(false);
   // True from the first paint until the first review sessions arrive (OL-1).
   const [reviewsPending, setReviewsPending] = useState(false);
+  // LT-08: review sessions are opened only for the Menu views; Overview and Setup use the saved
+  // corrections returned with the drafts. False until sessions match the latest drafts.
+  const [reviewsReady, setReviewsReady] = useState(false);
+  const reviewsReadyRef = useRef(reviewsReady);
+  reviewsReadyRef.current = reviewsReady;
+  // One session batch per drafts generation and Menu entry: load() and the Menu effect share it.
+  const sessionsOpening = useRef<{ generation: number; entry: number } | null>(null);
+  // Bumped when the owner leaves the Menu views. Queued session POSTs stop and late responses
+  // from the old entry are ignored, so they cannot publish a Menu snapshot over Overview.
+  const menuEntry = useRef(0);
   const baseLoaded = useRef(false);
+  const committedDrafts = useRef<{
+    generation: number;
+    drafts: DishDraft[];
+    jobs: MenuJob[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState(
@@ -243,7 +1400,17 @@ export function OwnerMenuWorkspace({
     | 'edit'
     | 'processing'
     | 'publish'
-  >(firstProfileStatus ? 'sources' : 'overview');
+  >(
+    detailsRequested
+      ? 'details'
+      : firstProfileStatus
+        ? 'sources'
+        : section === 'menu'
+          ? 'list'
+          : 'overview',
+  );
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useHeadingFocus(firstProfileStatus && !loaded ? 'loading' : view);
   const viewGeneration = useRef(0);
   const setView = useCallback((next: typeof view) => {
@@ -251,6 +1418,7 @@ export function OwnerMenuWorkspace({
     setRawView(next);
   }, []);
   const [processingIds, setProcessingIds] = useState<string[]>([]);
+  const [cancelling, setCancelling] = useState(false);
   const [uploads, setUploads] = useState<MenuUpload[]>([]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const latestEditing = useRef(editing);
@@ -269,6 +1437,7 @@ export function OwnerMenuWorkspace({
         message?: string;
         approved?: boolean;
         reviewToken?: string;
+        automaticReference?: boolean;
       }
     | undefined
   >(undefined);
@@ -287,10 +1456,29 @@ export function OwnerMenuWorkspace({
   // S8: "Complete verification" shows the Menu verified pop-up; Go to dashboard leaves it.
   const [verified, setVerified] = useState(false);
   const [removed, setRemoved] = useState<{
-    draft: DishDraft;
+    /** The saved removed row; null while the removal is still on its way to the server. */
+    draft: DishDraft | null;
     dish: ReturnType<typeof draftToReviewDish>;
     index: number;
+    /** The Remove click that showed this notice. */
+    operation: number;
   } | null>(null);
+  // S10 Remove and Undo show at once (Sai, Dec 21): a dish is hidden (false) or shown (true) here
+  // until the server answers. The commands run one at a time in click order, without blocking
+  // other clicks; the last saved row for each dish supplies the next command's versions.
+  const [pendingShown, setPendingShown] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const removalQueue = useRef<Promise<void>>(Promise.resolve());
+  const removalsPending = useRef(0);
+  const removalRows = useRef(new Map<string, DishDraft | null>());
+  const removalConfirmation = useRef(0);
+  const [confirmationFailed, setConfirmationFailed] = useState(false);
+  // Each Remove/Undo click gets an operation number; only a dish's latest one settles its display
+  // and notice, so an older response cannot clear a newer click.
+  const operations = useRef(0);
+  const latestOperation = useRef(new Map<string, number>());
+  // True from the first queued Remove/Undo until the confirmed rows are read after the queue
+  // drains. Complete verification waits for it.
+  const [mutating, setMutating] = useState(false);
   const [dishRestored, setDishRestored] = useState(false);
   useEffect(() => {
     if (view === 'review') return;
@@ -369,6 +1557,7 @@ export function OwnerMenuWorkspace({
       if (reason instanceof OwnerMenuApiError && (reason.status === 401 || reason.status === 403)) {
         setDrafts([]);
         setReviews({});
+        setReviewsReady(false);
         setVerified(false);
         setJobs([]);
         setEditing(null);
@@ -402,6 +1591,10 @@ export function OwnerMenuWorkspace({
       const { metadata, jobs: nextJobs, drafts: nextDrafts } = base;
       const sessions = reviewJobIds(nextDrafts, nextJobs);
       const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
+      // A reload while editing keeps sessions that are already open fresh.
+      const wantReviews =
+        SESSION_VIEWS.includes(viewRef.current) ||
+        (viewRef.current === 'edit' && reviewsReadyRef.current);
       const commitBase = () => {
         if (metadata) {
           setProfile(metadata[0]);
@@ -422,6 +1615,8 @@ export function OwnerMenuWorkspace({
         setProfileUnavailable(!metadata);
         setSetup(metadata?.[1] ?? null);
         onSetupChange?.(metadata?.[1] ?? null);
+        // Publish the rows and their identity together for Menu entry effects.
+        committedDrafts.current = { generation, drafts: nextDrafts, jobs: nextJobs };
         setJobs(nextJobs);
         setDrafts(nextDrafts);
         if (initialDetails.current) {
@@ -437,6 +1632,22 @@ export function OwnerMenuWorkspace({
             setView('details');
         }
       };
+      const commitWithoutSessions = () => {
+        // Overview, Setup and the source views open no review session (LT-08). Saved corrections
+        // come with the drafts; the verification gate still counts jobs it cannot review.
+        baseLoaded.current = true;
+        setReviews({});
+        setReviewsReady(false);
+        setReviewUnavailable(sessions.unavailable);
+        setReviewsPending(false);
+        onMenuChange?.(menuSnapshot(venueId, nextDrafts, {}, sessions.unavailable || jobsActive));
+        setLoaded(true);
+        return nextDrafts;
+      };
+      if (!wantReviews) {
+        commitBase();
+        return commitWithoutSessions();
+      }
       let committed = false;
       if (!baseLoaded.current) {
         // First paint: Overview and Setup need no review session, so they render now; the menu
@@ -448,19 +1659,34 @@ export function OwnerMenuWorkspace({
         onMenuChange?.(menuSnapshot(venueId, nextDrafts, {}, sessions.unavailable || jobsActive));
         setLoaded(true);
       }
-      const opened = await openReviewSessions(
-        active.client,
-        venueId,
-        sessions.ids,
-        (jobId) => command('review-session', jobId),
-        fresh,
-      );
+      const claim = { generation, entry: menuEntry.current };
+      sessionsOpening.current = claim;
+      const inEntry = () => claim.entry === menuEntry.current;
+      let opened: Awaited<ReturnType<typeof openReviewSessions>>;
+      try {
+        opened = await openReviewSessions(
+          active.client,
+          venueId,
+          sessions.ids,
+          (jobId) => command('review-session', jobId),
+          () => fresh() && inEntry(),
+        );
+      } finally {
+        if (sessionsOpening.current === claim) sessionsOpening.current = null;
+      }
       if (!fresh()) return;
+      if (!inEntry()) {
+        // A later Menu entry owns the reviews and the pending flag now.
+        if (committed && SESSION_VIEWS.includes(viewRef.current)) return nextDrafts;
+        if (!committed) commitBase();
+        return commitWithoutSessions();
+      }
       const unavailable = sessions.unavailable || opened.unavailable;
       setReviews(opened.reviews);
       if (!committed) commitBase();
       setReviewUnavailable(unavailable);
       setReviewsPending(false);
+      setReviewsReady(true);
       onMenuChange?.(menuSnapshot(venueId, nextDrafts, opened.reviews, unavailable || jobsActive));
       setLoaded(true);
       return nextDrafts;
@@ -489,6 +1715,89 @@ export function OwnerMenuWorkspace({
       if (runtime.current === active) runtime.current = null;
     };
   }, [actorId, apiBase, getAccessToken, load, current, failure, clearSelection]);
+  useEffect(() => {
+    // Entering a Menu view opens one review session per eligible job of the drafts already loaded.
+    if (!loaded || reviewsReady || !SESSION_VIEWS.includes(view)) return;
+    const active = runtime.current;
+    if (!active) return;
+    const snapshot = committedDrafts.current;
+    if (!snapshot || snapshot.generation !== readGeneration.current) {
+      // A command such as a private photo upload can invalidate the previous read without
+      // replacing it. Refresh once on Menu entry, never superseding an in-flight load.
+      if (!busy && !running.current && commandGeneration.current === readGeneration.current) {
+        void load(active).catch((reason) => {
+          if (current(active)) failure(reason);
+        });
+      }
+      return;
+    }
+    const { generation, drafts: nextDrafts, jobs: nextJobs } = snapshot;
+    const entry = menuEntry.current;
+    // A newer load supersedes this (it opens sessions itself on a Menu view); so does leaving Menu.
+    const fresh = () =>
+      current(active) && generation === readGeneration.current && entry === menuEntry.current;
+    const sessions = reviewJobIds(nextDrafts, nextJobs);
+    const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
+    const finish = (
+      opened: Record<string, ExtractionReviewSessionResponse>,
+      unavailable: boolean,
+    ) => {
+      setReviews(opened);
+      setReviewUnavailable(unavailable);
+      setReviewsPending(false);
+      setReviewsReady(true);
+      onMenuChange?.(menuSnapshot(venueId, nextDrafts, opened, unavailable || jobsActive));
+    };
+    if (sessions.ids.length === 0) {
+      finish({}, sessions.unavailable);
+      return;
+    }
+    const opening = sessionsOpening.current;
+    if (opening?.generation === generation && opening.entry === entry) return;
+    const claim = { generation, entry };
+    sessionsOpening.current = claim;
+    setReviewsPending(true);
+    void openReviewSessions(
+      active.client,
+      venueId,
+      sessions.ids,
+      (jobId) => command('review-session', jobId),
+      () => fresh() && sessionsOpening.current === claim,
+    )
+      .then((opened) => {
+        if (fresh() && sessionsOpening.current === claim)
+          finish(opened.reviews, sessions.unavailable || opened.unavailable);
+      })
+      .catch((reason) => {
+        if (fresh() && sessionsOpening.current === claim) failure(reason);
+      })
+      .finally(() => {
+        if (sessionsOpening.current === claim) sessionsOpening.current = null;
+      });
+  }, [
+    loaded,
+    reviewsReady,
+    view,
+    drafts,
+    jobs,
+    venueId,
+    current,
+    command,
+    failure,
+    onMenuChange,
+    busy,
+    load,
+  ]);
+  const wasInMenu = useRef(MENU_VIEWS.includes(view));
+  useEffect(() => {
+    const inMenu = MENU_VIEWS.includes(view);
+    if (wasInMenu.current && !inMenu) {
+      menuEntry.current += 1;
+      sessionsOpening.current = null;
+      if (!reviewsReadyRef.current) setReviewsPending(false);
+    }
+    wasInMenu.current = inMenu;
+  }, [view]);
   useEffect(() => {
     if (initialNavigation.current !== navigation || section !== 'overview' || detailsRequested)
       initialDetails.current = false;
@@ -600,111 +1909,113 @@ export function OwnerMenuWorkspace({
       portionRequest?.editorGeneration === viewGeneration.current &&
       portionRequest.draftId === draftId &&
       portionRequest.photoId === photoId;
-    const automaticReference =
-      generate ||
-      (editing.form.alternatePhoto === null &&
-        Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto));
+    const savedAlternate = Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto);
+    const formAlternateCleared = editing.form.alternatePhoto === null && savedAlternate;
+    let activeAutomaticReference = generate || formAlternateCleared;
     let disposed = false;
-    let previewUrl: string | null = null;
-    let pollTimer: ReturnType<typeof setTimeout> | undefined;
-    setPortionReview({ status: generate ? 'processing' : 'loading' });
+    const pollController = new AbortController();
+    setPortionReview({
+      status: generate ? 'processing' : 'loading',
+      automaticReference: activeAutomaticReference,
+    });
     let operation: 'load' | 'generate' = generate ? 'generate' : 'load';
-    const read = () =>
-      active.client.readDraftPortion(venueId, draftId, photoId, automaticReference);
-    type Result = Awaited<ReturnType<typeof read>>;
+    const readWithReference = (
+      useAutomaticReference: boolean,
+      requestOptions?: { signal?: AbortSignal; timeoutMs?: number },
+    ) =>
+      active.client.readDraftPortion(
+        venueId,
+        draftId,
+        photoId,
+        useAutomaticReference,
+        requestOptions,
+      );
+    type Result = Awaited<ReturnType<typeof readWithReference>>;
     // A run may outlive this request or page (reload, another tab): follow the saved state.
-    const follow = async (first?: Result): Promise<Result> => {
-      let result = first === undefined ? await read() : first;
-      for (let polls = 0; result?.status === 'processing'; polls += 1) {
-        if (disposed || polls >= PORTION_MAX_POLLS) return result;
-        setPortionReview({ status: 'processing' });
-        await new Promise((resolve) => {
-          pollTimer = setTimeout(resolve, PORTION_POLL_MS);
-        });
-        if (disposed) return result;
-        result = await read();
-      }
-      return result;
-    };
-    const request = generate
-      ? active.client.generateDraftPortion(venueId, draftId, photoId).then(
-          (result) => follow(result),
-          (reason: unknown) => {
-            // The server persisted a reason; anything else may still be running or saved.
-            if (
-              reason instanceof OwnerMenuApiError &&
-              !reason.failureReason &&
-              reason.isRetryable &&
-              !disposed
-            )
-              return follow();
-            throw reason;
-          },
-        )
-      : follow();
-    void request
-      .then(async (result) => {
-        if (disposed || !current(active)) return;
-        if (!result) {
-          setPortionReview(undefined);
-          return;
-        }
-        operation = 'load';
-        if (result.status === 'processing') {
-          setPortionReview({
-            status: 'unavailable',
-            message:
-              '2.5D generation is still running. Reopen this dish in a few minutes to see the preview.',
-          });
-          return;
-        }
-        if (result.status === 'failed') {
-          setPortionReview({
-            status: 'failed',
-            message: portionProcessingFailureMessage(result.failureReason),
-          });
-          return;
-        }
-        if (!result.reviewToken) throw new Error('portion_review_unavailable');
-        const blob = await active.client.readDraftPortionImage(
+    const applier = createPortionReviewApplier<Result>({
+      signal: pollController.signal,
+      isCurrent: () => !disposed && current(active),
+      readImage: (reviewToken, useAutomaticReference, options) =>
+        active.client.readDraftPortionImage(
           venueId,
           draftId,
           photoId,
-          result.reviewToken,
-          automaticReference,
-        );
-        const surface = result.hasRelief
-          ? await active.client.readDraftPortionSurface(
-              venueId,
-              draftId,
-              photoId,
-              result.reviewToken,
-              automaticReference,
-            )
-          : undefined;
-        if (disposed || !current(active)) return;
-        previewUrl = URL.createObjectURL(blob);
-        setPortionReview({
-          status: 'needs_review',
-          previewUrl,
-          ...(surface ? { surface } : {}),
-          approved: result.approved,
-          reviewToken: result.reviewToken,
-        });
-      })
-      .catch((reason: unknown) => {
-        if (!disposed && current(active)) {
-          setPortionReview(
-            reason instanceof OwnerMenuApiError && reason.failureReason
-              ? { status: 'failed', message: portionProcessingFailureMessage(reason.failureReason) }
-              : { status: 'unavailable', message: portionFailureMessage(reason, operation) },
-          );
-        }
+          reviewToken,
+          useAutomaticReference,
+          options,
+        ),
+      readSurface: (reviewToken, useAutomaticReference, options) =>
+        active.client.readDraftPortionSurface(
+          venueId,
+          draftId,
+          photoId,
+          reviewToken,
+          useAutomaticReference,
+          options,
+        ),
+      setPortionReview,
+      onAutomaticReferenceChange: (useAutomaticReference) => {
+        activeAutomaticReference = useAutomaticReference;
+      },
+      onOperationLoad: () => {
+        operation = 'load';
+      },
+    });
+    const follow = (
+      first?: Result,
+      useAutomaticReference = activeAutomaticReference,
+    ): Promise<Result> =>
+      pollPortionReview({
+        first,
+        read: (pollOptions) => readWithReference(useAutomaticReference, pollOptions),
+        onProcessing: () => {
+          applier.onProcessing(useAutomaticReference);
+        },
+        signal: pollController.signal,
       });
+    const request = generate
+      ? active.client
+          .generateDraftPortion(venueId, draftId, photoId)
+          .then(
+            (result) => follow(result, true),
+            (reason: unknown) => {
+              // The server persisted a reason; anything else may still be running or saved.
+              if (
+                reason instanceof OwnerMenuApiError &&
+                !reason.failureReason &&
+                reason.isRetryable &&
+                !disposed
+              )
+                return follow(undefined, true);
+              throw reason;
+            },
+          )
+          .then((result) => applier.apply(result, true))
+      : reopenAndPollPortionReview({
+          savedAlternate,
+          formAlternateCleared,
+          signal: pollController.signal,
+          read: (useAutomaticReference, options) =>
+            readWithReference(useAutomaticReference, options),
+          onProcessing: (useAutomaticReference) => {
+            applier.onProcessing(useAutomaticReference);
+          },
+          onResolved: (result, useAutomaticReference) =>
+            applier.apply(result, useAutomaticReference),
+        });
+    void request.catch((reason: unknown) => {
+      if (!disposed && current(active)) {
+        setPortionReview(
+          reason instanceof OwnerMenuApiError && reason.failureReason
+            ? { status: 'failed', message: portionProcessingFailureMessage(reason.failureReason) }
+            : { status: 'unavailable', message: portionFailureMessage(reason, operation) },
+        );
+      }
+    });
     return () => {
       disposed = true;
-      clearTimeout(pollTimer);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      pollController.abort();
+      applier.dispose();
     };
   }, [
     view,
@@ -738,7 +2049,7 @@ export function OwnerMenuWorkspace({
     const active = runtime.current;
     if (!active || running.current) return;
     running.current = true;
-    readGeneration.current++;
+    commandGeneration.current = ++readGeneration.current;
     setBusy(true);
     setError(null);
     setNotice('');
@@ -757,14 +2068,69 @@ export function OwnerMenuWorkspace({
     void run(async (active) => {
       if (await load(active)) setThumbnailReload((version) => version + 1);
     });
-  // Adam's staging test: waiting for the full reload after each remove made deletes take 5-7 s and
-  // silently ignored the next click. The removal response already carries the saved row, so the
-  // list updates at once and the rest refreshes in the background. A later command supersedes this
-  // read (readGeneration), and the server still rejects stale versions.
-  const refreshLater = (active: Active) =>
-    void load(active).catch((reason) => {
-      if (current(active)) failure(reason);
+  const beginOperation = (id: string, shown: boolean) => {
+    const operation = ++operations.current;
+    latestOperation.current.set(id, operation);
+    setPendingShown((value) => new Map(value).set(id, shown));
+    return operation;
+  };
+  const isLatest = (id: string, operation: number) => latestOperation.current.get(id) === operation;
+  // Clears a dish's pending state only if no later click has replaced it.
+  const settlePending = (id: string, operation: number) => {
+    if (!isLatest(id, operation)) return;
+    setPendingShown((value) => {
+      if (!value.has(id)) return value;
+      const next = new Map(value);
+      next.delete(id);
+      return next;
     });
+  };
+  // A failed request may still have been saved (its response was lost), so read the dish's row.
+  const serverRow = (active: Active, draft: DishDraft) =>
+    active.client
+      .listDrafts(venueId, draft.job_id ? { jobId: draft.job_id } : {})
+      .then((rows) => rows.find((row) => row.id === draft.id) ?? null)
+      .catch(() => null);
+  const confirmRemovalRows = async (active: Active) => {
+    const generation = ++removalConfirmation.current;
+    const latest = () =>
+      current(active) &&
+      removalsPending.current === 0 &&
+      removalConfirmation.current === generation;
+    setConfirmationFailed(false);
+    try {
+      const confirmed = await load(active);
+      if (!latest()) return;
+      if (!confirmed) {
+        setConfirmationFailed(true);
+        return;
+      }
+      removalRows.current.clear();
+      setPendingShown(new Map());
+      setMutating(false);
+    } catch (reason) {
+      if (latest()) {
+        setConfirmationFailed(true);
+        failure(reason);
+      }
+    }
+  };
+  const queueRemoval = (active: Active, work: () => Promise<void>) => {
+    removalConfirmation.current += 1;
+    setConfirmationFailed(false);
+    removalsPending.current += 1;
+    setMutating(true);
+    removalQueue.current = removalQueue.current
+      .then(work)
+      .catch((reason) => {
+        if (current(active)) failure(reason);
+      })
+      .finally(() => {
+        removalsPending.current -= 1;
+        if (removalsPending.current > 0) return;
+        if (current(active)) void confirmRemovalRows(active);
+      });
+  };
   useEffect(() => {
     if (view !== 'processing') return;
     const active = runtime.current;
@@ -784,12 +2150,30 @@ export function OwnerMenuWorkspace({
     }, 5000);
     return () => window.clearInterval(timer);
   }, [view, load, current, failure]);
+  const cancelGeneration = useRef<number | null>(null);
   const selectedJobs = jobs.filter((job) => processingIds.includes(job.id));
+  const selectedJobsSettled = selectedJobs.every(({ status }) =>
+    ['cancelled', 'complete', 'incomplete', 'failed'].includes(status),
+  );
+  const cancelledSources = selectedJobs.filter(({ status }) => status === 'cancelled').length;
+  const finishedSources = selectedJobs.length - cancelledSources;
+  const hasSelectedDrafts = drafts.some(
+    (draft) => draft.job_id && processingIds.includes(draft.job_id) && !draft.removed_at,
+  );
   const processing = menuProcessingState(selectedJobs);
   const selectedJobsLoaded =
     processingIds.length > 0 && selectedJobs.length === processingIds.length;
   useEffect(() => {
-    if (view !== 'processing' || !selectedJobsLoaded) return;
+    if (view !== 'processing' || !selectedJobsLoaded || cancelling) return;
+    if (cancelGeneration.current === viewGeneration.current) {
+      // Reconcile every source from persisted job and draft state, including a previous
+      // successful cancel whose response was lost or followed by another source's failure.
+      if (!selectedJobsSettled) return;
+      cancelGeneration.current = null;
+      setNotice(cancelOutcomeMessage(cancelledSources, finishedSources, hasSelectedDrafts));
+      setView('list');
+      return;
+    }
     if (processing.phase === 'ready' || processing.phase === 'partial') {
       setView('review');
       setNotice(
@@ -799,9 +2183,44 @@ export function OwnerMenuWorkspace({
       );
     } else if (processing.phase === 'cancelled') {
       setView('list');
-      setNotice('Processing cancelled. Previously saved dishes remain available.');
+      setNotice(PROCESSING_CANCELLED);
     }
-  }, [view, selectedJobsLoaded, processing.phase, setView]);
+  }, [
+    view,
+    selectedJobsLoaded,
+    selectedJobsSettled,
+    cancelledSources,
+    finishedSources,
+    hasSelectedDrafts,
+    processing.phase,
+    cancelling,
+    setView,
+  ]);
+  const cancelProcessing = () =>
+    void run(async (active) => {
+      cancelGeneration.current = viewGeneration.current;
+      // A source missing from the last read is still cancelled; the server knows its state.
+      const pending = processingIds.filter((id) => {
+        const job = jobs.find((value) => value.id === id);
+        return !job || ['queued', 'running'].includes(job.status);
+      });
+      setCancelling(true);
+      try {
+        let failed: unknown;
+        for (const id of pending) {
+          try {
+            await active.client.cancelJob(venueId, id, command('cancel', id));
+          } catch (reason) {
+            if (!(reason instanceof OwnerMenuApiError && reason.code === 'job_not_cancellable'))
+              failed ??= reason;
+          }
+        }
+        await load(active);
+        if (failed && current(active)) throw failed;
+      } finally {
+        setCancelling(false);
+      }
+    });
   const editManual = (draft?: DishDraft) => {
     const form = draft
       ? dishFromManualDraft(draft)
@@ -1070,13 +2489,6 @@ export function OwnerMenuWorkspace({
     if (!selectedPhoto && !editing.form.photoId) return;
     setPortionReview({ status: selectedPhoto ? 'uploading' : 'processing' });
     if (!selectedPhoto && editing.form.photoId) {
-      // Clearing an absent alternate would mark the dish dirty and trigger "Leave these
-      // unsaved changes?" although nothing changed (C5).
-      setEditing((latest) =>
-        latest?.id === editing.id && latest.form.alternatePhoto
-          ? { ...latest, form: { ...latest.form, alternatePhoto: null } }
-          : latest,
-      );
       setPortionRequest({
         draftId: editing.id,
         photoId: editing.form.photoId,
@@ -1136,7 +2548,9 @@ export function OwnerMenuWorkspace({
   }, [view, pendingPhoto, licenseChecked, busy]);
 
   const reviewDrafts = drafts.filter(
-    (draft) => !draft.removed_at && !['rejected', 'superseded'].includes(draft.review_status),
+    (draft) =>
+      !['rejected', 'superseded'].includes(draft.review_status) &&
+      (pendingShown.get(draft.id) ?? !draft.removed_at),
   );
   const reviewDishes = reviewDrafts.map((draft) => {
     const session = draft.job_id ? reviews[draft.job_id] : undefined;
@@ -1154,6 +2568,8 @@ export function OwnerMenuWorkspace({
   ) : null;
   const completeVerification = () =>
     void run(async (active) => {
+      // Remove/Undo must reach the server, and its rows be confirmed, before verification.
+      if (mutating || removalsPending.current > 0) return;
       const approved = (draft: (typeof reviewDrafts)[number]) =>
         draft.review_status === 'accepted' && draft.verification_status === 'verified';
       if (
@@ -1202,7 +2618,11 @@ export function OwnerMenuWorkspace({
 
   if (!active) return null;
   // Menu views build forms and commands from review sessions, so they keep waiting for them.
-  if (!loaded || (reviewsPending && ['list', 'review', 'edit', 'publish'].includes(view))) {
+  if (
+    !loaded ||
+    (reviewsPending && FIRST_LOAD_VIEWS.includes(view)) ||
+    (!reviewsReady && SESSION_VIEWS.includes(view))
+  ) {
     const loading = (
       <section>
         <h1>Opening your menu workspace</h1>
@@ -1276,6 +2696,16 @@ export function OwnerMenuWorkspace({
         {reviewNotice}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
+        {confirmationFailed && (
+          <Button
+            onClick={() => {
+              const active = runtime.current;
+              if (active) void confirmRemovalRows(active);
+            }}
+          >
+            Retry confirming dish changes
+          </Button>
+        )}
         <ReviewDishes
           restaurantName={shownName}
           state={{
@@ -1283,48 +2713,123 @@ export function OwnerMenuWorkspace({
             removed: removed ? { dish: removed.dish, index: removed.index } : null,
             notice: removed ? 'removed' : dishRestored ? 'restored' : null,
           }}
-          onRemoveDish={(id) =>
-            void run(async (active) => {
-              const draft = reviewDrafts.find((value) => value.id === id);
-              const dish = reviewDishes.find((value) => value.id === id);
-              if (!draft || !dish) return;
-              const input = {
-                expectedDraftVersion: draft.draft_version!,
-                expectedRemovalVersion: draft.removal_version ?? 0,
-                removed: true,
-              };
-              const saved = await active.client.setDraftRemoval(venueId, id, {
-                ...input,
-                commandId: command('remove', [id, input]),
-              });
+          onRemoveDish={(id) => {
+            const active = runtime.current;
+            const draft = reviewDrafts.find((value) => value.id === id);
+            const dish = reviewDishes.find((value) => value.id === id);
+            if (!active || !draft || !dish) return;
+            setError(null);
+            setNotice('');
+            const operation = beginOperation(id, false);
+            setDishRestored(false);
+            setRemoved({ draft: null, dish, index: reviewDrafts.indexOf(draft), operation });
+            setVerified(false);
+            queueRemoval(active, async () => {
+              const base = removalRows.current.has(id)
+                ? (removalRows.current.get(id) ?? (await serverRow(active, draft)))
+                : draft;
+              if (!base) {
+                settlePending(id, operation);
+                setRemoved((value) => (value?.operation === operation ? null : value));
+                throw new OwnerMenuApiError(0, 'network');
+              }
+              let saved = base;
+              if (!base.removed_at) {
+                const input = {
+                  expectedDraftVersion: base.draft_version!,
+                  expectedRemovalVersion: base.removal_version ?? 0,
+                  removed: true,
+                };
+                try {
+                  saved = await active.client.setDraftRemoval(venueId, id, {
+                    ...input,
+                    commandId: command('remove', [id, input]),
+                  });
+                } catch (reason) {
+                  const row = await serverRow(active, draft);
+                  removalRows.current.set(id, row);
+                  if (!row?.removed_at) {
+                    // The dish comes back where it was; failure() says why.
+                    if (current(active) && isLatest(id, operation)) {
+                      settlePending(id, operation);
+                      setRemoved((value) => (value?.operation === operation ? null : value));
+                    }
+                    throw reason;
+                  }
+                  saved = row;
+                }
+              }
+              removalRows.current.set(id, saved);
               if (!current(active)) return;
-              setDishRestored(false);
-              setRemoved({ draft: saved, dish, index: reviewDrafts.indexOf(draft) });
-              setVerified(false);
               setDrafts((rows) => rows.map((row) => (row.id === id ? saved : row)));
-              refreshLater(active);
-            })
-          }
-          onUndoRemove={() =>
-            void run(async (active) => {
-              if (!removed) return;
-              const draft = removed.draft;
-              const input = {
-                expectedDraftVersion: draft.draft_version!,
-                expectedRemovalVersion: draft.removal_version!,
-                removed: false,
-              };
-              const saved = await active.client.setDraftRemoval(venueId, draft.id, {
-                ...input,
-                commandId: command('restore', [draft.id, input]),
-              });
+              setRemoved((value) =>
+                value?.operation === operation ? { ...value, draft: saved } : value,
+              );
+              settlePending(id, operation);
+            });
+          }}
+          onUndoRemove={() => {
+            const active = runtime.current;
+            const target = removed;
+            if (!active || !target) return;
+            const id = target.dish.id;
+            const draft = drafts.find((value) => value.id === id);
+            if (!draft) return;
+            setError(null);
+            const operation = beginOperation(id, true);
+            setRemoved(null);
+            setDishRestored(true);
+            // Still removed on the server: hide the dish again and keep Undo available to retry.
+            const keepUndo = (row: DishDraft | null) => {
+              if (!current(active) || !isLatest(id, operation)) return;
+              const retry = beginOperation(id, false);
+              setDishRestored(false);
+              setRemoved((value) =>
+                value && value.operation > operation
+                  ? value
+                  : { ...target, draft: row, operation: retry },
+              );
+            };
+            queueRemoval(active, async () => {
+              // Runs after the queued removal. If its saved row is unknown (a lost response),
+              // the server's row decides whether a restore is still needed.
+              const base =
+                (removalRows.current.has(id) ? removalRows.current.get(id) : target.draft) ??
+                (await serverRow(active, draft));
+              let saved = base;
+              if (base?.removed_at) {
+                const input = {
+                  expectedDraftVersion: base.draft_version!,
+                  expectedRemovalVersion: base.removal_version!,
+                  removed: false,
+                };
+                try {
+                  saved = await active.client.setDraftRemoval(venueId, id, {
+                    ...input,
+                    commandId: command('restore', [id, input]),
+                  });
+                } catch (reason) {
+                  const row = await serverRow(active, draft);
+                  removalRows.current.set(id, row);
+                  if (!row || row.removed_at) {
+                    keepUndo(row ?? base);
+                    throw reason;
+                  }
+                  saved = row;
+                }
+              }
+              if (!saved) {
+                // Neither the queued row nor the server row could be read.
+                keepUndo(null);
+                throw new OwnerMenuApiError(0, 'network');
+              }
+              removalRows.current.set(id, saved);
               if (!current(active)) return;
-              setRemoved(null);
-              setDishRestored(true);
-              setDrafts((rows) => rows.map((row) => (row.id === draft.id ? saved : row)));
-              refreshLater(active);
-            })
-          }
+              const restored = saved;
+              setDrafts((rows) => rows.map((row) => (row.id === id ? restored : row)));
+              settlePending(id, operation);
+            });
+          }}
           onDismissNotice={() => {
             setRemoved((active) => (active === removed ? null : active));
             setDishRestored(false);
@@ -1343,6 +2848,7 @@ export function OwnerMenuWorkspace({
           onCancel={() => setView('sources')}
           onSaveAndExit={() => setView('overview')}
           onCompleteVerification={completeVerification}
+          verificationUnavailable={mutating ? 'Saving your dish changes…' : undefined}
           verified={verified}
           onGoToDashboard={() => {
             setVerified(false);
@@ -1420,18 +2926,9 @@ export function OwnerMenuWorkspace({
                 ? 'Processing the uploaded source'
                 : 'Queued for processing'
           }
-          onCancel={() =>
-            void run(async (active) => {
-              const generation = viewGeneration.current;
-              for (const job of jobs.filter(
-                (job) =>
-                  processingIds.includes(job.id) && ['queued', 'running'].includes(job.status),
-              ))
-                await active.client.cancelJob(venueId, job.id, command('cancel', job.id));
-              await load(active);
-              if (current(active) && generation === viewGeneration.current) setView('list');
-            })
-          }
+          cancelling={cancelling}
+          cancelDisabled={busy}
+          onCancel={cancelProcessing}
           onTryAnother={() => setView('sources')}
         />
       </>
@@ -1523,8 +3020,9 @@ export function OwnerMenuWorkspace({
                   ...portionReview,
                   approvalBlocked:
                     editing.form.photoId !== (JSON.parse(editing.saved) as DishForm).photoId ||
-                    (editing.form.alternatePhoto === null &&
-                      Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto)),
+                    (Boolean((JSON.parse(editing.saved) as DishForm).alternatePhoto) &&
+                      (editing.form.alternatePhoto === null ||
+                        portionReview.automaticReference === true)),
                 },
               }
             : {})}
@@ -1535,6 +3033,24 @@ export function OwnerMenuWorkspace({
           onGeneratePortion={() => {
             void generatePortion();
           }}
+          {...(portionReview?.status === 'needs_review' &&
+          portionReview.automaticReference === true &&
+          Boolean(editing.form.alternatePhoto)
+            ? {
+                onUseGeneratedPortion: () => {
+                  if (busy) return;
+                  setPortionRequest(null);
+                  setEditing((latest) =>
+                    latest && latest.id === editing.id && latest.form.alternatePhoto
+                      ? {
+                          ...latest,
+                          form: { ...latest.form, alternatePhoto: null },
+                        }
+                      : latest,
+                  );
+                },
+              }
+            : {})}
           onApprovePortion={() => {
             const id = editing.id;
             const photoId = editing.form.photoId;
@@ -1545,17 +3061,38 @@ export function OwnerMenuWorkspace({
               !portionReview.reviewToken
             )
               return;
+            const editorGeneration = viewGeneration.current;
+            const approvedReviewToken = portionReview.reviewToken;
+            const approvedAutomaticReference = portionReview.automaticReference;
+            const surfaceReviewToken = portionReview.surface ? approvedReviewToken : undefined;
             void run(async (active) => {
-              await active.client.approveDraftPortion(
-                venueId,
-                id,
-                photoId,
-                portionReview!.reviewToken!,
-                portionReview!.surface ? portionReview!.reviewToken! : undefined,
-              );
-              if (current(active)) {
+              let conflictMessage: string | undefined;
+              try {
+                await active.client.approveDraftPortion(
+                  venueId,
+                  id,
+                  photoId,
+                  approvedReviewToken,
+                  surfaceReviewToken,
+                );
+              } catch (reason) {
+                const message = approvePortionErrorMessage(reason);
+                if (!message) throw reason;
+                conflictMessage = message;
+              }
+              if (
+                current(active) &&
+                editorGeneration === viewGeneration.current &&
+                latestEditing.current?.id === id &&
+                latestEditing.current.form.photoId === photoId
+              ) {
                 setPortionReview((previous) =>
-                  previous?.status === 'needs_review' ? { ...previous, approved: true } : previous,
+                  applyPortionApprovalResult(
+                    previous,
+                    approvedReviewToken,
+                    approvedAutomaticReference,
+                    conflictMessage,
+                  ),
                 );
               }
             });
@@ -1673,6 +3210,7 @@ export function OwnerMenuWorkspace({
           restaurantName: shownName,
           detailsStatus: setup?.detailsStatus ?? 'unknown',
           menuAdded: setup?.menuAdded ?? (loaded ? reviewDrafts.length > 0 : null),
+          menuVerified: setup?.menuVerified ?? null,
           published: setup?.published ?? null,
         }}
         onOpenStep={(step) => {

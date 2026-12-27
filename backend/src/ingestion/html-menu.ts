@@ -12,6 +12,7 @@ import {
   type MenuIngestionJobRow,
 } from './repository';
 import { extractStaticMenu } from './static-menu';
+import { tidyAllCaps } from './text-case';
 
 const MAX_HTML_DISHES = 150;
 const JSONLD_MENU = 'jsonld_menu';
@@ -62,6 +63,15 @@ export async function retrieveStructuredHtmlMenu(
   url: string,
   signal = AbortSignal.timeout(MENU_URL_FETCH_BUDGET_MS),
 ) {
+  const found = await retrieveMenuItems(url, signal);
+  // Printed capitals stay in sourceText (the evidence); stored dish names read normally.
+  return {
+    ...found,
+    items: found.items.map((item) => ({ ...item, name: tidyAllCaps(item.name) })),
+  };
+}
+
+async function retrieveMenuItems(url: string, signal: AbortSignal) {
   const source = await safeFetchMenuSource(url, signal);
   if (!isHtmlContentType(source.contentType))
     return { source, items: [], fileUrls: null, kind: null };
