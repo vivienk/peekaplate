@@ -22,6 +22,7 @@ import {
   MenuUrlIntakeSchema,
   OwnerDishFieldsSchema,
   PhotoVerificationStatusSchema,
+  type PortionFailureReason,
   PreparedMenuPreviewSchema,
   PreparedMenusSchema,
   type PublishMenu,
@@ -108,6 +109,8 @@ export class OwnerMenuApiError extends Error {
     readonly status: number,
     // The server's error code ("version_conflict", "forbidden", ...), or "network" / "invalid_response".
     readonly code: string,
+    // Allowlisted 2.5D failure reason the server persisted for this attempt, when it sent one.
+    readonly failureReason?: PortionFailureReason,
   ) {
     super(`Owner menu request failed: ${status} ${code}`);
     this.name = 'OwnerMenuApiError';
@@ -147,6 +150,10 @@ export const MAX_FILE_BYTES = 12_000_000;
 // Covers the server's 320s portion-processing deadline (30s container start + 180s segmentation
 // + delivery) plus a client-side margin so the browser does not abort mid-flight.
 export const PORTION_TIMEOUT_MS = 340_000;
+// While a 2.5D run is in flight the editor polls its saved state, up to about 6 minutes
+// (the 320s server deadline plus the in-flight marker's grace period).
+export const PORTION_POLL_MS = 5_000;
+export const PORTION_MAX_POLLS = 72;
 
 export function newCommandId(): string {
   return crypto.randomUUID();
@@ -246,7 +253,7 @@ const group = (body: unknown): UploadGroup => {
 function portionReview(body: unknown, draftId: string, photoId: string) {
   const record = field(body, 'portionReview') as Record<string, unknown>;
   if (
-    (record?.status !== 'needs_review' && record?.status !== 'failed') ||
+    !['needs_review', 'failed', 'processing'].includes(record?.status as string) ||
     record.dish_id !== draftId ||
     record.draft_revision_id !== photoId
   )
@@ -257,7 +264,8 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
   )
     throw new Error('portion review token');
   return {
-    status: record.status,
+    // 'processing': a run for this photo is in flight; poll readDraftPortion.
+    status: record.status as 'needs_review' | 'failed' | 'processing',
     ...(record.status === 'failed'
       ? { failureReason: parsePortionFailureReason(record.failureReason) }
       : {}),
@@ -340,7 +348,12 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         typeof (body as { error?: unknown }).error === 'string'
           ? (body as { error: string }).error
           : 'http_error';
-      throw new OwnerMenuApiError(response.status, code);
+      const failureReason = (body as { failureReason?: unknown } | null)?.failureReason;
+      throw new OwnerMenuApiError(
+        response.status,
+        code,
+        typeof failureReason === 'string' ? parsePortionFailureReason(failureReason) : undefined,
+      );
     }
     try {
       return parse(body);
