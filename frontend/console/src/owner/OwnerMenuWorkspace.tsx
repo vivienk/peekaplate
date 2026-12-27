@@ -300,7 +300,9 @@ export function OwnerMenuWorkspace({
   const [pendingShown, setPendingShown] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const removalQueue = useRef<Promise<void>>(Promise.resolve());
   const removalsPending = useRef(0);
-  const removalRows = useRef(new Map<string, DishDraft>());
+  const removalRows = useRef(new Map<string, DishDraft | null>());
+  const removalConfirmation = useRef(0);
+  const [confirmationFailed, setConfirmationFailed] = useState(false);
   // Each Remove/Undo click gets an operation number; only a dish's latest one settles its display
   // and notice, so an older response cannot clear a newer click.
   const operations = useRef(0);
@@ -797,7 +799,33 @@ export function OwnerMenuWorkspace({
       .listDrafts(venueId, draft.job_id ? { jobId: draft.job_id } : {})
       .then((rows) => rows.find((row) => row.id === draft.id) ?? null)
       .catch(() => null);
+  const confirmRemovalRows = async (active: Active) => {
+    const generation = ++removalConfirmation.current;
+    const latest = () =>
+      current(active) &&
+      removalsPending.current === 0 &&
+      removalConfirmation.current === generation;
+    setConfirmationFailed(false);
+    try {
+      const confirmed = await load(active);
+      if (!latest()) return;
+      if (!confirmed) {
+        setConfirmationFailed(true);
+        return;
+      }
+      removalRows.current.clear();
+      setPendingShown(new Map());
+      setMutating(false);
+    } catch (reason) {
+      if (latest()) {
+        setConfirmationFailed(true);
+        failure(reason);
+      }
+    }
+  };
   const queueRemoval = (active: Active, work: () => Promise<void>) => {
+    removalConfirmation.current += 1;
+    setConfirmationFailed(false);
     removalsPending.current += 1;
     setMutating(true);
     removalQueue.current = removalQueue.current
@@ -808,21 +836,7 @@ export function OwnerMenuWorkspace({
       .finally(() => {
         removalsPending.current -= 1;
         if (removalsPending.current > 0) return;
-        removalRows.current.clear();
-        if (!current(active)) return;
-        // Adam's staging test: a full reload after each remove made deletes take 5-7 s, so the
-        // saved rows update the list at once and one read confirms them when the queue drains.
-        void load(active)
-          .then((confirmed) => {
-            if (confirmed && removalsPending.current === 0 && current(active))
-              setPendingShown(new Map());
-          })
-          .catch((reason) => {
-            if (current(active)) failure(reason);
-          })
-          .finally(() => {
-            if (removalsPending.current === 0 && current(active)) setMutating(false);
-          });
+        if (current(active)) void confirmRemovalRows(active);
       });
   };
   useEffect(() => {
@@ -1340,6 +1354,16 @@ export function OwnerMenuWorkspace({
         {reviewNotice}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
+        {confirmationFailed && (
+          <Button
+            onClick={() => {
+              const active = runtime.current;
+              if (active) void confirmRemovalRows(active);
+            }}
+          >
+            Retry confirming dish changes
+          </Button>
+        )}
         <ReviewDishes
           restaurantName={shownName}
           state={{
@@ -1359,7 +1383,14 @@ export function OwnerMenuWorkspace({
             setRemoved({ draft: null, dish, index: reviewDrafts.indexOf(draft), operation });
             setVerified(false);
             queueRemoval(active, async () => {
-              const base = removalRows.current.get(id) ?? draft;
+              const base = removalRows.current.has(id)
+                ? (removalRows.current.get(id) ?? (await serverRow(active, draft)))
+                : draft;
+              if (!base) {
+                settlePending(id, operation);
+                setRemoved((value) => (value?.operation === operation ? null : value));
+                throw new OwnerMenuApiError(0, 'network');
+              }
               let saved = base;
               if (!base.removed_at) {
                 const input = {
@@ -1374,7 +1405,7 @@ export function OwnerMenuWorkspace({
                   });
                 } catch (reason) {
                   const row = await serverRow(active, draft);
-                  if (row) removalRows.current.set(id, row);
+                  removalRows.current.set(id, row);
                   if (!row?.removed_at) {
                     // The dish comes back where it was; failure() says why.
                     if (current(active) && isLatest(id, operation)) {
@@ -1411,13 +1442,18 @@ export function OwnerMenuWorkspace({
               if (!current(active) || !isLatest(id, operation)) return;
               const retry = beginOperation(id, false);
               setDishRestored(false);
-              setRemoved({ ...target, draft: row, operation: retry });
+              setRemoved((value) =>
+                value && value.operation > operation
+                  ? value
+                  : { ...target, draft: row, operation: retry },
+              );
             };
             queueRemoval(active, async () => {
               // Runs after the queued removal. If its saved row is unknown (a lost response),
               // the server's row decides whether a restore is still needed.
               const base =
-                removalRows.current.get(id) ?? target.draft ?? (await serverRow(active, draft));
+                (removalRows.current.has(id) ? removalRows.current.get(id) : target.draft) ??
+                (await serverRow(active, draft));
               let saved = base;
               if (base?.removed_at) {
                 const input = {
@@ -1432,7 +1468,7 @@ export function OwnerMenuWorkspace({
                   });
                 } catch (reason) {
                   const row = await serverRow(active, draft);
-                  if (row) removalRows.current.set(id, row);
+                  removalRows.current.set(id, row);
                   if (!row || row.removed_at) {
                     keepUndo(row ?? base);
                     throw reason;
