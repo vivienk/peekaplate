@@ -16,3 +16,24 @@
   inline-size: 100%;
   margin: 0;
 }
+
+/* Everything in the choose step shares one centred 800px column. Before this, the title, the lead
+ * line and the list sat at the card's left edge (margin 0) while the message and the buttons were
+ * centred, so the two groups did not line up. */
+.pp-onboard__card.owner-publish__choose > * {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 50rem;
+  margin-inline: auto;
+}
+/* Figma head: the lead sits 2 under the title (the grid gap is 24). */
+.pp-onboard__card.owner-publish__choose > .pp-menu-preview__lead {
+  margin-block-start: calc(var(--pp-space-2) - var(--pp-space-24));
+}
+.pp-onboard__card.owner-publish__choose > .pp-menu-preview__helper {
+  text-align: center;
+}
+/* Figma: 64 from the content to the buttons (24 grid gap + 40). */
+.pp-onboard__card.owner-publish__choose > .pp-onboard__actions {
+  margin-block-start: var(--pp-space-40);
+}

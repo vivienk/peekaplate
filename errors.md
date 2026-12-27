@@ -6672,6 +6672,11 @@ The final snapshot lookup now passes the existing default composition version (2
 explicitly instead of an undefined optional property, satisfying exact optional types.
 The stale generation-button assertion now matches the accurate preview-only label.
 
+## 2026-12-15 auth-flow suite: deep-link test flakes under parallel load (LT-09)
+
+- Observed: `pnpm exec playwright test -c playwright.auth.config.ts` (default and `--workers=4`) failed `production deep links resume after sign-in and keep orientation through browser history` once per full run (visibility timeout / `page.goto: net::ERR_ABORTED`), 19–20 of 21 passing.
+- Not caused by LT-09: the same test failed the same way on a branch without the LT-09 change. With `--workers=2` and `--repeat-each=2` it passed every time.
+- Cause: not confirmed; likely the long multi-reload test competing with parallel workers for the single Vite dev server. No timeout or test was changed for it.
 <!-- automatic observation; not root cause -->
 ```json
 {"kind":"automatic-check-observation","check":"test","timestamp":"2026-12-08T18:12:27.235Z","exitCode":1}
@@ -6921,3 +6926,48 @@ The real database lane passed all 246 integration tests and its local smoke chec
 ### 2026-12-11 — PR #285 review regression (resolved)
 
 The range test reproduced an export ignoring invalid dates. The export now uses the same reader and validation as the report. A dropped response body and a hidden CSV retry warning were reproduced in report-refresh.test.ts and owner-auth-provider.spec.ts. The focused suites pass after separating read errors from invalid JSON and separating the two status messages.
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-17T09:15:48.535Z","exitCode":1}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-17T09:17:13.858Z","exitCode":2}
+```
+
+### 2026-12-17 — LT-05 PR #373 review fixes lint/typecheck observations (resolved)
+
+Formatting in `backend/src/owner-menu-routes.ts` and `frontend/console/src/owner/OwnerMenuWorkspace.tsx`, plus `exactOptionalPropertyTypes` narrowing on `dispatchId` in `backend/src/owner-portion-preview.ts`, were fixed and verified with `pnpm check` (PASS).
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-19T07:06:20.957Z","exitCode":2}
+```
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"typecheck","timestamp":"2026-12-19T07:07:43.671Z","exitCode":2}
+```
+
+### 2026-12-19 — LT-05 PR #373 follow-up typecheck observations (resolved)
+
+Explicitly typed `initialProcessing` in `frontend/console/src/owner/portion-polling.test.ts` as `Awaited<ReturnType<typeof client.readDraftPortion>>` so `pollPortionReview` infers the full `readDraftPortion` union return type. Verified with `pnpm check && pnpm verify build` (PASS).
+
+<!-- automatic observation; not root cause -->
+```json
+{"kind":"automatic-check-observation","check":"lint","timestamp":"2026-12-19T07:24:26.006Z","exitCode":1}
+```
+
+### 2026-12-19 — LT-05 PR #373 review-fix lint observation (resolved)
+
+Wrapped the long `getByRole` call in the new `tests/e2e/owner-workspace.spec.ts` test to match Biome formatting. Verified with `pnpm check && pnpm verify build` (PASS).
+
+### 2026-12-27 — Phone workspace keyboard focus (#375)
+
+At 390px, native tabbing left some controls partially outside the horizontal strip even after scrolling settled. On keyboard focus, center the active button only in an overflowing strip. The phone workspace regression in `tests/e2e/owner-workspace.spec.ts` verifies that each tab and its focus outline fit inside the visible strip.
+
+### 2026-12-27 — LT-08 first Menu entry after discarding a photo
+
+A private photo upload invalidated the drafts read without replacing it. Returning through Setup left the first Menu entry waiting for a snapshot that could no longer arrive. Refresh only the command-invalidated snapshot on entry, leaving any newer load in charge. The “LT-08: first Menu entry” regression in `tests/e2e/owner-workspace.spec.ts` reproduced the stalled loading heading and now checks the single refresh, usable Menu and absence of a saved draft.

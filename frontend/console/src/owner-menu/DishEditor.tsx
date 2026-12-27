@@ -48,6 +48,7 @@ export type DishEditorProps = {
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
   onReloadPortion?: () => void;
+  onUseGeneratedPortion?: () => void;
   existing?: boolean;
   categories?: string[];
   onAddCategory?: (category: string) => void;
@@ -81,6 +82,7 @@ export function DishEditor({
   onApprovePortion,
   onGeneratePortion,
   onReloadPortion,
+  onUseGeneratedPortion,
   existing = false,
   categories = [],
   onAddCategory,
@@ -260,6 +262,7 @@ export function DishEditor({
         {...(portionReview ? { portionReview } : {})}
         {...(onApprovePortion ? { onApprovePortion } : {})}
         {...(onReloadPortion ? { onReloadPortion } : {})}
+        {...(onUseGeneratedPortion ? { onUseGeneratedPortion } : {})}
         {...(onGeneratePortion
           ? {
               onGeneratePortion: () => {
@@ -291,7 +294,22 @@ export function DishEditor({
         error={error || fieldError}
         sourceNote={
           <>
-            {value.source?.priceText && <p>Printed on the menu: {value.source.priceText}</p>}
+            {value.source?.priceText && (
+              <p>
+                {value.source.priceTextEdited
+                  ? 'Owner-edited price text: '
+                  : value.source.readByAi
+                    ? 'Read by AI from your menu photo: '
+                    : 'Printed on the menu: '}
+                {value.source.priceText}
+              </p>
+            )}
+            {value.source?.readByAi && (
+              <p role="status">
+                Check the name, price, description and ingredients against your menu before
+                approving.
+              </p>
+            )}
             {value.source?.currencyDefaulted && (
               <p role="status">
                 Currency was not read from the menu. Prices use the USD pilot default.
