@@ -311,7 +311,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console reuses auth, owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for 5m. Analytics shares date ranges per owner/restaurant. Chat preserves validated values, gaps and retry dates; KPIs preserve gaps. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry, requires a rendered token-bound surface, and shows recovery copy for 409 approval conflicts. Ingredient art runs in background; saved edits reopen read-only; review sessions open in parallel. Production confirmation returns to sign-in; S05 creates the first restaurant. S13 verifies diner link/QR and reuses the diner renderer. Rights-confirmed 2.5D runs apart from text saves, follows in-flight runs, shows last failure reason, and explains the photo-rights gate on Generate. Continue saves edits; reopen to approve photo-bound preview.",
+      "summary": "Console reuses auth, owner shell, onboarding S05–S13 and dashboards. Signed owner checks share requests and reuse confirmed tokens for 5m. Analytics shares date ranges per owner/restaurant. Chat preserves validated values, gaps and retry dates. KPIs preserve gaps. Menu editing rechecks allergens, persists dismissals and separates serving count, photo measurements and dietary facts. Depth review shares diner geometry, requires a rendered token-bound surface and shows recovery copy for 409 approval conflicts. Ingredient art runs in background. Saved edits reopen read-only. Review sessions open in parallel. Production confirmation returns to sign-in. S05 creates the first restaurant. S13 verifies diner link/QR and reuses the diner renderer. 2.5D runs apart from text saves and shows pending runs and failures. Generate explains required photo rights. Pending review replaces Generate with a different-photo hint. Continue saves edits. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -530,7 +530,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "4564bf6f20cb1a8d7c43d9250aee56ec3b6579fd89f43e2f5740fb389392cb1b"
+      "sourceFingerprint": "71f6e249f965defb5f6ac6cb32b7381a9c71227c39db1d06ddf10342f2f56aeb"
     },
     {
       "id": "backend",
@@ -1263,20 +1263,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-12-01",
       "modules": [
-        "backend",
-        "database"
-      ],
-      "summary": "Explicit operator recovery appends immutable attempt timestamps to the existing generation row. Source, rolling-day and global budgets count these attempts, including failed or uncertain outcomes. This accounting change does not enable automatic retries or bypass artwork version checks.",
-      "files": [
-        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql",
-        "backend/src/ingredient-artwork-generation.ts",
-        "backend/src/ingredient-artwork-generation.integration.ts"
-      ],
-      "next": "Apply the forward migration before the updated budget queries. Operator recovery remains scoped to the authorized venue and published labels."
-    },
-    {
-      "date": "2026-12-01",
-      "modules": [
         "backend"
       ],
       "summary": "Icon generation claims require owner-confirmed dishes for both upload and scheduled requests. Verification requeues the venue; existing approved-label reuse and published-menu artwork mapping remain unchanged.",
@@ -1401,6 +1387,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/portion-angle-provider.test.ts"
       ],
       "next": "Review and merge PR to develop."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "console"
+      ],
+      "summary": "LT-06 hides the Generate 2.5D preview button when a dish already has an unapproved preview pending review, showing a different-photo hint instead.",
+      "files": [
+        "frontend/console/src/owner-dashboard/DishFormView.tsx",
+        "frontend/console/src/owner-menu/DishEditor.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Verify PR #365 CI checks and mergeability."
     }
   ]
 }
