@@ -2387,11 +2387,10 @@ export async function processPrivateDishPhoto(input: {
       // awaited PUT crossed the executing deadline or left less than PROCESSOR_TIMEOUT_MS
       // of submitted lease, conditionally return the attempt to a reclaimable state
       // while no processor call has happened.
-      const submittedLeaseInsufficient = Boolean(
-        claimedProgress.submitted_at &&
-          PENDING_PORTION_TTL_MS - (Date.now() - Date.parse(claimedProgress.submitted_at)) <
-            PROCESSOR_TIMEOUT_MS,
-      );
+      const submittedLeaseInsufficient =
+        !claimedProgress.submitted_at ||
+        PENDING_PORTION_TTL_MS - (Date.now() - Date.parse(claimedProgress.submitted_at)) <
+          PROCESSOR_TIMEOUT_MS;
       if (!processingFresh(originalExecutingProgress) || submittedLeaseInsufficient) {
         const canRollbackToQueued = Boolean(
           activeDispatchId &&
@@ -2470,12 +2469,17 @@ export async function processPrivateDishPhoto(input: {
             // Fall through to retryable execution_lease_expired below.
           }
         }
+        const rollbackRetryDelaySeconds =
+          !canRollbackToQueued && processingFresh(originalExecutingProgress)
+            ? remainingExecutionLeaseSeconds(originalExecutingProgress)
+            : undefined;
         throw new PortionProcessingError(
           'execution_lease_expired',
           'service_unavailable',
           'storage',
           undefined,
           true,
+          rollbackRetryDelaySeconds,
         );
       }
     } else if (priorInterruptedRefs.length > 0) {

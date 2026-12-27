@@ -7452,5 +7452,107 @@ describe('portion background queue', () => {
     } finally {
       vi.useRealTimers();
     }
+
+    // Subcase C (queue age 840s + 45s slow submitted PUT -> rollback to still-fresh executing
+    // must pass retryDelaySeconds so the final redelivery waits for lease expiry and runs fetch once).
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchId = id(119);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const recordKey = `${slotPrefix}/record.json`;
+      await base.bucket.put(
+        recordKey,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: new Date(Date.now() - 840_000).toISOString(),
+          phase: 'queued',
+          dispatch_id: dispatchId,
+        }),
+      );
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      let slowedFirstSubmittedPut = false;
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey && typeof value === 'string') {
+          const parsed = JSON.parse(value) as { phase?: string };
+          if (parsed.phase === 'submitted' && !slowedFirstSubmittedPut) {
+            slowedFirstSubmittedPut = true;
+            const committed = await origPut(k, value as never, options as never);
+            vi.advanceTimersByTime(45_000);
+            return committed;
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      const fetchSpy = vi.fn(async () => Response.json(ready));
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        let caught: unknown;
+        try {
+          await processPrivateDishPhoto({
+            env: base.env,
+            bucket: base.bucket,
+            venueId: id(1),
+            draftId: id(2),
+            photoId: id(3),
+            sourceKey: base.sourceKey,
+            sourceHash,
+            sourceSize: base.sourceSize,
+            composition: {},
+            dispatchId,
+          });
+        } catch (error) {
+          caught = error;
+        }
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(caught).toBeInstanceOf(PortionProcessingError);
+        const retryError = caught as PortionProcessingError;
+        expect(retryError.message).toBe('execution_lease_expired');
+        expect(retryError.retryable).toBe(true);
+        expect(retryError.retryDelaySeconds).toBeGreaterThanOrEqual(315);
+
+        // Marker rolled back to executing (no queue headroom left) with submitted_at cleared.
+        const rolledBack = (await readPortionState(base.bucket, slotPrefix, {})) as PortionProgress;
+        expect(rolledBack).toMatchObject({
+          status: 'processing',
+          phase: 'executing',
+          dispatch_id: dispatchId,
+        });
+        expect(rolledBack.submitted_at).toBeUndefined();
+
+        // Advance by the requested retryDelaySeconds so the final redelivery reclaims cleanly.
+        vi.advanceTimersByTime(retryError.retryDelaySeconds! * 1000);
+        const completed = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId,
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(completed).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: dispatchId,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
