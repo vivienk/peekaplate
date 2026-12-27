@@ -213,6 +213,7 @@ export function OwnerWorkspace({
           restaurantName: selected?.name ?? '',
           detailsStatus: 'unknown' as const,
           menuAdded: null,
+          menuVerified: null,
           published: null,
         };
   const menu =
