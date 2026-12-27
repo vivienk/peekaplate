@@ -787,13 +787,30 @@ export function OwnerMenuWorkspace({
     }, 5000);
     return () => window.clearInterval(timer);
   }, [view, load, current, failure]);
+  const cancelGeneration = useRef<number | null>(null);
   const selectedJobs = jobs.filter((job) => processingIds.includes(job.id));
+  const selectedJobsSettled = selectedJobs.every(({ status }) =>
+    ['cancelled', 'complete', 'incomplete', 'failed'].includes(status),
+  );
+  const cancelledSources = selectedJobs.filter(({ status }) => status === 'cancelled').length;
+  const finishedSources = selectedJobs.length - cancelledSources;
+  const hasSelectedDrafts = drafts.some(
+    (draft) => draft.job_id && processingIds.includes(draft.job_id) && !draft.removed_at,
+  );
   const processing = menuProcessingState(selectedJobs);
   const selectedJobsLoaded =
     processingIds.length > 0 && selectedJobs.length === processingIds.length;
   useEffect(() => {
-    // While a cancel request runs, cancelProcessing reports the outcome and leaves this screen.
     if (view !== 'processing' || !selectedJobsLoaded || cancelling) return;
+    if (cancelGeneration.current === viewGeneration.current) {
+      // Reconcile every source from persisted job and draft state, including a previous
+      // successful cancel whose response was lost or followed by another source's failure.
+      if (!selectedJobsSettled) return;
+      cancelGeneration.current = null;
+      setNotice(cancelOutcomeMessage(cancelledSources, finishedSources, hasSelectedDrafts));
+      setView('list');
+      return;
+    }
     if (processing.phase === 'ready' || processing.phase === 'partial') {
       setView('review');
       setNotice(
@@ -805,41 +822,38 @@ export function OwnerMenuWorkspace({
       setView('list');
       setNotice(PROCESSING_CANCELLED);
     }
-  }, [view, selectedJobsLoaded, processing.phase, cancelling, setView]);
-  // The refreshed jobs and the return to Menu can land in one render, so the outcome is set here
-  // rather than left to the effect above (#378).
+  }, [
+    view,
+    selectedJobsLoaded,
+    selectedJobsSettled,
+    cancelledSources,
+    finishedSources,
+    hasSelectedDrafts,
+    processing.phase,
+    cancelling,
+    setView,
+  ]);
   const cancelProcessing = () =>
     void run(async (active) => {
-      const generation = viewGeneration.current;
+      cancelGeneration.current = viewGeneration.current;
       // A source missing from the last read is still cancelled; the server knows its state.
       const pending = processingIds.filter((id) => {
         const job = jobs.find((value) => value.id === id);
         return !job || ['queued', 'running'].includes(job.status);
       });
-      if (pending.length) setCancelling(true);
+      setCancelling(true);
       try {
-        const finishedFirst: string[] = [];
-        for (const id of pending)
+        let failed: unknown;
+        for (const id of pending) {
           try {
             await active.client.cancelJob(venueId, id, command('cancel', id));
           } catch (reason) {
             if (!(reason instanceof OwnerMenuApiError && reason.code === 'job_not_cancellable'))
-              throw reason;
-            finishedFirst.push(id);
+              failed ??= reason;
           }
-        const nextDrafts = await load(active);
-        if (!current(active)) return;
-        if (pending.length)
-          setNotice(
-            cancelOutcomeMessage(
-              pending.length - finishedFirst.length,
-              finishedFirst.length,
-              (nextDrafts ?? []).some(
-                (draft) => draft.job_id && finishedFirst.includes(draft.job_id),
-              ),
-            ),
-          );
-        if (generation === viewGeneration.current) setView('list');
+        }
+        await load(active);
+        if (failed && current(active)) throw failed;
       } finally {
         setCancelling(false);
       }
