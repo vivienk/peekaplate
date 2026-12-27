@@ -842,7 +842,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "766b0f0d14add889d2a5aa997aa07e3044acefac1aced26e4fa0bebee67c4025"
+      "sourceFingerprint": "c3fa4530711a8f5fe46fb25d034141b50718b3ccdcf3f88e9f0ae97f611c08ba"
     },
     {
       "id": "database",
@@ -1264,19 +1264,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-11",
-      "modules": [
-        "console"
-      ],
-      "summary": "Synthetic dashboard and chat leave unlinked orders unavailable. The sample report has no placeholder action to approve. Live summaries and existing suggestions retain the current report path.",
-      "files": [
-        "frontend/console/src/owner-dashboard/pages.tsx",
-        "frontend/console/src/owner-dashboard/live-pages.test.tsx",
-        "frontend/console/src/owner-dashboard/chat.test.tsx"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch before release."
-    },
-    {
       "date": "2026-12-15",
       "modules": [
         "console"
@@ -1422,6 +1409,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Entering Menu opens sessions for the loaded drafts behind the existing loading state; confirm on staging that cold Overview matches Menu values."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-13: owner prepare groups dish categories like the console picker (trimmed, case-insensitive, first spelling and order kept), so MAINS/Mains/mains publish as one diner tab. The producer's exact category check is unchanged; grouped dishes are passed with the tab spelling.",
+      "files": [
+        "backend/src/owner-prepare.ts",
+        "backend/src/owner-prepare.test.ts",
+        "backend/src/owner-prepare.integration.ts"
+      ],
+      "next": "Existing published bundles change only on republish; merged tabs take the category_id of the first spelling."
     }
   ]
 }
