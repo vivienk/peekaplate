@@ -89,6 +89,10 @@ export default defineConfig(({ command, mode }) => ({
       ),
   ],
   build: {
+    // The diner draft preview reuses the diner's shared three.js chunk (~720 kB) for its lazy-loaded
+    // 3D features (published 3D model viewer and AR). frontend/diner/src/menu/portionPreview.ts
+    // imports both on demand, so the console's initial pages never fetch it.
+    chunkSizeWarningLimit: 750,
     rollupOptions: {
       input: {
         main: page('index.html'),

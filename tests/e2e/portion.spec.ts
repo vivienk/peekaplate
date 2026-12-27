@@ -725,21 +725,41 @@ test('PR25 transient layer failure retries once and recovers', async ({ page }) 
 test('live reduced-motion preference immediately centers and updates instructions', async ({
   page,
 }) => {
-  await openMenu(page);
-  await openPortion(page);
-  await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
-  const stage = page.getByRole('group', { name: 'Charred Leeks portion preview' });
-  await stage.focus();
-  await stage.press('ArrowRight');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(page.locator('.pp-portion__status')).toContainText('Motion is reduced');
-  const still = hash(await page.locator('.pp-portion__css').screenshot());
-  await stage.press('ArrowRight');
-  expect(hash(await page.locator('.pp-portion__css').screenshot())).toBe(still);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect(page.locator('.pp-portion__status')).toHaveText(
-    'Approximate 2.5D preview — not actual size. Drag to tilt the plate.',
-  );
+  // Keep the lazy camera dialog from covering the keyboard preview between screenshots.
+  const loadCamera = Promise.withResolvers<void>();
+  await page.route('**/src/menu/portionAR.ts*', async (route) => {
+    await loadCamera.promise;
+    await route.continue();
+  });
+  try {
+    await openMenu(page);
+    await openPortion(page);
+    await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
+    const stage = page.getByRole('group', { name: 'Charred Leeks portion preview' });
+    const card = page.locator('.pp-portion__css');
+    await stage.focus();
+    await stage.press('ArrowRight');
+    await expect(card).toHaveAttribute('style', /rotateY\(0\.5deg\)/);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.locator('.pp-portion__status')).toContainText('Motion is reduced');
+    await expect(card).toHaveAttribute('style', /rotateY\(0deg\)/);
+    await expect(card).toHaveCSS('transform', 'none');
+    // Compare the layers exactly. Chromium can round drop-shadow pixels differently across paints.
+    const frame = async () =>
+      hash(await card.screenshot({ style: '.pp-portion__css img { filter: none !important; }' }));
+    const still = await frame();
+    await stage.press('ArrowRight');
+    await expect(card).toHaveAttribute('style', /rotateY\(0deg\)/);
+    await expect(card).toHaveCSS('transform', 'none');
+    expect(await frame()).toBe(still);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(page.locator('.pp-portion__status')).toHaveText(
+      'Approximate 2.5D preview — not actual size. Drag to tilt the plate.',
+    );
+  } finally {
+    loadCamera.resolve();
+  }
+  await expect(page.getByRole('dialog', { name: 'Dish on your table' })).toBeVisible();
 });
 
 test('PR25 interactive cutout fallback stays tiltable without WebGL', async ({ page }) => {

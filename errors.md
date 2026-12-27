@@ -7144,3 +7144,7 @@ During fall-back, a 180-date report can span 181 comparison dates. The range sch
 ### 2026-12-27 — Python suite on native Windows (#369)
 
 Full test discovery imports the model service and its POSIX `fcntl` file locks. Native Windows cannot import six modules even with both frozen extras installed. The five JavaScript preview checks also require Node.js on PATH. Run the documented commands on Linux or WSL, matching the CI platform. The processing README covers both working directories.
+
+### 2026-12-27 — Reduced-motion screenshot while opening the camera (#370)
+
+The diner browser check failed in develop run 52173512122 and once in four local repeats. The lazy camera dialog could cover the preview and the compositor rounded some drop-shadow pixels differently between otherwise stationary frames. In `tests/e2e/portion.spec.ts`, hold that module request, check the real arrow key against the centered style and exact layer pixels with the decorative drop shadow excluded, then release the import and verify the camera opens. Runtime behavior is unchanged.

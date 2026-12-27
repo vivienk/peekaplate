@@ -308,7 +308,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "5ebaa8694775ed6b149225dc31b0f33beb14f7bff3f578a6f0d60194d90b1891"
+      "sourceFingerprint": "83e4e4ddacf086c0b4246eca80bdb79b8cf948ca9473caa95cae96c168b412bc"
     },
     {
       "id": "console",
@@ -534,7 +534,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a0f2670ce01dacf512b15702626f5072346c1a9df7bcd7e9fb38bd8fb649264f"
+      "sourceFingerprint": "0ed46b20ea5ecf30ee0ce29463fec102328da771473b221897e11d1e502c717c"
     },
     {
       "id": "backend",
@@ -1270,22 +1270,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-27",
-      "modules": [
-        "console"
-      ],
-      "summary": "PR #375 keeps mobile Category and Price labels, wraps long venue names and preserves visible keyboard focus across the scrolling workspace navigation. Owner and diner spacing updates remain intact.",
-      "files": [
-        "frontend/console/src/owner/OwnerShell.tsx",
-        "frontend/console/src/owner/owner.css",
-        "frontend/console/src/owner/review/review.css",
-        "frontend/console/src/onboarding/onboarding.css",
-        "frontend/diner/src/style.css",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Check 390px keyboard navigation and mobile review labels alongside each owner layout change."
-    },
-    {
       "date": "2026-12-21",
       "modules": [
         "console"
@@ -1420,6 +1404,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/menu-ingestion-infrastructure.md"
       ],
       "next": "The CI uv sync line still omits cutout while its run line adds it; aligning CI is a separate change."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "diner",
+        "console"
+      ],
+      "summary": "LT-17: reuse the static tracking import and allow the lazy three.js chunk shared by the 3D viewer and camera. Keep the diner entry budget. The reduced-motion test checks stable pixels before releasing the camera import.",
+      "files": [
+        "frontend/diner/src/menu/menuScreen.ts",
+        "frontend/diner/vite.config.ts",
+        "frontend/console/vite.config.ts"
+      ],
+      "next": "Run the diner e2e specs on a machine with ports 5173/5174 free."
     }
   ]
 }
