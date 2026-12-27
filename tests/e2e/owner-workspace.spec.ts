@@ -3996,7 +3996,7 @@ test('Cancel shows Cancelling at once, ignores repeat clicks and confirms in Men
 });
 
 for (const found of [true, false]) {
-  test(`Cancel says when processing finished first (${found ? 'dishes found' : 'failed'})`, async ({
+  test(`Cancel says when processing finished first (${found ? 'partial result with dishes' : 'failed'})`, async ({
     context,
     page,
   }) => {
@@ -4004,7 +4004,7 @@ for (const found of [true, false]) {
     await page.route('**/menus/jobs/*/cancel', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback();
       // The worker finishes between the last status read and this request.
-      job.status = found ? 'complete' : 'failed';
+      job.status = found ? 'incomplete' : 'failed';
       if (found) {
         const item = state.review.items[0]!;
         const id = crypto.randomUUID();
@@ -4046,6 +4046,15 @@ for (const found of [true, false]) {
       ),
     ).toBeVisible();
     await expect(page.getByText(/Saved data changed|Processing cancelled/)).toHaveCount(0);
+    if (found) {
+      await page
+        .getByRole('button', {
+          name: `Edit ${state.review.items[0]!.effective.name}`,
+          exact: true,
+        })
+        .click();
+      await expect(page.getByRole('heading', { name: 'Edit dish' })).toBeVisible();
+    }
   });
 }
 

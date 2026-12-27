@@ -1283,7 +1283,30 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect(session.items).toHaveLength(report.drafts.length);
     expect(JSON.stringify(session)).not.toContain('snapshot_base64');
     expect(JSON.stringify(session)).not.toContain('review_suggestions');
+    await admin.query(
+      "UPDATE app_private.menu_ingestion_jobs SET status='incomplete' WHERE id=$1",
+      [job.id],
+    );
+    const cancel = await app.request(
+      `https://test/venues/${venue}/menus/jobs/${job.id}/cancel`,
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer synthetic', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commandId: crypto.randomUUID() }),
+      },
+      env,
+    );
+    expect(cancel.status).toBe(409);
+    expect(await cancel.json()).toMatchObject({ error: 'job_not_cancellable' });
+    const status = await admin.query<{ status: string }>(
+      'SELECT status FROM app_private.menu_ingestion_jobs WHERE id=$1',
+      [job.id],
+    );
+    expect(status.rows[0]?.status).toBe('incomplete');
     expect((await request()).status).toBe(200);
+    await admin.query("UPDATE app_private.menu_ingestion_jobs SET status='complete' WHERE id=$1", [
+      job.id,
+    ]);
     const extractionId = session.extractionResult.extraction_id;
     const candidateId = session.items[0]!.candidate.candidate_id;
     let review = await saveCandidateReviewCommand(
