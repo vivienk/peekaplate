@@ -608,4 +608,121 @@ describe('2.5D progress and persisted failure reasons', () => {
     expect(unknown).toBeInstanceOf(OwnerMenuApiError);
     expect(unknown.failureReason).toBeUndefined();
   });
+
+  it('parses acceptedAt from accepted_at or started_at alongside updatedAt', async () => {
+    const { api } = client([
+      {
+        status: 200,
+        body: {
+          portionReview: {
+            status: 'needs_review',
+            dish_id: JOB,
+            draft_revision_id: JOB,
+            reviewToken: 'b'.repeat(64),
+            accepted_at: '2026-12-17T09:05:00.000Z',
+            updated_at: '2026-12-17T09:08:00.000Z',
+            approved: false,
+          },
+        },
+      },
+      {
+        status: 200,
+        body: {
+          portionReview: {
+            status: 'processing',
+            dish_id: JOB,
+            draft_revision_id: JOB,
+            started_at: '2026-12-17T09:10:00.000Z',
+            reviewToken: null,
+            approved: false,
+          },
+        },
+      },
+    ]);
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toMatchObject({
+      status: 'needs_review',
+      acceptedAt: '2026-12-17T09:05:00.000Z',
+      updatedAt: '2026-12-17T09:08:00.000Z',
+    });
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toMatchObject({
+      status: 'processing',
+      acceptedAt: '2026-12-17T09:10:00.000Z',
+      updatedAt: '2026-12-17T09:10:00.000Z',
+    });
+  });
+
+  it('forwards per-call abort, workspace abort, and shorter remaining timeout to readDraftPortion', async () => {
+    vi.useFakeTimers();
+    const hanging = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        if (init.signal?.aborted) {
+          reject(new DOMException('aborted', 'AbortError'));
+          return;
+        }
+        init.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        );
+      })) as unknown as typeof fetch;
+
+    // 1. Per-call abort cancels an in-flight readDraftPortion.
+    const workspaceController = new AbortController();
+    const api = createOwnerMenuClient({
+      baseUrl: ['https:', '', 'peekaplate-api-staging.vxkong.workers.dev'].join('/'),
+      getToken: () => 'staff-token',
+      signal: workspaceController.signal,
+      fetch: hanging,
+      timeoutMs: 30_000,
+    });
+    const perCallController = new AbortController();
+    const perCallRead = api
+      .readDraftPortion(VENUE, JOB, JOB, false, { signal: perCallController.signal })
+      .catch((error: unknown) => error);
+    await Promise.resolve();
+    perCallController.abort();
+    await expect(perCallRead).resolves.toMatchObject({ code: 'aborted' });
+
+    // 2. Shorter remaining timeout aborts before the client default timeout.
+    const shortTimeoutRead = api
+      .readDraftPortion(VENUE, JOB, JOB, false, { timeoutMs: 1_000 })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(shortTimeoutRead).resolves.toMatchObject({ code: 'timeout', isRetryable: true });
+
+    // 3. Workspace abort cancels an in-flight readDraftPortion even with a separate per-call signal.
+    const otherCallController = new AbortController();
+    const workspaceRead = api
+      .readDraftPortion(VENUE, JOB, JOB, false, { signal: otherCallController.signal })
+      .catch((error: unknown) => error);
+    await Promise.resolve();
+    workspaceController.abort();
+    await expect(workspaceRead).resolves.toMatchObject({ code: 'aborted' });
+    vi.useRealTimers();
+  });
+
+  it('starts the request deadline timer before async token retrieval and skips fetch if expired', async () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.fn<typeof fetch>();
+    const api = createOwnerMenuClient({
+      baseUrl: ['https:', '', 'peekaplate-api-staging.vxkong.workers.dev'].join('/'),
+      getToken: () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => resolve('delayed-token'), 2_000);
+        }),
+      fetch: fetchSpy,
+      timeoutMs: 30_000,
+    });
+
+    const pending = api
+      .readDraftPortion(VENUE, JOB, JOB, false, { timeoutMs: 1_000 })
+      .catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(pending).resolves.toMatchObject({ code: 'timeout', isRetryable: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Even after the delayed token resolves later, fetch is never invoked.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 });
