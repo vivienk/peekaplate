@@ -1545,6 +1545,19 @@ describe('portion 202 acceptance and polling', () => {
     expect(applyPortionApprovalResult(generatedState, ALT_TOKEN, false)).toBe(generatedState);
     expect(applyPortionApprovalResult(generatedState, GEN_TOKEN, false)).toBe(generatedState);
 
+    // A delayed 409 for the saved alternate must leave the newer generated card intact.
+    const conflict = 'This preview changed. Reopen the dish to see the latest one.';
+    expect(applyPortionApprovalResult(generatedState, ALT_TOKEN, false, conflict)).toBe(
+      generatedState,
+    );
+    expect(applyPortionApprovalResult(generatedState, GEN_TOKEN, false, conflict)).toBe(
+      generatedState,
+    );
+    expect(applyPortionApprovalResult(generatedState, GEN_TOKEN, true, conflict)).toEqual({
+      status: 'unavailable',
+      message: conflict,
+    });
+
     // Matching token and automaticReference marks the preview approved.
     expect(applyPortionApprovalResult(generatedState, GEN_TOKEN, true)).toEqual({
       ...generatedState,

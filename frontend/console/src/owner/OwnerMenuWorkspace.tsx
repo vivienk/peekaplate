@@ -1035,12 +1035,14 @@ export function applyPortionApprovalResult<
   previous: T | undefined,
   approvedReviewToken: string,
   approvedAutomaticReference: boolean | undefined,
-): T | undefined {
+  conflictMessage?: string,
+): T | { status: 'unavailable'; message: string } | undefined {
   if (
     previous?.status === 'needs_review' &&
     previous.reviewToken === approvedReviewToken &&
     previous.automaticReference === approvedAutomaticReference
   ) {
+    if (conflictMessage) return { status: 'unavailable', message: conflictMessage };
     return { ...previous, approved: true };
   }
   return previous;
@@ -1275,6 +1277,20 @@ export function createPortionReviewApplier<
   };
 
   return { apply, onProcessing, dispose };
+}
+
+export function approvePortionErrorMessage(reason: unknown): string | null {
+  if (!(reason instanceof OwnerMenuApiError) || reason.status !== 409) return null;
+  switch (reason.code) {
+    case 'stale_portion_review':
+      return 'This preview changed. Reopen the dish to see the latest one.';
+    case 'surface_review_required':
+      return 'Check the depth surface, then approve.';
+    case 'portion_not_ready':
+      return 'The preview is not ready yet.';
+    default:
+      return null;
+  }
 }
 
 export function OwnerMenuWorkspace({
@@ -2677,23 +2693,37 @@ export function OwnerMenuWorkspace({
               !portionReview.reviewToken
             )
               return;
+            const editorGeneration = viewGeneration.current;
             const approvedReviewToken = portionReview.reviewToken;
             const approvedAutomaticReference = portionReview.automaticReference;
             const surfaceReviewToken = portionReview.surface ? approvedReviewToken : undefined;
             void run(async (active) => {
-              await active.client.approveDraftPortion(
-                venueId,
-                id,
-                photoId,
-                approvedReviewToken,
-                surfaceReviewToken,
-              );
-              if (current(active)) {
+              let conflictMessage: string | undefined;
+              try {
+                await active.client.approveDraftPortion(
+                  venueId,
+                  id,
+                  photoId,
+                  approvedReviewToken,
+                  surfaceReviewToken,
+                );
+              } catch (reason) {
+                const message = approvePortionErrorMessage(reason);
+                if (!message) throw reason;
+                conflictMessage = message;
+              }
+              if (
+                current(active) &&
+                editorGeneration === viewGeneration.current &&
+                latestEditing.current?.id === id &&
+                latestEditing.current.form.photoId === photoId
+              ) {
                 setPortionReview((previous) =>
                   applyPortionApprovalResult(
                     previous,
                     approvedReviewToken,
                     approvedAutomaticReference,
+                    conflictMessage,
                   ),
                 );
               }

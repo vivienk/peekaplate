@@ -46,6 +46,31 @@ const render = (props: Partial<DishEditorProps> = {}) =>
   );
 
 describe('live Screen 9 on the authored #172 presentation', () => {
+  it('replaces generation with a photo hint while a preview awaits review', () => {
+    const html = render({
+      portionReview: { status: 'needs_review', approved: false, previewUrl: 'blob:preview' },
+      onGeneratePortion: noop,
+      onApprovePortion: noop,
+    });
+    expect(html).not.toContain('Generate 2.5D preview');
+    expect(html).toContain('To get a different angle, upload a different photo.');
+    expect(html).toContain('Approve 2.5D preview');
+  });
+
+  it('offers generation when there is no preview', () => {
+    const html = render({ onGeneratePortion: noop });
+    expect(html).toContain('Generate 2.5D preview');
+    expect(html).not.toContain('To get a different angle');
+  });
+
+  it('offers depth generation for an approved preview without a surface', () => {
+    const html = render({
+      portionReview: { status: 'needs_review', approved: true, previewUrl: 'blob:preview' },
+      onGeneratePortion: noop,
+    });
+    expect(html).toContain('Generate depth preview');
+    expect(html).not.toContain('To get a different angle');
+  });
   it('confirms only the matching saved original and does not require a people count', () => {
     const value = {
       ...emptyManualDish(),

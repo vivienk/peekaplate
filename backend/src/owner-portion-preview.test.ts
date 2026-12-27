@@ -17,6 +17,7 @@ vi.mock('cloudflare:workers', () => ({
 
 import { portionLayerName } from '@peekaplate/contracts/portion';
 import { type Bindings, createWorker, queue as workerQueue } from './index';
+import { IngestionError } from './ingestion/repository';
 import { registerOwnerMenuRoutes } from './owner-menu-routes';
 import {
   approvePrivatePortion,
@@ -187,6 +188,10 @@ function portionApp() {
     verify: async () => id(4),
     authorizeVenue: async () => {},
     database: async (_env, work) => work(fakeClient),
+  });
+  app.onError((error, c) => {
+    if (error instanceof IngestionError) return c.json({ error: error.code }, error.status as any);
+    return c.json({ error: 'service_unavailable' }, 503);
   });
   return app;
 }
@@ -1379,191 +1384,204 @@ describe('portion background queue', () => {
     }
   });
 
-  it('retries transient terminal failure writes and finalizes post-submission outages without repeating paid processing', async () => {
-    vi.useFakeTimers();
-    const app = portionApp();
-    const base = fixture({
-      APP_ENV: 'staging',
-      OWNER_WORKFLOW_ENABLED: 'true',
-    });
-    const queued: PortionQueueMessage[] = [];
-    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
-    base.env.PORTION_QUEUE = {
-      send: vi.fn(async (message: PortionQueueMessage) => {
-        queued.push(message);
-      }),
-    };
-    const angleDb = new DatabaseSync(':memory:');
-    const angleStorage = {
-      sql: {
-        exec: (query: string, ...bindings: (string | number)[]) => {
-          const rows = angleDb.prepare(query).all(...bindings);
-          return { toArray: () => rows };
-        },
-      },
-      transactionSync: <T>(fn: () => T) => {
-        angleDb.exec('BEGIN');
-        try {
-          const value = fn();
-          angleDb.exec('COMMIT');
-          return value;
-        } catch (error) {
-          angleDb.exec('ROLLBACK');
-          throw error;
-        }
-      },
-      setAlarm: vi.fn(async () => {}),
-      getAlarm: vi.fn(async () => null),
-    };
-    const angleToken = 'synthetic-angle-token-'.repeat(4);
-    const angleEnv = {
-      OPENROUTER_API_KEY: 'synthetic-provider-key',
-      PORTION_ANGLE_SERVICE_TOKEN: angleToken,
-      PORTION_ANGLE_DAILY_LIMIT: '10',
-      ANGLE_CACHE_BUCKET: {
-        get: vi.fn(async () => null),
-        put: vi.fn(async () => {}),
-        delete: vi.fn(async () => {}),
-      },
-    } as unknown as AngleEnv;
-    const angleActor = new PortionAngleGenerator(
-      { storage: angleStorage } as unknown as DurableObjectState,
-      angleEnv,
-    );
-    angleEnv.ANGLE_GENERATOR = { getByName: () => angleActor };
-    const anglePng = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=',
-      'base64',
-    );
-    const upstreamAngleProvider = vi.fn(async () => new Response('rate limited', { status: 429 }));
-    let angleAttempt = 0;
-    const processorFetcher = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes('openrouter.ai')) {
-        return upstreamAngleProvider();
-      }
-      angleAttempt += 1;
-      // Simulate the processor calling the real angle-provider reservation route before failing.
-      const angleReq = new Request('https://host.invalid/v1/portion-angles', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${angleToken}`,
-          'Idempotency-Key': `${'b'.repeat(63)}${angleAttempt}`,
-          'Content-Type': 'application/octet-stream',
-        },
-        body: anglePng,
+  it.each([
+    { providerFailure: 'rate limit', expectedBudget: 0 },
+    { providerFailure: 'transport timeout', expectedBudget: 1 },
+  ])(
+    'finalizes terminal write outages without repeating processing after a $providerFailure',
+    async ({ providerFailure, expectedBudget }) => {
+      vi.useFakeTimers();
+      const app = portionApp();
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
       });
-      await angleRoute(angleReq, angleEnv);
-      return new Response('upstream down', { status: 503 });
-    });
-    vi.stubGlobal('fetch', processorFetcher);
+      const queued: PortionQueueMessage[] = [];
+      base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+      base.env.PORTION_QUEUE = {
+        send: vi.fn(async (message: PortionQueueMessage) => {
+          queued.push(message);
+        }),
+      };
+      const angleDb = new DatabaseSync(':memory:');
+      const angleStorage = {
+        sql: {
+          exec: (query: string, ...bindings: (string | number)[]) => {
+            const rows = angleDb.prepare(query).all(...bindings);
+            return { toArray: () => rows };
+          },
+        },
+        transactionSync: <T>(fn: () => T) => {
+          angleDb.exec('BEGIN');
+          try {
+            const value = fn();
+            angleDb.exec('COMMIT');
+            return value;
+          } catch (error) {
+            angleDb.exec('ROLLBACK');
+            throw error;
+          }
+        },
+        setAlarm: vi.fn(async () => {}),
+        getAlarm: vi.fn(async () => null),
+      };
+      const angleToken = 'synthetic-angle-token-'.repeat(4);
+      const angleEnv = {
+        OPENROUTER_API_KEY: 'synthetic-provider-key',
+        PORTION_ANGLE_SERVICE_TOKEN: angleToken,
+        PORTION_ANGLE_DAILY_LIMIT: '10',
+        ANGLE_CACHE_BUCKET: {
+          get: vi.fn(async () => null),
+          put: vi.fn(async () => {}),
+          delete: vi.fn(async () => {}),
+        },
+      } as unknown as AngleEnv;
+      const angleActor = new PortionAngleGenerator(
+        { storage: angleStorage } as unknown as DurableObjectState,
+        angleEnv,
+      );
+      angleEnv.ANGLE_GENERATOR = { getByName: () => angleActor };
+      const anglePng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const upstreamAngleProvider = vi.fn(async () => {
+        if (providerFailure === 'transport timeout') throw new Error('timeout');
+        return new Response('rate limited', { status: 429 });
+      });
+      let angleAttempt = 0;
+      const processorFetcher = vi.fn(async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('openrouter.ai')) {
+          return upstreamAngleProvider();
+        }
+        angleAttempt += 1;
+        // Simulate the processor calling the real angle-provider reservation route before failing.
+        const angleReq = new Request('https://host.invalid/v1/portion-angles', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${angleToken}`,
+            'Idempotency-Key': `${'b'.repeat(63)}${angleAttempt}`,
+            'Content-Type': 'application/octet-stream',
+          },
+          body: anglePng,
+        });
+        await angleRoute(angleReq, angleEnv);
+        return new Response('upstream down', { status: 503 });
+      });
+      vi.stubGlobal('fetch', processorFetcher);
 
-    const postRes = await app.request(
-      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
-      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
-      base.env as Bindings,
-    );
-    expect(postRes.status).toBe(202);
+      const postRes = await app.request(
+        `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+        { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+        base.env as Bindings,
+      );
+      expect(postRes.status).toBe(202);
 
-    // Case A: 1st terminal failed-record put throws transiently; 2nd put succeeds -> durable failed record + ack.
-    const originalPut = base.bucket.put;
-    let failFirstTerminalWrite = true;
-    base.bucket.put = vi.fn(async (key, value, options) => {
-      if (
-        failFirstTerminalWrite &&
-        typeof value === 'string' &&
-        value.includes('"status":"failed"')
-      ) {
-        failFirstTerminalWrite = false;
-        throw new Error('r2_transient_put_error');
-      }
-      return originalPut(key, value, options);
-    });
+      // Case A: 1st terminal failed-record put throws transiently; 2nd put succeeds -> durable failed record + ack.
+      const originalPut = base.bucket.put;
+      let failFirstTerminalWrite = true;
+      base.bucket.put = vi.fn(async (key, value, options) => {
+        if (
+          failFirstTerminalWrite &&
+          typeof value === 'string' &&
+          value.includes('"status":"failed"')
+        ) {
+          failFirstTerminalWrite = false;
+          throw new Error('r2_transient_put_error');
+        }
+        return originalPut(key, value, options);
+      });
 
-    const ack1 = vi.fn();
-    const retry1 = vi.fn();
-    const worker = createWorker();
-    await worker.queue(
-      {
-        queue: 'peekaplate-staging-portion-generation',
-        messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
-      },
-      base.env,
-    );
+      const ack1 = vi.fn();
+      const retry1 = vi.fn();
+      const worker = createWorker();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[0]!, ack: ack1, retry: retry1 }],
+        },
+        base.env,
+      );
 
-    expect(ack1).toHaveBeenCalledTimes(1);
-    expect(retry1).not.toHaveBeenCalled();
-    expect(
-      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
-    ).toMatchObject({ status: 'failed', failureReason: 'service_unavailable' });
+      expect(ack1).toHaveBeenCalledTimes(1);
+      expect(retry1).not.toHaveBeenCalled();
+      expect(
+        await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+      ).toMatchObject({ status: 'failed', failureReason: 'service_unavailable' });
 
-    // Case B: sustained R2 write outage on all terminal write attempts after submission -> schedules delayed retry.
-    base.bucket.put = originalPut;
-    const postRes2 = await app.request(
-      `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
-      { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
-      base.env as Bindings,
-    );
-    expect(postRes2.status).toBe(202);
-    expect(queued).toHaveLength(2);
-    const providerCallsBeforeJob2 = upstreamAngleProvider.mock.calls.length;
-    const budgetUsedBeforeJob2 =
-      (angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
-        ?.used ?? 0;
+      // Case B: sustained R2 write outage on all terminal write attempts after submission -> schedules delayed retry.
+      base.bucket.put = originalPut;
+      const postRes2 = await app.request(
+        `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+        { method: 'POST', headers: { Authorization: 'Bearer staff-token' } },
+        base.env as Bindings,
+      );
+      expect(postRes2.status).toBe(202);
+      expect(queued).toHaveLength(2);
+      const providerCallsBeforeJob2 = upstreamAngleProvider.mock.calls.length;
+      const processorCallsBeforeJob2 = angleAttempt;
+      const budgetUsedBeforeJob2 =
+        (angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+          ?.used ?? 0;
 
-    base.bucket.put = vi.fn(async (key, value, options) => {
-      if (typeof value === 'string' && value.includes('"status":"failed"')) {
-        throw new Error('r2_persistent_put_error');
-      }
-      return originalPut(key, value, options);
-    });
+      base.bucket.put = vi.fn(async (key, value, options) => {
+        if (typeof value === 'string' && value.includes('"status":"failed"')) {
+          throw new Error('r2_persistent_put_error');
+        }
+        return originalPut(key, value, options);
+      });
 
-    const ack2 = vi.fn();
-    const retry2 = vi.fn();
-    await worker.queue(
-      {
-        queue: 'peekaplate-staging-portion-generation',
-        messages: [{ body: queued[1]!, ack: ack2, retry: retry2 }],
-      },
-      base.env,
-    );
+      const ack2 = vi.fn();
+      const retry2 = vi.fn();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[1]!, ack: ack2, retry: retry2 }],
+        },
+        base.env,
+      );
 
-    const expectedDelaySeconds = Math.ceil(PENDING_PORTION_TTL_MS / 1000);
-    expect(retry2).toHaveBeenCalledTimes(1);
-    expect(retry2).toHaveBeenCalledWith({ delaySeconds: expectedDelaySeconds });
-    expect(ack2).not.toHaveBeenCalled();
-    expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
-    expect(
-      ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
-        ?.used ?? 0) - budgetUsedBeforeJob2,
-    ).toBe(1);
+      const expectedDelaySeconds = Math.ceil(PENDING_PORTION_TTL_MS / 1000);
+      expect(retry2).toHaveBeenCalledTimes(1);
+      expect(retry2).toHaveBeenCalledWith({ delaySeconds: expectedDelaySeconds });
+      expect(ack2).not.toHaveBeenCalled();
+      expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
+      expect(
+        ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+          ?.used ?? 0) - budgetUsedBeforeJob2,
+      ).toBe(expectedBudget);
+      expect(angleAttempt - processorCallsBeforeJob2).toBe(1);
 
-    // Outage clears and the delayed redelivery arrives after the submitted lease expires.
-    base.bucket.put = originalPut;
-    await vi.advanceTimersByTimeAsync(expectedDelaySeconds * 1_000);
+      // Outage clears and the delayed redelivery arrives after the submitted lease expires.
+      base.bucket.put = originalPut;
+      await vi.advanceTimersByTimeAsync(expectedDelaySeconds * 1_000);
 
-    const ack3 = vi.fn();
-    const retry3 = vi.fn();
-    await worker.queue(
-      {
-        queue: 'peekaplate-staging-portion-generation',
-        messages: [{ body: queued[1]!, ack: ack3, retry: retry3 }],
-      },
-      base.env,
-    );
+      const ack3 = vi.fn();
+      const retry3 = vi.fn();
+      await worker.queue(
+        {
+          queue: 'peekaplate-staging-portion-generation',
+          messages: [{ body: queued[1]!, ack: ack3, retry: retry3 }],
+        },
+        base.env,
+      );
 
-    expect(ack3).toHaveBeenCalledTimes(1);
-    expect(retry3).not.toHaveBeenCalled();
-    // Post-submission redelivery MUST NOT invoke the processor/provider or spend daily budget a second time.
-    expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
-    expect(
-      ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
-        ?.used ?? 0) - budgetUsedBeforeJob2,
-    ).toBe(1);
-    expect(
-      await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
-    ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
-  });
+      expect(ack3).toHaveBeenCalledTimes(1);
+      expect(retry3).not.toHaveBeenCalled();
+      // Post-submission redelivery MUST NOT invoke the processor/provider or spend daily budget a second time.
+      expect(upstreamAngleProvider.mock.calls.length - providerCallsBeforeJob2).toBe(1);
+      expect(
+        ((angleDb.prepare('SELECT used FROM daily_budget').get() as { used: number } | undefined)
+          ?.used ?? 0) - budgetUsedBeforeJob2,
+      ).toBe(expectedBudget);
+      expect(angleAttempt - processorCallsBeforeJob2).toBe(1);
+      expect(
+        await readPrivatePortion(base.bucket, previewKey(id(1), id(2), id(3), sourceHash, {})),
+      ).toMatchObject({ status: 'failed', failureReason: 'processing_interrupted' });
+    },
+  );
 
   it('retries when a transient storage read error occurs after losing the conditional execution-claim race', async () => {
     const app = portionApp();
@@ -7555,4 +7573,120 @@ describe('portion background queue', () => {
       vi.useRealTimers();
     }
   });
+});
+
+it('maps approve route errors to explicit 409 and 503 codes', async () => {
+  const input = fixture({ APP_ENV: 'staging', OWNER_WORKFLOW_ENABLED: 'true' });
+  input.env.INGESTION_REPORTS_BUCKET = input.bucket;
+  const app = portionApp();
+  const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion/approve`;
+  const headers = { Authorization: 'Bearer staff-token', 'Content-Type': 'application/json' };
+  const validSha = 'a'.repeat(64);
+
+  const notReady = await app.request(
+    url,
+    { method: 'POST', headers, body: JSON.stringify({ expectedPortionSha256: validSha }) },
+    input.env,
+  );
+  expect(notReady.status).toBe(409);
+  await expect(notReady.json()).resolves.toEqual({ error: 'portion_not_ready' });
+
+  const payload = readyPayload();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(payload)),
+  );
+  await processOnce({ ...input, composition: {} });
+  const status = await app.request(
+    `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`,
+    { headers: { Authorization: 'Bearer staff-token' } },
+    input.env,
+  );
+  const { portionReview } = (await status.json()) as { portionReview: { reviewToken: string } };
+
+  const stale = await app.request(
+    url,
+    { method: 'POST', headers, body: JSON.stringify({ expectedPortionSha256: 'f'.repeat(64) }) },
+    input.env,
+  );
+  expect(stale.status).toBe(409);
+  await expect(stale.json()).resolves.toEqual({ error: 'stale_portion_review' });
+
+  const surfaceRequired = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ expectedPortionSha256: portionReview.reviewToken }),
+    },
+    input.env,
+  );
+  expect(surfaceRequired.status).toBe(409);
+  await expect(surfaceRequired.json()).resolves.toEqual({ error: 'surface_review_required' });
+
+  const invalidJson = await app.request(
+    url,
+    { method: 'POST', headers, body: '{not-json' },
+    input.env,
+  );
+  expect(invalidJson.status).toBe(400);
+  await expect(invalidJson.json()).resolves.toEqual({ error: 'invalid_json' });
+
+  const unsupportedType = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer staff-token', 'Content-Type': 'text/plain' },
+      body: '{}',
+    },
+    input.env,
+  );
+  expect(unsupportedType.status).toBe(415);
+  await expect(unsupportedType.json()).resolves.toEqual({ error: 'unsupported_media_type' });
+
+  const unauthorized = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedPortionSha256: portionReview.reviewToken }),
+    },
+    input.env,
+  );
+  expect(unauthorized.status).toBe(401);
+  await expect(unauthorized.json()).resolves.toEqual({ error: 'unauthorized' });
+
+  vi.spyOn(input.bucket, 'get').mockRejectedValueOnce(new Error('r2_read_timeout'));
+  const readUnavailable = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expectedPortionSha256: portionReview.reviewToken,
+        surfaceReviewToken: portionReview.reviewToken,
+      }),
+    },
+    input.env,
+  );
+  expect(readUnavailable.status).toBe(503);
+  await expect(readUnavailable.json()).resolves.toEqual({
+    error: 'portion_processing_unavailable',
+  });
+
+  vi.spyOn(input.bucket, 'put').mockRejectedValueOnce(new Error('r2_timeout'));
+  const unavailable = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expectedPortionSha256: portionReview.reviewToken,
+        surfaceReviewToken: portionReview.reviewToken,
+      }),
+    },
+    input.env,
+  );
+  expect(unavailable.status).toBe(503);
+  await expect(unavailable.json()).resolves.toEqual({ error: 'portion_processing_unavailable' });
 });
