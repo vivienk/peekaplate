@@ -7237,4 +7237,220 @@ describe('portion background queue', () => {
       vi.useRealTimers();
     }
   });
+
+  it('mints a fresh submitted_at on storage retry and rolls back when persisted submitted lease leaves less than 320s before processor', async () => {
+    const ready = readyPayload();
+
+    // Subcase A (45s storage retry before commit): casAttempt 0 throws before committing
+    // after 45s; casAttempt 1 succeeds with a fresh submitted_at; 316s into the running
+    // processor fetch, GET still reports processing and completion persists needs_review.
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchId = id(117);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const recordKey = `${slotPrefix}/record.json`;
+      await base.bucket.put(
+        recordKey,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: new Date().toISOString(),
+          phase: 'queued',
+          dispatch_id: dispatchId,
+        }),
+      );
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      let submittedPutAttempts = 0;
+      const submittedTimestamps: string[] = [];
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey && typeof value === 'string') {
+          const parsed = JSON.parse(value) as { phase?: string; submitted_at?: string };
+          if (parsed.phase === 'submitted') {
+            submittedPutAttempts += 1;
+            if (parsed.submitted_at) submittedTimestamps.push(parsed.submitted_at);
+            if (submittedPutAttempts === 1) {
+              vi.advanceTimersByTime(45_000);
+              throw new Error('r2_transient_submitted_put_failure');
+            }
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      let markFetchEntered!: () => void;
+      const fetchEntered = new Promise<void>((resolve) => {
+        markFetchEntered = resolve;
+      });
+      let finishFetch!: (res: Response) => void;
+      const fetchDone = new Promise<Response>((resolve) => {
+        finishFetch = resolve;
+      });
+      const fetchSpy = vi.fn(async () => {
+        markFetchEntered();
+        return fetchDone;
+      });
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        const runPromise = processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId,
+        });
+
+        await fetchEntered;
+        expect(submittedPutAttempts).toBe(2);
+        expect(submittedTimestamps).toHaveLength(2);
+        expect(Date.parse(submittedTimestamps[1]!) - Date.parse(submittedTimestamps[0]!)).toBe(
+          45_000,
+        );
+
+        // 316s into the still-running processor call: GET must still report processing.
+        await vi.advanceTimersByTimeAsync(316_000);
+        expect(await readPortionState(base.bucket, slotPrefix, {})).toMatchObject({
+          status: 'processing',
+          phase: 'submitted',
+          dispatch_id: dispatchId,
+          submitted_at: submittedTimestamps[1],
+        });
+
+        // Processor finishes at 316s -> needs_review is persisted cleanly.
+        finishFetch(Response.json(ready));
+        const completed = await runPromise;
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(completed).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: dispatchId,
+          foreground_sha256: fgHash,
+        });
+        expect(await readPrivatePortion(base.bucket, slotPrefix)).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: dispatchId,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Subcase B (45s slow commit/reconciliation leaving < 320s of submitted lease):
+    // submitted PUT commits immediately at t = 0, then takes 45s to resolve (remaining
+    // submitted lease is 315s < 320s). Worker does NOT call fetch, rolls back to queued,
+    // throws retryable execution_lease_expired, and redelivery runs processor once with a full 360s lease.
+    vi.useFakeTimers();
+    try {
+      const base = fixture({
+        APP_ENV: 'staging',
+        OWNER_WORKFLOW_ENABLED: 'true',
+      });
+      const dispatchId = id(118);
+      const slotPrefix = previewKey(id(1), id(2), id(3), sourceHash, {}, 2);
+      const recordKey = `${slotPrefix}/record.json`;
+      await base.bucket.put(
+        recordKey,
+        JSON.stringify({
+          status: 'processing',
+          photo_sha256: sourceHash,
+          dish_id: id(2),
+          draft_revision_id: id(3),
+          started_at: new Date().toISOString(),
+          phase: 'queued',
+          dispatch_id: dispatchId,
+        }),
+      );
+
+      const origPut = base.bucket.put.bind(base.bucket);
+      let slowedFirstSubmittedPut = false;
+      const persistedSubmittedAt: string[] = [];
+      base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+        if (k === recordKey && typeof value === 'string') {
+          const parsed = JSON.parse(value) as { phase?: string; submitted_at?: string };
+          if (parsed.phase === 'submitted') {
+            if (parsed.submitted_at) persistedSubmittedAt.push(parsed.submitted_at);
+            if (!slowedFirstSubmittedPut) {
+              slowedFirstSubmittedPut = true;
+              const committed = await origPut(k, value as never, options as never);
+              vi.advanceTimersByTime(45_000);
+              return committed;
+            }
+          }
+        }
+        return origPut(k, value as never, options as never);
+      };
+
+      const fetchSpy = vi.fn(async () => Response.json(ready));
+      vi.stubGlobal('fetch', fetchSpy);
+      try {
+        await expect(
+          processPrivateDishPhoto({
+            env: base.env,
+            bucket: base.bucket,
+            venueId: id(1),
+            draftId: id(2),
+            photoId: id(3),
+            sourceKey: base.sourceKey,
+            sourceHash,
+            sourceSize: base.sourceSize,
+            composition: {},
+            dispatchId,
+          }),
+        ).rejects.toMatchObject({
+          message: 'execution_lease_expired',
+          retryable: true,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+
+        // Marker must be rolled back to reclaimable queued with submitted_at cleared.
+        const rolledBack = await readPortionState(base.bucket, slotPrefix, {});
+        expect(rolledBack).toMatchObject({
+          status: 'processing',
+          phase: 'queued',
+          dispatch_id: dispatchId,
+        });
+        expect((rolledBack as PortionProgress).submitted_at).toBeUndefined();
+
+        // Redelivery runs the processor exactly once with a fresh full 360s submitted lease.
+        const redeliveryStart = Date.now();
+        const completed = await processPrivateDishPhoto({
+          env: base.env,
+          bucket: base.bucket,
+          venueId: id(1),
+          draftId: id(2),
+          photoId: id(3),
+          sourceKey: base.sourceKey,
+          sourceHash,
+          sourceSize: base.sourceSize,
+          composition: {},
+          dispatchId,
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(persistedSubmittedAt).toHaveLength(2);
+        expect(Date.parse(persistedSubmittedAt[1]!)).toBe(redeliveryStart);
+        expect(completed).toMatchObject({
+          status: 'needs_review',
+          dispatch_id: dispatchId,
+          foreground_sha256: fgHash,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

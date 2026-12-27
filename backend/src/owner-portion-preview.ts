@@ -92,6 +92,8 @@ export type PortionProgress = {
   prior_interrupted_execution_attempt?: number;
   prior_interrupted_attempts?: PriorInterruptedAttempt[];
 };
+// Processor-stage request timeout covering container startup, normalization, segmentation, and delivery.
+export const PROCESSOR_TIMEOUT_MS = 320_000;
 // Covers the 320s processor-stage deadline plus 40s headroom for R2 source reads and
 // post-processor writes. Starts when execution is claimed by the consumer (or inline runner).
 export const PENDING_PORTION_TTL_MS = 360_000;
@@ -2204,12 +2206,6 @@ export async function processPrivateDishPhoto(input: {
       // Durably mark submission immediately before invoking the processor/paid angle
       // provider so slot ownership & lease freshness are atomically revalidated right
       // before the first fetch, and post-submission crashes never re-invoke paid work.
-      const submitted: PortionProgress = {
-        ...originalExecutingProgress,
-        phase: 'submitted',
-        submitted_at: new Date().toISOString(),
-      };
-      const serializedSubmitted = JSON.stringify(submitted);
       let committedSubmitted = false;
       let hadThrownPut = false;
       const reconcileThrownSubmitted = async (): Promise<
@@ -2259,6 +2255,12 @@ export async function processPrivateDishPhoto(input: {
           }
           return await finalizeExpiredUnrecoverableExecuting();
         }
+        const submitted: PortionProgress = {
+          ...originalExecutingProgress,
+          phase: 'submitted',
+          submitted_at: new Date().toISOString(),
+        };
+        const serializedSubmitted = JSON.stringify(submitted);
         let marked: Awaited<ReturnType<Bucket['put']>> | undefined;
         try {
           marked = await bucket.put(markerKey, serializedSubmitted, {
@@ -2380,11 +2382,17 @@ export async function processPrivateDishPhoto(input: {
           remainingExecutionLeaseSeconds(originalExecutingProgress),
         );
       }
-      // Recheck the original executing lease after the submitted CAS or readback
-      // reconciliation, before invoking the processor. If the awaited PUT crossed the
-      // executing deadline, conditionally return the attempt to a reclaimable state
+      // Recheck the original executing lease and persisted submitted lease after the
+      // submitted CAS or readback reconciliation, before invoking the processor. If the
+      // awaited PUT crossed the executing deadline or left less than PROCESSOR_TIMEOUT_MS
+      // of submitted lease, conditionally return the attempt to a reclaimable state
       // while no processor call has happened.
-      if (!processingFresh(originalExecutingProgress)) {
+      const submittedLeaseInsufficient = Boolean(
+        claimedProgress.submitted_at &&
+          PENDING_PORTION_TTL_MS - (Date.now() - Date.parse(claimedProgress.submitted_at)) <
+            PROCESSOR_TIMEOUT_MS,
+      );
+      if (!processingFresh(originalExecutingProgress) || submittedLeaseInsufficient) {
         const canRollbackToQueued = Boolean(
           activeDispatchId &&
             Date.now() - Date.parse(originalExecutingProgress.started_at) <
@@ -2478,7 +2486,7 @@ export async function processPrivateDishPhoto(input: {
     }
     stage = 'processor';
     // Container startup, bounded normalization (90s), segmentation (180s), and delivery.
-    const timeout = setTimeout(() => controller.abort(), 320_000);
+    const timeout = setTimeout(() => controller.abort(), PROCESSOR_TIMEOUT_MS);
     let raw: unknown;
     try {
       const endpointUrl = new URL(`/v1/portion-uploads/${draftId}/${photoId}`, endpoint);
