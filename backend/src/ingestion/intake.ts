@@ -353,6 +353,13 @@ export async function changeMenuJob(
     const job = current.rows[0];
     if (!job) throw new IngestionError('job_not_found', 404);
     if (receipt.rows[0]) return job;
+    if (action === 'cancel' && job.status === 'incomplete') {
+      const saved = await client.query(
+        'SELECT 1 FROM app_private.dish_drafts WHERE tenant_id=$1 AND job_id=$2 AND NOT preview_only LIMIT 1',
+        [venue, jobId],
+      );
+      if (saved.rows.length > 0) throw new IngestionError('job_not_cancellable', 409);
+    }
     if (action === 'retry' && !['failed', 'incomplete'].includes(job.status))
       throw new IngestionError('job_not_retryable', 409);
     if (

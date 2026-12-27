@@ -48,6 +48,7 @@ export type DishEditorProps = {
   onApprovePortion?: () => void;
   onGeneratePortion?: () => void;
   onReloadPortion?: () => void;
+  onUseGeneratedPortion?: () => void;
   existing?: boolean;
   categories?: string[];
   onAddCategory?: (category: string) => void;
@@ -81,6 +82,7 @@ export function DishEditor({
   onApprovePortion,
   onGeneratePortion,
   onReloadPortion,
+  onUseGeneratedPortion,
   existing = false,
   categories = [],
   onAddCategory,
@@ -260,6 +262,7 @@ export function DishEditor({
         {...(portionReview ? { portionReview } : {})}
         {...(onApprovePortion ? { onApprovePortion } : {})}
         {...(onReloadPortion ? { onReloadPortion } : {})}
+        {...(onUseGeneratedPortion ? { onUseGeneratedPortion } : {})}
         {...(onGeneratePortion
           ? {
               onGeneratePortion: () => {
