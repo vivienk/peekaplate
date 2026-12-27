@@ -47,8 +47,8 @@
     "width": 640,
     "height": 853,
     "motion": {
-      "max_yaw_degrees": 3,
-      "max_pitch_degrees": 3
+      "max_yaw_degrees": 5,
+      "max_pitch_degrees": 5
     },
     "layers": [
       {

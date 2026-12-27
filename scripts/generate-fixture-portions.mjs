@@ -81,7 +81,11 @@ if (process.argv.includes('--check')) {
       ],
       {
         cwd: repo,
-        env: { ...process.env, PYTHONPATH: join(repo, 'processing/src') },
+        env: {
+          ...process.env,
+          PYTHONPATH: join(repo, 'processing/src'),
+          PEEKAPLATE_PORTION_TILT_DEGREES: '5',
+        },
         timeout: 120000,
         maxBuffer: 5000000,
       },

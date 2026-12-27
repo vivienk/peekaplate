@@ -135,6 +135,24 @@ export const ROW_EXIT_MS = 180;
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Only the Dish removed notice has a keyboard-focusable Undo button; restored notices never pause for stale Undo focus. */
+export function shouldPauseNoticeTimer({
+  notice,
+  hovered,
+  keyboardFocused,
+  phase,
+  completing,
+}: {
+  notice: ReviewState['notice'];
+  hovered: boolean;
+  keyboardFocused: boolean;
+  phase: 'shown' | 'leaving' | 'gone';
+  completing: boolean;
+}): boolean {
+  if (!notice || phase !== 'shown' || completing) return true;
+  return hovered || (notice === 'removed' && keyboardFocused);
+}
+
 export function ReviewDishes({
   restaurantName,
   state,
@@ -202,15 +220,26 @@ export function ReviewDishes({
   dismissRef.current = onDismissNotice;
   useEffect(() => {
     setFade(null);
+    setKeyboardFocused(undoRef.current?.matches(':focus-visible') ?? false);
   }, [noticeKey]);
   useEffect(() => {
-    if (!noticeKey || hovered || keyboardFocused || phase !== 'shown' || completing) return;
+    if (
+      !noticeKey ||
+      shouldPauseNoticeTimer({
+        notice: state.notice,
+        hovered,
+        keyboardFocused,
+        phase,
+        completing,
+      })
+    )
+      return;
     const timer = setTimeout(
       () => setFade({ key: noticeKey, phase: 'leaving' }),
       NOTICE_VISIBLE_MS,
     );
     return () => clearTimeout(timer);
-  }, [noticeKey, hovered, keyboardFocused, phase, completing]);
+  }, [noticeKey, state.notice, hovered, keyboardFocused, phase, completing]);
   useEffect(() => {
     if (!noticeKey || phase !== 'leaving') return;
     const timer = setTimeout(
@@ -339,8 +368,8 @@ export function ReviewDishes({
                         <span className="review-dish__name">{name}</span>
                         <span className="review-dish__meta">{dishMeta(dish)}</span>
                       </th>
-                      <td>{categoryLabel(dish)}</td>
-                      <td>{priceLabel(dish)}</td>
+                      <td data-label="Category">{categoryLabel(dish)}</td>
+                      <td data-label="Price">{priceLabel(dish)}</td>
                       <td>
                         <span className={`review-status review-status--${status.tone}`}>
                           {status.label}

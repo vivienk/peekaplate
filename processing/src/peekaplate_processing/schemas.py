@@ -386,8 +386,8 @@ class MotionLimits(BaseModel):
 
     model_config=ConfigDict(extra="forbid")
 
-    max_yaw_degrees:float=Field(ge=0, le=3)
-    max_pitch_degrees:float=Field(ge=0, le=3)
+    max_yaw_degrees:float=Field(ge=0, le=5)
+    max_pitch_degrees:float=Field(ge=0, le=5)
 
     @model_validator(mode="after")
     def require_motion(self):

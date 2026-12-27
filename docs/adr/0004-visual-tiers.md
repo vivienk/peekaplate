@@ -8,7 +8,7 @@ Capture determines what a visual can truthfully show. The final plan chooses Thr
 
 ## Decision
 
-T0 is static captured photography plus approved facts. T1 uses shallow reviewed cutout cards, restrained ±3° movement. T2 uses real, locked-camera plating stages with limited angles and a video/static fallback. T3/AR is future work.
+T0 is static captured photography plus approved facts. T1 uses shallow reviewed cutout cards, restrained ±5° movement. T2 uses real, locked-camera plating stages with limited angles and a video/static fallback. T3/AR is future work.
 
 Introduce Three.js `0.183.x` through one dynamic import when the first viewer slice is implemented; verify and pin the exact patch then. Expose `mount(element, manifest)`, `update(state)` and `dispose()`. Manifests are serializable and renderer-independent. One active canvas; pause offscreen; dispose textures, geometries, materials and renderer. Keep the photo during loading, failure and context loss. Support keyboard and reduced motion.
 
