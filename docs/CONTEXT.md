@@ -313,7 +313,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console shares 5m auth, S05–S13, dashboards, date filters and mobile keyboard navigation. Chat and KPIs preserve gaps. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts show recovery copy for the matching card only. Ingredient art runs in background. Review sessions open in parallel. S05 creates the restaurant, S13 verifies the diner link and QR. Generate explains photo rights. Pending review replaces it with a different-photo hint. 2.5D runs apart from text saves. Reopening reads saved alternate and generated previews concurrently, follows queued runs within 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
+      "summary": "Console shares 5m auth, S05–S13, dashboards, date filters and mobile keyboard navigation. Chat and KPIs preserve gaps. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts show recovery copy for the matching card only. Ingredient art runs in background. Menu opens review sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately and verification waits for saved rows. OCR Cancel indicates progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies the diner link and QR. Generate explains photo rights. Pending review replaces it with a different-photo hint. 2.5D runs apart from text saves. Reopening reads saved alternate and generated previews concurrently, follows queued runs within 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -533,7 +533,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "3c0fd9ae74e7397a8c332526fd7d07db45680610099cdfef549ddb54d1095085"
+      "sourceFingerprint": "e24d859b2bbf06c3044cd6db7943525fb62a640d913c3dc4a7cc0e520f61b8b5"
     },
     {
       "id": "backend",
@@ -842,7 +842,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "a0013dae822f085d1a0d9f178f508d29bc705bc6aef09bcec6fef3ce526b2de3"
+      "sourceFingerprint": "766b0f0d14add889d2a5aa997aa07e3044acefac1aced26e4fa0bebee67c4025"
     },
     {
       "id": "database",
