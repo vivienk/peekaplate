@@ -2306,7 +2306,8 @@ function LiveAiPanel({
     });
     if (target === null) return;
     const newest = Array.from(thread.querySelectorAll('[data-chat-turn]')).at(-1);
-    const heading = latest.reply?.kind === 'result' ? newest?.querySelector('h3') : null;
+    const heading =
+      !referenceExpired && latest.reply?.kind === 'result' ? newest?.querySelector('h3') : null;
     // In a short panel the chart can fill the viewport. Stop at the answer heading
     // so it stays visible while the rest of the chart remains scrollable.
     const headingTop = heading
