@@ -31,7 +31,7 @@ Draft = TypeVar("Draft", bound=BaseModel)
 
 def _capitalize(part: str) -> str:
     for index, char in enumerate(part):
-        if char.isalpha():
+        if char.lower() != char.upper():
             return part[:index] + char.upper() + part[index + 1:]
     return part
 
