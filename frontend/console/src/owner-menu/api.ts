@@ -263,6 +263,24 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
     (typeof record.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(record.reviewToken))
   )
     throw new Error('portion review token');
+  const rawAcceptedAt =
+    typeof record.accepted_at === 'string'
+      ? record.accepted_at
+      : typeof record.started_at === 'string'
+        ? record.started_at
+        : undefined;
+  const acceptedAt =
+    rawAcceptedAt && Number.isFinite(Date.parse(rawAcceptedAt)) ? rawAcceptedAt : undefined;
+  const rawTimestamp =
+    typeof record.updated_at === 'string'
+      ? record.updated_at
+      : typeof record.execution_started_at === 'string'
+        ? record.execution_started_at
+        : typeof record.started_at === 'string'
+          ? record.started_at
+          : undefined;
+  const updatedAt =
+    rawTimestamp && Number.isFinite(Date.parse(rawTimestamp)) ? rawTimestamp : undefined;
   return {
     // 'processing': a run for this photo is in flight; poll readDraftPortion.
     status: record.status as 'needs_review' | 'failed' | 'processing',
@@ -274,6 +292,8 @@ function portionReview(body: unknown, draftId: string, photoId: string) {
       PublicPortionSchema.safeParse(record.portion).data?.layers.some((layer) => !!layer.relief) ===
       true,
     reviewToken: typeof record.reviewToken === 'string' ? record.reviewToken : undefined,
+    ...(acceptedAt ? { acceptedAt } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
   };
 }
 
@@ -294,24 +314,57 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       upload?: boolean;
       blob?: boolean;
       timeoutMs?: number;
+      signal?: AbortSignal;
     },
     parse: (body: unknown) => T,
   ): Promise<T> {
-    const token = await options.getToken();
-    if (options.signal?.aborted) throw new OwnerMenuApiError(0, 'aborted');
-    if (!token) throw new OwnerMenuApiError(401, 'unauthorized');
+    const isAborted = () => Boolean(options.signal?.aborted || init.signal?.aborted);
+    if (isAborted()) throw new OwnerMenuApiError(0, 'aborted');
     const limit =
       init.timeoutMs ??
       (init.upload ? (options.uploadTimeoutMs ?? 120_000) : (options.timeoutMs ?? 30_000));
+    if (limit <= 0) throw new OwnerMenuApiError(0, 'timeout');
+    const deadline = Date.now() + limit;
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, limit);
+    const signals = [controller.signal, options.signal, init.signal].filter((s): s is AbortSignal =>
+      Boolean(s),
+    );
+    const requestSignal = signals.length === 1 ? controller.signal : AbortSignal.any(signals);
     let response: Response;
     let body: unknown = null;
     try {
+      const rawToken = options.getToken();
+      const token =
+        rawToken && typeof (rawToken as PromiseLike<string | null>).then === 'function'
+          ? await new Promise<string | null>((resolve, reject) => {
+              if (requestSignal.aborted) {
+                reject(new OwnerMenuApiError(0, timedOut ? 'timeout' : 'aborted'));
+                return;
+              }
+              const onAbort = () => {
+                reject(new OwnerMenuApiError(0, timedOut ? 'timeout' : 'aborted'));
+              };
+              requestSignal.addEventListener('abort', onAbort, { once: true });
+              (rawToken as PromiseLike<string | null>).then(
+                (value) => {
+                  requestSignal.removeEventListener('abort', onAbort);
+                  resolve(value);
+                },
+                (err) => {
+                  requestSignal.removeEventListener('abort', onAbort);
+                  reject(err);
+                },
+              );
+            })
+          : rawToken;
+      if (timedOut || deadline - Date.now() <= 0) throw new OwnerMenuApiError(0, 'timeout');
+      if (isAborted()) throw new OwnerMenuApiError(0, 'aborted');
+      if (!token) throw new OwnerMenuApiError(401, 'unauthorized');
       try {
         response = await send(url, {
           method: init.method,
@@ -321,26 +374,22 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
           credentials: 'omit',
           cache: 'no-store',
           redirect: 'error',
-          signal: options.signal
-            ? AbortSignal.any([controller.signal, options.signal])
-            : controller.signal,
+          signal: requestSignal,
         });
       } catch {
-        throw new OwnerMenuApiError(
-          0,
-          timedOut ? 'timeout' : options.signal?.aborted ? 'aborted' : 'network',
-        );
+        throw new OwnerMenuApiError(0, timedOut ? 'timeout' : isAborted() ? 'aborted' : 'network');
       }
       try {
         body = init.blob && response.ok ? await response.blob() : await response.json();
       } catch {
         if (timedOut) throw new OwnerMenuApiError(0, 'timeout');
+        if (isAborted()) throw new OwnerMenuApiError(0, 'aborted');
         body = null;
       }
     } finally {
       clearTimeout(timer);
     }
-    if (options.signal?.aborted) throw new OwnerMenuApiError(0, 'aborted');
+    if (isAborted()) throw new OwnerMenuApiError(0, 'aborted');
     if (!response.ok) {
       const code =
         typeof body === 'object' &&
@@ -599,14 +648,24 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       draftId: string,
       photoId: string,
       automaticReference = false,
+      requestOptions?: { signal?: AbortSignal; timeoutMs?: number },
     ) {
+      const defaultTimeout = options.timeoutMs ?? 30_000;
+      const effectiveTimeout =
+        requestOptions?.timeoutMs !== undefined
+          ? Math.min(defaultTimeout, requestOptions.timeoutMs)
+          : undefined;
       try {
         return await request(
           venuePath(
             venueId,
             `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion${automaticReference ? '?reference=generated' : ''}`,
           ),
-          { method: 'GET' },
+          {
+            method: 'GET',
+            ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+            ...(effectiveTimeout !== undefined ? { timeoutMs: effectiveTimeout } : {}),
+          },
           (body) => portionReview(body, draftId, photoId),
         );
       } catch (error) {
@@ -648,13 +707,17 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       photoId: string,
       reviewToken: string,
       automaticReference = false,
+      requestOptions?: { signal?: AbortSignal },
     ): Promise<PortionSurface> {
       return request(
         venuePath(
           venueId,
           `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}&surface=1`,
         ),
-        { method: 'GET' },
+        {
+          method: 'GET',
+          ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+        },
         (body) => {
           const value = body as PortionSurface;
           const portion = PublicPortionSchema.parse(value?.portion);
@@ -682,13 +745,18 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       photoId: string,
       reviewToken: string,
       automaticReference = false,
+      requestOptions?: { signal?: AbortSignal },
     ): Promise<Blob> {
       return request(
         venuePath(
           venueId,
           `/drafts/${encodeURIComponent(draftId)}/photos/${encodeURIComponent(photoId)}/portion/image?review=${encodeURIComponent(reviewToken)}${automaticReference ? '&reference=generated' : ''}`,
         ),
-        { method: 'GET', blob: true },
+        {
+          method: 'GET',
+          blob: true,
+          ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+        },
         (body) => {
           if (
             !(body instanceof Blob) ||
