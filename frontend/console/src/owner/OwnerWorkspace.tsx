@@ -1970,6 +1970,14 @@ function useOwnerReportQuestion({
           onAccessFailure(resolved.accessKind);
           return;
         }
+        if (
+          period?.kind === 'today' &&
+          report &&
+          isOwnerProductionCalendarVersion(report.report_metadata.calculation_version) &&
+          !matchesOwnerTodaySnapshot(report, now) &&
+          !refreshing
+        )
+          onReloadReport();
         if (resolved.kind === 'failed') {
           failTurn(resolved.reply);
           return;
