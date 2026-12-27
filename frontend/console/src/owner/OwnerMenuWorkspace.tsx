@@ -2842,6 +2842,7 @@ export function OwnerMenuWorkspace({
           restaurantName: shownName,
           detailsStatus: setup?.detailsStatus ?? 'unknown',
           menuAdded: setup?.menuAdded ?? (loaded ? reviewDrafts.length > 0 : null),
+          menuVerified: setup?.menuVerified ?? null,
           published: setup?.published ?? null,
         }}
         onOpenStep={(step) => {
