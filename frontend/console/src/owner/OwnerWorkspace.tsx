@@ -11,6 +11,7 @@ import {
 import { resolveOwnerQuestionPeriod } from '@peekaplate/contracts/owner-question-period';
 import {
   isOwnerProductionCalendarVersion,
+  OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_LIFETIME_VERSION,
   OWNER_REPORT_RANGE_VERSION,
@@ -1678,6 +1679,18 @@ function matchesQuestionRange(report: OwnerDishReport, range: OwnerReportRangeRe
   );
 }
 
+const ownerTodayDate = new Intl.DateTimeFormat('en-CA', { timeZone: OWNER_REPORT_TIME_ZONE });
+
+export function matchesOwnerTodaySnapshot(report: OwnerDishReport, now: Date): boolean {
+  const window = report.summary?.periods.current;
+  if (!window || !isOwnerProductionCalendarVersion(report.report_metadata.calculation_version))
+    return false;
+  const start = new Date(window.start_time);
+  return (
+    Number.isFinite(start.getTime()) && ownerTodayDate.format(start) === ownerTodayDate.format(now)
+  );
+}
+
 // The workspace owns the conversation so its state survives routes that replace the shell.
 // The draft belongs to the owner and restaurant, and a reply belongs to the signed snapshot.
 function useOwnerReportQuestion({
@@ -1843,7 +1856,14 @@ function useOwnerReportQuestion({
       let selectedReport = report;
       let selectedReference = reportReference;
       let selectedSuggestion = reviewSuggestion;
-      if (independent) {
+      const reuseToday =
+        period?.kind === 'today' &&
+        report &&
+        reportReference &&
+        !referenceExpired &&
+        matchesOwnerTodaySnapshot(report, now);
+      if (reuseToday) prompt = period.question;
+      else if (independent) {
         const base = readWorkspaceApiBase(apiBase);
         if (!base) throw new Error('Invalid owner report origin');
         const accessToken = await getAccessToken();
@@ -1852,7 +1872,7 @@ function useOwnerReportQuestion({
           apiBase: base,
           venueId,
           accessToken,
-          range: period?.range,
+          range: period?.kind === 'range' ? period.range : undefined,
           lifetime:
             period === null &&
             !/\b(?:previous|prior|preceding|last|baseline) (?:reports?|(?:report )?(?:windows?|periods?))\b/i.test(
@@ -1870,17 +1890,38 @@ function useOwnerReportQuestion({
           failTurn(period ? { kind: 'period-error' } : { kind: 'error' });
           return;
         }
-        if (period && !matchesQuestionRange(read.report, period.range, now)) {
+        if (
+          period?.kind === 'today'
+            ? !matchesOwnerTodaySnapshot(read.report, now)
+            : period?.kind === 'range' && !matchesQuestionRange(read.report, period.range, now)
+        ) {
+          if (period?.kind === 'today' && !refreshing) onReloadReport();
           failTurn({ kind: 'period-error' });
           return;
         }
+        if (
+          period?.kind === 'today' &&
+          report &&
+          isOwnerProductionCalendarVersion(report.report_metadata.calculation_version) &&
+          !matchesOwnerTodaySnapshot(report, now) &&
+          !refreshing
+        )
+          onReloadReport();
         prompt = period?.question ?? text;
         selectedReport = read.report;
         selectedReference = read.reference;
         selectedSuggestion = deriveReportReviewSuggestion(read.report);
       }
       if (!selectedReport || !selectedReference) throw new Error('Missing signed report');
+      // The legacy day snapshot has today's Overview but yesterday's dish evidence.
+      const overviewOnly =
+        period?.kind === 'today' &&
+        selectedReport.report_metadata.calculation_version === OWNER_PRODUCTION_DAY_VERSION;
       if (isReportReviewQuestion(prompt)) {
+        if (overviewOnly) {
+          failTurn({ kind: 'period-error' });
+          return;
+        }
         settleTurn(turn, {
           kind: 'review',
           suggestion: selectedSuggestion,
@@ -1890,7 +1931,12 @@ function useOwnerReportQuestion({
       }
       const answer = await askReport(prompt, selectedReference, controller.signal);
       if (!controller.signal.aborted) {
-        if (answer.source === selectedReport.source)
+        if (
+          overviewOnly &&
+          (answer.overview?.period !== 'current' || ('dishWindow' in answer && answer.dishWindow))
+        )
+          failTurn({ kind: 'period-error' });
+        else if (answer.source === selectedReport.source)
           settleTurn(turn, { kind: 'result', result: answer, answerReport: selectedReport });
         else failTurn({ kind: 'error' });
       }

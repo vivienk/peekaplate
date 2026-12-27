@@ -637,32 +637,13 @@ test('the production day report retries transient failures but stops after acces
   await expect.poll(() => reportReads).toBe(8);
 });
 
-test('signed-in mock rehearsal uses Overview counts and the active report reference', async ({
-  page,
-}) => {
+async function signedOverview(
+  page: Page,
+  respond: (route: Route, pathname: string, headers: Record<string, string>) => Promise<void>,
+) {
   await page.route(`${productionOrigin}/**`, serveConsole);
   await provider(page, {}, productionOrigin);
   const venue = { venueId: user.id, name: 'Synthetic Corner Cafe', permission: 'owner' };
-  const baseline = { start_time: '2026-11-24T08:00:00Z', end_time: '2026-11-25T08:00:00Z' };
-  const current = { start_time: baseline.end_time, end_time: '2026-11-25T12:00:00Z' };
-  const dishPeriod = { ...current, start_time: '2026-11-25T08:35:00Z', duration_hours: 3 };
-  const currentWindow = { start: current.start_time, end: current.end_time };
-  const baselineWindow = { start: baseline.start_time, end: baseline.end_time };
-  const missing = { value: null, status: 'MISSING' } as const;
-  const totals = {
-    avg_interaction_time_seconds: missing,
-    portion_previews_shown: missing,
-    verified_orders: missing,
-  };
-  let fixture: 'eleven' | 'zero' | 'missing' = 'eleven';
-  const restaurantVisitsQuestion = 'How many restaurant visits were there this period?';
-  let incorrectVisitsCount = false;
-  const calls: Array<{ reference: string | undefined; question: string }> = [];
-  const openAI = [] as string[];
-  await page.route('https://api.openai.com/**', async (route) => {
-    openAI.push(route.request().url());
-    await route.abort();
-  });
   await page.route('https://api.peekaplate.app/**', async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
@@ -692,6 +673,169 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
     if (pathname.endsWith('/profile')) return route.fulfill({ headers, json: { profile: null } });
     if (pathname.endsWith('/jobs')) return route.fulfill({ headers, json: { jobs: [] } });
     if (pathname.endsWith('/drafts')) return route.fulfill({ headers, json: { drafts: [] } });
+    return respond(route, pathname, headers);
+  });
+
+  await page.goto(`${productionOrigin}/overview`);
+  await enterEmail(page);
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'How your menu did this period' })).toBeVisible();
+  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+  const input = panel.getByRole('textbox', { name: 'Ask a report question' });
+  const latest = panel.locator('[data-chat-turn]').last();
+  async function ask(question: string) {
+    await input.fill(question);
+    await panel.getByRole('button', { name: 'Send question' }).click();
+  }
+  return { panel, ask, latest };
+}
+
+for (const version of [OWNER_PRODUCTION_DAY_VERSION, OWNER_PRODUCTION_TODAY_VERSION]) {
+  test(`AI Today follows signed Overview across Pacific midnight on ${version}`, async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date('2026-11-25T07:59:50Z'));
+    let rolled = false;
+    const calls: string[] = [];
+    const reads: string[] = [];
+    const { panel, ask, latest } = await signedOverview(page, async (route, path, headers) => {
+      const current = rolled
+        ? { start_time: '2026-11-25T08:00:00Z', end_time: '2026-11-25T08:05:00Z' }
+        : { start_time: '2026-11-24T08:00:00Z', end_time: '2026-11-25T07:55:00Z' };
+      const baseline = {
+        start_time: rolled ? '2026-11-24T08:00:00Z' : '2026-11-23T08:00:00Z',
+        end_time: current.start_time,
+      };
+      const dish = version === OWNER_PRODUCTION_DAY_VERSION ? baseline : current;
+      const reference = rolled ? 'signed-nov25' : 'signed-nov24';
+      const count = rolled ? 5 : 11;
+      const missing = { value: null, status: 'MISSING' };
+      const totals = {
+        menu_sessions: missing,
+        dish_opens: { value: count, status: 'NORMAL' },
+        verified_orders: missing,
+        portion_previews_shown: missing,
+        avg_interaction_time_seconds: missing,
+      };
+      if (path.endsWith('/analytics/dishes')) {
+        reads.push(new URL(route.request().url()).search);
+        return route.fulfill({
+          headers: { ...headers, 'X-Owner-Report-Ref': reference },
+          json: {
+            ...UNEEZA_REPORT,
+            source: 'production',
+            venue_id: user.id,
+            report_metadata: {
+              ...UNEEZA_REPORT.report_metadata,
+              calculation_version: version,
+              generated_at: current.end_time,
+              date_window: {
+                ...dish,
+                duration_hours: Math.floor(
+                  (Date.parse(dish.end_time) - Date.parse(dish.start_time)) / 3_600_000,
+                ),
+              },
+              freshness: { last_event_ingested_at: current.end_time, is_stale: false },
+            },
+            summary: { periods: { current, baseline }, current: totals, baseline: totals },
+          },
+        });
+      }
+      if (!path.endsWith('/ai/questions')) return route.fulfill({ headers, status: 404 });
+      const request = route.request();
+      calls.push(request.headers()['x-owner-report-ref'] ?? '');
+      const byDish = request.postDataJSON().question.includes('Bowl');
+      const period = byDish ? dish : current;
+      return route.fulfill({
+        headers,
+        json: {
+          schemaVersion: 'owner-report-question.v1',
+          venueId: user.id,
+          source: 'production',
+          reportSnapshot: 'a'.repeat(64),
+          timeWindow: { start: period.start_time, end: period.end_time },
+          status: 'answered',
+          chart: false,
+          ...(byDish
+            ? { metric: 'open_rate', points: [{ label: 'Bowl', value: 0 }] }
+            : {
+                metric: 'dish_opens',
+                overview: { period: 'current' },
+                points: [{ label: 'Current period', value: count }],
+              }),
+        },
+      });
+    });
+
+    const opens = 'How many dish opens today?';
+    const dishQuestion = 'What was the open rate for Bowl today?';
+    const unavailable = /report for the requested dates was unavailable/i;
+    await ask(opens);
+    await expect(latest.getByText('11', { exact: true })).toBeVisible();
+    await expect(latest.getByText(/^Requested report period:/)).toContainText('Nov 24');
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toContain('source=production');
+    expect(reads[0]).not.toMatch(/start_time|end_time|lifetime/);
+    expect(calls).toEqual(['signed-nov24']);
+    await ask(dishQuestion);
+    if (version === OWNER_PRODUCTION_DAY_VERSION) {
+      await expect(latest.getByRole('alert')).toContainText(unavailable);
+      await expect(latest.getByText('0%', { exact: true })).toHaveCount(0);
+      await ask('What should I do today?');
+      await expect(latest.getByRole('alert')).toContainText(unavailable);
+      await expect(latest).toContainText('What should I do today?');
+    } else {
+      await expect(latest.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+    }
+    expect(calls).toEqual(['signed-nov24', 'signed-nov24']);
+
+    await page.clock.setFixedTime(new Date('2026-11-25T08:01:00Z'));
+    await ask(opens);
+    await expect(latest.getByRole('alert')).toContainText(unavailable);
+    expect(calls).toHaveLength(2);
+    await expect(panel.getByText(/^Overview period:/)).toContainText('Nov 24');
+    await page.clock.setFixedTime(new Date('2026-11-25T08:10:00Z'));
+    rolled = true;
+    await ask(dishQuestion);
+    if (version === OWNER_PRODUCTION_DAY_VERSION)
+      await expect(latest.getByRole('alert')).toContainText(unavailable);
+    else
+      await expect(latest.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
+    await expect(panel.getByText(/^Overview period:/)).toContainText('Nov 25');
+    await ask(opens);
+    await expect(latest.getByText('5', { exact: true })).toBeVisible();
+    await expect(latest.getByText(/^Requested report period:/)).toContainText('Nov 25');
+    expect(calls).toEqual(['signed-nov24', 'signed-nov24', 'signed-nov25', 'signed-nov25']);
+    expect(new Set(reads).size).toBe(1);
+  });
+}
+
+test('signed-in mock rehearsal uses Overview counts and the active report reference', async ({
+  page,
+}) => {
+  const baseline = { start_time: '2026-11-24T08:00:00Z', end_time: '2026-11-25T08:00:00Z' };
+  const current = { start_time: baseline.end_time, end_time: '2026-11-25T12:00:00Z' };
+  const dishPeriod = { ...current, start_time: '2026-11-25T08:35:00Z', duration_hours: 3 };
+  const currentWindow = { start: current.start_time, end: current.end_time };
+  const baselineWindow = { start: baseline.start_time, end: baseline.end_time };
+  const missing = { value: null, status: 'MISSING' } as const;
+  const totals = {
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  };
+  let fixture: 'eleven' | 'zero' | 'missing' = 'eleven';
+  const restaurantVisitsQuestion = 'How many restaurant visits were there this period?';
+  let incorrectVisitsCount = false;
+  const calls: Array<{ reference: string | undefined; question: string }> = [];
+  const openAI = [] as string[];
+  await page.route('https://api.openai.com/**', async (route) => {
+    openAI.push(route.request().url());
+    await route.abort();
+  });
+  const { panel, ask, latest } = await signedOverview(page, async (route, pathname, headers) => {
+    const request = route.request();
     const count = fixture === 'eleven' ? 11 : 0;
     const visits = fixture === 'eleven' ? 17 : 0;
     const metricCell = (value: number) =>
@@ -703,7 +847,7 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
         json: {
           ...UNEEZA_REPORT,
           source: 'production',
-          venue_id: venue.venueId,
+          venue_id: user.id,
           report_metadata: {
             ...UNEEZA_REPORT.report_metadata,
             calculation_version: OWNER_PRODUCTION_TODAY_VERSION,
@@ -735,7 +879,7 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
       const restaurantVisits = question === restaurantVisitsQuestion;
       const base = {
         schemaVersion: 'owner-report-question.v1',
-        venueId: venue.venueId,
+        venueId: user.id,
         source: 'production',
         reportSnapshot: 'a'.repeat(64),
         timeWindow: currentWindow,
@@ -775,19 +919,6 @@ test('signed-in mock rehearsal uses Overview counts and the active report refere
     }
     return route.fulfill({ status: 404, headers });
   });
-
-  await page.goto(`${productionOrigin}/overview`);
-  await enterEmail(page);
-  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'How your menu did this period' })).toBeVisible();
-  const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-  const input = panel.getByRole('textbox', { name: 'Ask a report question' });
-  const latest = panel.locator('[data-chat-turn]').last();
-  async function ask(question: string) {
-    await input.fill(question);
-    await panel.getByRole('button', { name: 'Send question' }).click();
-  }
   await expect(panel.getByText(/^Overview period:/)).toBeVisible();
   await ask('What were verified orders?');
   await expect(panel.getByText(/This report cannot answer that question/)).toBeVisible();

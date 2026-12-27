@@ -36,6 +36,7 @@ const leadingWeeklyLeader = /(?:^| )this week (?:best|(?:most )?popular) (?:dish
 
 type OwnerQuestionPeriod =
   | { kind: 'range'; range: OwnerReportRangeRequest; question: string }
+  | { kind: 'today'; question: string }
   | { kind: 'invalid' }
   | null;
 
@@ -83,6 +84,7 @@ export function resolveOwnerQuestionPeriod(question: string, now: Date): OwnerQu
     )
       .toLowerCase()
       .replace(' calendar ', ' ');
+    if (period === 'today') return { kind: 'today', question: scopedQuestion };
     // The existing weekly summary and popularity interpreters need the weekly intent.
     if (prefix || prefixLeader) scopedQuestion = question.replace(/ calendar week\b/i, ' week');
     if (period === 'this week' && weeklyLeader.test(subject))

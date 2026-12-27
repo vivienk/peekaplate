@@ -7132,3 +7132,7 @@ Production acceptance remains unverified.
 - Full pnpm check and verify test:e2e suites were not rerun.
 - No backend, API, database or metric calculation changes.
 - Final GitHub CI, independent human approval and production acceptance remain pending.
+
+### 2026-12-27 — Legacy Today dish evidence (#341)
+
+The signed sf-day summary covers today but its dish window covers yesterday. A Today question displayed the previous day's open rate. Restrict this mode to current Overview evidence and withhold dish suggestions. The signed Overview form cases in `tests/e2e/owner-auth-provider.spec.ts` cover both production calendar modes before and after Pacific midnight.

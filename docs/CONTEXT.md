@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "e6d6efe683392136912df2686065bd18f3b187feedd6325fd3134ad3ad6a9a0b"
+      "sourceFingerprint": "50eab865d74fccf225fb38d2e347d71ae14bbe9dbf8cd19d682041e4e509a76f"
     },
     {
       "id": "tokens",
@@ -313,7 +313,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console shares auth checks for 5m, onboarding S05–S13, dashboards and restaurant date ranges. Chat and KPIs preserve gaps. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
+      "summary": "5m auth, S05–S13, keyboard nav, date filters. Chat/KPIs preserve gaps. Today uses signed Pacific dates. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -534,7 +534,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "a2d8d4ab21ed7db8c6772a3fe842df9879d2a6652f6c01625079caeca9485018"
+      "sourceFingerprint": "36e5a8b7d256f85e1229a29c9a1d94d916c518b5a0de3d4c15be7dc1ab2a0290"
     },
     {
       "id": "backend",
@@ -1270,19 +1270,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "LT-06 hides the Generate 2.5D preview button when a dish already has an unapproved preview pending review, showing a different-photo hint instead.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.test.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Verify PR #365 CI checks and mergeability."
-    },
-    {
       "date": "2026-12-17",
       "modules": [
         "backend",
@@ -1431,6 +1418,21 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-workspace.spec.ts"
       ],
       "next": "Second review corrections: 6 browser tests, 15 focused unit tests, typecheck, lint and build passed. Full local suites were not rerun. Final CI, independent approval and production acceptance remain pending."
+    },
+    {
+      "date": "2026-12-27",
+      "modules": [
+        "console",
+        "contracts"
+      ],
+      "summary": "LT-02 uses a signed Pacific Today snapshot for chat. Reuse the current Overview reference, refresh after local midnight and wait for the first eligible cutoff. The legacy sf-day summary can answer current totals but its prior-day dish window cannot answer Today questions or supply dish suggestions.",
+      "files": [
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "frontend/console/src/owner/ai-period.test.ts",
+        "packages/contracts/src/owner-question-period.ts",
+        "tests/e2e/owner-auth-provider.spec.ts"
+      ],
+      "next": "Keep the default snapshot first when adding filtered Pacific reporting. Check both calendar versions at midnight."
     }
   ]
 }
