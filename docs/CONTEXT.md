@@ -533,7 +533,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "5c742239f6d55d832ee80e04b8f92dd7bc7894dc419d4ecd1ecb5bb98a5b0d6a"
+      "sourceFingerprint": "3c0fd9ae74e7397a8c332526fd7d07db45680610099cdfef549ddb54d1095085"
     },
     {
       "id": "backend",
@@ -842,7 +842,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "e73462b67f7518d77b7f39d1c3bdd18c8e3d6ec10ea3f6910bfc1f0e31f82bd4"
+      "sourceFingerprint": "a0013dae822f085d1a0d9f178f508d29bc705bc6aef09bcec6fef3ce526b2de3"
     },
     {
       "id": "database",
@@ -1268,18 +1268,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "modules": [
         "console"
       ],
-      "summary": "Keep printed price options in Review Dishes and drafts. Ask the owner to choose an amount when only printed options are available. Publication still requires a valid price.",
-      "files": [
-        "frontend/console/src/owner/review/reviewDishes.ts",
-        "frontend/console/src/owner/review/priceOptions.test.ts"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch before release."
-    },
-    {
-      "date": "2026-12-11",
-      "modules": [
-        "console"
-      ],
       "summary": "Synthetic dashboard and chat leave unlinked orders unavailable. The sample report has no placeholder action to approve. Live summaries and existing suggestions retain the current report path.",
       "files": [
         "frontend/console/src/owner-dashboard/pages.tsx",
@@ -1418,6 +1406,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/menu-review.spec.ts"
       ],
       "next": "Check the snackbar position beside the owner shell on staging; OCR all-caps text is a separate change."
+    },
+    {
+      "date": "2026-12-21",
+      "modules": [
+        "backend",
+        "console"
+      ],
+      "summary": "LT-08: the venue drafts list returns saved name/category/price/currency review corrections from the job's active extraction, only while that review matches the current result. Overview and Setup show them without opening review sessions; Menu opens one batch per drafts load and entry, and leaving Menu stops queued requests and ignores late ones. Verification still counts unreviewable jobs. First Menu entry refreshes invalidated draft reads once after a discarded photo upload.",
+      "files": [
+        "backend/src/ingestion/repository.ts",
+        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
+        "frontend/console/src/owner/menu-snapshot.ts",
+        "frontend/console/src/owner-menu/api.ts",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Entering Menu opens sessions for the loaded drafts behind the existing loading state; confirm on staging that cold Overview matches Menu values."
     }
   ]
 }

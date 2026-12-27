@@ -64,6 +64,12 @@ import './review/review.css';
 import { useHeadingFocus } from '../onboarding/useHeadingFocus';
 
 type Active = { client: OwnerMenuClient; controller: AbortController };
+// Views that build forms and commands from review sessions. LT-08: only these open sessions;
+// edit builds its extracted form from its own session call and waits only on the first load.
+const SESSION_VIEWS: readonly string[] = ['list', 'review', 'publish'];
+// Views that keep a Menu entry's review sessions; leaving them for Overview or Setup ends it.
+const MENU_VIEWS: readonly string[] = [...SESSION_VIEWS, 'edit'];
+const FIRST_LOAD_VIEWS: readonly string[] = ['list', 'review', 'edit', 'publish'];
 type Editing = {
   draft: DishDraft | null;
   id: string;
@@ -1347,6 +1353,7 @@ export function OwnerMenuWorkspace({
     selection.current = null;
   }, []);
   const readGeneration = useRef(0);
+  const commandGeneration = useRef<number | null>(null);
   const urlAttempt = useRef<{ url: string; key: string } | null>(null);
   const photoAttempt = useRef<{ file: File; key: string } | null>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
@@ -1358,7 +1365,22 @@ export function OwnerMenuWorkspace({
   const [loaded, setLoaded] = useState(false);
   // True from the first paint until the first review sessions arrive (OL-1).
   const [reviewsPending, setReviewsPending] = useState(false);
+  // LT-08: review sessions are opened only for the Menu views; Overview and Setup use the saved
+  // corrections returned with the drafts. False until sessions match the latest drafts.
+  const [reviewsReady, setReviewsReady] = useState(false);
+  const reviewsReadyRef = useRef(reviewsReady);
+  reviewsReadyRef.current = reviewsReady;
+  // One session batch per drafts generation and Menu entry: load() and the Menu effect share it.
+  const sessionsOpening = useRef<{ generation: number; entry: number } | null>(null);
+  // Bumped when the owner leaves the Menu views. Queued session POSTs stop and late responses
+  // from the old entry are ignored, so they cannot publish a Menu snapshot over Overview.
+  const menuEntry = useRef(0);
   const baseLoaded = useRef(false);
+  const committedDrafts = useRef<{
+    generation: number;
+    drafts: DishDraft[];
+    jobs: MenuJob[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState(
@@ -1376,7 +1398,17 @@ export function OwnerMenuWorkspace({
     | 'edit'
     | 'processing'
     | 'publish'
-  >(firstProfileStatus ? 'sources' : 'overview');
+  >(
+    detailsRequested
+      ? 'details'
+      : firstProfileStatus
+        ? 'sources'
+        : section === 'menu'
+          ? 'list'
+          : 'overview',
+  );
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useHeadingFocus(firstProfileStatus && !loaded ? 'loading' : view);
   const viewGeneration = useRef(0);
   const setView = useCallback((next: typeof view) => {
@@ -1522,6 +1554,7 @@ export function OwnerMenuWorkspace({
       if (reason instanceof OwnerMenuApiError && (reason.status === 401 || reason.status === 403)) {
         setDrafts([]);
         setReviews({});
+        setReviewsReady(false);
         setVerified(false);
         setJobs([]);
         setEditing(null);
@@ -1555,6 +1588,10 @@ export function OwnerMenuWorkspace({
       const { metadata, jobs: nextJobs, drafts: nextDrafts } = base;
       const sessions = reviewJobIds(nextDrafts, nextJobs);
       const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
+      // A reload while editing keeps sessions that are already open fresh.
+      const wantReviews =
+        SESSION_VIEWS.includes(viewRef.current) ||
+        (viewRef.current === 'edit' && reviewsReadyRef.current);
       const commitBase = () => {
         if (metadata) {
           setProfile(metadata[0]);
@@ -1575,6 +1612,8 @@ export function OwnerMenuWorkspace({
         setProfileUnavailable(!metadata);
         setSetup(metadata?.[1] ?? null);
         onSetupChange?.(metadata?.[1] ?? null);
+        // Publish the rows and their identity together for Menu entry effects.
+        committedDrafts.current = { generation, drafts: nextDrafts, jobs: nextJobs };
         setJobs(nextJobs);
         setDrafts(nextDrafts);
         if (initialDetails.current) {
@@ -1590,6 +1629,22 @@ export function OwnerMenuWorkspace({
             setView('details');
         }
       };
+      const commitWithoutSessions = () => {
+        // Overview, Setup and the source views open no review session (LT-08). Saved corrections
+        // come with the drafts; the verification gate still counts jobs it cannot review.
+        baseLoaded.current = true;
+        setReviews({});
+        setReviewsReady(false);
+        setReviewUnavailable(sessions.unavailable);
+        setReviewsPending(false);
+        onMenuChange?.(menuSnapshot(venueId, nextDrafts, {}, sessions.unavailable || jobsActive));
+        setLoaded(true);
+        return nextDrafts;
+      };
+      if (!wantReviews) {
+        commitBase();
+        return commitWithoutSessions();
+      }
       let committed = false;
       if (!baseLoaded.current) {
         // First paint: Overview and Setup need no review session, so they render now; the menu
@@ -1601,19 +1656,34 @@ export function OwnerMenuWorkspace({
         onMenuChange?.(menuSnapshot(venueId, nextDrafts, {}, sessions.unavailable || jobsActive));
         setLoaded(true);
       }
-      const opened = await openReviewSessions(
-        active.client,
-        venueId,
-        sessions.ids,
-        (jobId) => command('review-session', jobId),
-        fresh,
-      );
+      const claim = { generation, entry: menuEntry.current };
+      sessionsOpening.current = claim;
+      const inEntry = () => claim.entry === menuEntry.current;
+      let opened: Awaited<ReturnType<typeof openReviewSessions>>;
+      try {
+        opened = await openReviewSessions(
+          active.client,
+          venueId,
+          sessions.ids,
+          (jobId) => command('review-session', jobId),
+          () => fresh() && inEntry(),
+        );
+      } finally {
+        if (sessionsOpening.current === claim) sessionsOpening.current = null;
+      }
       if (!fresh()) return;
+      if (!inEntry()) {
+        // A later Menu entry owns the reviews and the pending flag now.
+        if (committed && SESSION_VIEWS.includes(viewRef.current)) return nextDrafts;
+        if (!committed) commitBase();
+        return commitWithoutSessions();
+      }
       const unavailable = sessions.unavailable || opened.unavailable;
       setReviews(opened.reviews);
       if (!committed) commitBase();
       setReviewUnavailable(unavailable);
       setReviewsPending(false);
+      setReviewsReady(true);
       onMenuChange?.(menuSnapshot(venueId, nextDrafts, opened.reviews, unavailable || jobsActive));
       setLoaded(true);
       return nextDrafts;
@@ -1642,6 +1712,89 @@ export function OwnerMenuWorkspace({
       if (runtime.current === active) runtime.current = null;
     };
   }, [actorId, apiBase, getAccessToken, load, current, failure, clearSelection]);
+  useEffect(() => {
+    // Entering a Menu view opens one review session per eligible job of the drafts already loaded.
+    if (!loaded || reviewsReady || !SESSION_VIEWS.includes(view)) return;
+    const active = runtime.current;
+    if (!active) return;
+    const snapshot = committedDrafts.current;
+    if (!snapshot || snapshot.generation !== readGeneration.current) {
+      // A command such as a private photo upload can invalidate the previous read without
+      // replacing it. Refresh once on Menu entry, never superseding an in-flight load.
+      if (!busy && !running.current && commandGeneration.current === readGeneration.current) {
+        void load(active).catch((reason) => {
+          if (current(active)) failure(reason);
+        });
+      }
+      return;
+    }
+    const { generation, drafts: nextDrafts, jobs: nextJobs } = snapshot;
+    const entry = menuEntry.current;
+    // A newer load supersedes this (it opens sessions itself on a Menu view); so does leaving Menu.
+    const fresh = () =>
+      current(active) && generation === readGeneration.current && entry === menuEntry.current;
+    const sessions = reviewJobIds(nextDrafts, nextJobs);
+    const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
+    const finish = (
+      opened: Record<string, ExtractionReviewSessionResponse>,
+      unavailable: boolean,
+    ) => {
+      setReviews(opened);
+      setReviewUnavailable(unavailable);
+      setReviewsPending(false);
+      setReviewsReady(true);
+      onMenuChange?.(menuSnapshot(venueId, nextDrafts, opened, unavailable || jobsActive));
+    };
+    if (sessions.ids.length === 0) {
+      finish({}, sessions.unavailable);
+      return;
+    }
+    const opening = sessionsOpening.current;
+    if (opening?.generation === generation && opening.entry === entry) return;
+    const claim = { generation, entry };
+    sessionsOpening.current = claim;
+    setReviewsPending(true);
+    void openReviewSessions(
+      active.client,
+      venueId,
+      sessions.ids,
+      (jobId) => command('review-session', jobId),
+      () => fresh() && sessionsOpening.current === claim,
+    )
+      .then((opened) => {
+        if (fresh() && sessionsOpening.current === claim)
+          finish(opened.reviews, sessions.unavailable || opened.unavailable);
+      })
+      .catch((reason) => {
+        if (fresh() && sessionsOpening.current === claim) failure(reason);
+      })
+      .finally(() => {
+        if (sessionsOpening.current === claim) sessionsOpening.current = null;
+      });
+  }, [
+    loaded,
+    reviewsReady,
+    view,
+    drafts,
+    jobs,
+    venueId,
+    current,
+    command,
+    failure,
+    onMenuChange,
+    busy,
+    load,
+  ]);
+  const wasInMenu = useRef(MENU_VIEWS.includes(view));
+  useEffect(() => {
+    const inMenu = MENU_VIEWS.includes(view);
+    if (wasInMenu.current && !inMenu) {
+      menuEntry.current += 1;
+      sessionsOpening.current = null;
+      if (!reviewsReadyRef.current) setReviewsPending(false);
+    }
+    wasInMenu.current = inMenu;
+  }, [view]);
   useEffect(() => {
     if (initialNavigation.current !== navigation || section !== 'overview' || detailsRequested)
       initialDetails.current = false;
@@ -1893,7 +2046,7 @@ export function OwnerMenuWorkspace({
     const active = runtime.current;
     if (!active || running.current) return;
     running.current = true;
-    readGeneration.current++;
+    commandGeneration.current = ++readGeneration.current;
     setBusy(true);
     setError(null);
     setNotice('');
@@ -2409,7 +2562,11 @@ export function OwnerMenuWorkspace({
 
   if (!active) return null;
   // Menu views build forms and commands from review sessions, so they keep waiting for them.
-  if (!loaded || (reviewsPending && ['list', 'review', 'edit', 'publish'].includes(view))) {
+  if (
+    !loaded ||
+    (reviewsPending && FIRST_LOAD_VIEWS.includes(view)) ||
+    (!reviewsReady && SESSION_VIEWS.includes(view))
+  ) {
     const loading = (
       <section>
         <h1>Opening your menu workspace</h1>

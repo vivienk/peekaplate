@@ -312,6 +312,33 @@ describe('owner menu client', () => {
     });
   });
 
+  it('LT-08: accepts saved display corrections on listed drafts and rejects other fields', async () => {
+    const row = {
+      id: '22222222-2222-4222-8222-222222222222',
+      draft_id: 'draft:1',
+      job_id: JOB,
+      name: 'EXTRACTED SOUP',
+      category: null,
+      description: null,
+      price_amount: null,
+      price_currency: null,
+      source_text: 'Synthetic source',
+      ingredients: null,
+      review_warnings: [],
+      review_status: 'pending',
+      draft_version: 1,
+    };
+    const corrections = { name: 'Owner soup', category: null, price_amount: '9.00' };
+    const ok = client([
+      { status: 200, body: { drafts: [{ ...row, review_corrections: corrections }] } },
+    ]);
+    expect((await ok.api.listDrafts(VENUE))[0]?.review_corrections).toEqual(corrections);
+    const bad = client([
+      { status: 200, body: { drafts: [{ ...row, review_corrections: { description: 'x' } }] } },
+    ]);
+    await expect(bad.api.listDrafts(VENUE)).rejects.toBeInstanceOf(OwnerMenuApiError);
+  });
+
   it('validates draft saves and review corrections before sending them', async () => {
     const { api, calls } = client([]);
     await expect(

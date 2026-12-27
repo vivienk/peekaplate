@@ -6967,3 +6967,7 @@ Wrapped the long `getByRole` call in the new `tests/e2e/owner-workspace.spec.ts`
 ### 2026-12-27 — Phone workspace keyboard focus (#375)
 
 At 390px, native tabbing left some controls partially outside the horizontal strip even after scrolling settled. On keyboard focus, center the active button only in an overflowing strip. The phone workspace regression in `tests/e2e/owner-workspace.spec.ts` verifies that each tab and its focus outline fit inside the visible strip.
+
+### 2026-12-27 — LT-08 first Menu entry after discarding a photo
+
+A private photo upload invalidated the drafts read without replacing it. Returning through Setup left the first Menu entry waiting for a snapshot that could no longer arrive. Refresh only the command-invalidated snapshot on entry, leaving any newer load in charge. The “LT-08: first Menu entry” regression in `tests/e2e/owner-workspace.spec.ts` reproduced the stalled loading heading and now checks the single refresh, usable Menu and absence of a saved draft.

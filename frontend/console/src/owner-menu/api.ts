@@ -92,7 +92,25 @@ export type DishDraft = {
   draft_version?: number;
   verification_status?: 'not_verified' | 'verified';
   manual_fields?: unknown;
+  // Saved review corrections to the display fields, sent with the drafts list (LT-08). Overview
+  // shows them without opening a review session; Menu still reads the session itself.
+  review_corrections?: DraftDisplayCorrections | null;
 };
+
+export type DraftDisplayCorrections = {
+  name?: string | null;
+  category?: string | null;
+  price_amount?: string | null;
+  price_currency?: string | null;
+};
+
+const CORRECTION_FIELDS = new Set(['name', 'category', 'price_amount', 'price_currency']);
+const displayCorrections = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  (typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(([key, text]) => CORRECTION_FIELDS.has(key) && nullableText(text)));
 
 export type DraftPhoto = {
   id: string;
@@ -224,7 +242,8 @@ const draft = (value: unknown): DishDraft => {
     !(row.ingredients === null || Array.isArray(row.ingredients)) ||
     !Array.isArray(row.review_warnings) ||
     !row.review_warnings.every((x) => typeof x === 'string') ||
-    !count(row.draft_version)
+    !count(row.draft_version) ||
+    !displayCorrections(row.review_corrections)
   )
     throw new Error('draft');
   if (row.origin === 'manual') OwnerDishFieldsSchema.parse(row.manual_fields);
