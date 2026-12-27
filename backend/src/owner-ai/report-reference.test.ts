@@ -6,10 +6,13 @@ import {
   OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_LIFETIME_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   OwnerDishReportSchema,
   type OwnerReportRangeRequest,
+  ownerCompletedPacificWeek,
   ownerCompletedUtcWeek,
 } from '@peekaplate/contracts/owner-report';
 import { decodeJwt, SignJWT } from 'jose';
@@ -1229,3 +1232,91 @@ it.each(['synthetic', 'production'] as const)(
     expect(s.provider).not.toHaveBeenCalled();
   },
 );
+
+it('mints, verifies, and answers Pacific range (owner.sf-range.v1) references across UTC midnight', async () => {
+  const s = setup('production');
+  const signedAt = new Date('2026-12-01T00:01:00.000Z'); // Nov 30, 4:01 PM PST
+  s.advance(signedAt.getTime() - start);
+  s.env.OWNER_REPORT_DATE_RANGES_ENABLED = 'true';
+  const current = ownerCompletedPacificWeek('last-week', signedAt);
+  const testStart = current.start_time;
+  const currentWindow = { start_time: current.start_time, end_time: current.end_time };
+  const baseline = {
+    start_time: '2026-11-15T08:00:00.000Z',
+    end_time: testStart,
+  };
+  const missing = { value: null, status: 'MISSING' as const };
+  const counts = {
+    menu_sessions: { value: 44, status: 'NORMAL' as const },
+    dish_opens: { value: 31, status: 'NORMAL' as const },
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  };
+  const dayMs = 86_400_000;
+  const pacificBuckets = (startIso: string) =>
+    Array.from({ length: 7 }, (_, index) => ({
+      start_time: new Date(Date.parse(startIso) + index * dayMs).toISOString(),
+      end_time: new Date(Date.parse(startIso) + (index + 1) * dayMs).toISOString(),
+      opens: { value: 4, status: 'NORMAL' as const },
+    }));
+  const baseReport = OwnerDishReportSchema.parse(localOwnerAiReport(signedAt));
+  const pacificReport = OwnerDishReportSchema.parse({
+    ...baseReport,
+    source: 'production',
+    report_metadata: {
+      ...baseReport.report_metadata,
+      calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
+      generated_at: current.end_time,
+      date_window: {
+        ...currentWindow,
+        duration_hours: 168,
+      },
+      freshness: { is_stale: null, last_event_ingested_at: null },
+    },
+    summary: {
+      periods: { current: currentWindow, baseline },
+      current: counts,
+      baseline: counts,
+      daily_opens: {
+        current: pacificBuckets(current.start_time),
+        baseline: pacificBuckets(baseline.start_time),
+      },
+    },
+  });
+
+  s.readOwnerReport.mockResolvedValue(pacificReport);
+  const res = await s.get(true, current);
+  expect(res.status).toBe(200);
+  const token = res.headers.get(OWNER_REPORT_REFERENCE_HEADER) ?? undefined;
+  expect(token).toBeTruthy();
+
+  const verified = await readOwnerReportReference(
+    token,
+    { actorId: owner, venueId: LOCAL_AI_VENUE },
+    secret,
+    signedAt,
+    'production',
+  );
+  expect(verified?.range).toEqual({
+    start_time: current.start_time,
+    end_time: current.end_time,
+    time_zone: OWNER_REPORT_TIME_ZONE,
+  });
+
+  const answer = await s.ask(
+    token,
+    { question: 'Give last week’s report of dishes.' },
+    owner,
+    productionOrigin,
+    LOCAL_AI_VENUE,
+    OWNER_REPORT_RECORDED_REPORT_MEDIA_TYPE,
+  );
+  expect(answer.status).toBe(200);
+  expect(await answer.json()).toMatchObject({
+    status: 'reported_week',
+    menu_sessions: 44,
+    dish_opens: 31,
+    timeWindow: { start: current.start_time, end: current.end_time },
+  });
+});

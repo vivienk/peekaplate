@@ -84,7 +84,7 @@ describe('authored performance presentation with report API data', () => {
     expect(performance).not.toContain('least ten eligible visits');
     expect(performance).toContain('Nov 22, 12:00 AM PST – Nov 23, 12:00 AM PST (end exclusive)');
     expect(performance).toContain('2.5D previews');
-    expect(performance).toContain('Single-session dish: Open rate 1');
+    expect(performance).toContain('Open rate 100%');
     expect(performance).not.toContain('Nov 23, 9:15 PM PST');
 
     const today = OwnerDishReportSchema.parse({
@@ -100,7 +100,7 @@ describe('authored performance presentation with report API data', () => {
     );
     expect(livePerformance).toContain('verified dish activity updates through the cutoff');
     expect(livePerformance).toContain('Nov 23, 9:15 PM PST');
-    expect(livePerformance).toContain('Single-session dish: Open rate 1');
+    expect(livePerformance).toContain('Open rate 100%');
     expect(livePerformance).not.toContain('previous completed San Francisco day');
   });
   it('uses the authored screen with API values and truthful missing evidence', () => {
@@ -108,7 +108,9 @@ describe('authored performance presentation with report API data', () => {
       <ReportView state={{ kind: 'ready', report: REPORT }} presentation="performance" />,
     );
     expect(page).toContain('What diners did with each dish');
-    expect(page).toContain('aria-label="Metric"');
+    expect(page).toContain('aria-label="X-axis"');
+    expect(page).toContain('aria-label="Y-axis"');
+    expect(page).not.toContain('aria-label="Metric"');
     expect(page).toContain('Search dishes');
     expect(page).toContain('Open rate');
     expect(page).toContain('Not measurable');
@@ -205,4 +207,98 @@ it.each([
   for (const dish of report.dishes) {
     expect(dish.metrics.avg_interaction_time_seconds.value).toBe(value);
   }
+});
+
+describe('multivariate dish performance', () => {
+  it('plots only dishes with measurable values on both axes', () => {
+    const report = structuredClone(REPORT);
+    const template = report.dishes[0]!;
+
+    report.dishes = [
+      {
+        ...template,
+        dish_id: 'scatter-normal',
+        name: 'Measured dish',
+        metrics: {
+          ...template.metrics,
+          active_sessions: { value: 12, status: 'NORMAL' },
+          open_rate: { value: 1, status: 'NORMAL' },
+        },
+      },
+      {
+        ...template,
+        dish_id: 'scatter-zero',
+        name: 'Zero-rate dish',
+        metrics: {
+          ...template.metrics,
+          active_sessions: { value: 10, status: 'NORMAL' },
+          open_rate: { value: 0, status: 'VALID_ZERO' },
+        },
+      },
+      {
+        ...template,
+        dish_id: 'scatter-missing-x',
+        name: 'Missing visits dish',
+        metrics: {
+          ...template.metrics,
+          active_sessions: { value: null, status: 'MISSING' },
+          open_rate: { value: 0.5, status: 'NORMAL' },
+        },
+      },
+      {
+        ...template,
+        dish_id: 'scatter-missing-y',
+        name: 'Suppressed rate dish',
+        metrics: {
+          ...template.metrics,
+          active_sessions: { value: 5, status: 'NORMAL' },
+          open_rate: { value: null, status: 'SUPPRESSED' },
+        },
+      },
+    ];
+
+    const markup = renderToStaticMarkup(
+      <ReportView state={{ kind: 'ready', report }} presentation="performance" />,
+    );
+
+    const dots = markup.match(/<circle[^>]*class="scatter-dot"[^>]*>/g) ?? [];
+
+    expect(dots).toHaveLength(2);
+    expect(dots.join(' ')).toContain('scatter-normal');
+    expect(dots.join(' ')).toContain('scatter-zero');
+    expect(dots.join(' ')).not.toContain('scatter-missing-x');
+    expect(dots.join(' ')).not.toContain('scatter-missing-y');
+
+    expect(markup).toContain('Not plotted');
+    expect(markup).toContain('Missing visits dish');
+    expect(markup).toContain('Suppressed rate dish');
+    expect(markup).toContain('Not enough visits yet');
+    expect(markup).toContain('Open rate 100%');
+    expect(markup).toContain('Open rate 0%');
+    expect(markup).not.toContain('NaN');
+    expect(markup).not.toContain('Infinity');
+    expect(markup).toContain('Each dot is one dish. A pattern here is a hint, not proof of cause.');
+  });
+
+  it('does not plot suppressed dishes as measured zeros', () => {
+    const report = structuredClone(REPORT);
+
+    for (const dish of report.dishes) {
+      for (const metric of Object.values(dish.metrics)) {
+        metric.value = null;
+        metric.status = 'SUPPRESSED';
+      }
+    }
+
+    const markup = renderToStaticMarkup(
+      <ReportView state={{ kind: 'ready', report }} presentation="performance" />,
+    );
+
+    expect(markup).not.toContain('class="scatter-dot"');
+    expect(markup).toContain('Not plotted');
+    expect(markup).toContain('Not enough visits yet');
+    expect(markup.replace(/<[^>]*>/g, '')).not.toContain('0%');
+    expect(markup).not.toContain('NaN');
+    expect(markup).not.toContain('Infinity');
+  });
 });

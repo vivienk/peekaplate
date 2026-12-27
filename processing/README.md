@@ -7,9 +7,10 @@ Its integrity checks are separate from menu accuracy and independent acceptance.
 The optional staging HTTP service wraps this same pipeline; it does not replace
 the CLI. See [VIS-01 infrastructure and service handoff](../docs/menu-ingestion-infrastructure.md)
 for the request contract, Docker commands, secrets, limits and activation gates.
-Install `uv sync --project processing --extra service --frozen` before running
-the complete test suite, including HTTP boundary tests. CLI-only use does not
-need the service extra. No hosted service is implied by this package.
+From the repository root, install `uv sync --project processing --extra service --extra cutout --frozen` before running
+the complete test suite, including HTTP boundary tests and the portion depth
+tests (OpenCV comes from the `cutout` extra). CLI-only use does not need the
+service extra. No hosted service is implied by this package.
 
 Local PDF/image acquisition plus your LangGraph orchestrator/worker pattern.
 OCR.space code and the existing dish/source schema are retained. The old custom
@@ -311,10 +312,20 @@ no model requests. The PDF's text is readable through the web reader; local
 PyMuPDF verification of that external file is pending a download because the
 agent terminal cannot resolve its host.
 
-Run the focused suite:
+Run the full suite on Linux, including WSL on Windows. The model service uses
+Python’s `fcntl` module for file locks, which native Windows lacks. Keep Node.js
+24 on `PATH` for the preview and keyboard tests that run JavaScript.
+The `service` and `cutout` extras are needed for the HTTP
+boundary and portion depth (OpenCV) tests. From `processing/`:
 
 ```sh
-uv run --frozen python -m unittest discover -s tests
+uv run --extra service --extra cutout --frozen python -m unittest discover -s tests
+```
+
+From the repository root:
+
+```sh
+uv run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests
 ```
 
 The inherited schema remains a Python draft contract; final TypeScript/backend
@@ -398,7 +409,7 @@ uv run --project processing --frozen python -m peekaplate_processing.prepare_spa
 ADR 0004 T1 ceiling of 400,000 bytes, which is provisional until the render
 budget is measured in this repository. The layers manifest is caller-supplied
 JSON with `schema_version: 1`, `tier: "T1"`, the `dish` reference, `motion`
-limits of at most ±3°, a `layers[]` list of bare filenames with `depth` values,
+limits of at most ±5°, a `layers[]` list of bare filenames with `depth` values,
 `capture_evidence` and `rights_confirmed: true`. Layer files must sit beside the
 layers manifest.
 
@@ -519,11 +530,20 @@ PYTHONPATH=processing/src python -m peekaplate_processing.portion_ingestion \
 ```
 
 Each artifact records source/mask hashes, recipe, dish/revision IDs, fallback, bounded
-layers, review state and publication eligibility. Identical jobs reuse verified output;
-a changed source or revision produces a different artifact. Tampered cached output fails
-closed. Source-root traversal and mismatched source hashes are rejected. Local callers
-must enforce tenant authorization before invoking the processor; this is not a public
-upload endpoint. Restaurant approval and public publication remain separate operations.
+layers, review state and publication eligibility. Identical jobs reuse verified output
+within a recipe; a changed source, revision, or tilt version produces a distinct
+immutable artifact. `PEEKAPLATE_PORTION_TILT_DEGREES` defaults safely to `3` when unset
+(emitting unsuffixed `±3°` artifacts); set `PEEKAPLATE_PORTION_TILT_DEGREES=5` explicitly
+only after diner and API reader cutover to emit `±5°` outputs, which append `-tilt-5deg`
+to the base recipe (`photo-to-portion-v5-35-degree-tilt-5deg` or
+`photo-to-portion-v6-45-degree-tilt-5deg`) so they coexist alongside retained `±3°`
+artifacts without overwriting historical bytes. Invalid `PEEKAPLATE_PORTION_TILT_DEGREES`
+values fail closed, and fallback results retain their unsuffixed recipe. Keep the
+compatible `±5°` API deployed while any saved `±5°` previews remain reachable. Tampered
+cached output fails closed. Source-root traversal and mismatched source hashes are
+rejected. Local callers must enforce tenant authorization before invoking the processor;
+this is not a public upload endpoint. Restaurant approval and public publication remain
+separate operations.
 
 For PR147 preview assets, `pnpm ingest:portion-fixtures` invokes this same processor and
 exports its output to the diner. Set `PEEKAPLATE_PROCESSING_PYTHON` to the Python executable

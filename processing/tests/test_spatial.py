@@ -28,7 +28,7 @@ def layer_document(*, revision_id=REVISION_ID, depths=None, files=None):
     return {
         "schema_version":1, "tier":"T1",
         "dish":{"dish_id":str(DISH_ID), "revision_id":str(revision_id)},
-        "motion":{"max_yaw_degrees":3, "max_pitch_degrees":3},
+        "motion":{"max_yaw_degrees":5, "max_pitch_degrees":5},
         "layers":[{"name":name, "file":files[name], "depth":depths[name]} for name in files],
         "capture_evidence":"Synthetic layered fixture; not a real dish.",
         "rights_confirmed":True,
@@ -127,7 +127,7 @@ class SpatialTests(unittest.TestCase):
 
     def test_motion_limits_and_budget_are_enforced(self):
         document=layer_document()
-        document["motion"]={"max_yaw_degrees":3.1, "max_pitch_degrees":3}
+        document["motion"]={"max_yaw_degrees":5.1, "max_pitch_degrees":5}
         self.write_layers(document)
         result=main([
             "--t0-manifest", str(self.t0.directory/"manifest.json"),
@@ -421,15 +421,15 @@ globalThis.fetch = () => Promise.resolve({{ ok: true, json: () => Promise.resolv
         result=json.loads(completed.stdout.strip())
         self.assertEqual(result["layersLoaded"], 3)
         self.assertIs(result["spatialVisible"], True)
-        self.assertEqual(result["saturatedYaw"], "perspective(900px) rotateX(0deg) rotateY(3deg)")
+        self.assertEqual(result["saturatedYaw"], "perspective(900px) rotateX(0deg) rotateY(5deg)")
         self.assertEqual(result["saturatedSubjectParallax"], "translate(3.2px,0px)")
-        self.assertEqual(result["reversedYaw"], "perspective(900px) rotateX(0deg) rotateY(2.5deg)")
-        self.assertEqual(result["reversedSubjectParallax"], "translate(2.666666666666667px,0px)")
-        self.assertEqual(result["saturatedPitch"], "perspective(900px) rotateX(3deg) rotateY(2.5deg)")
-        self.assertEqual(result["reversedPitch"], "perspective(900px) rotateX(2.5deg) rotateY(2.5deg)")
-        self.assertEqual(result["mixedReversedYaw"], "perspective(900px) rotateX(0deg) rotateY(2.5deg)")
-        self.assertEqual(result["mixedSubjectParallax"], "translate(2.666666666666667px,0px)")
-        self.assertEqual(result["mixedReversedPitch"], "perspective(900px) rotateX(2.5deg) rotateY(0deg)")
+        self.assertEqual(result["reversedYaw"], "perspective(900px) rotateX(0deg) rotateY(4.5deg)")
+        self.assertEqual(result["reversedSubjectParallax"], "translate(2.8800000000000003px,0px)")
+        self.assertEqual(result["saturatedPitch"], "perspective(900px) rotateX(5deg) rotateY(4.5deg)")
+        self.assertEqual(result["reversedPitch"], "perspective(900px) rotateX(4.5deg) rotateY(4.5deg)")
+        self.assertEqual(result["mixedReversedYaw"], "perspective(900px) rotateX(0deg) rotateY(4.5deg)")
+        self.assertEqual(result["mixedSubjectParallax"], "translate(2.8800000000000003px,0px)")
+        self.assertEqual(result["mixedReversedPitch"], "perspective(900px) rotateX(4.5deg) rotateY(0deg)")
         self.assertEqual(result["resetTransform"], "perspective(900px) rotateX(0deg) rotateY(0deg)")
         self.assertEqual(result["resetSubjectParallax"], "translate(0px,0px)")
 
@@ -609,7 +609,7 @@ globalThis.fetch = () => Promise.resolve({{ ok: true, json: () => Promise.resolv
         result=json.loads(completed.stdout.strip())
         self.assertIs(result["initialReducedMotion"], False)
         self.assertEqual(result["initialLayersTransform"], "perspective(900px) rotateX(0deg) rotateY(0.5deg)")
-        self.assertEqual(result["initialSubjectTransform"], "translate(0.5333333333333333px,0px)")
+        self.assertEqual(result["initialSubjectTransform"], "translate(0.32000000000000006px,0px)")
         self.assertIs(result["toggledReducedMotion"], True)
         self.assertEqual(result["clearedLayersTransform"], "")
         self.assertEqual(result["clearedSubjectTransform"], "")
