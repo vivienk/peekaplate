@@ -143,10 +143,18 @@ it.each([
   ['cutout_requires_visible_subject_and_transparent_background', 'transparent background'],
   ['depth_estimation_unavailable', 'estimate its depth'],
   ['delivery_budget_exceeded', 'supported asset size'],
+  ['angle_budget_exhausted', 'Daily 2.5D limit reached'],
+  ['angle_retry_limit', 'Retry limit reached for this photo today'],
+  ['angle_attempt_unavailable', 'avoid a second charge'],
+  ['processor_busy', 'stayed busy'],
+  ['processing_timeout', '5-minute limit'],
+  ['processing_interrupted', 'page was closed or reloaded'],
+  ['service_unavailable', 'service is unavailable'],
   [undefined, 'specific reason was not recorded'],
   ['PRIVATE_PROVIDER_DETAIL', 'specific reason was not recorded'],
 ])('explains processor failure %s without guessing or disclosing raw details', (reason, copy) => {
   const message = portionProcessingFailureMessage(reason);
+  expect(message).toMatch(/^Last attempt failed: /);
   expect(message).toContain(copy);
   expect(message).toContain('Your original photo is retained');
   expect(message).toContain('Your unsaved edits are still here');

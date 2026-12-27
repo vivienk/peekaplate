@@ -1,5 +1,19 @@
+import type { OwnerDishReport } from '@peekaplate/contracts/owner-report';
 import { describe, expect, it } from 'vitest';
-import { samePeriod } from './OwnerWorkspace';
+import { matchesOwnerTodaySnapshot, samePeriod } from './OwnerWorkspace';
+
+it.each(['production.sf-day.v1', 'production.sf-today.v1'])(
+  'only accepts the intended Pacific day for %s',
+  (calculationVersion) => {
+    const current = { start_time: '2026-12-13T08:00:00Z', end_time: '2026-12-14T07:55:00Z' };
+    const report = {
+      report_metadata: { calculation_version: calculationVersion },
+      summary: { periods: { current } },
+    } as OwnerDishReport;
+    expect(matchesOwnerTodaySnapshot(report, new Date('2026-12-14T07:59:59Z'))).toBe(true);
+    expect(matchesOwnerTodaySnapshot(report, new Date('2026-12-14T08:00:00Z'))).toBe(false);
+  },
+);
 
 const report = { start_time: '2026-10-19T07:00:00.000Z', end_time: '2026-10-20T07:00:00.000Z' };
 

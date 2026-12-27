@@ -183,11 +183,12 @@ async function readOrSeal(
 ): Promise<OwnerDishReport> {
   const endsAt = end.toISOString();
   const startsAt = start.toISOString();
+  // Keep previously sealed, PostHog-qualified reports separate from this evidence policy.
   const prefix = today
-    ? `owner-report-batches/sf-today-v1/${today.policy}`
+    ? `owner-report-batches/canonical/sf-today-v1/${today.policy}`
     : version === OWNER_PRODUCTION_DAY_VERSION
-      ? 'owner-report-batches/sf-day-v1'
-      : 'owner-report-batches/v1';
+      ? 'owner-report-batches/canonical/sf-day-v1'
+      : 'owner-report-batches/canonical/v1';
   const key = `${prefix}/${venueId}/${endsAt}.json`;
   const validate = (candidate: unknown) => {
     const report = OwnerDishReportSchema.safeParse(candidate);
