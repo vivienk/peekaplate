@@ -296,8 +296,8 @@ export function ReviewDishes({
                         <span className="review-dish__name">{name}</span>
                         <span className="review-dish__meta">{dishMeta(dish)}</span>
                       </th>
-                      <td>{categoryLabel(dish)}</td>
-                      <td>{priceLabel(dish)}</td>
+                      <td data-label="Category">{categoryLabel(dish)}</td>
+                      <td data-label="Price">{priceLabel(dish)}</td>
                       <td>
                         <span className={`review-status review-status--${status.tone}`}>
                           {status.label}

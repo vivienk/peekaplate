@@ -308,12 +308,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "0790abb73eb2c3408fb88f80e61d2a962b0979339bcfb78bb0d828df76d7cef1"
+      "sourceFingerprint": "5ebaa8694775ed6b149225dc31b0f33beb14f7bff3f578a6f0d60194d90b1891"
     },
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console shares auth checks for 5m, onboarding S05–S13, dashboards and owner/restaurant ranges. Chat and KPIs preserve gaps. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts show recovery copy for the matching card only. Ingredient art runs in background. Review sessions open in parallel. S05 creates the restaurant, S13 verifies the diner link and QR. Generate explains photo rights. Pending review replaces it with a different-photo hint. 2.5D runs apart from text saves. Reopening reads saved alternate and generated previews concurrently, follows queued runs within 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
+      "summary": "Console shares 5m auth, S05–S13, dashboards, date filters and mobile keyboard navigation. Chat and KPIs preserve gaps. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts show recovery copy for the matching card only. Ingredient art runs in background. Review sessions open in parallel. S05 creates the restaurant, S13 verifies the diner link and QR. Generate explains photo rights. Pending review replaces it with a different-photo hint. 2.5D runs apart from text saves. Reopening reads saved alternate and generated previews concurrently, follows queued runs within 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -533,7 +533,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "94cbf9ed6d63145161f2d767ac0b94e06bd0c8d7c24fdf976dd4f932f8a53f05"
+      "sourceFingerprint": "b048a947b547b8852874fd377e16c5c45d29fc43bbbf2b9c4edf21975043dcbf"
     },
     {
       "id": "backend",
@@ -1266,19 +1266,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "date": "2026-12-11",
       "modules": [
-        "diner"
-      ],
-      "summary": "Diner Detail and Compare distinguish unconfirmed allergens from a reviewed empty list. The public adapter retains that distinction.",
-      "files": [
-        "frontend/diner/src/menu/adapter.ts",
-        "frontend/diner/src/menu/published.test.ts",
-        "frontend/diner/src/compare/resultScreen.ts"
-      ],
-      "next": "Verify the affected workflow on the reviewed branch before release."
-    },
-    {
-      "date": "2026-12-11",
-      "modules": [
         "console",
         "backend"
       ],
@@ -1414,6 +1401,22 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/production-release.md"
       ],
       "next": "Await Astra 6.3 adversarial review of the local commit on PR #374 before pushing or merging feat/tilt-5-deg."
+    },
+    {
+      "date": "2026-12-27",
+      "modules": [
+        "console"
+      ],
+      "summary": "PR #375 keeps mobile Category and Price labels, wraps long venue names and preserves visible keyboard focus across the scrolling workspace navigation. Owner and diner spacing updates remain intact.",
+      "files": [
+        "frontend/console/src/owner/OwnerShell.tsx",
+        "frontend/console/src/owner/owner.css",
+        "frontend/console/src/owner/review/review.css",
+        "frontend/console/src/onboarding/onboarding.css",
+        "frontend/diner/src/style.css",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Check 390px keyboard navigation and mobile review labels alongside each owner layout change."
     }
   ]
 }
