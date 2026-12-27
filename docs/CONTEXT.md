@@ -828,7 +828,9 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/production-angle-provider.md",
         "backend/src/ingredient-artwork-transport.test.ts",
         "backend/src/ingredient-artwork.workerd-harness.ts",
-        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql"
+        "migrations/20261201120000_ingredient_artwork_recovery_attempts.sql",
+        "backend/src/ingestion/text-case.ts",
+        "backend/src/ingestion/text-case.test.ts"
       ],
       "adrs": [
         "docs/adr/0002-selective-event-sourcing.md",
@@ -842,7 +844,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "c3fa4530711a8f5fe46fb25d034141b50718b3ccdcf3f88e9f0ae97f611c08ba"
+      "sourceFingerprint": "b29f7e01e321f995723fd304b5ca9d81434b38aba1f1c86fd4a520cb29eeff13"
     },
     {
       "id": "database",
@@ -1219,7 +1221,10 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/src/peekaplate_processing/ingredient_openrouter.py",
         "processing/tests/test_ingredient_openrouter.py",
         "scripts/probe-ingredient-openrouter.py",
-        "processing/tests/test_angle_retry.py"
+        "processing/tests/test_angle_retry.py",
+        "processing/src/peekaplate_processing/text_case.py",
+        "processing/tests/test_text_case.py",
+        "processing/tests/fixtures/all-caps-text.json"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -1228,7 +1233,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "8ae4c29486ff036d0db343066e553350293d270fc0e25796f085ef587774840c"
+      "sourceFingerprint": "2e1c309d729ace3c3f1131405248fb6330b6412cf3ff79edfaa7050feffbdf65"
     },
     {
       "id": "assets",
@@ -1263,19 +1268,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-12-15",
-      "modules": [
-        "console"
-      ],
-      "summary": "LT-11 links the disabled Generate button to a visible photo rights hint. Editor and browser tests verify that confirming rights removes the hint and accessible description and enables generation when ready.",
-      "files": [
-        "frontend/console/src/owner-dashboard/DishFormView.tsx",
-        "frontend/console/src/owner-menu/DishEditor.test.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Verify the hint stays with the Generate button when integrating LT-06."
-    },
     {
       "date": "2026-12-17",
       "modules": [
@@ -1422,6 +1414,23 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-prepare.integration.ts"
       ],
       "next": "Existing published bundles change only on republish; merged tabs take the category_id of the first spelling."
+    },
+    {
+      "date": "2026-12-21",
+      "modules": [
+        "processing",
+        "backend"
+      ],
+      "summary": "OCR and website menus printed in capitals (\"MAIN DISHES\") now store names and categories in readable case (\"Main Dishes\"). Only text with no lowercase letter changes; abbreviations such as BBQ stay. Source text, spans and box evidence keep the printed capitals. Draft IDs still hash the printed draft, so retries keep pre-rollout candidate IDs; a label whose length would change stays as printed. Python and TypeScript share one vector file.",
+      "files": [
+        "processing/src/peekaplate_processing/text_case.py",
+        "processing/src/peekaplate_processing/run_pipeline.py",
+        "processing/src/peekaplate_processing/_vision_projection.py",
+        "backend/src/ingestion/text-case.ts",
+        "backend/src/ingestion/html-menu.ts",
+        "processing/tests/fixtures/all-caps-text.json"
+      ],
+      "next": "Applies to new imports only after the extraction container and API are deployed; existing drafts keep their stored capitals unless the owner edits them."
     }
   ]
 }

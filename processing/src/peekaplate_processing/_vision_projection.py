@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
+from peekaplate_processing.text_case import tidy_draft_labels
 from peekaplate_processing.product_validation import (
     MINIMUM_PRICE_WARNING,
     NON_FOOD_ERROR,
@@ -353,7 +354,7 @@ def build_v4_result(
             spans.append(SourceSpan(segment_id=seg.segment_id, start=desc_start, end=desc_end))
             source_text += "\n" + seg.text[desc_start:desc_end]
         try:
-            draft = DishDraft(
+            printed = DishDraft(
                 name=clean_name,
                 description=clean_description,
                 category=d.category.strip()[:160] if d.category and d.category.strip() else None,
@@ -366,11 +367,14 @@ def build_v4_result(
                 source_text=source_text,
                 review_warnings=review_warnings,
             )
+            # Printed capitals stay in source_text and box evidence; stored labels read normally.
+            draft = tidy_draft_labels(printed)
         except ValueError as exc:
             errors.append(f"Page {p_num}: dish {clean_name!r} rejected by the draft schema ({type(exc).__name__}).")
             continue
         idx = len(drafts)
-        draft_id = f"draft:{hashlib.sha256(f'{source.sha256}:{idx}:{draft.model_dump_json()}'.encode()).hexdigest()[:32]}"
+        # The ID hashes the printed draft, so retries keep pre-rollout candidate IDs.
+        draft_id = f"draft:{hashlib.sha256(f'{source.sha256}:{idx}:{printed.model_dump_json()}'.encode()).hexdigest()[:32]}"
 
         box_records = []
         if width and height:
