@@ -109,9 +109,10 @@ describe('dishFromReviewItem', () => {
     expect(vision.source?.priceText).toBe('8.50 / 12.50 CAD');
 
     visionItem.effective.price_text = 'Owner corrected it to 9.50 CAD';
-    expect(dishFromReviewItem(EXTRACTION_ID, visionItem).source?.priceText).toBe(
-      '8.50 / 12.50 CAD',
-    );
+    expect(dishFromReviewItem(EXTRACTION_ID, visionItem).source).toMatchObject({
+      priceText: 'Owner corrected it to 9.50 CAD',
+      priceTextEdited: true,
+    });
 
     visionItem.effective.price_text = null;
     expect(dishFromReviewItem(EXTRACTION_ID, visionItem).source?.priceText).toBeNull();

@@ -700,6 +700,13 @@ describe('live Screen 9 on the authored #172 presentation', () => {
     });
     expect(visionHtml).not.toContain('Printed on the menu');
     expect(visionHtml).toContain('Read by AI from your menu photo: 8.50 / 12.50 CAD');
+    visionItem.effective.price_text = '9.50 CAD';
+    const editedHtml = render({
+      existing: true,
+      value: dishFromReviewItem(EXTRACTION_ID, visionItem),
+    });
+    expect(editedHtml).toContain('Owner-edited price text: 9.50 CAD');
+    expect(editedHtml).not.toContain('Read by AI from your menu photo: 9.50 CAD');
     expect(visionHtml).toContain(
       'Check the name, price, description and ingredients against your menu before approving.',
     );

@@ -52,6 +52,7 @@ export type DishForm = {
     reviewVersion: number;
     // The printed price as read ("8.50 / 12.50 CAD"), shown when no single amount was found.
     priceText: string | null;
+    priceTextEdited?: boolean;
     currencyDefaulted?: boolean;
     // True when a vision model transcribed the menu photo without OCR.
     readByAi?: boolean;
@@ -503,7 +504,11 @@ export function dishFromReviewItem(
       extractionId,
       candidateId: review.candidateId,
       reviewVersion: review.version,
-      priceText: effective.price_text == null ? null : (item.candidate.original.price_text ?? null),
+      priceText: effective.price_text ?? null,
+      ...(effective.price_text != null &&
+        effective.price_text !== item.candidate.original.price_text && {
+          priceTextEdited: true,
+        }),
       ...(!effective.price_currency && { currencyDefaulted: true }),
       ...(item.candidate.original.review_warnings.some(isVisionTranscribedWarning) && {
         readByAi: true,

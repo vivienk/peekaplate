@@ -293,9 +293,11 @@ export function DishEditor({
           <>
             {value.source?.priceText && (
               <p>
-                {value.source.readByAi
-                  ? 'Read by AI from your menu photo: '
-                  : 'Printed on the menu: '}
+                {value.source.priceTextEdited
+                  ? 'Owner-edited price text: '
+                  : value.source.readByAi
+                    ? 'Read by AI from your menu photo: '
+                    : 'Printed on the menu: '}
                 {value.source.priceText}
               </p>
             )}
