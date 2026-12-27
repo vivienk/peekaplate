@@ -3656,6 +3656,26 @@ test('the live owner AI panel anchors its composer, scrolls long responses, and 
   state.releaseAnalysis();
   await expect(body).toHaveAttribute('data-ai-state', 'result');
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
+
+  // Submitting a new question while scrolled up brings the new answer back into view.
+  state.delayAnalysis = false;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(body).toHaveAttribute('data-ai-state', 'result');
+  await expect(
+    latestChatTurn(panel).getByRole('heading', { name: 'Open rate', exact: true }),
+  ).toBeInViewport();
+
+  const requestsBeforeConflict = state.analyses.length;
+  state.analysisStatus = 409;
+  state.delayAnalysis = true;
+  await askReportQuestion(panel, chartQuestion);
+  await expect.poll(() => state.analyses.length).toBe(requestsBeforeConflict + 1);
+  await expect(body).toHaveAttribute('data-ai-state', 'loading');
+  await body.evaluate((el) => el.scrollTo(0, 0));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  state.releaseAnalysis();
+  await expect(input).toHaveValue(chartQuestion);
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
 });
 
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({

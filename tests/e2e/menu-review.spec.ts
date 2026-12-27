@@ -82,6 +82,23 @@ test('the Dish removed notice pauses for keyboard focus and hover before expirin
   await expect(page.getByText('Berry Pancake Stack')).toHaveCount(0);
 });
 
+test('the Dish restored notice fades out after keyboard Undo', async ({ page }) => {
+  await page.clock.install();
+  await page.goto(demo);
+  await page.getByRole('button', { name: 'Remove Berry Pancake Stack' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  const restored = page.getByText('Dish restored.');
+  await expect(restored).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review Berry Pancake Stack' })).toBeFocused();
+
+  await page.clock.runFor(6_000 + 30 + 240);
+  await expect(restored).toHaveCount(0);
+  await expect(page.getByText('Berry Pancake Stack')).toBeVisible();
+});
+
 test('removing the only dishes that need fixes (price, category, serving size) shows Complete verification, and Undo hides it', async ({
   page,
 }) => {

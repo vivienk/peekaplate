@@ -131,6 +131,24 @@ export const NOTICE_VISIBLE_MS = 6000;
 /** Matches --pp-motion-duration-item, the fade in review.css. */
 export const NOTICE_FADE_MS = 240;
 
+/** Only the Dish removed notice has a keyboard-focusable Undo button; restored notices never pause for stale Undo focus. */
+export function shouldPauseNoticeTimer({
+  notice,
+  hovered,
+  keyboardFocused,
+  phase,
+  completing,
+}: {
+  notice: ReviewState['notice'];
+  hovered: boolean;
+  keyboardFocused: boolean;
+  phase: 'shown' | 'leaving' | 'gone';
+  completing: boolean;
+}): boolean {
+  if (!notice || phase !== 'shown' || completing) return true;
+  return hovered || (notice === 'removed' && keyboardFocused);
+}
+
 export function ReviewDishes({
   restaurantName,
   state,
@@ -164,15 +182,26 @@ export function ReviewDishes({
   dismissRef.current = onDismissNotice;
   useEffect(() => {
     setFade(null);
+    setKeyboardFocused(undoRef.current?.matches(':focus-visible') ?? false);
   }, [noticeKey]);
   useEffect(() => {
-    if (!noticeKey || hovered || keyboardFocused || phase !== 'shown' || completing) return;
+    if (
+      !noticeKey ||
+      shouldPauseNoticeTimer({
+        notice: state.notice,
+        hovered,
+        keyboardFocused,
+        phase,
+        completing,
+      })
+    )
+      return;
     const timer = setTimeout(
       () => setFade({ key: noticeKey, phase: 'leaving' }),
       NOTICE_VISIBLE_MS,
     );
     return () => clearTimeout(timer);
-  }, [noticeKey, hovered, keyboardFocused, phase, completing]);
+  }, [noticeKey, state.notice, hovered, keyboardFocused, phase, completing]);
   useEffect(() => {
     if (!noticeKey || phase !== 'leaving') return;
     const timer = setTimeout(
