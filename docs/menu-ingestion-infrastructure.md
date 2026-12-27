@@ -251,8 +251,8 @@ budgets or enable the consumer.
 From the repository root:
 
 ```sh
-uv sync --project processing --extra service --frozen
-uv run --project processing --extra service --frozen python -m unittest discover -s processing/tests
+uv sync --project processing --extra service --extra cutout --frozen
+uv run --project processing --extra service --extra cutout --frozen python -m unittest discover -s processing/tests
 docker build -t peekaplate-extraction:vis01-staging -f processing/Dockerfile processing
 ```
 

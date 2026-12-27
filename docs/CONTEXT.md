@@ -845,7 +845,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "fc08efe96dda46ed1ea14f0dba2d8b9f1241afb384dbd7a40bfa54e95d275ffc"
+      "sourceFingerprint": "b51582f1b261a4372ac2dcf95964fd09c8c8ffc2d6cef1fedfef896993ea4dfe"
     },
     {
       "id": "database",
@@ -1013,7 +1013,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "c3a173c4a412de33e3df7253d207c3b1d456f688c62dca8d81c45759dd45ff9c"
+      "sourceFingerprint": "d409bcef8527ee975ccb313b4f08a1479941489d9f06f8d15d7792543cd6028a"
     },
     {
       "id": "agents",
@@ -1234,7 +1234,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "2e1c309d729ace3c3f1131405248fb6330b6412cf3ff79edfaa7050feffbdf65"
+      "sourceFingerprint": "5683506c2279328d068d45bae43d851c6803c310a37c2a8161f8916377a718c5"
     },
     {
       "id": "assets",
@@ -1269,28 +1269,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     }
   ],
   "handoffs": [
-    {
-      "date": "2026-12-20",
-      "modules": [
-        "ui",
-        "diner",
-        "backend",
-        "processing",
-        "delivery"
-      ],
-      "summary": "Defaulted legacy manifests with omitted motion to 3° in portionRenderer.ts and portionTiltCap (retaining 5° as the explicit upper bound) with diner card, camera, and Screen 9 tests; required warm-container drain/replacement and first-fresh-preview cap verification on both activation and rollback in docs/production-release.md; and added a warm 5° -> 3° ExtractionContainer replacement test.",
-      "files": [
-        "frontend/diner/src/menu/portionRenderer.ts",
-        "frontend/diner/src/menu/portionRenderer.test.ts",
-        "frontend/diner/src/menu/portionAR.test.ts",
-        "packages/ui/src/portion-surface.ts",
-        "packages/ui/src/portion-surface.test.ts",
-        "backend/src/extraction-host.test.ts",
-        "docs/diner-portion-preview.md",
-        "docs/production-release.md"
-      ],
-      "next": "Await Astra 6.3 adversarial review of the local commit on PR #374 before pushing or merging feat/tilt-5-deg."
-    },
     {
       "date": "2026-12-27",
       "modules": [
@@ -1428,6 +1406,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/production-release.md"
       ],
       "next": "Deploy the dual-format range API before the new console. Check the default Today reference and a selected Pacific range."
+    },
+    {
+      "date": "2026-12-15",
+      "modules": [
+        "processing",
+        "delivery"
+      ],
+      "summary": "LT-16: run the full Python suite on Linux or WSL for fcntl with Node.js 24 for preview tests. Both service and cutout extras cover HTTP and OpenCV tests. Past-run records (qa02 EVIDENCE, provider-call-budget) are unchanged.",
+      "files": [
+        "README.md",
+        "processing/README.md",
+        "docs/menu-ingestion-infrastructure.md"
+      ],
+      "next": "The CI uv sync line still omits cutout while its run line adds it; aligning CI is a separate change."
     }
   ]
 }

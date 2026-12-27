@@ -7140,3 +7140,7 @@ The signed sf-day summary covers today but its dish window covers yesterday. A T
 ### 2026-12-27 — Clipped Pacific comparisons (#366)
 
 During fall-back, a 180-date report can span 181 comparison dates. The range schema rejected that response and a one-day chart dropped the second comparison date from its table. Allow the extra Pacific comparison bucket, keep the 180-date selection limit, and render both series on an ordinal axis with explicit gaps when counts differ. Covered by `owner-report-daily.test.ts` and `line-chart.test.tsx`.
+
+### 2026-12-27 — Python suite on native Windows (#369)
+
+Full test discovery imports the model service and its POSIX `fcntl` file locks. Native Windows cannot import six modules even with both frozen extras installed. The five JavaScript preview checks also require Node.js on PATH. Run the documented commands on Linux or WSL, matching the CI platform. The processing README covers both working directories.
