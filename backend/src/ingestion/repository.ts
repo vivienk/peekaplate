@@ -623,7 +623,7 @@ export async function listDishDrafts(
             JOIN app_private.candidate_review_current review
               ON review.tenant_id = job.tenant_id
              AND review.extraction_id = job.active_review_extraction_id
-             AND review.candidate_id = d.candidate_id
+             AND review.candidate_id = COALESCE(d.candidate_id, d.draft_id)
            CROSS JOIN LATERAL jsonb_each(review.corrected_fields) AS field
            WHERE job.tenant_id = d.tenant_id AND job.id = d.job_id
              AND job.result_storage_key IS NOT NULL

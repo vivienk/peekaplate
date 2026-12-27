@@ -1330,6 +1330,34 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     expect(
       jobDrafts.filter((draft) => draft.id !== row.id).map((draft) => draft.review_corrections),
     ).toEqual(jobDrafts.slice(1).map(() => null));
+    const originalDraft = (
+      await admin.query<{ draft_id: string }>(
+        'SELECT draft_id FROM app_private.dish_drafts WHERE id=$1',
+        [row.id],
+      )
+    ).rows[0]!;
+    await admin.query(
+      'UPDATE app_private.dish_drafts SET candidate_id=NULL,draft_id=$2 WHERE id=$1',
+      [row.id, candidateId],
+    );
+    const legacyList = await app.request(
+      `https://test/venues/${venue}/drafts`,
+      {
+        headers: { Authorization: 'Bearer synthetic' },
+      },
+      env,
+    );
+    expect(legacyList.status).toBe(200);
+    const legacy = (await legacyList.json()) as { drafts: typeof listedDrafts };
+    expect(legacy.drafts.find((draft) => draft.id === row.id)?.review_corrections).toEqual({
+      name: 'Owner verified fictional soup',
+      category: 'Soups',
+      price_amount: '9.00',
+    });
+    await admin.query(
+      'UPDATE app_private.dish_drafts SET candidate_id=$2,draft_id=$3 WHERE id=$1',
+      [row.id, candidateId, originalDraft.draft_id],
+    );
     // A completed incomplete-extraction retry replaces the result while the active review still
     // points at the old report. Until Menu reopens a session, Overview shows no old correction.
     const correctedKey = (

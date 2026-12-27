@@ -224,11 +224,7 @@ export function OwnerMenuWorkspace({
   const photoAttempt = useRef<{ file: File; key: string } | null>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
   const [jobs, setJobs] = useState<MenuJob[]>([]);
-  const jobsRef = useRef(jobs);
-  jobsRef.current = jobs;
   const [drafts, setDrafts] = useState<DishDraft[]>([]);
-  const draftsRef = useRef(drafts);
-  draftsRef.current = drafts;
   const [thumbnailReload, setThumbnailReload] = useState(0);
   const [reviews, setReviews] = useState<Record<string, ExtractionReviewSessionResponse>>({});
   const [reviewUnavailable, setReviewUnavailable] = useState(false);
@@ -246,6 +242,11 @@ export function OwnerMenuWorkspace({
   // from the old entry are ignored, so they cannot publish a Menu snapshot over Overview.
   const menuEntry = useRef(0);
   const baseLoaded = useRef(false);
+  const committedDrafts = useRef<{
+    generation: number;
+    drafts: DishDraft[];
+    jobs: MenuJob[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState(
@@ -457,6 +458,8 @@ export function OwnerMenuWorkspace({
         setProfileUnavailable(!metadata);
         setSetup(metadata?.[1] ?? null);
         onSetupChange?.(metadata?.[1] ?? null);
+        // Publish the rows and their identity together for Menu entry effects.
+        committedDrafts.current = { generation, drafts: nextDrafts, jobs: nextJobs };
         setJobs(nextJobs);
         setDrafts(nextDrafts);
         if (initialDetails.current) {
@@ -516,7 +519,8 @@ export function OwnerMenuWorkspace({
       }
       if (!fresh()) return;
       if (!inEntry()) {
-        // The owner left the Menu while sessions opened: keep these drafts, drop the sessions.
+        // A later Menu entry owns the reviews and the pending flag now.
+        if (committed && SESSION_VIEWS.includes(viewRef.current)) return nextDrafts;
         if (!committed) commitBase();
         return commitWithoutSessions();
       }
@@ -559,13 +563,13 @@ export function OwnerMenuWorkspace({
     if (!loaded || reviewsReady || !SESSION_VIEWS.includes(view)) return;
     const active = runtime.current;
     if (!active) return;
-    const generation = readGeneration.current;
+    const snapshot = committedDrafts.current;
+    if (!snapshot || snapshot.generation !== readGeneration.current) return;
+    const { generation, drafts: nextDrafts, jobs: nextJobs } = snapshot;
     const entry = menuEntry.current;
     // A newer load supersedes this (it opens sessions itself on a Menu view); so does leaving Menu.
     const fresh = () =>
       current(active) && generation === readGeneration.current && entry === menuEntry.current;
-    const nextDrafts = draftsRef.current;
-    const nextJobs = jobsRef.current;
     const sessions = reviewJobIds(nextDrafts, nextJobs);
     const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
     const finish = (
@@ -592,18 +596,19 @@ export function OwnerMenuWorkspace({
       venueId,
       sessions.ids,
       (jobId) => command('review-session', jobId),
-      fresh,
+      () => fresh() && sessionsOpening.current === claim,
     )
       .then((opened) => {
-        if (fresh()) finish(opened.reviews, sessions.unavailable || opened.unavailable);
+        if (fresh() && sessionsOpening.current === claim)
+          finish(opened.reviews, sessions.unavailable || opened.unavailable);
       })
       .catch((reason) => {
-        if (current(active)) failure(reason);
+        if (fresh() && sessionsOpening.current === claim) failure(reason);
       })
       .finally(() => {
         if (sessionsOpening.current === claim) sessionsOpening.current = null;
       });
-  }, [loaded, reviewsReady, view, venueId, current, command, failure, onMenuChange]);
+  }, [loaded, reviewsReady, view, drafts, jobs, venueId, current, command, failure, onMenuChange]);
   const wasInMenu = useRef(MENU_VIEWS.includes(view));
   useEffect(() => {
     const inMenu = MENU_VIEWS.includes(view);
