@@ -14,7 +14,7 @@ const result = () => ({
     dish_revision_id: revision,
     width: 80,
     height: 60,
-    motion: { max_yaw_degrees: 3, max_pitch_degrees: 3 },
+    motion: { max_yaw_degrees: 5, max_pitch_degrees: 5 },
     layers: ['background.svg', 'dish.webp'].map((name, depth) => ({
       url: prefix + name,
       depth,
