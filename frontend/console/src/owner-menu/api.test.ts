@@ -562,3 +562,50 @@ it.each([
     );
   },
 );
+
+describe('2.5D progress and persisted failure reasons', () => {
+  it('reads an in-flight run as processing without a review token', async () => {
+    const { api } = client([
+      {
+        status: 200,
+        body: {
+          portionReview: {
+            status: 'processing',
+            dish_id: JOB,
+            draft_revision_id: JOB,
+            reviewToken: null,
+            approved: false,
+          },
+        },
+      },
+    ]);
+    await expect(api.readDraftPortion(VENUE, JOB, JOB)).resolves.toMatchObject({
+      status: 'processing',
+      approved: false,
+      reviewToken: undefined,
+    });
+  });
+  it('carries the allowlisted failure reason of a hard generation failure', async () => {
+    const { api } = client([
+      {
+        status: 503,
+        body: { error: 'portion_processing_unavailable', failureReason: 'angle_budget_exhausted' },
+      },
+      {
+        status: 503,
+        body: { error: 'portion_processing_unavailable', failureReason: 'PRIVATE detail' },
+      },
+      { status: 503, body: { error: 'portion_processing_unavailable' } },
+    ]);
+    await expect(api.generateDraftPortion(VENUE, JOB, JOB)).rejects.toMatchObject({
+      status: 503,
+      failureReason: 'angle_budget_exhausted',
+    });
+    await expect(api.generateDraftPortion(VENUE, JOB, JOB)).rejects.toMatchObject({
+      failureReason: 'processing_failed',
+    });
+    const unknown = await api.generateDraftPortion(VENUE, JOB, JOB).catch((error) => error);
+    expect(unknown).toBeInstanceOf(OwnerMenuApiError);
+    expect(unknown.failureReason).toBeUndefined();
+  });
+});

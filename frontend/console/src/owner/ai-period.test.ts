@@ -173,8 +173,6 @@ describe('reporting period timezone consistency', () => {
       period,
       text: 'How many dish openings today?',
       now,
-      canSelectDates: false,
-      currentReport: prodReport,
       readReport: async (range, lifetime) => {
         prodReads.push({ range, lifetime });
         return { kind: 'ready', report: prodReport, reference: 'prod-ref' };
@@ -225,8 +223,6 @@ describe('reporting period timezone consistency', () => {
       period,
       text: 'How many dish openings today?',
       now,
-      canSelectDates: true,
-      currentReport: OwnerDishReportSchema.parse(UNEEZA_REPORT),
       readReport: async (range, lifetime) => {
         stagingReads.push({ range, lifetime });
         return {
@@ -237,7 +233,10 @@ describe('reporting period timezone consistency', () => {
         };
       },
     });
-    expect(stagingReads).toEqual([{ range: pacificTodayRange, lifetime: false }]);
+    expect(stagingReads).toEqual([
+      { range: undefined, lifetime: false },
+      { range: pacificTodayRange, lifetime: false },
+    ]);
     expect(stagingResult).toMatchObject({ kind: 'ready', reference: 'staging-today-ref' });
     expect(matchesQuestionRange(syntheticTodayReport, pacificTodayRange, now)).toBe(true);
     expect(reportPeriod(sfTodayWindow, true, true)).toBe(reportPeriod(sfTodayWindow, true, false));
@@ -248,8 +247,6 @@ describe('reporting period timezone consistency', () => {
       period,
       text: 'How many dish openings today?',
       now,
-      canSelectDates: false,
-      currentReport: null,
       readReport: async (range, lifetime) => {
         coldReads.push({ range, lifetime });
         if (!range) {
@@ -279,8 +276,6 @@ describe('reporting period timezone consistency', () => {
       period,
       text: 'How many dish openings today?',
       now,
-      canSelectDates: false,
-      currentReport: OwnerDishReportSchema.parse(UNEEZA_REPORT),
       readReport: async () => ({
         kind: 'ready',
         report: OwnerDishReportSchema.parse(UNEEZA_REPORT),

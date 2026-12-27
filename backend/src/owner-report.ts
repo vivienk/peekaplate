@@ -24,7 +24,6 @@ import type { PreparedStorage } from './owner-prepare';
 import {
   latestOwnerReportBatchEnd,
   OWNER_BATCH_MS,
-  OWNER_BATCH_SETTLE_MS,
   readBatchedOwnerReport,
   readDailyOwnerReport,
 } from './owner-report-batches';
@@ -38,10 +37,8 @@ import {
   PRODUCTION_REPORT_FILTER,
   REPORT_PUBLICATION_FILTER,
   REPORT_PUBLICATIONS,
-  TODAY_REPORT_EVIDENCE,
 } from './owner-report-evidence';
 import { evaluateBatchFreshness } from './owner-report-freshness';
-import type { LivePostHogOwnerEvent } from './owner-report-posthog';
 import { readReportPublications } from './owner-report-publications';
 import { readOwnerReportSummary } from './owner-report-summary';
 
@@ -54,7 +51,6 @@ type ReportOptions = {
   includeDisplayActions?: boolean;
   syntheticSeal?: string;
   validationNow?: Date;
-  readTodayEvents?: (venueId: string, start: Date, end: Date) => Promise<LivePostHogOwnerEvent[]>;
   productionPublications?: { storage: PreparedStorage; origin: string };
   productionDay?: boolean;
   productionToday?: boolean;
@@ -121,27 +117,13 @@ export async function readOwnerReport(
           options.trafficClass,
         )
       : options.dateRange;
-    if (
-      dateRange &&
-      source === 'production' &&
-      (!options.readTodayEvents || !options.productionPublications)
-    )
+    if (dateRange && source === 'production' && !options.productionPublications)
       throw new AuthUnavailableError();
     // Resolve the first production observation only after the same publication and
-    // same-day corroboration checks used by the totals. A replay keeps its signed start.
+    // production provenance checks used by the totals. A replay keeps its signed start.
     const lifetimeEvidence =
       source === 'production' && dateRange?.lifetime
-        ? await readReportEvidence(
-            client,
-            venueId,
-            dateRange.start,
-            dateRange.end,
-            false,
-            options,
-            dateRange.start,
-            dateRange.asOf,
-            true,
-          )
+        ? await readReportEvidence(client, venueId, dateRange.end, options, dateRange.start, true)
         : undefined;
     if (dateRange && lifetimeEvidence && !options.lifetime?.start_time) {
       dateRange = {
@@ -171,7 +153,7 @@ export async function readOwnerReport(
           undefined,
           source === 'production' ? (legacyCutover ?? dateRange.end) : undefined,
         )
-      : source === 'production' && options.readTodayEvents && options.productionPublications
+      : source === 'production' && options.productionPublications
         ? options.productionDay || options.productionToday
           ? await readDailyOwnerReport(
               venueId,
@@ -265,33 +247,20 @@ async function retainedReportRange(
 async function readReportEvidence(
   client: Client,
   venueId: string,
-  start: Date,
   end: Date,
-  batch: boolean,
   options: ReportOptions,
-  publicationStart = start,
-  asOf?: Date,
+  publicationStart: Date,
   lifetime = false,
 ): Promise<OwnerReportLiveEvidence> {
-  if (!options.productionPublications || !options.readTodayEvents) throw new AuthUnavailableError();
+  if (!options.productionPublications) throw new AuthUnavailableError();
   const { storage, origin } = options.productionPublications;
-  // Ranges use their request anchor. Scheduled releases use their earliest release time.
-  const today = new Date(asOf?.getTime() ?? end.getTime() + (batch ? OWNER_BATCH_SETTLE_MS : 0));
-  today.setUTCHours(0, 0, 0, 0);
-  const starts = new Date(Math.max(today.getTime(), start.getTime()));
-  const evidence = {
-    start: today,
-    events: end > starts ? await options.readTodayEvents(venueId, starts, end) : [],
-  };
   return {
-    ...evidence,
     publications: await readReportPublications(
       client,
       storage,
       origin,
       venueId,
       end,
-      evidence,
       publicationStart,
       lifetime,
     ),
@@ -306,7 +275,7 @@ async function firstEligibleProductionDay(
   evidence: OwnerReportLiveEvidence,
 ) {
   const first = await client.query<{ occurred_at: Date }>(
-    `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}
+    `WITH ${REPORT_PUBLICATIONS}
      SELECT obs.occurred_at FROM app_private.owner_observation_v1 obs
      WHERE obs.tenant_id=$1 AND obs.occurred_at >= $2 AND obs.occurred_at < $3
        ${PRODUCTION_REPORT_FILTER} ${REPORT_PUBLICATION_FILTER}
@@ -331,7 +300,7 @@ async function advanceDailyReport(
 ) {
   const midnight = midnightReport.summary;
   if (!midnight) throw new AuthUnavailableError();
-  const evidence = await readReportEvidence(client, venueId, start, end, true, options);
+  const evidence = await readReportEvidence(client, venueId, end, options, start);
   const summary = await readOwnerReportSummary(
     client,
     venueId,
@@ -385,16 +354,13 @@ async function measureReport(
       : windowStart);
   const liveEvidence =
     options.lifetimeEvidence ??
-    (source === 'production' && options.readTodayEvents
+    (source === 'production' && options.productionPublications
       ? await readReportEvidence(
           client,
           venueId,
-          dateRange ? baselineStart : productionToday ? windowStart : dishStart,
           now,
-          isBatch,
           options,
           productionToday ? windowStart : baselineStart,
-          dateRange?.asOf,
           lifetime,
         )
       : undefined);
@@ -792,10 +758,10 @@ const TEST_OWNER_REPORT_QUERY = OWNER_REPORT_QUERY.replace(
   'FROM app_private.owner_observation_v1 obs',
   'FROM app_private.owner_test_observation_v1 obs',
 );
-// The capture provider supplies inclusion IDs. Canonical facts retain authority over scope and values.
+// Canonical PostgreSQL facts and verified published menus are authoritative for production reports.
 const PRODUCTION_OWNER_REPORT_QUERY = OWNER_REPORT_QUERY.replace(
   'WITH filtered_observations AS',
-  `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, filtered_observations AS`,
+  `WITH ${REPORT_PUBLICATIONS}, filtered_observations AS`,
 ).replace(
   'AND obs.dish_id IS NOT NULL',
   `AND obs.dish_id IS NOT NULL AND dish.dish_id IS NOT NULL

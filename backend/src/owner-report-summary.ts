@@ -14,7 +14,6 @@ import {
   PRODUCTION_REPORT_FILTER,
   REPORT_PUBLICATION_FILTER,
   REPORT_PUBLICATIONS,
-  TODAY_REPORT_EVIDENCE,
 } from './owner-report-evidence';
 
 const baselineStartExpression = '$2::timestamptz - ($3::timestamptz-$2::timestamptz)';
@@ -79,7 +78,7 @@ SELECT p.period,
 FROM periods p`;
 
 const productionQuery = query
-  .replace('WITH periods AS', `WITH ${TODAY_REPORT_EVIDENCE}, ${REPORT_PUBLICATIONS}, periods AS`)
+  .replace('WITH periods AS', `WITH ${REPORT_PUBLICATIONS}, periods AS`)
   .replace(
     'AND obs.occurred_at>=p.starts AND obs.occurred_at<p.ends',
     `AND obs.occurred_at>=p.starts AND obs.occurred_at<p.ends
@@ -205,23 +204,25 @@ export async function readOwnerReportSummary(
     now,
     ...(liveEvidence ? liveEvidenceParameters(liveEvidence) : []),
   ];
-  const explicitBaseline =
-    dayBaselineStart && !settledBaseline ? dayBaselineStart : rangeBaselineStart;
+  const explicitBaseline = lifetime
+    ? undefined
+    : dateRange
+      ? rangeBaselineStart
+      : settledBaseline
+        ? undefined
+        : dayBaselineStart;
   const baselineParam = explicitBaseline
     ? `$${parameters.push(explicitBaseline)}::timestamptz`
     : undefined;
   const result = await client.query(
     lifetime
       ? scopedQuery.replace(baselineInterval, '').replace(dailyBuckets, '').replace(dailyColumn, '')
-      : settledBaseline
-        ? productionQuery.replace(baselineInterval, '')
-        : baselineParam
-          ? (dayBaselineStart ? productionQuery : scopedQuery).replace(
-              baselineStartExpression,
-              baselineParam,
-            )
-          : dateRange
-            ? scopedQuery.replace(baselineStartExpression, utcBaselineStartExpression)
+      : dateRange
+        ? scopedQuery.replace(baselineStartExpression, baselineParam ?? utcBaselineStartExpression)
+        : settledBaseline
+          ? productionQuery.replace(baselineInterval, '')
+          : baselineParam
+            ? productionQuery.replace(baselineStartExpression, baselineParam)
             : scopedQuery,
     parameters,
   );

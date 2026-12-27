@@ -55,7 +55,11 @@ import { Btn } from '../owner-dashboard/controls';
 import { type DateRange, toReportRange, type UtcWindow } from '../owner-dashboard/date-range';
 import { DateRangeFilter } from '../owner-dashboard/date-range-filter';
 import { Actions, type LiveMenuRow, Overview, type Page, Report } from '../owner-dashboard/pages';
-import { fetchOwnerReport, type ReportState } from '../owner-dashboard/report-api';
+import {
+  fetchOwnerReport,
+  fetchOwnerReportCsv,
+  type ReportState,
+} from '../owner-dashboard/report-api';
 import {
   formatOwnerReportTime,
   OWNER_REPORT_STATE_TEXT,
@@ -276,6 +280,7 @@ export function OwnerWorkspace({
     retry,
     reload,
     refreshing,
+    refreshFailed,
   } = useOwnerReport(
     apiBase &&
       selected?.permission === 'owner' &&
@@ -637,6 +642,11 @@ export function OwnerWorkspace({
         renderShell(
           <LiveDashboardReport
             key={scope}
+            apiBase={apiBase}
+            venueId={selected.venueId}
+            getAccessToken={getAccessToken}
+            onAccessFailure={accessFailure}
+            refreshFailed={refreshFailed}
             page={activePage}
             restaurantName={workspaceSetup.restaurantName}
             menu={menu?.dishes ?? []}
@@ -833,6 +843,11 @@ function CreateTestRestaurant({
 
 const noop = () => {};
 function LiveDashboardReport({
+  apiBase,
+  venueId,
+  getAccessToken,
+  onAccessFailure,
+  refreshFailed,
   page,
   restaurantName,
   menu,
@@ -847,6 +862,11 @@ function LiveDashboardReport({
   onDateRangeReset,
   go,
 }: {
+  apiBase: string;
+  venueId: string;
+  getAccessToken: () => Promise<string | null>;
+  onAccessFailure: (kind: 'signed_out' | 'denied') => void;
+  refreshFailed: boolean;
   page: 'overview' | 'report' | 'performance';
   restaurantName: string;
   menu: LiveMenuRow[];
@@ -861,6 +881,38 @@ function LiveDashboardReport({
   onDateRangeReset: () => void;
   go: (page: Page) => void;
 }) {
+  // Dish Performance CSV: the existing owner export, downloaded with the owner's token.
+  const [csvStatus, setCsvStatus] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const exporting = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setCsvStatus('idle');
+    return () => exporting.current?.abort();
+  }, [range, venueId]);
+  const downloadCsv = async () => {
+    const controller = new AbortController();
+    exporting.current = controller;
+    setCsvStatus('busy');
+    const result = await fetchOwnerReportCsv({
+      apiBase,
+      venueId,
+      range: range ? toReportRange(range) : undefined,
+      signal: controller.signal,
+      accessToken: await getAccessToken().catch(() => null),
+    });
+    if (controller.signal.aborted) return;
+    if (result.kind !== 'ready') {
+      setCsvStatus('failed');
+      if (result.kind === 'signed_out' || result.kind === 'denied') onAccessFailure(result.kind);
+      return;
+    }
+    const url = URL.createObjectURL(result.csv);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = result.filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    setCsvStatus('idle');
+  };
   const report = state.kind === 'ready' ? state.report : null;
   const dateFilter =
     page !== 'overview' && rangeMaxDays !== undefined ? (
@@ -880,9 +932,33 @@ function LiveDashboardReport({
         <Btn type="button" size="md" onClick={retry} disabled={refreshing}>
           Refresh report
         </Btn>
+        {page === 'performance' && state.kind === 'ready' && (
+          <Btn
+            kind="outlined"
+            type="button"
+            size="md"
+            onClick={() => void downloadCsv()}
+            disabled={csvStatus === 'busy'}
+          >
+            Download CSV
+          </Btn>
+        )}
         <span className="muted" aria-live="polite">
-          {refreshing ? 'Refreshing report…' : ''}
+          {refreshing
+            ? 'Refreshing report…'
+            : refreshFailed
+              ? 'Couldn’t refresh. Showing the last report.'
+              : ''}
         </span>
+        {page === 'performance' && (
+          <span className="muted" aria-live="polite">
+            {csvStatus === 'busy'
+              ? 'Preparing CSV…'
+              : csvStatus === 'failed'
+                ? 'Couldn’t download the CSV. Try again.'
+                : ''}
+          </span>
+        )}
       </div>
     ) : null;
   const reportContent = (
@@ -1625,20 +1701,28 @@ export function matchesQuestionRange(
   );
 }
 
+const ownerTodayDate = new Intl.DateTimeFormat('en-CA', { timeZone: OWNER_REPORT_TIME_ZONE });
+
+export function matchesOwnerTodaySnapshot(report: OwnerDishReport, now: Date): boolean {
+  const window = report.summary?.periods.current;
+  if (!window || !isOwnerProductionCalendarVersion(report.report_metadata.calculation_version))
+    return false;
+  const start = new Date(window.start_time);
+  return (
+    Number.isFinite(start.getTime()) && ownerTodayDate.format(start) === ownerTodayDate.format(now)
+  );
+}
+
 export async function fetchQuestionReportForPeriod({
   period,
   text,
   now,
-  canSelectDates,
-  currentReport,
   readReport,
   isAborted,
 }: {
   period: Exclude<ReturnType<typeof resolveOwnerQuestionPeriod>, { kind: 'invalid' }>;
   text: string;
   now: Date;
-  canSelectDates: boolean;
-  currentReport: OwnerDishReport | null;
   readReport: (
     requestedRange: OwnerReportRangeRequest | undefined,
     lifetime: boolean,
@@ -1655,19 +1739,14 @@ export async function fetchQuestionReportForPeriod({
       text,
     );
   const todayRange = period?.kind === 'today' ? ownerPacificTodayRange(now) : undefined;
-  const preferRangeForToday =
-    period?.kind === 'today' &&
-    canSelectDates &&
-    currentReport?.report_metadata.calculation_version !== OWNER_PRODUCTION_TODAY_VERSION;
-  const initialRange =
-    period?.kind === 'range' ? period.range : preferRangeForToday ? todayRange : undefined;
+  const initialRange = period?.kind === 'range' ? period.range : undefined;
   let read = await readReport(initialRange, lifetime);
   if (isAborted?.()) throw new DOMException('Aborted', 'AbortError');
   if (
     period?.kind === 'today' &&
     !initialRange &&
     read.kind === 'ready' &&
-    read.report.report_metadata.calculation_version !== OWNER_PRODUCTION_TODAY_VERSION &&
+    !read.report.report_metadata.calculation_version.startsWith('production.') &&
     read.rangeMaxDays !== undefined &&
     todayRange
   ) {
@@ -1682,7 +1761,7 @@ export async function fetchQuestionReportForPeriod({
   }
   const validToday =
     period?.kind === 'today' &&
-    (read.report.report_metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION ||
+    (matchesOwnerTodaySnapshot(read.report, now) ||
       (todayRange !== undefined && matchesQuestionRange(read.report, todayRange, now)));
   if (
     period?.kind === 'today'
@@ -1859,7 +1938,14 @@ function useOwnerReportQuestion({
       let selectedReport = report;
       let selectedReference = reportReference;
       let selectedSuggestion = reviewSuggestion;
-      if (independent) {
+      const reuseToday =
+        period?.kind === 'today' &&
+        report &&
+        reportReference &&
+        !referenceExpired &&
+        matchesOwnerTodaySnapshot(report, now);
+      if (reuseToday) prompt = period.question;
+      else if (independent) {
         const base = readWorkspaceApiBase(apiBase);
         if (!base) throw new Error('Invalid owner report origin');
         const accessToken = await getAccessToken();
@@ -1868,8 +1954,6 @@ function useOwnerReportQuestion({
           period,
           text,
           now,
-          canSelectDates,
-          currentReport: report,
           isAborted: () => controller.signal.aborted,
           readReport: (requestedRange, lifetime) =>
             fetchOwnerReport({

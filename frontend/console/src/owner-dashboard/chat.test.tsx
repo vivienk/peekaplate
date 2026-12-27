@@ -41,7 +41,8 @@ describe('AI chat scroll and suggestion state helpers', () => {
     // Edited text no longer matches the selected suggestion.
     expect(matchSubmittedSuggestion('Custom question', selected, QUICK, QUESTIONS)).toBeNull();
     // Exact match against an available suggestion key still resolves cleanly.
-    expect(matchSubmittedSuggestion(QUESTIONS.orders!, null, QUICK, QUESTIONS)).toBe('orders');
+    expect(matchSubmittedSuggestion(QUESTIONS.interact!, null, QUICK, QUESTIONS)).toBe('interact');
+    expect(matchSubmittedSuggestion(QUESTIONS.orders!, null, QUICK, QUESTIONS)).toBeNull();
     // Empty input never matches.
     expect(matchSubmittedSuggestion('', selected, QUICK, QUESTIONS)).toBeNull();
   });
@@ -78,7 +79,8 @@ describe('ChatBox rendering and visibility invariants', () => {
       <ChatBox chat={baseChat({ submittedSuggestions: submitted })} panel />,
     );
     expect(html).not.toContain(QUESTIONS.top!);
-    expect(html).toContain(QUESTIONS.orders!);
+    expect(html).toContain(QUESTIONS.interact!);
+    expect(html).not.toContain(QUESTIONS.orders!);
   });
 
   it('hides the suggested questions header when all suggestions have been submitted', () => {

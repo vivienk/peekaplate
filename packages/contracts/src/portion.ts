@@ -10,6 +10,15 @@ export const PortionFailureReasonSchema = z.enum([
   'depth_estimation_unavailable',
   'delivery_budget_exceeded',
   'processing_failed',
+  // Angle gateway answers that owners must see distinctly.
+  'angle_budget_exhausted',
+  'angle_retry_limit',
+  'angle_attempt_unavailable',
+  // API-side hard failures, persisted so a reopened editor still shows them.
+  'processor_busy',
+  'processing_timeout',
+  'processing_interrupted',
+  'service_unavailable',
 ]);
 export type PortionFailureReason = z.infer<typeof PortionFailureReasonSchema>;
 export function parsePortionFailureReason(value: unknown): PortionFailureReason {

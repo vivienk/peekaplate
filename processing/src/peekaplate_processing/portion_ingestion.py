@@ -51,6 +51,7 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
         raise ExtractionError('Photo source hash conflict.')
     composition = None
     normalization_failed = False
+    normalization_reason = 'angle_normalization_unavailable'
     if normalize_angle:
         try:
             if use_original_angle and reference_path:
@@ -82,8 +83,10 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
             data = reference
             # Original-photo calibration cannot measure a new estimated perspective.
             plate_calibration = None
-        except ExtractionError:
+        except ExtractionError as error:
             normalization_failed = True
+            # Allowlisted by AngleUnavailable (daily limit, locked attempt); never provider text.
+            normalization_reason = getattr(error, 'reason', normalization_reason)
     mask_bytes = read_source(Path(mask_path)) if mask_path else None
     image_format, has_alpha, image = open_layer_image(data)
     from peekaplate_processing.plate_calibration import validate_plate
@@ -110,10 +113,13 @@ def ingest_dish_photo(*, input_path, dish_id, revision_id, output_root,
                 'budget_bytes': budget_bytes, 'capture_evidence': capture_evidence,
                 'composition': composition, 'normalization_failed': normalization_failed,
                 'serving_width_mm': serving_width_mm, 'plate_calibration': plate, 'segmentation': automatic, 'segmentation_failed': segmentation_failed}
+    if normalization_failed and normalization_reason != 'angle_normalization_unavailable':
+        # Distinct reasons need distinct immutable artifacts; existing identities are unchanged.
+        identity['normalization_reason'] = normalization_reason
     asset_id = 'portion_' + digest(json.dumps(identity, sort_keys=True).encode())[:32]
     prefix = f'https://portion-ingestion.invalid/{asset_id}/'
     files = {'photo.' + {'PNG': 'png', 'WEBP': 'webp', 'JPEG': 'jpg'}[source_format]: source_data}
-    reason, portion = ('angle_normalization_unavailable' if normalization_failed else
+    reason, portion = (normalization_reason if normalization_failed else
                        'automatic_cutout_unavailable' if segmentation_failed else None), None
     try:
         rgba = image.convert('RGBA')
