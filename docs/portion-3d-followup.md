@@ -3,7 +3,7 @@
 ## Why
 
 Production currently uses `rembg/u2netp` to generate foreground cutouts plus
-a background layer, and `portionRenderer.ts` applies bounded CSS tilt (±3°).
+a background layer, and `portionRenderer.ts` applies bounded CSS tilt (±5°).
 This is not novel-view reconstruction. PR #274 optimized this segmentation,
 not geometry generation. The local Tripo model viewer and camera portal are
 excluded from production builds.

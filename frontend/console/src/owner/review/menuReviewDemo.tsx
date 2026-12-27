@@ -48,7 +48,7 @@ const SAVED_AND_EXITED: OwnerSetup = {
 
 // S12 right after verification: step 2 done, step 3 "Review and publish" next. Synthetic; nothing is
 // published and no link exists.
-const AFTER_VERIFICATION: OwnerSetup = { ...SAVED_AND_EXITED, menuAdded: true };
+const AFTER_VERIFICATION: OwnerSetup = { ...SAVED_AND_EXITED, menuAdded: true, menuVerified: true };
 
 // Illustrative allergens for the sample dishes, so most rows show them as recorded (as in Figma).
 const ALLERGENS: Record<string, string[]> = {

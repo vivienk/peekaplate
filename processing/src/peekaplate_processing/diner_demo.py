@@ -50,7 +50,7 @@ def prepare_diner_demo(*, t0_manifest_path, mask_path, output_dir, capture_evide
                               'dish_id': review['dish']['dish_id'],
                               'dish_revision_id': review['dish']['revision_id'],
                               'width': width, 'height': height,
-                              'motion': {'max_yaw_degrees': 3, 'max_pitch_degrees': 3},
+                              'motion': {'max_yaw_degrees': 5, 'max_pitch_degrees': 5},
                               'layers': layers}}
         files['demo.json'] = (json.dumps(record, indent=2) + '\n').encode()
         output_dir.parent.mkdir(parents=True, exist_ok=True)

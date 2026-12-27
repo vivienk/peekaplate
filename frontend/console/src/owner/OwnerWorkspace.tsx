@@ -213,6 +213,7 @@ export function OwnerWorkspace({
           restaurantName: selected?.name ?? '',
           detailsStatus: 'unknown' as const,
           menuAdded: null,
+          menuVerified: null,
           published: null,
         };
   const menu =
@@ -228,14 +229,23 @@ export function OwnerWorkspace({
   const checkingPage = selected?.permission === 'owner' && !menuRead && !pages.has(page);
   const workspaceReady = state.kind === 'ready' && !checkingPage;
   const readyPage = workspaceReady ? (selected ? activePage : 'setup') : null;
+  const workspaceError = state.kind !== 'ready' && state.kind !== 'loading';
   useEffect(() => {
     if (production && workspaceReady)
       setPage(selected && page === activePage ? page : 'setup', 'replace');
   }, [activePage, page, production, selected, setPage, workspaceReady]);
   useEffect(() => {
-    if (!production || !readyPage) return;
+    if (!production) return;
     const previousTitle = document.title;
-    document.title = `PeekaPlate · ${OWNER_PAGE_LABELS[readyPage]}`;
+    document.title = readyPage
+      ? `PeekaPlate · ${OWNER_PAGE_LABELS[readyPage]}`
+      : workspaceError
+        ? 'PeekaPlate · Restaurant workspace unavailable'
+        : 'PeekaPlate · Loading';
+    if (!readyPage)
+      return () => {
+        document.title = previousTitle;
+      };
     const frame = window.requestAnimationFrame(() => {
       const main = document.getElementById('owner-content');
       if (!main) return;
@@ -247,7 +257,7 @@ export function OwnerWorkspace({
       window.cancelAnimationFrame(frame);
       document.title = previousTitle;
     };
-  }, [production, readyPage]);
+  }, [production, readyPage, workspaceError]);
   useEffect(() => {
     if (!production || selected || state.kind !== 'ready' || !dirty) return;
     function onUnload(event: BeforeUnloadEvent) {
