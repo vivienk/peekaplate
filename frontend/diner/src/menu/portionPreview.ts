@@ -432,6 +432,7 @@ export function bindPortionPreview(
           entry,
           {
             layers: () => renderer?.layers() ?? [],
+            ...(renderManifest?.motion ? { motion: renderManifest.motion } : {}),
             onUnavailable: () => {
               if (!renderer) fallback();
               else

@@ -134,6 +134,7 @@ export function OwnerJourneyDemo() {
         ? ('submitted' as const)
         : ('missing' as const),
     menuAdded: visibleItems.length > 0,
+    menuVerified,
     published,
   };
   const onboarding = (body: React.ReactNode, bare = false) => (

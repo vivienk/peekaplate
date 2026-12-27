@@ -34,6 +34,10 @@ export type MenuProcessingProps = {
   failureReason?: string | undefined;
   // The files or link the extraction used (Extraction failed).
   sources?: readonly MenuSourceItem[] | undefined;
+  // A cancel request is in flight: the screen says so and Cancel ignores repeat clicks (#378).
+  cancelling?: boolean | undefined;
+  // Another request is still finishing, so Cancel cannot start yet.
+  cancelDisabled?: boolean | undefined;
   // Back to S12 Dashboard.
   onCancel: () => void;
   // Back to S06 Choose how to add your menu.
@@ -58,6 +62,8 @@ export function MenuProcessing({
   step = 'Identifying menu sections...',
   failureReason = 'Unable to read file content',
   sources = [],
+  cancelling = false,
+  cancelDisabled = false,
   onCancel,
   onTryAnother,
   secondaryAction,
@@ -97,7 +103,7 @@ export function MenuProcessing({
                 </h1>
                 <div className="pp-onboard-process__lead">
                   <p className="pp-onboard-process__step" role="status">
-                    {step}
+                    {cancelling ? 'Cancelling processing…' : step}
                   </p>
                   <p className="pp-onboard-process__text">
                     We’re extracting dishes from your menu. You can review and edit the results when
@@ -190,8 +196,14 @@ export function MenuProcessing({
         )}
       </div>
       <div className="pp-onboard__actions">
-        <ActionButton variant="outlined" onClick={onCancel}>
-          Cancel
+        <ActionButton
+          variant="outlined"
+          blocked={cancelling || cancelDisabled}
+          onClick={() => {
+            if (!cancelling && !cancelDisabled) onCancel();
+          }}
+        >
+          {cancelling ? 'Cancelling…' : 'Cancel'}
         </ActionButton>
         {secondaryAction}
         {state !== 'processing' && (

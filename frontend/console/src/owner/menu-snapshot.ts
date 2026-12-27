@@ -29,7 +29,13 @@ export function menuSnapshot(
       const item = session?.items.find(
         (entry) => entry.candidate.candidate_id === draft.candidate_id,
       );
-      const dish = draftToReviewDish(draft, session?.extractionResult.extraction_id, item);
+      // Without an open session (Overview, Setup), the saved corrections sent with the draft
+      // give the same name, category and price that Menu resolves from the session.
+      const dish = draftToReviewDish(
+        item ? draft : { ...draft, ...draft.review_corrections },
+        session?.extractionResult.extraction_id,
+        item,
+      );
       let priceLabel = 'Price not set';
       if (
         dish.priceAmount != null &&

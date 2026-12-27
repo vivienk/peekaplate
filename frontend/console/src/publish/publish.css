@@ -289,6 +289,13 @@
   .pp-menu-preview {
     padding-inline: var(--pp-space-16);
   }
+  /* Phones: the 80 × 48 desktop padding leaves a 262px text column, so the dialog uses a smaller one. */
+  .pp-menu-preview__dialog {
+    padding: var(--pp-space-48) var(--pp-space-24);
+  }
+  .pp-menu-preview__dialog-icon {
+    margin-block-end: var(--pp-space-32);
+  }
   .pp-menu-preview__url-row,
   .pp-menu-preview__qr-row {
     flex-wrap: wrap;
