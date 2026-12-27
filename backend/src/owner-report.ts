@@ -113,7 +113,7 @@ export async function readOwnerReport(
     // production provenance checks used by the totals. A replay keeps its signed start.
     const lifetimeEvidence =
       source === 'production' && dateRange?.lifetime
-        ? await readReportEvidence(client, venueId, dateRange.end, options, dateRange.start, true)
+        ? await readReportEvidence(client, venueId, dateRange.end, options, dateRange.start)
         : undefined;
     if (dateRange && lifetimeEvidence && !options.lifetime?.start_time) {
       dateRange = {
@@ -240,7 +240,6 @@ async function readReportEvidence(
   end: Date,
   options: ReportOptions,
   publicationStart: Date,
-  lifetime = false,
 ): Promise<OwnerReportLiveEvidence> {
   if (!options.productionPublications) throw new AuthUnavailableError();
   const { storage, origin } = options.productionPublications;
@@ -252,7 +251,6 @@ async function readReportEvidence(
       venueId,
       end,
       publicationStart,
-      lifetime,
     ),
   };
 }
@@ -343,7 +341,6 @@ async function measureReport(
           now,
           options,
           productionToday ? windowStart : baselineStart,
-          lifetime,
         )
       : undefined);
   const query = liveEvidence

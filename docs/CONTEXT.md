@@ -844,7 +844,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "b29f7e01e321f995723fd304b5ca9d81434b38aba1f1c86fd4a520cb29eeff13"
+      "sourceFingerprint": "250e9c3c222e83756558a97ae82d448cad6670b9af0f82eaaf2816158669dff2"
     },
     {
       "id": "database",
@@ -1012,7 +1012,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "03b3b61306cc195539d5d2aecc68aca7290d17f4712bf31f793dbc5f3517e289"
+      "sourceFingerprint": "1fef93a79d99ee2bb55c256aa7334c91512d81b4528a21c815dda1ce94c9660c"
     },
     {
       "id": "agents",
@@ -1269,22 +1269,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-17",
-      "modules": [
-        "backend",
-        "console"
-      ],
-      "summary": "LT-12 (#351): Portion approval route maps stale_portion_review, surface_review_required, and portion_not_ready to 409, maps both initial R2 preview-key lookup and approval storage failures to 503 portion_processing_unavailable, and preserves auth/scope/input errors. Live workspace test verifies 409 surface_review_required renders in the 2.5D card without triggering the save-conflict banner.",
-      "files": [
-        "backend/src/owner-menu-routes.ts",
-        "backend/src/owner-portion-preview.test.ts",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner/approve-portion-error.test.tsx",
-        "tests/e2e/owner-workspace.spec.ts"
-      ],
-      "next": "Re-review and merge LT-12 (#351) after CI passes."
-    },
-    {
       "date": "2026-12-16",
       "modules": [
         "backend"
@@ -1431,6 +1415,19 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "processing/tests/fixtures/all-caps-text.json"
       ],
       "next": "Applies to new imports only after the extraction container and API are deployed; existing drafts keep their stored capitals unless the owner edits them."
+    },
+    {
+      "date": "2026-12-14",
+      "modules": [
+        "backend"
+      ],
+      "summary": "LT-14: dated and live owner reports no longer return 503 when more than 16 publications had traffic. Every publication is still verified against its hash-checked bundle, four reads at a time, as lifetime reports already did.",
+      "files": [
+        "backend/src/owner-report-publications.ts",
+        "backend/src/owner-report.ts",
+        "backend/src/owner-production-report.integration.ts"
+      ],
+      "next": "Confirm the bundle-read count for the largest production venue stays well inside the Worker subrequest limit."
     }
   ]
 }
