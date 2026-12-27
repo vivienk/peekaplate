@@ -213,6 +213,7 @@ export function OwnerWorkspace({
           restaurantName: selected?.name ?? '',
           detailsStatus: 'unknown' as const,
           menuAdded: null,
+          menuVerified: null,
           published: null,
         };
   const menu =
@@ -228,14 +229,23 @@ export function OwnerWorkspace({
   const checkingPage = selected?.permission === 'owner' && !menuRead && !pages.has(page);
   const workspaceReady = state.kind === 'ready' && !checkingPage;
   const readyPage = workspaceReady ? (selected ? activePage : 'setup') : null;
+  const workspaceError = state.kind !== 'ready' && state.kind !== 'loading';
   useEffect(() => {
     if (production && workspaceReady)
       setPage(selected && page === activePage ? page : 'setup', 'replace');
   }, [activePage, page, production, selected, setPage, workspaceReady]);
   useEffect(() => {
-    if (!production || !readyPage) return;
+    if (!production) return;
     const previousTitle = document.title;
-    document.title = `PeekaPlate · ${OWNER_PAGE_LABELS[readyPage]}`;
+    document.title = readyPage
+      ? `PeekaPlate · ${OWNER_PAGE_LABELS[readyPage]}`
+      : workspaceError
+        ? 'PeekaPlate · Restaurant workspace unavailable'
+        : 'PeekaPlate · Loading';
+    if (!readyPage)
+      return () => {
+        document.title = previousTitle;
+      };
     const frame = window.requestAnimationFrame(() => {
       const main = document.getElementById('owner-content');
       if (!main) return;
@@ -247,7 +257,7 @@ export function OwnerWorkspace({
       window.cancelAnimationFrame(frame);
       document.title = previousTitle;
     };
-  }, [production, readyPage]);
+  }, [production, readyPage, workspaceError]);
   useEffect(() => {
     if (!production || selected || state.kind !== 'ready' || !dirty) return;
     function onUnload(event: BeforeUnloadEvent) {
@@ -2189,6 +2199,28 @@ function reportFollowUps(result: OwnerReportQuestionResult, report: OwnerDishRep
   ];
 }
 
+export function nextConversationScrollTop({
+  isNewTurn,
+  followedScrollTop,
+  scrollTop,
+  scrollHeight,
+  clientHeight,
+}: {
+  isNewTurn: boolean;
+  followedScrollTop: number | null;
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}): number | null {
+  const bottom = Math.max(0, scrollHeight - clientHeight);
+  if (!isNewTurn) {
+    if (followedScrollTop === null) return null;
+    // The user can move before the browser delivers its asynchronous scroll event.
+    if (scrollTop < Math.min(followedScrollTop, bottom) - 1) return null;
+  }
+  return bottom;
+}
+
 function LiveAiPanel({
   restaurantName,
   report,
@@ -2209,6 +2241,7 @@ function LiveAiPanel({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const followedScrollTop = useRef<number | null>(0);
+  const highestTurnId = useRef(0);
   const {
     question,
     turns,
@@ -2267,12 +2300,30 @@ function LiveAiPanel({
   }, [question]);
   useLayoutEffect(() => {
     const thread = conversation.current;
-    const previous = followedScrollTop.current;
-    if (!thread || !latest || previous === null) return;
-    const bottom = Math.max(0, thread.scrollHeight - thread.clientHeight);
-    // The user can move before the browser delivers its asynchronous scroll event.
-    if (thread.scrollTop < Math.min(previous, bottom) - 1) return;
-    thread.scrollTop = bottom;
+    if (!latest) {
+      followedScrollTop.current = 0;
+      return;
+    }
+    const isNewTurn = latest.id > highestTurnId.current;
+    if (isNewTurn) highestTurnId.current = latest.id;
+    if (!thread) return;
+    const target = nextConversationScrollTop({
+      isNewTurn,
+      followedScrollTop: followedScrollTop.current,
+      scrollTop: thread.scrollTop,
+      scrollHeight: thread.scrollHeight,
+      clientHeight: thread.clientHeight,
+    });
+    if (target === null) return;
+    const newest = Array.from(thread.querySelectorAll('[data-chat-turn]')).at(-1);
+    const heading =
+      !referenceExpired && latest.reply?.kind === 'result' ? newest?.querySelector('h3') : null;
+    // In a short panel the chart can fill the viewport. Stop at the answer heading
+    // so it stays visible while the rest of the chart remains scrollable.
+    const headingTop = heading
+      ? thread.scrollTop + heading.getBoundingClientRect().top - thread.getBoundingClientRect().top
+      : target;
+    thread.scrollTop = Math.min(target, headingTop);
     followedScrollTop.current = thread.scrollTop;
   }, [latest, referenceExpired]);
 

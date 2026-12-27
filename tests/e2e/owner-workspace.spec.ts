@@ -141,6 +141,12 @@ async function fixture(context: BrowserContext, reportReady = false) {
     delayJobs: false,
     jobsReads: 0,
     releaseJobs: () => {},
+    delayRemoval: false,
+    removalRequests: 0,
+    removalStatus: 200,
+    // The next N removal commands are saved, then their responses are lost (connection reset).
+    loseRemovalResponses: 0,
+    releaseRemoval: () => {},
     delayReview: false,
     reviewStarted: false,
     reviewServiceStatus: 200,
@@ -516,6 +522,17 @@ async function fixture(context: BrowserContext, reportReady = false) {
       if (path === 'drafts')
         return route.fulfill({ json: { drafts: state.drafts[id] ?? [] }, headers });
       if (/^drafts\/[^/]+\/removal$/.test(path)) {
+        state.removalRequests++;
+        if (state.delayRemoval)
+          await new Promise<void>((resolve) => {
+            state.releaseRemoval = resolve;
+          });
+        if (state.removalStatus !== 200)
+          return route.fulfill({
+            status: state.removalStatus,
+            json: { error: 'version_conflict' },
+            headers,
+          });
         const input = request.postDataJSON();
         const draft = state.drafts[id]?.find((row) => row.id === path.split('/')[1]);
         if (
@@ -526,6 +543,10 @@ async function fixture(context: BrowserContext, reportReady = false) {
           return route.fulfill({ status: 409, json: { error: 'version_conflict' }, headers });
         draft.removal_version = input.expectedRemovalVersion + 1;
         draft.removed_at = input.removed ? new Date().toISOString() : null;
+        if (state.loseRemovalResponses > 0) {
+          state.loseRemovalResponses--;
+          return route.abort('connectionreset');
+        }
         return route.fulfill({ json: { draft }, headers });
       }
       if (/^drafts\/[^/]+\/verify$/.test(path)) {
@@ -2782,6 +2803,45 @@ test('late identity restoration cannot reopen a workspace after another tab sign
   await expect(page.locator('.owner-shell')).toHaveCount(0);
 });
 
+test('phone workspace keeps every keyboard-focused tab and its outline inside the scroller', async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(context);
+  await signIn(page, 'owner@example.test', false);
+  await expect(
+    page.getByRole('button', { name: 'Start: Add your menu', exact: true }),
+  ).toBeVisible();
+  const tabs = page.getByRole('navigation', { name: 'Workspace' }).getByRole('button');
+  const count = await tabs.count();
+  expect(count).toBeGreaterThan(1);
+  await tabs.first().focus();
+  for (let i = 0; i < count; i++) {
+    if (i > 0) await page.keyboard.press('Tab');
+    const tab = tabs.nth(i);
+    await expect(tab).toBeFocused();
+    await expect
+      .poll(() =>
+        tab.evaluate((button) => {
+          const item = button.getBoundingClientRect();
+          const strip = button.closest('ul')!.getBoundingClientRect();
+          const style = getComputedStyle(button);
+          const outline = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+          return Math.round(
+            Math.min(
+              item.left - strip.left,
+              strip.right - item.right,
+              item.top - strip.top,
+              strip.bottom - item.bottom,
+            ) - outline,
+          );
+        }),
+      )
+      .toBeGreaterThanOrEqual(0);
+  }
+});
+
 test('workspace supports keyboard, narrow screens and accessible labels', async ({
   context,
   page,
@@ -3617,6 +3677,26 @@ test('the live owner AI panel anchors its composer, scrolls long responses, and 
   state.releaseAnalysis();
   await expect(body).toHaveAttribute('data-ai-state', 'result');
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
+
+  // Submitting a new question while scrolled up brings the new answer back into view.
+  state.delayAnalysis = false;
+  await askReportQuestion(panel, chartQuestion);
+  await expect(body).toHaveAttribute('data-ai-state', 'result');
+  await expect(
+    latestChatTurn(panel).getByRole('heading', { name: 'Open rate', exact: true }),
+  ).toBeInViewport();
+
+  const requestsBeforeConflict = state.analyses.length;
+  state.analysisStatus = 409;
+  state.delayAnalysis = true;
+  await askReportQuestion(panel, chartQuestion);
+  await expect.poll(() => state.analyses.length).toBe(requestsBeforeConflict + 1);
+  await expect(body).toHaveAttribute('data-ai-state', 'loading');
+  await body.evaluate((el) => el.scrollTo(0, 0));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  state.releaseAnalysis();
+  await expect(input).toHaveValue(chartQuestion);
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(40);
 });
 
 test('authored S10 verifies actual saved drafts without publication and preserves command identity after conflict', async ({
@@ -3699,6 +3779,8 @@ test('authored S10 verifies actual saved drafts without publication and preserve
     .toBe(3);
   // The fixture records the removal just before it answers; wait for the page to apply the answer.
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+  // Remove is sent on click now, so the removed row may still be fading out here.
+  await expect(page.locator('.review-row--leaving')).toHaveCount(0);
   await expect(page.getByText('9.50 CAD', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Saved data changed');
@@ -3736,6 +3818,195 @@ test('authored S10 verifies actual saved drafts without publication and preserve
   await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'No restaurant access yet' })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Menu verified' })).toHaveCount(0);
+});
+
+function s10Manual(name: string): DishDraft {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    draft_id: id,
+    job_id: null,
+    origin: 'manual',
+    draft_version: 1,
+    name,
+    category: 'Soup',
+    description: 'Synthetic fixture dish.',
+    price_amount: '9.50',
+    price_currency: 'CAD',
+    ingredients: ['lentils'],
+    source_text: null,
+    review_warnings: [],
+    review_status: 'pending',
+    verification_status: 'not_verified',
+    manual_fields: {
+      name,
+      category: 'Soup',
+      description: 'Synthetic fixture dish.',
+      priceAmount: '9.50',
+      priceCurrency: 'CAD',
+      servingSize: '1 bowl',
+      servingCount: 1,
+      ingredients: { status: 'confirmed', items: ['lentils'] },
+      allergens: { status: 'confirmed', items: [] },
+      photoId: null,
+    },
+  } as DishDraft;
+}
+
+test('S10 Remove hides the dish at once, accepts the next Remove and Undo while the server is still answering', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const manual = s10Manual;
+  const [soup, salad, bread] = ['Fictional Soup', 'Fictional Salad', 'Fictional Bread'].map(manual);
+  state.drafts[venue.venueId] = [soup!, salad!, bread!];
+  await signIn(page, undefined, false);
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'Add your menu' })
+    .getByRole('button', { name: 'Edit: Add your menu', exact: true })
+    .click();
+  await expect(page.locator('.review-table')).toBeVisible();
+  const removeButton = (name: string) =>
+    page.getByRole('button', { name: `Remove ${name}`, exact: true });
+
+  // The server holds the first removal; the screen must not wait for it.
+  state.delayRemoval = true;
+  await removeButton('Fictional Salad').click();
+  await expect(removeButton('Fictional Salad')).toHaveCount(0);
+  await expect(page.getByText('Dish removed.', { exact: true })).toBeVisible();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  // A second Remove while the first is still in flight is not silently ignored.
+  await removeButton('Fictional Bread').click();
+  await expect(removeButton('Fictional Bread')).toHaveCount(0);
+  // Undo for the latest removal works before the server has answered.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(removeButton('Fictional Bread')).toBeVisible();
+  await expect(page.getByText('Dish restored.', { exact: true })).toBeVisible();
+
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  // The commands reach the server in order: remove Salad, remove Bread, restore Bread.
+  await expect.poll(() => state.removalRequests).toBe(3);
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  await expect.poll(() => bread!.removal_version).toBe(2);
+  expect(bread!.removed_at).toBeNull();
+  await expect(removeButton('Fictional Salad')).toHaveCount(0);
+  await expect(removeButton('Fictional Bread')).toBeVisible();
+  await expect(removeButton('Fictional Soup')).toBeVisible();
+
+  // A refused removal puts the dish back and says why.
+  state.removalStatus = 409;
+  await removeButton('Fictional Soup').click();
+  await expect(page.getByRole('alert')).toContainText('Saved data changed');
+  await expect(removeButton('Fictional Soup')).toBeVisible();
+  await expect(page.getByText('Dish removed.', { exact: true })).toHaveCount(0);
+  expect(soup!.removed_at ?? null).toBeNull();
+});
+
+async function openS10(page: Page) {
+  await signIn(page, undefined, false);
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'Add your menu' })
+    .getByRole('button', { name: 'Edit: Add your menu', exact: true })
+    .click();
+  await expect(page.locator('.review-table')).toBeVisible();
+}
+
+test('S10 Remove reaches the server when Save and Exit is clicked during the row fade', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad] = ['Fictional Soup', 'Fictional Salad'].map(s10Manual);
+  state.drafts[venue.venueId] = [soup!, salad!];
+  await openS10(page);
+  await page.getByRole('button', { name: 'Remove Fictional Salad', exact: true }).click();
+  // Well inside the 180 ms fade.
+  await page.getByRole('button', { name: 'Save and Exit', exact: true }).click();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  expect(soup!.removed_at ?? null).toBeNull();
+});
+
+test('S10 Complete verification waits until a held Remove is saved and confirmed', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad] = ['Fictional Soup', 'Fictional Salad'].map(s10Manual);
+  // A photo makes these two dishes Ready.
+  for (const dish of [soup!, salad!])
+    dish.manual_fields = { ...dish.manual_fields!, photoId: crypto.randomUUID() };
+  const draft = s10Manual('Fictional Draft');
+  draft.price_amount = null;
+  draft.manual_fields = { ...draft.manual_fields!, priceAmount: null };
+  state.drafts[venue.venueId] = [soup!, salad!, draft];
+  await openS10(page);
+  const complete = page.getByRole('button', { name: 'Complete verification', exact: true });
+  await expect(complete).toHaveCount(0);
+  state.delayRemoval = true;
+  // Removing the only incomplete dish makes the menu Ready before the server has answered.
+  await page.getByRole('button', { name: 'Remove Fictional Draft', exact: true }).click();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  await expect(complete).toBeVisible();
+  await expect(complete).toBeDisabled();
+  await complete.click({ force: true });
+  expect(state.verificationCommands).toEqual([]);
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  await expect.poll(() => draft.removed_at ?? null).not.toBeNull();
+  await expect(complete).toBeEnabled();
+  await complete.click();
+  await expect(page.getByRole('heading', { name: 'Menu verified' })).toBeVisible();
+  expect(state.verificationCommands).toHaveLength(2);
+  expect(soup!.verification_status).toBe('verified');
+  expect(salad!.verification_status).toBe('verified');
+});
+
+test('S10 Undo after a saved Remove whose response was lost restores the dish, and a failed restore keeps Undo', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad] = ['Fictional Soup', 'Fictional Salad'].map(s10Manual);
+  state.drafts[venue.venueId] = [soup!, salad!];
+  await openS10(page);
+  const removeSalad = page.getByRole('button', { name: 'Remove Fictional Salad', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+
+  // Remove is saved but its response is lost; Undo is queued before that is known.
+  state.delayRemoval = true;
+  state.loseRemovalResponses = 1;
+  await removeSalad.click();
+  await expect.poll(() => state.removalRequests).toBe(1);
+  await undo.click();
+  await expect(removeSalad).toBeVisible();
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  // The restore still runs against the saved removal.
+  await expect.poll(() => state.removalRequests).toBe(2);
+  await expect.poll(() => salad!.removal_version).toBe(2);
+  expect(salad!.removed_at).toBeNull();
+  await page.waitForLoadState('networkidle');
+  await expect(removeSalad).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  // A restore the server refuses leaves the dish removed with Undo available to try again.
+  await removeSalad.click();
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  state.removalStatus = 500;
+  await undo.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(undo).toBeVisible();
+  await expect(removeSalad).toHaveCount(0);
+  expect(salad!.removed_at).not.toBeNull();
+  state.removalStatus = 200;
+  await undo.click();
+  await expect(removeSalad).toBeVisible();
+  await expect.poll(() => salad!.removed_at).toBeNull();
 });
 
 test('corrected extracted fields survive review return and a full reload', async ({
@@ -4528,6 +4799,94 @@ test('retries automatic three-quarter generation after failure without manual an
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Lentil Soup updated' }),
   ).toBeVisible();
   expect(generations).toBe(2);
+});
+
+test('shows surface_review_required 409 in the 2.5D card without triggering the save-conflict banner (LT-12)', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: 'Fictional Lentil Soup',
+      category: 'Soup',
+      description: 'Slow cooked lentil soup with herbs.',
+      price_amount: '9.50',
+      price_currency: 'CAD',
+      ingredients: ['lentils'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: {
+        name: 'Fictional Lentil Soup',
+        category: 'Soup',
+        description: 'Slow cooked lentil soup with herbs.',
+        priceAmount: '9.50',
+        priceCurrency: 'CAD',
+        servingSize: '1 bowl',
+        servingCount: 1,
+        ingredients: { status: 'proposed', items: ['lentils'] },
+        allergens: { status: 'proposed', items: ['milk'] },
+        photoId,
+      },
+    },
+  ];
+  let approveAttempts = 0;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      if (path.endsWith('/approve')) {
+        approveAttempts++;
+        return route.fulfill({ status: 409, json: { error: 'surface_review_required' }, headers });
+      }
+      return route.fulfill({
+        json: {
+          portionReview: {
+            reviewToken: 'b'.repeat(64),
+            status: 'needs_review',
+            dish_id: id,
+            draft_revision_id: photoId,
+            approved: false,
+          },
+        },
+        headers,
+      });
+    },
+  );
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Lentil Soup', exact: true }).click();
+  const portionCard = page.getByRole('region', { name: '2.5D preview', exact: true });
+  const approveBtn = portionCard.getByRole('button', { name: 'Approve 2.5D preview', exact: true });
+  await expect(approveBtn).toBeEnabled();
+  await approveBtn.click();
+  await expect.poll(() => approveAttempts).toBe(1);
+  await expect(portionCard.getByRole('alert')).toContainText(
+    'Check the depth surface, then approve.',
+  );
+  await expect(page.getByRole('alert').filter({ hasText: 'Saved data changed' })).toHaveCount(0);
 });
 
 for (const noWebGL of [false, true])
@@ -6234,7 +6593,10 @@ test('generates 2.5D with proposed allergens and saves reviewed facts only on Co
   expect(saved()).toBeUndefined();
   await review.check();
   await expect(suggestedShellfish).not.toContainText('Suggested');
-  await generate.click();
+  await expect(generate).toHaveCount(0);
+  const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+  await expect(card.getByText('To get a different angle, upload a different photo.')).toBeVisible();
+  await card.screenshot({ path: test.info().outputPath('lt-06-preview-card.png') });
   await expect(
     page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Prawn Bowl' }),
   ).toBeVisible();
@@ -6393,6 +6755,7 @@ for (const failure of [409, 503, 'surface'] as const) {
     ];
 
     let requests = 0;
+    let imageReads = 0;
     let surfaceReads = 0;
     let editorOpened = false;
     let writes = 0;
@@ -6463,8 +6826,22 @@ for (const failure of [409, 503, 'surface'] as const) {
             },
           });
         }
-        if (url.pathname.endsWith('/image'))
+        if (url.pathname.endsWith('/image')) {
+          if (editorOpened && failure === 503) {
+            imageReads++;
+            if (imageReads === 1) {
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+              return route.fulfill({
+                status: 503,
+                json: { error: 'unavailable' },
+                headers,
+              });
+            }
+          }
           return route.fulfill({ body: image, contentType: 'image/webp', headers });
+        }
         if (!editorOpened)
           return route.fulfill({
             headers,
@@ -6479,13 +6856,13 @@ for (const failure of [409, 503, 'surface'] as const) {
             },
           });
         requests++;
-        if (requests === 1 && failure !== 'surface') {
+        if (failure === 409 && requests === 1) {
           await new Promise<void>((resolve) => {
             release = resolve;
           });
           return route.fulfill({
-            status: failure,
-            json: { error: failure === 409 ? 'version_conflict' : 'unavailable' },
+            status: 409,
+            json: { error: 'version_conflict' },
             headers,
           });
         }
@@ -6535,6 +6912,9 @@ for (const failure of [409, 503, 'surface'] as const) {
     );
     expect(state.drafts[venue.venueId]![0]!.name).toBe('Fictional Lentil Soup');
     expect(state.drafts[venue.venueId]![0]!.draft_version).toBe(2);
+    if (failure === 503) {
+      expect(imageReads).toBe(2);
+    }
     expect(writes).toBe(0);
     expect(requests).toBe(2);
   });
@@ -6647,4 +7027,723 @@ test('Suggest removes replaced pending sources and preserves other support', asy
   await page.locator('#f-ing').fill('Rice');
   await expect(allergens).toContainText('crustacean shellfish');
   await expect(allergens).not.toContainText('Suggested');
+});
+
+test('LT-05: background 2.5D generation continues after navigating away and transitions to ready via polling', async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  const fields = {
+    name: 'Fictional Saffron Risotto',
+    category: 'Mains',
+    description: 'Creamy saffron risotto with herbs.',
+    priceAmount: '18.00',
+    priceCurrency: 'CAD',
+    servingSize: '1 plate',
+    servingCount: 1,
+    ingredients: { status: 'proposed', items: ['rice', 'saffron'] },
+    allergens: { status: 'proposed', items: [] },
+    photoId,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['rice', 'saffron'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  let phase: 'none' | 'processing' | 'ready' = 'none';
+  let generations = 0;
+  let pollsAfterGate = 0;
+  let allowComplete = false;
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      const path = new URL(route.request().url()).pathname;
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path.endsWith('/image'))
+        return route.fulfill({ body: image, contentType: 'image/webp', headers });
+      const identity = { dish_id: id, draft_revision_id: photoId, approved: false };
+      if (method === 'POST') {
+        generations++;
+        phase = 'processing';
+        return route.fulfill({
+          status: 202,
+          json: { portionReview: { status: 'processing', reviewToken: null, ...identity } },
+          headers,
+        });
+      }
+      if (phase === 'none')
+        return route.fulfill({ status: 404, json: { error: 'not_found' }, headers });
+      if (allowComplete && phase === 'processing') {
+        pollsAfterGate++;
+        phase = 'ready';
+      }
+      return route.fulfill({
+        json: {
+          portionReview:
+            phase === 'processing'
+              ? { status: 'processing', reviewToken: null, ...identity }
+              : { status: 'needs_review', reviewToken: 'c'.repeat(64), ...identity },
+        },
+        headers,
+      });
+    },
+  );
+
+  await signIn(page);
+  const edit = page.getByRole('button', { name: 'Edit Fictional Saffron Risotto', exact: true });
+  await edit.click();
+  const generate = page.getByRole('button', { name: 'Generate 2.5D preview', exact: true });
+  await page.getByRole('checkbox', { name: 'I have the right to use this photo.' }).check();
+  await generate.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  await expect(generate).toBeDisabled();
+
+  // Navigate away from the dish and switch tabs while generation continues in the background.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(edit).toBeVisible();
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+
+  // Return to the dish: initial GET reports processing, then polling transitions to needs_review.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await edit.click();
+  await expect(page.getByRole('progressbar', { name: '2.5D preview processing' })).toBeVisible();
+  allowComplete = true;
+  await expect(
+    page.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Saffron Risotto' }),
+  ).toBeVisible({ timeout: 15_000 });
+  expect(generations).toBe(1);
+  expect(pollsAfterGate).toBeGreaterThanOrEqual(1);
+});
+
+test('LT-05: reopening a dish with a saved alternate photo and saving text-only edits preserves alternatePhoto even with 404 alternate preview, failed generated history, and legacy localStorage marker', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const altPhotoId = crypto.randomUUID();
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.photos.set(altPhotoId, image);
+  const alternatePhoto = { photoId: altPhotoId, sourcePhotoId: photoId };
+  const fields: OwnerDishFields = {
+    name: 'Fictional Roasted Carrots',
+    category: 'Sides',
+    description: 'Glazed carrots with thyme.',
+    priceAmount: '11.00',
+    priceCurrency: 'USD',
+    servingSize: '1',
+    servingCount: 1,
+    ingredients: { status: 'confirmed', items: ['carrots', 'thyme'] },
+    allergens: { status: 'confirmed', items: [] },
+    photoId,
+    alternatePhoto,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['carrots', 'thyme'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('reference') === 'generated') {
+        return route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            portionReview: {
+              status: 'failed',
+              failureReason: 'processing_failed',
+              dish_id: id,
+              draft_revision_id: photoId,
+              accepted_at: '2026-12-17T08:00:00.000Z',
+              updated_at: '2026-12-17T08:01:00.000Z',
+              reviewToken: null,
+              approved: false,
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404, headers, json: { error: 'not_found' } });
+    },
+  );
+
+  // Seed a stale legacy localStorage marker before signing in.
+  await page.addInitScript(
+    ({ venueId, draftId, sourcePhotoId }) => {
+      window.localStorage.setItem(
+        `peekaplate:portion-generated:${venueId}:${draftId}:${sourcePhotoId}`,
+        '1',
+      );
+    },
+    { venueId: venue.venueId, draftId: id, sourcePhotoId: photoId },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Roasted Carrots', exact: true }).click();
+  await expect(page.getByRole('region', { name: '2.5D preview', exact: true })).toContainText(
+    'Failed',
+  );
+
+  // Perform a text-only edit and save the draft.
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Honey Roasted Carrots');
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Honey Roasted Carrots', exact: true }),
+  ).toBeVisible();
+
+  const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+  expect(savedFields.name).toBe('Fictional Honey Roasted Carrots');
+  expect(savedFields.alternatePhoto).toEqual(alternatePhoto);
+});
+
+test('LT-05: explicit switch to a ready generated 2.5D preview clears alternatePhoto on save and enables approval after reopen', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const altPhotoId = crypto.randomUUID();
+  const reviewToken = 'b'.repeat(64);
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.photos.set(altPhotoId, image);
+  const alternatePhoto = { photoId: altPhotoId, sourcePhotoId: photoId };
+  const fields: OwnerDishFields = {
+    name: 'Fictional Herb Polenta',
+    category: 'Sides',
+    description: 'Creamy polenta with herbs.',
+    priceAmount: '12.00',
+    priceCurrency: 'USD',
+    servingSize: '1',
+    servingCount: 1,
+    ingredients: { status: 'confirmed', items: ['polenta', 'herbs'] },
+    allergens: { status: 'confirmed', items: [] },
+    photoId,
+    alternatePhoto,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['polenta', 'herbs'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  };
+  let approved = false;
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/portion/image')) {
+        return route.fulfill({ status: 200, headers, contentType: 'image/webp', body: image });
+      }
+      if (url.pathname.endsWith('/portion/approve') && method === 'POST') {
+        approved = true;
+        return route.fulfill({ status: 200, headers, json: { approved: true } });
+      }
+      const currentFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+      const isGenerated =
+        url.searchParams.get('reference') === 'generated' || !currentFields.alternatePhoto;
+      if (isGenerated) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            portionReview: {
+              status: 'needs_review',
+              dish_id: id,
+              draft_revision_id: photoId,
+              accepted_at: '2026-12-17T09:05:00.000Z',
+              updated_at: '2026-12-17T09:06:00.000Z',
+              reviewToken,
+              approved,
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404, headers, json: { error: 'not_found' } });
+    },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Herb Polenta', exact: true }).click();
+  const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+  await expect(
+    card.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Polenta' }),
+  ).toBeVisible();
+  const switchButton = card.getByRole('button', {
+    name: 'Use generated 2.5D preview',
+    exact: true,
+  });
+  const approveButton = card.getByRole('button', { name: 'Approve 2.5D preview', exact: true });
+  await expect(switchButton).toBeVisible();
+  await expect(approveButton).toBeDisabled();
+
+  // Explicit owner click clears alternatePhoto on the draft form, then saving persists null.
+  await switchButton.click();
+  await expect(switchButton).toHaveCount(0);
+  await expect(approveButton).toBeDisabled();
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Herb Polenta', exact: true }),
+  ).toBeVisible();
+
+  const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+  expect(savedFields.alternatePhoto).toBeNull();
+
+  // Reopening the saved dish now enables approval for the generated 2.5D preview.
+  await page.getByRole('button', { name: 'Edit Fictional Herb Polenta', exact: true }).click();
+  await expect(
+    card.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Herb Polenta' }),
+  ).toBeVisible();
+  await expect(approveButton).toBeEnabled();
+  await approveButton.click();
+  await expect(card).toContainText('Approved for publication review');
+  expect(approved).toBe(true);
+});
+
+test('LT-05: explicit switch remains available when a ready generated 2.5D preview is already approved while alternatePhoto is saved', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const id = crypto.randomUUID();
+  const photoId = crypto.randomUUID();
+  const altPhotoId = crypto.randomUUID();
+  const reviewToken = 'c'.repeat(64);
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  state.photos.set(photoId, image);
+  state.photos.set(altPhotoId, image);
+  const alternatePhoto = { photoId: altPhotoId, sourcePhotoId: photoId };
+  const fields: OwnerDishFields = {
+    name: 'Fictional Roasted Leeks',
+    category: 'Sides',
+    description: 'Charred leeks with vinaigrette.',
+    priceAmount: '11.00',
+    priceCurrency: 'USD',
+    servingSize: '1',
+    servingCount: 1,
+    ingredients: { status: 'confirmed', items: ['leeks', 'vinaigrette'] },
+    allergens: { status: 'confirmed', items: [] },
+    photoId,
+    alternatePhoto,
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 2,
+      name: fields.name,
+      category: fields.category,
+      description: fields.description,
+      price_amount: fields.priceAmount,
+      price_currency: fields.priceCurrency,
+      ingredients: ['leeks', 'vinaigrette'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: fields,
+    },
+  ];
+  const headers = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  };
+  await context.route(
+    `${api}/venues/${venue.venueId}/drafts/${id}/photos/${photoId}/portion**`,
+    async (route) => {
+      const method = route.request().method();
+      if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/portion/image')) {
+        return route.fulfill({ status: 200, headers, contentType: 'image/webp', body: image });
+      }
+      const currentFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+      const isGenerated =
+        url.searchParams.get('reference') === 'generated' || !currentFields.alternatePhoto;
+      if (isGenerated) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            portionReview: {
+              status: 'needs_review',
+              dish_id: id,
+              draft_revision_id: photoId,
+              accepted_at: '2026-12-17T09:05:00.000Z',
+              updated_at: '2026-12-17T09:06:00.000Z',
+              reviewToken,
+              approved: true,
+            },
+          },
+        });
+      }
+      return route.fulfill({ status: 404, headers, json: { error: 'not_found' } });
+    },
+  );
+
+  await signIn(page);
+  await page.getByRole('button', { name: 'Edit Fictional Roasted Leeks', exact: true }).click();
+  const card = page.getByRole('region', { name: '2.5D preview', exact: true });
+  await expect(
+    card.getByRole('img', { name: 'Review-only 2.5D preview of Fictional Roasted Leeks' }),
+  ).toBeVisible();
+  await expect(card).toContainText('Approved for publication review');
+  const switchButton = card.getByRole('button', {
+    name: 'Use generated 2.5D preview',
+    exact: true,
+  });
+  await expect(switchButton).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Approve 2.5D preview', exact: true })).toHaveCount(
+    0,
+  );
+
+  await switchButton.click();
+  await expect(switchButton).toHaveCount(0);
+  await acknowledgeDish(page);
+  await page.getByRole('button', { name: 'Continue to review', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Edit Fictional Roasted Leeks', exact: true }),
+  ).toBeVisible();
+
+  const savedFields = state.drafts[venue.venueId]![0]!.manual_fields as OwnerDishFields;
+  expect(savedFields.alternatePhoto).toBeNull();
+
+  await page.getByRole('button', { name: 'Edit Fictional Roasted Leeks', exact: true }).click();
+  await expect(card).toContainText('Approved for publication review');
+  await expect(switchButton).toHaveCount(0);
+});
+
+function lt08Job(id: string, status: MenuJob['status']): MenuJob {
+  return {
+    id,
+    source_type: 'pdf',
+    status,
+    attempt_count: 1,
+    max_attempts: 3,
+    error_code: null,
+    draft_count: 1,
+    created_at: '2026-11-15T00:00:00Z',
+    started_at: null,
+    finished_at: null,
+  };
+}
+
+function lt08Draft(jobId: string, candidateId: string, fields: Partial<DishDraft>): DishDraft {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    draft_id: id,
+    job_id: jobId,
+    candidate_id: candidateId,
+    origin: 'extracted',
+    draft_version: 1,
+    name: null,
+    category: null,
+    description: null,
+    price_amount: null,
+    price_currency: null,
+    ingredients: null,
+    source_text: 'Synthetic source',
+    review_warnings: [],
+    review_status: 'pending',
+    verification_status: 'verified',
+    review_corrections: null,
+    ...fields,
+  };
+}
+
+/** Holds the first `limit` review-session POSTs until released; later ones pass straight through. */
+async function holdReviewSessions(context: BrowserContext, page: Page, limit: number) {
+  const jobs: string[] = [];
+  const waiting: (() => void)[] = [];
+  page.on('request', (request) => {
+    const match = /\/menus\/jobs\/([^/]+)\/review-session$/.exec(new URL(request.url()).pathname);
+    if (match) jobs.push(match[1]!);
+  });
+  await context.route('**/menus/jobs/*/review-session', async (route) => {
+    if (waiting.length < limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    await route.fallback().catch(() => undefined);
+  });
+  return {
+    jobs,
+    held: () => waiting.length,
+    release: () => {
+      for (const resolve of waiting.splice(0)) resolve();
+      limit = 0;
+    },
+  };
+}
+
+test('LT-08: first Menu entry opens after discarding a manual 2.5D photo from Setup', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  await signIn(page, 'owner@example.test', false);
+  await page.getByRole('button', { name: 'Start: Add your menu', exact: true }).click();
+  await page.getByText('Add manually', { exact: true }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByRole('textbox', { name: /^Dish name/ }).fill('Fictional Lentil Soup');
+  const reads = () => state.apiCalls.filter(({ path }) => path.endsWith('/drafts')).length;
+  const initialReads = reads();
+  const initialPhotos = state.photos.size;
+  await completeRequiredDish(page);
+  await expect.poll(() => state.photos.size).toBeGreaterThan(initialPhotos);
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Choose how to add your menu' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Go to dashboard' }).click();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
+  expect(reads()).toBe(initialReads);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Add dish', exact: true })).toBeVisible();
+  expect(reads()).toBe(initialReads + 1);
+  expect(state.drafts[venue.venueId]?.length ?? 0).toBe(0);
+});
+
+test('LT-08: cold Overview shows saved corrections with no review session; Menu opens one per eligible job', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const secondJob = '22222222-3333-4444-8555-666666666666';
+  const failedJob = '33333333-4444-4555-8666-777777777777';
+  const job = lt08Job;
+  const extracted = (jobId: string, fields: Partial<DishDraft>) =>
+    lt08Draft(jobId, item.candidate.candidate_id, fields);
+  state.jobs[venue.venueId] = [
+    job(JOB, 'complete'),
+    job(secondJob, 'incomplete'),
+    job(failedJob, 'failed'),
+  ];
+  state.drafts[venue.venueId] = [
+    // Stored as extracted; the owner's saved Menu correction is sent alongside it.
+    extracted(JOB, {
+      name: 'EXTRACTED SOUP',
+      category: 'STARTERS',
+      price_amount: '7.00',
+      price_currency: 'USD',
+      review_corrections: {
+        name: 'Owner corrected soup',
+        category: 'Soups',
+        price_amount: '9.00',
+        price_currency: 'USD',
+      },
+    }),
+    extracted(secondJob, {
+      name: 'Plain bread',
+      category: 'Breads',
+      price_amount: '4.00',
+      price_currency: 'USD',
+    }),
+    // A rejected dish needs no review session, so its job is not opened.
+    extracted(failedJob, { name: 'Rejected salad', review_status: 'rejected' }),
+  ];
+  const sessionJobs: string[] = [];
+  page.on('request', (request) => {
+    const match = /\/menus\/jobs\/([^/]+)\/review-session$/.exec(new URL(request.url()).pathname);
+    if (match) sessionJobs.push(match[1]!);
+  });
+
+  // Any review session would stay open, so corrected values can only come from the drafts list.
+  state.delayReview = true;
+  await signIn(page, 'owner@example.test', false);
+  // Sign-in opens Restaurant Setup (details are missing), then Overview.
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  const corrected = page.getByRole('button', { name: 'Owner corrected soup', exact: true });
+  await expect(corrected).toBeVisible();
+  await expect(corrected).toContainText('Soups · $9.00');
+  await expect(page.getByRole('button', { name: 'EXTRACTED SOUP', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Plain bread', exact: true })).toContainText(
+    'Breads · $4.00',
+  );
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(sessionJobs).toEqual([]);
+
+  state.delayReview = false;
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  // Menu reads names from the opened sessions (the mock returns one session for every job).
+  await expect(
+    page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true }),
+  ).toHaveCount(2);
+  await page.waitForLoadState('networkidle');
+  // One session per complete/incomplete job with reviewable extracted dishes.
+  expect([...sessionJobs].sort()).toEqual([JOB, secondJob].sort());
+});
+
+test('LT-08: direct Menu entry sends one review session per eligible job while responses are held', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const secondJob = '22222222-3333-4444-8555-666666666666';
+  state.jobs[venue.venueId] = [lt08Job(JOB, 'complete'), lt08Job(secondJob, 'incomplete')];
+  state.drafts[venue.venueId] = [
+    lt08Draft(JOB, item.candidate.candidate_id, { name: 'Soup', price_amount: '7.00' }),
+    lt08Draft(secondJob, item.candidate.candidate_id, { name: 'Bread', price_amount: '4.00' }),
+  ];
+  const sessions = await holdReviewSessions(context, page, Number.POSITIVE_INFINITY);
+  await signIn(page, 'owner@example.test', false);
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Soup', exact: true })).toBeVisible();
+  expect(sessions.jobs).toEqual([]);
+  // Overview unmounts the menu workspace here, so Menu is a fresh, direct Menu load.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect.poll(() => sessions.held()).toBe(2);
+  // With the first responses still held, nothing may start a second batch.
+  await page.waitForTimeout(500);
+  expect([...sessions.jobs].sort()).toEqual([JOB, secondJob].sort());
+  sessions.release();
+  await expect(
+    page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true }),
+  ).toHaveCount(2);
+  await page.waitForLoadState('networkidle');
+  expect([...sessions.jobs].sort()).toEqual([JOB, secondJob].sort());
+});
+
+test('LT-08: leaving Menu stops queued review sessions and ignores late responses', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const ids = Array.from(
+    { length: 6 },
+    (_, index) => `44444444-5555-4666-8777-00000000000${index}`,
+  );
+  state.jobs[venue.venueId] = ids.map((id) => lt08Job(id, 'complete'));
+  state.drafts[venue.venueId] = ids.map((id, index) =>
+    lt08Draft(id, item.candidate.candidate_id, {
+      name: `Draft dish ${index + 1}`,
+      category: 'Mains',
+      price_amount: '5.00',
+      price_currency: 'USD',
+    }),
+  );
+  const sessions = await holdReviewSessions(context, page, 4);
+  await signIn(page, 'owner@example.test', false);
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  // Setup -> Menu keeps the workspace mounted; four lanes are held and two jobs are still queued.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect.poll(() => sessions.held()).toBe(4);
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  sessions.release();
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
+  // No queued job was dispatched after leaving Menu.
+  expect(sessions.jobs).toHaveLength(4);
+  // The late responses did not publish a Menu snapshot: Overview still reads the drafts.
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Draft dish 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: item.effective.name, exact: true })).toHaveCount(0);
 });
