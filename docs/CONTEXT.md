@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "50eab865d74fccf225fb38d2e347d71ae14bbe9dbf8cd19d682041e4e509a76f"
+      "sourceFingerprint": "501c395d69e4d4ab920780190a850ed4c147cd2cf236f96ded9d202dc77e2956"
     },
     {
       "id": "tokens",
@@ -313,7 +313,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "5m auth, S05–S13, keyboard nav, date filters. Chat/KPIs preserve gaps. Today uses signed Pacific dates. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
+      "summary": "5m auth, S05–S13, keyboard nav. Chat and charts keep gaps. Signed Pacific Today and date ranges. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -534,7 +534,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "36e5a8b7d256f85e1229a29c9a1d94d916c518b5a0de3d4c15be7dc1ab2a0290"
+      "sourceFingerprint": "a0f2670ce01dacf512b15702626f5072346c1a9df7bcd7e9fb38bd8fb649264f"
     },
     {
       "id": "backend",
@@ -845,7 +845,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "250e9c3c222e83756558a97ae82d448cad6670b9af0f82eaaf2816158669dff2"
+      "sourceFingerprint": "fc08efe96dda46ed1ea14f0dba2d8b9f1241afb384dbd7a40bfa54e95d275ffc"
     },
     {
       "id": "database",
@@ -1013,7 +1013,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "console",
         "backend"
       ],
-      "sourceFingerprint": "1fef93a79d99ee2bb55c256aa7334c91512d81b4528a21c815dda1ce94c9660c"
+      "sourceFingerprint": "c3a173c4a412de33e3df7253d207c3b1d456f688c62dca8d81c45759dd45ff9c"
     },
     {
       "id": "agents",
@@ -1270,30 +1270,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-17",
-      "modules": [
-        "backend",
-        "console"
-      ],
-      "summary": "LT-05 (#354) moves 2.5D portion generation onto PORTION_QUEUE (max_batch_size: 1, max_retries: 2). Dispatching, queued, executing, and submitted leases are tracked separately: POST .../portion claims dispatching (30s TTL, rejects concurrent dispatching with 503), enqueues with dispatchId, and reconciles conditional queued acknowledgement via markPrivateDishPhotoQueued (refusing promotion if dispatching TTL expired, 202 on confirmed queued/executing/submitted, 200 with actual reviewToken/failure on fast-consumer completion, single retry on thrown dispatching put, 503 on lost ownership/unconfirmed storage). handlePortionQueueBatch atomically claims executing at dequeue, re-enters the claim loop on expiry CAS contention so live queued jobs are never ACKed unprocessed, rechecks the execution lease immediately before the executing -> submitted CAS (routing expired pre-submission leases through reclaim/expiry without invoking the processor), persists a durable validated needs_review result keyed by (dispatch_id, execution_attempt) so redelivery or readPortionState recovers needs_review without repeating paid work even after lease expiry, retries active executing/submitted leases with remaining-lease delay, re-claims only expired pre-submission executing leases, and finalizes expired post-submission submitted leases as processing_interrupted when no durable result exists. readPortionState durably persists recovery or processing_interrupted via CAS on expired queued/dispatching/submitted markers and returns 503 instead of definitive failed if R2 cannot persist expiry. Console pollPortionReview and reopenAndPollPortionReview forward AbortSignal under one shared 340s deadline across discovery and polling (keeping a loaded saved alternate visible while continuing to poll an unresolved generated reference past transient 503s), reopen discovery is read-only without auto-clearing alternatePhoto, and Use generated 2.5D preview stays available for both unapproved and already-approved generated previews while alternatePhoto is saved.",
-      "files": [
-        "backend/src/index.ts",
-        "backend/src/owner-menu-routes.ts",
-        "backend/src/owner-portion-preview.ts",
-        "backend/src/owner-portion-preview.test.ts",
-        "backend/wrangler.jsonc",
-        "backend/wrangler.production.jsonc",
-        "frontend/console/src/owner/OwnerMenuWorkspace.tsx",
-        "frontend/console/src/owner/portion-polling.test.ts",
-        "frontend/console/src/owner-menu/api.ts",
-        "frontend/console/src/owner-menu/api.test.ts",
-        "frontend/console/src/owner-menu/DishEditor.test.tsx",
-        "tests/e2e/owner-workspace.spec.ts",
-        "docs/asset-delivery.md"
-      ],
-      "next": "Create staging/production portion-generation queues in Cloudflare before deploy and verify a real background 2.5D run after closing the tab for 2 minutes."
-    },
-    {
       "date": "2026-12-20",
       "modules": [
         "ui",
@@ -1433,6 +1409,25 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "tests/e2e/owner-auth-provider.spec.ts"
       ],
       "next": "Keep the default snapshot first when adding filtered Pacific reporting. Check both calendar versions at midnight."
+    },
+    {
+      "date": "2026-12-27",
+      "modules": [
+        "console",
+        "contracts",
+        "backend"
+      ],
+      "summary": "LT-02 supports owner.sf-range.v1 in Pacific calendar days, retaining UTC requests without a time zone. Completed windows compare calendar days, clipped windows compare elapsed durations. Keep up to 180 selected dates and an extra comparison date when required by daylight saving. The chart and table align unequal series by day number and show gaps. Verified publication reads are uncapped. Filtered Overview keeps its range while Today chat checks the signed default first.",
+      "files": [
+        "backend/src/owner-report-summary.ts",
+        "backend/src/owner-production-report.integration.ts",
+        "packages/contracts/src/owner-report.ts",
+        "frontend/console/src/owner-dashboard/pages.tsx",
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "tests/e2e/owner-auth-provider.spec.ts",
+        "docs/production-release.md"
+      ],
+      "next": "Deploy the dual-format range API before the new console. Check the default Today reference and a selected Pacific range."
     }
   ]
 }

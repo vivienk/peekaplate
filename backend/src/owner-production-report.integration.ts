@@ -365,8 +365,8 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
       const reported = new Set(result.dishes.map((dish) => dish.dish_id));
       for (const publication of publications) expect(reported).toContain(publication.dishId);
 
-      // The same fixture through the authenticated owner report endpoint.
-      vi.setSystemTime(new Date('2034-06-02T00:06:00.000Z'));
+      // Both days have closed at the settled Pacific cutoff.
+      vi.setSystemTime(new Date('2034-06-02T07:06:00.000Z'));
       try {
         const keys = await generateKeyPair('ES256');
         const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'lt-14-key', alg: 'ES256' };
@@ -383,24 +383,40 @@ describe.skipIf(!adminUrl || !runtimeUrl)(
           throw new Error('Unexpected network request in LT-14 fixture');
         });
         const bundleReads = vi.spyOn(env.INGESTION_REPORTS_BUCKET, 'get');
-        const response = await app.request(
-          `https://api.peekaplate.app/api/v1/venues/${venue.venueId}/analytics/dishes?source=production&summaryMetrics=true&start_time=2034-06-01T00:00:00.000Z&end_time=2034-06-02T00:00:00.000Z`,
-          { headers: { Authorization: `Bearer ${token}`, Origin: 'https://peekaplate.app' } },
-          {
-            ...env,
-            OWNER_REPORT_DATE_RANGES_ENABLED: 'true',
-            OWNER_PRODUCTION_REPORT_DISH_LIVE_START: '2034-06-01T00:00:00.000Z',
-          },
-        );
-        expect(response.status).toBe(200);
-        const report = OwnerDishReportSchema.parse(await response.json());
-        // A cold report reads each publication-with-traffic bundle once (17 here); this count must
-        // stay inside the Worker subrequest limit for the largest venue.
-        expect(bundleReads).toHaveBeenCalledTimes(17);
-        expect(report.summary?.current.menu_sessions.value).toBe(17);
-        expect(new Set(report.dishes.map((dish) => dish.dish_id))).toEqual(
-          new Set(publications.map((publication) => publication.dishId)),
-        );
+        for (const [hour, zone, version] of [
+          ['00', '', 'owner.utc-range.v1'],
+          ['07', '&time_zone=America%2FLos_Angeles', 'owner.sf-range.v1'],
+        ] as const) {
+          bundleReads.mockClear();
+          const start = `2034-06-01T${hour}:00:00.000Z`;
+          const endTime = `2034-06-02T${hour}:00:00.000Z`;
+          const response = await app.request(
+            `https://api.peekaplate.app/api/v1/venues/${venue.venueId}/analytics/dishes?source=production&summaryMetrics=true&start_time=${start}&end_time=${endTime}${zone}`,
+            { headers: { Authorization: `Bearer ${token}`, Origin: 'https://peekaplate.app' } },
+            {
+              ...env,
+              OWNER_REPORT_DATE_RANGES_ENABLED: 'true',
+              OWNER_PRODUCTION_REPORT_DISH_LIVE_START: '2034-06-01T00:00:00.000Z',
+            },
+          );
+          expect(response.status).toBe(200);
+          const report = OwnerDishReportSchema.parse(await response.json());
+          // A cold report reads each publication-with-traffic bundle once (17 here); this count must
+          // stay inside the Worker subrequest limit for the largest venue.
+          expect(bundleReads).toHaveBeenCalledTimes(17);
+          expect(report.summary?.current.menu_sessions.value).toBe(17);
+          expect(new Set(report.dishes.map((dish) => dish.dish_id))).toEqual(
+            new Set(publications.map((publication) => publication.dishId)),
+          );
+          expect(report.report_metadata.calculation_version).toBe(version);
+          expect(report.summary?.daily_opens?.current).toMatchObject([
+            { start_time: start, end_time: endTime, opens: { value: 17 } },
+          ]);
+          expect(report.summary?.periods.baseline).toEqual({
+            start_time: `2034-05-31T${hour}:00:00.000Z`,
+            end_time: start,
+          });
+        }
       } finally {
         vi.unstubAllGlobals();
         vi.useRealTimers();

@@ -7136,3 +7136,7 @@ Production acceptance remains unverified.
 ### 2026-12-27 — Legacy Today dish evidence (#341)
 
 The signed sf-day summary covers today but its dish window covers yesterday. A Today question displayed the previous day's open rate. Restrict this mode to current Overview evidence and withhold dish suggestions. The signed Overview form cases in `tests/e2e/owner-auth-provider.spec.ts` cover both production calendar modes before and after Pacific midnight.
+
+### 2026-12-27 — Clipped Pacific comparisons (#366)
+
+During fall-back, a 180-date report can span 181 comparison dates. The range schema rejected that response and a one-day chart dropped the second comparison date from its table. Allow the extra Pacific comparison bucket, keep the 180-date selection limit, and render both series on an ordinal axis with explicit gaps when counts differ. Covered by `owner-report-daily.test.ts` and `line-chart.test.tsx`.

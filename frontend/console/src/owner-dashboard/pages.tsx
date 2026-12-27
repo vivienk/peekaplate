@@ -30,7 +30,7 @@ import {
   WK_PREVIEWS,
   WK_TIME,
 } from './data';
-import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
+import { type DateRange, presetRange, toReportRange, type UtcWindow } from './date-range';
 import { DateRangeFilter } from './date-range-filter';
 import {
   formatOwnerReportCell,
@@ -80,6 +80,7 @@ export interface LiveDashboardInput {
   summaryDay?: boolean;
   summaryToday?: boolean;
   summaryRange?: boolean;
+  summaryPacificRange?: boolean;
   rangeStatus?: string | undefined;
 }
 
@@ -108,6 +109,11 @@ const overviewWindow = (period: { start_time: string; end_time: string }) =>
   `${period.start_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')} – ${period.end_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')}`;
 const utcDay = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric',
+});
+const pacificDay = new Intl.DateTimeFormat('en-US', {
+  timeZone: OWNER_REPORT_TIME_ZONE,
   month: 'short',
   day: 'numeric',
 });
@@ -228,7 +234,7 @@ export function Overview({
   openDish: (id: string) => void;
   openInsight?: (id: string) => void;
   live?: LiveDashboardInput & { menu: readonly LiveMenuRow[] };
-  /** Called with the applied range as a half-open UTC window, for the report request. */
+  /** Called with the applied range as a half-open report window, for the report request. */
   onDateRangeChange?: (window: UtcWindow, range: DateRange) => void;
   onDateRangeReset?: () => void;
   liveRange?: DateRange | null;
@@ -238,11 +244,22 @@ export function Overview({
   const [dateRange, setDateRange] = useState<DateRange>(() => presetRange('last-7', new Date()));
   const empty = !!live || sim.scn === 'empty';
   const daily = live?.summary?.daily_opens;
-  const dailyLabels = daily?.current.map((bucket) =>
-    live?.summaryRange
-      ? utcDay.format(new Date(bucket.start_time))
-      : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
-  );
+  const unequalDates =
+    live?.summaryPacificRange && daily && daily.current.length !== daily.baseline.length;
+  const pacificDate = (bucket?: { start_time: string }) =>
+    bucket ? pacificDay.format(new Date(bucket.start_time)) : '—';
+  const dailyLabels = unequalDates
+    ? Array.from(
+        { length: Math.max(daily.current.length, daily.baseline.length) },
+        (_, i) => `Day ${i + 1}`,
+      )
+    : daily?.current.map((bucket) =>
+        live?.summaryPacificRange
+          ? pacificDate(bucket)
+          : live?.summaryRange
+            ? utcDay.format(new Date(bucket.start_time))
+            : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
+      );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
     bucket.opens.value ?? (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
   const batches = live?.summaryBatch && daily ? [...daily.baseline, ...daily.current] : undefined;
@@ -279,7 +296,7 @@ export function Overview({
               maxDays={rangeMaxDays}
               onApply={(range) => {
                 if (!live) setDateRange(range);
-                onDateRangeChange?.(toUtcWindow(range), range);
+                onDateRangeChange?.(toReportRange(range), range);
               }}
             />
           )}
@@ -421,24 +438,40 @@ export function Overview({
             {...(live && {
               sub: live.summaryBatch
                 ? 'Completed five-minute UTC batches. Unavailable measurements are gaps.'
-                : 'UTC days clipped to each reporting period. Unavailable measurements are gaps, not zero.',
+                : unequalDates
+                  ? 'Day 1 is the first San Francisco date in each period. The table lists both dates. Missing dates appear as gaps.'
+                  : live.summaryPacificRange
+                    ? 'San Francisco days clipped to each reporting period. Unavailable measurements are gaps, not zero.'
+                    : 'UTC days clipped to each reporting period. Unavailable measurements are gaps, not zero.',
             })}
             head={
               live?.summaryBatch
                 ? ['UTC batch', 'Dish opens']
                 : live
-                  ? ['UTC bucket', 'Current period', 'Previous period']
+                  ? [
+                      unequalDates
+                        ? 'Current / previous day'
+                        : live.summaryPacificRange
+                          ? 'San Francisco day'
+                          : 'UTC bucket',
+                      'Current period',
+                      'Previous period',
+                    ]
                   : ['Day', 'This week', 'Last week']
             }
             rows={
               batches
                 ? batches.map((bucket) => [overviewWindow(bucket), dailyValue(bucket)])
                 : live
-                  ? (daily?.current.map((bucket, i) => [
-                      dailyLabels![i],
-                      dailyValue(bucket),
-                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'N/A',
-                    ]) ?? [])
+                  ? (dailyLabels?.map((label, i) => {
+                      const current = daily?.current[i];
+                      const previous = daily?.baseline[i];
+                      return [
+                        unequalDates ? `${pacificDate(current)} / ${pacificDate(previous)}` : label,
+                        current ? dailyValue(current) : 'N/A',
+                        previous ? dailyValue(previous) : 'N/A',
+                      ];
+                    }) ?? [])
                   : DAYS.map((d, i) => [d, DAILY_NOW[i], DAILY_PREV[i]])
             }
           >
@@ -453,7 +486,9 @@ export function Overview({
                   batches
                     ? 'Dish opens for the previous and latest completed UTC batches'
                     : live
-                      ? 'Dish opens by clipped UTC day, current period compared with previous period'
+                      ? live.summaryPacificRange
+                        ? 'Dish opens by clipped San Francisco day, current period compared with previous period'
+                        : 'Dish opens by clipped UTC day, current period compared with previous period'
                       : 'Dish opens by day, this week compared with last week'
                 }
                 series={
@@ -465,17 +500,21 @@ export function Overview({
                           values: batches.map((bucket) => bucket.opens.value),
                         },
                       ]
-                    : live && daily
+                    : live && daily && dailyLabels
                       ? [
                           {
                             name: 'Current period',
                             color: 'var(--c1)',
-                            values: daily.current.map((bucket) => bucket.opens.value),
+                            values: dailyLabels.map(
+                              (_, i) => daily.current[i]?.opens.value ?? null,
+                            ),
                           },
                           {
                             name: 'Previous period',
                             color: 'var(--cg)',
-                            values: daily.baseline.map((bucket) => bucket.opens.value),
+                            values: dailyLabels.map(
+                              (_, i) => daily.baseline[i]?.opens.value ?? null,
+                            ),
                             dash: '5 4',
                             label: false,
                           },

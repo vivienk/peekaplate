@@ -4,6 +4,7 @@ import { UNEEZA_REPORT } from '../../frontend/console/src/owner-dashboard/uneeza
 import {
   OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
 } from '../../packages/contracts/src/owner-report';
 
 const origin = 'http://127.0.0.1:5174';
@@ -691,8 +692,12 @@ async function signedOverview(
   return { panel, ask, latest };
 }
 
-for (const version of [OWNER_PRODUCTION_DAY_VERSION, OWNER_PRODUCTION_TODAY_VERSION]) {
-  test(`AI Today follows signed Overview across Pacific midnight on ${version}`, async ({
+for (const [version, filtered] of [
+  [OWNER_PRODUCTION_DAY_VERSION, false],
+  [OWNER_PRODUCTION_TODAY_VERSION, false],
+  [OWNER_PRODUCTION_TODAY_VERSION, true],
+] as const) {
+  test(`AI Today follows signed Overview across Pacific midnight on ${version}${filtered ? ' with historical filter' : ''}`, async ({
     page,
   }) => {
     await page.clock.setFixedTime(new Date('2026-11-25T07:59:50Z'));
@@ -700,15 +705,23 @@ for (const version of [OWNER_PRODUCTION_DAY_VERSION, OWNER_PRODUCTION_TODAY_VERS
     const calls: string[] = [];
     const reads: string[] = [];
     const { panel, ask, latest } = await signedOverview(page, async (route, path, headers) => {
-      const current = rolled
-        ? { start_time: '2026-11-25T08:00:00Z', end_time: '2026-11-25T08:05:00Z' }
-        : { start_time: '2026-11-24T08:00:00Z', end_time: '2026-11-25T07:55:00Z' };
+      const url = new URL(route.request().url());
+      const historical = url.searchParams.has('start_time');
+      const current = historical
+        ? { start_time: '2026-11-23T08:00:00Z', end_time: '2026-11-24T08:00:00Z' }
+        : rolled
+          ? { start_time: '2026-11-25T08:00:00Z', end_time: '2026-11-25T08:05:00Z' }
+          : { start_time: '2026-11-24T08:00:00Z', end_time: '2026-11-25T07:55:00Z' };
       const baseline = {
-        start_time: rolled ? '2026-11-24T08:00:00Z' : '2026-11-23T08:00:00Z',
+        start_time: historical
+          ? '2026-11-22T08:00:00Z'
+          : rolled
+            ? '2026-11-24T08:00:00Z'
+            : '2026-11-23T08:00:00Z',
         end_time: current.start_time,
       };
       const dish = version === OWNER_PRODUCTION_DAY_VERSION ? baseline : current;
-      const reference = rolled ? 'signed-nov25' : 'signed-nov24';
+      const reference = historical ? 'signed-history' : rolled ? 'signed-nov25' : 'signed-nov24';
       const count = rolled ? 5 : 11;
       const missing = { value: null, status: 'MISSING' };
       const totals = {
@@ -719,16 +732,30 @@ for (const version of [OWNER_PRODUCTION_DAY_VERSION, OWNER_PRODUCTION_TODAY_VERS
         avg_interaction_time_seconds: missing,
       };
       if (path.endsWith('/analytics/dishes')) {
-        reads.push(new URL(route.request().url()).search);
+        reads.push(url.search);
+        if (historical) {
+          expect(url.searchParams.get('time_zone')).toBe('America/Los_Angeles');
+          expect(Date.parse(url.searchParams.get('start_time')!)).toBe(
+            Date.parse(current.start_time),
+          );
+          expect(Date.parse(url.searchParams.get('end_time')!)).toBe(Date.parse(current.end_time));
+        }
         return route.fulfill({
-          headers: { ...headers, 'X-Owner-Report-Ref': reference },
+          headers: {
+            ...headers,
+            'X-Owner-Report-Ref': reference,
+            ...(filtered && {
+              'Access-Control-Expose-Headers': 'X-Owner-Report-Ref, X-Owner-Report-Range-Max-Days',
+              'X-Owner-Report-Range-Max-Days': '180',
+            }),
+          },
           json: {
             ...UNEEZA_REPORT,
             source: 'production',
             venue_id: user.id,
             report_metadata: {
               ...UNEEZA_REPORT.report_metadata,
-              calculation_version: version,
+              calculation_version: historical ? OWNER_REPORT_PACIFIC_RANGE_VERSION : version,
               generated_at: current.end_time,
               date_window: {
                 ...dish,
@@ -736,9 +763,21 @@ for (const version of [OWNER_PRODUCTION_DAY_VERSION, OWNER_PRODUCTION_TODAY_VERS
                   (Date.parse(dish.end_time) - Date.parse(dish.start_time)) / 3_600_000,
                 ),
               },
-              freshness: { last_event_ingested_at: current.end_time, is_stale: false },
+              freshness: historical
+                ? { last_event_ingested_at: null, is_stale: null }
+                : { last_event_ingested_at: current.end_time, is_stale: false },
             },
-            summary: { periods: { current, baseline }, current: totals, baseline: totals },
+            summary: {
+              periods: { current, baseline },
+              current: totals,
+              baseline: totals,
+              ...(historical && {
+                daily_opens: {
+                  current: [{ ...current, opens: totals.dish_opens }],
+                  baseline: [{ ...baseline, opens: totals.dish_opens }],
+                },
+              }),
+            },
           },
         });
       }
@@ -790,11 +829,22 @@ for (const version of [OWNER_PRODUCTION_DAY_VERSION, OWNER_PRODUCTION_TODAY_VERS
     }
     expect(calls).toEqual(['signed-nov24', 'signed-nov24']);
 
+    if (filtered) {
+      await page.getByRole('button', { name: 'Latest report', exact: true }).click();
+      const picker = page.getByRole('dialog', { name: 'Choose a date range' });
+      await picker.getByText('Yesterday', { exact: true }).click();
+      await expect(picker.getByRole('radio', { name: 'Yesterday' })).toBeChecked();
+      await picker.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect(page.getByRole('button', { name: /Yesterday.*Nov 23/ })).toBeVisible();
+      await expect(
+        page.getByText('Nov 23, 2026 · Freshness unverified', { exact: true }),
+      ).toBeVisible();
+    }
     await page.clock.setFixedTime(new Date('2026-11-25T08:01:00Z'));
     await ask(opens);
     await expect(latest.getByRole('alert')).toContainText(unavailable);
     expect(calls).toHaveLength(2);
-    await expect(panel.getByText(/^Overview period:/)).toContainText('Nov 24');
+    if (!filtered) await expect(panel.getByText(/^Overview period:/)).toContainText('Nov 24');
     await page.clock.setFixedTime(new Date('2026-11-25T08:10:00Z'));
     rolled = true;
     await ask(dishQuestion);
@@ -802,12 +852,15 @@ for (const version of [OWNER_PRODUCTION_DAY_VERSION, OWNER_PRODUCTION_TODAY_VERS
       await expect(latest.getByRole('alert')).toContainText(unavailable);
     else
       await expect(latest.getByRole('heading', { name: 'Open rate', exact: true })).toBeVisible();
-    await expect(panel.getByText(/^Overview period:/)).toContainText('Nov 25');
+    if (filtered)
+      await expect(page.getByRole('button', { name: /Yesterday.*Nov 23/ })).toBeVisible();
+    else await expect(panel.getByText(/^Overview period:/)).toContainText('Nov 25');
     await ask(opens);
     await expect(latest.getByText('5', { exact: true })).toBeVisible();
     await expect(latest.getByText(/^Requested report period:/)).toContainText('Nov 25');
     expect(calls).toEqual(['signed-nov24', 'signed-nov24', 'signed-nov25', 'signed-nov25']);
-    expect(new Set(reads).size).toBe(1);
+    expect(reads.filter((query) => query.includes('start_time'))).toHaveLength(filtered ? 1 : 0);
+    expect(reads.at(-1)).toBe(reads[0]);
   });
 }
 
