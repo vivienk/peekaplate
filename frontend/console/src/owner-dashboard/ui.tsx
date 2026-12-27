@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -391,7 +392,7 @@ export function HBars({
               key={r.id}
               className={`hb-row hb-btn${r.none ? ' nodata' : ''}`}
               onClick={r.onClick}
-              aria-label={`Open ${r.label}`}
+              aria-label={`Open ${r.label}: ${r.none ?? r.vals.map((v, i) => `${segs[i]?.name} ${formatValue(v)}`).join(', ')}`}
             >
               {inner}
             </button>
@@ -494,5 +495,346 @@ export function ChartCard({
       </div>
       {tv && head ? <DataTable head={head} rows={rows ?? []} /> : children}
     </section>
+  );
+}
+
+export type ScatterAxis = {
+  label: string;
+  kind: 'count' | 'seconds' | 'rate';
+};
+
+export type ScatterPoint = {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  xText: string;
+  yText: string;
+};
+
+export function ScatterChart({
+  xAxis,
+  yAxis,
+  points,
+}: {
+  xAxis: ScatterAxis;
+  yAxis: ScatterAxis;
+  points: ScatterPoint[];
+}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const lastAmbiguousClick = useRef<string | null>(null);
+  const measurementRef = useRef<SVGGElement>(null);
+  const [labelBounds, setLabelBounds] = useState<
+    Record<string, { x: number; y: number; width: number; height: number }>
+  >({});
+
+  const measurementKey = JSON.stringify(points.map((point) => [point.id, point.label]));
+
+  useLayoutEffect(() => {
+    let disposed = false;
+
+    const measure = () => {
+      if (disposed) return;
+
+      const bounds: Record<string, { x: number; y: number; width: number; height: number }> = {};
+
+      measurementRef.current?.querySelectorAll<SVGTextElement>('text').forEach((element) => {
+        const id = element.dataset.labelId;
+        if (!id) return;
+
+        const box = element.getBBox();
+
+        if (box.width > 0 && box.height > 0) {
+          bounds[id] = {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: box.height,
+          };
+        }
+      });
+
+      setLabelBounds(bounds);
+    };
+
+    measure();
+
+    window.addEventListener('resize', measure);
+    document.fonts?.addEventListener('loadingdone', measure);
+    void document.fonts?.ready.then(measure);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('resize', measure);
+      document.fonts?.removeEventListener('loadingdone', measure);
+    };
+  }, [measurementKey]);
+
+  const valid = points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+
+  const active = valid.find((point) => point.id === selected);
+
+  const W = 340;
+  const H = 300;
+  const L = 58;
+  const R = 20;
+  const T = 24;
+  const B = 52;
+
+  const axisMax = (axis: ScatterAxis, values: number[]) =>
+    axis.kind === 'rate' ? 1 : niceMax(Math.max(1, ...values) * 1.05);
+
+  const xMax = axisMax(
+    xAxis,
+    valid.map((point) => point.x),
+  );
+  const yMax = axisMax(
+    yAxis,
+    valid.map((point) => point.y),
+  );
+
+  const px = (value: number) => L + (value / xMax) * (W - L - R);
+
+  const py = (value: number) => H - B - (value / yMax) * (H - T - B);
+
+  const unit = (axis: ScatterAxis) =>
+    axis.kind === 'rate' ? '%' : axis.kind === 'seconds' ? 's' : 'count';
+
+  const tickText = (value: number, axis: ScatterAxis) =>
+    axis.kind === 'rate' ? `${Math.round(value * 100)}%` : String(Number(value.toFixed(2)));
+
+  const describe = (point: ScatterPoint) =>
+    `${point.label}: ${xAxis.label} ${point.xText}, ${yAxis.label} ${point.yText}`;
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+
+  const labels: {
+    id: string;
+    text: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }[] = [];
+
+  for (const point of valid) {
+    const measured = labelBounds[point.id];
+    if (!measured) continue;
+
+    const width = measured.width + 4;
+    const height = measured.height + 4;
+    const cx = px(point.x);
+    const cy = py(point.y);
+
+    const candidates = [
+      { x: cx + 10, y: cy - 9 },
+      { x: cx - width - 10, y: cy - 9 },
+      { x: cx - width / 2, y: cy - height - 10 },
+      { x: cx - width / 2, y: cy + 10 },
+    ];
+
+    for (const candidate of candidates) {
+      const box = { ...candidate, width, height };
+
+      const inside = box.x >= L && box.x + width <= W - R && box.y >= T && box.y + height <= H - B;
+
+      const overlapsLabel = labels.some(
+        (label) =>
+          box.x < label.x + label.width + 4 &&
+          box.x + width + 4 > label.x &&
+          box.y < label.y + label.height + 4 &&
+          box.y + height + 4 > label.y,
+      );
+
+      const overlapsDot = valid.some((other) => {
+        const ox = px(other.x);
+        const oy = py(other.y);
+
+        return (
+          ox >= box.x - 8 && ox <= box.x + width + 8 && oy >= box.y - 8 && oy <= box.y + height + 8
+        );
+      });
+
+      if (inside && !overlapsLabel && !overlapsDot) {
+        labels.push({
+          id: point.id,
+          text: point.label,
+          ...box,
+        });
+        break;
+      }
+    }
+  }
+
+  return (
+    <div className="scatter-chart">
+      {valid.length > 0 ? (
+        <>
+          <svg
+            className="scatter-svg"
+            viewBox={`0 0 ${W} ${H}`}
+            role="img"
+            tabIndex={0}
+            aria-label={`${xAxis.label} (${unit(xAxis)}) versus ${yAxis.label} (${unit(yAxis)}). ${valid.map(describe).join('; ')}`}
+            onFocus={() => setSelected((current) => current ?? valid[0]?.id ?? null)}
+            onKeyDown={(event) => {
+              const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown';
+              const backward = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+
+              if (!forward && !backward) return;
+
+              event.preventDefault();
+              lastAmbiguousClick.current = null;
+
+              const index = valid.findIndex((point) => point.id === selected);
+              const next =
+                index < 0 ? 0 : (index + (forward ? 1 : -1) + valid.length) % valid.length;
+
+              setSelected(valid[next]?.id ?? null);
+            }}
+          >
+            {ticks.map((tick) => (
+              <g key={tick}>
+                <line
+                  x1={L}
+                  x2={W - R}
+                  y1={py(tick * yMax)}
+                  y2={py(tick * yMax)}
+                  className="scatter-grid"
+                />
+                <text x={L - 8} y={py(tick * yMax) + 4} textAnchor="end" className="scatter-tick">
+                  {tickText(tick * yMax, yAxis)}
+                </text>
+                <text
+                  x={px(tick * xMax)}
+                  y={H - B + 18}
+                  textAnchor="middle"
+                  className="scatter-tick"
+                >
+                  {tickText(tick * xMax, xAxis)}
+                </text>
+              </g>
+            ))}
+
+            <line x1={L} y1={T} x2={L} y2={H - B} className="scatter-axis" />
+            <line x1={L} y1={H - B} x2={W - R} y2={H - B} className="scatter-axis" />
+
+            <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" className="scatter-axis-title">
+              {xAxis.label} ({unit(xAxis)})
+            </text>
+
+            <text
+              transform={`translate(14 ${(T + H - B) / 2}) rotate(-90)`}
+              textAnchor="middle"
+              className="scatter-axis-title"
+            >
+              {yAxis.label} ({unit(yAxis)})
+            </text>
+
+            <g ref={measurementRef} visibility="hidden" aria-hidden="true" pointerEvents="none">
+              {points.map((point) => (
+                <text
+                  key={point.id}
+                  data-label-id={point.id}
+                  x={0}
+                  y={0}
+                  className="scatter-label-measure"
+                >
+                  {point.label}
+                </text>
+              ))}
+            </g>
+
+            {labels.map((label) => (
+              <text
+                key={label.id}
+                x={label.x + 2 - labelBounds[label.id]!.x}
+                y={label.y + 2 - labelBounds[label.id]!.y}
+                className="scatter-label"
+              >
+                {label.text}
+              </text>
+            ))}
+
+            {valid.map((point) => (
+              <circle
+                key={point.id}
+                className="scatter-dot"
+                data-dish-id={point.id}
+                cx={px(point.x)}
+                cy={py(point.y)}
+                r={selected === point.id ? 7 : 5}
+                fill="var(--pp-color-orange-800)"
+                onPointerDown={(event) => {
+                  if (event.pointerType === 'touch') {
+                    event.preventDefault();
+                  }
+                }}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === 'mouse') {
+                    setSelected(point.id);
+                  }
+                }}
+                onClick={(event) => {
+                  const svg = event.currentTarget.ownerSVGElement;
+                  const matrix = svg?.getScreenCTM();
+
+                  if (!svg || !matrix) {
+                    setSelected(point.id);
+                    return;
+                  }
+
+                  const position = svg.createSVGPoint();
+                  position.x = event.clientX;
+                  position.y = event.clientY;
+
+                  const tap = position.matrixTransform(matrix.inverse());
+
+                  const overlapping = valid.filter((other) => {
+                    const radius = other.id === selected ? 7.5 : 5.5;
+                    return (
+                      other.id === point.id ||
+                      Math.hypot(px(other.x) - tap.x, py(other.y) - tap.y) <= radius
+                    );
+                  });
+
+                  const ambiguityKey =
+                    overlapping.length > 1
+                      ? JSON.stringify(overlapping.map((other) => other.id))
+                      : null;
+
+                  const repeat =
+                    ambiguityKey !== null && lastAmbiguousClick.current === ambiguityKey;
+
+                  lastAmbiguousClick.current = ambiguityKey;
+
+                  setSelected((current) => {
+                    if (!repeat) return point.id;
+
+                    const index = overlapping.findIndex((other) => other.id === current);
+
+                    if (index < 0) return point.id;
+
+                    return overlapping[(index + 1) % overlapping.length]?.id ?? point.id;
+                  });
+                }}
+              >
+                <title>{describe(point)}</title>
+              </circle>
+            ))}
+          </svg>
+
+          <div className="scatter-detail" aria-live="polite">
+            {active ? describe(active) : 'Select a dot or use the arrow keys to inspect a dish.'}
+          </div>
+        </>
+      ) : (
+        <p className="empty">No dishes have measurable values for both selected metrics.</p>
+      )}
+
+      <p className="rpt-note">
+        Each dot is one dish. A pattern here is a hint, not proof of cause.
+      </p>
+    </div>
   );
 }

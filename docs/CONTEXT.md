@@ -313,7 +313,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "Console shares 5m auth, S05–S13, dashboards, date filters and mobile keyboard navigation. Chat and KPIs preserve gaps. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts show recovery copy for the matching card only. Ingredient art runs in background. Menu opens review sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately and verification waits for saved rows. OCR Cancel indicates progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies the diner link and QR. Generate explains photo rights. Pending review replaces it with a different-photo hint. 2.5D runs apart from text saves. Reopening reads saved alternate and generated previews concurrently, follows queued runs within 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
+      "summary": "Console shares auth checks for 5m, onboarding S05–S13, dashboards and restaurant date ranges. Chat and KPIs preserve gaps. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -522,7 +522,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/src/owner-menu/pillTone.ts",
         "frontend/console/src/owner-menu/pillTone.test.ts",
         "frontend/console/src/owner/approve-portion-error.test.tsx",
-        "frontend/console/src/owner/portion-polling.test.ts"
+        "frontend/console/src/owner/portion-polling.test.ts",
+        "frontend/console/src/owner-dashboard/hbars-accessibility.test.tsx"
       ],
       "adrs": [
         "docs/adr/0001-scope-and-repository.md",
@@ -533,7 +534,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "15a242cd0cdad0d5b6b1bc5ac11befb8c86906917329e7009844d940821dc466"
+      "sourceFingerprint": "a2d8d4ab21ed7db8c6772a3fe842df9879d2a6652f6c01625079caeca9485018"
     },
     {
       "id": "backend",
@@ -1269,18 +1270,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
   ],
   "handoffs": [
     {
-      "date": "2026-12-16",
-      "modules": [
-        "backend"
-      ],
-      "summary": "LT-03 refunds the daily 2.5D angle-provider budget on definite provider error statuses (401, 402, 403, 429, 5xx) while still returning 502 angle_unavailable and leaving daily cap enforcement intact.",
-      "files": [
-        "backend/src/portion-angle-provider.ts",
-        "backend/src/portion-angle-provider.test.ts"
-      ],
-      "next": "Review and merge PR to develop."
-    },
-    {
       "date": "2026-12-15",
       "modules": [
         "console"
@@ -1428,6 +1417,20 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "backend/src/owner-production-report.integration.ts"
       ],
       "next": "Confirm the bundle-read count for the largest production venue stays well inside the Worker subrequest limit."
+    },
+    {
+      "date": "2026-12-22",
+      "modules": [
+        "console"
+      ],
+      "summary": "Issue #363 / PR #376: scatter selects the intended dish on unambiguous taps and cycles on repeated ambiguous clicks using actual SVG hit boundaries. Engagement defines 10 active seconds or a qualifying comparison in chart and table views. Open rate remains descriptive. Regression coverage preserves overlapping marks, separate first taps, measured labels and responsive layouts.",
+      "files": [
+        "frontend/console/src/owner-dashboard/ui.tsx",
+        "frontend/console/src/owner-dashboard/pages.tsx",
+        "frontend/console/src/owner-dashboard/performance.css",
+        "tests/e2e/owner-workspace.spec.ts"
+      ],
+      "next": "Second review corrections: 6 browser tests, 15 focused unit tests, typecheck, lint and build passed. Full local suites were not rerun. Final CI, independent approval and production acceptance remain pending."
     }
   ]
 }
