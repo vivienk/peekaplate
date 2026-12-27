@@ -94,7 +94,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "0fb0353fb45ed0994430f642f0bbb5f5925446d30f3a22f895f5e38f855f444c"
+      "sourceFingerprint": "e6d6efe683392136912df2686065bd18f3b187feedd6325fd3134ad3ad6a9a0b"
     },
     {
       "id": "tokens",
@@ -533,7 +533,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "e24d859b2bbf06c3044cd6db7943525fb62a640d913c3dc4a7cc0e520f61b8b5"
+      "sourceFingerprint": "15a242cd0cdad0d5b6b1bc5ac11befb8c86906917329e7009844d940821dc466"
     },
     {
       "id": "backend",
@@ -1228,7 +1228,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "dependsOn": [
         "contracts"
       ],
-      "sourceFingerprint": "3325c577f3678ad1fb6a9e9d0a2c2cf72d29032d2a6fdc217817279821f31c09"
+      "sourceFingerprint": "8ae4c29486ff036d0db343066e553350293d270fc0e25796f085ef587774840c"
     },
     {
       "id": "assets",

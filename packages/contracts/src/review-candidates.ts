@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+// Synchronized with VISION_REVIEW_WARNING in processing/src/peekaplate_processing/_vision_projection.py.
+export const VISION_TRANSCRIPTION_WARNING_PREFIX = 'Transcribed by a vision model';
+
+export function isVisionTranscribedWarning(warning: string): boolean {
+  return warning.startsWith(VISION_TRANSCRIPTION_WARNING_PREFIX);
+}
+
 const text = z.string().refine((value) => value.trim().length > 0, 'Expected non-empty text');
 const candidateFields = [
   'description',
