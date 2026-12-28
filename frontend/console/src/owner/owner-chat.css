@@ -85,6 +85,21 @@
 .owner-chat__evidence summary::-webkit-details-marker {
   display: none;
 }
+/* The marker is hidden above, so a chevron shows that the evidence opens and closes. */
+.owner-chat__evidence summary::after {
+  content: "";
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: auto;
+  border-inline-end: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.15s ease;
+}
+.owner-chat__evidence[open] > summary::after {
+  transform: translateY(1px) rotate(-135deg);
+}
 .owner-chat__evidence > div {
   display: grid;
   gap: var(--pp-space-8);
@@ -111,6 +126,9 @@
   color: var(--pp-color-gray-700);
 }
 .owner-chat__suggestions-head button {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px; /* WCAG 2.2 minimum target size; the text button was about 20px high */
   border: 0;
   border-radius: var(--pp-radius-4);
   background: none;
@@ -210,4 +228,20 @@
   background-color: currentColor;
   -webkit-mask: var(--ic) center / contain no-repeat;
   mask: var(--ic) center / contain no-repeat;
+}
+
+/* Keyboard focus: the suggestion chips, the "Show more questions" button and the evidence toggle had
+ * no focus style of their own. The ring uses the same token as the dashboard's date filter. */
+.owner-chat__question-list button:focus-visible,
+.owner-chat__suggestions-head button:focus-visible,
+.owner-chat__evidence summary:focus-visible {
+  outline: 2px solid var(--pp-role-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .owner-chat__question-list button,
+  .owner-chat__evidence summary::after {
+    transition: none;
+  }
 }
