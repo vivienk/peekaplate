@@ -4070,6 +4070,144 @@ test('S10 Undo after a saved Remove whose response was lost restores the dish, a
   await expect.poll(() => salad!.removed_at).toBeNull();
 });
 
+// Holds or fails the venue drafts reads (reconciliation and confirmation) that a test selects.
+async function controlDraftReads(context: BrowserContext) {
+  const held: ((outcome: 'ok' | 'fail') => void)[] = [];
+  const control = { hold: false, fail: 0, held: () => held.length, release: held };
+  await context.route(
+    (url) => url.pathname.endsWith(`/venues/${venue.venueId}/drafts`),
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      if (control.fail > 0) {
+        control.fail--;
+        return route.abort('failed');
+      }
+      if (!control.hold) return route.fallback();
+      const outcome = await new Promise<'ok' | 'fail'>((resolve) => held.push(resolve));
+      return outcome === 'ok' ? route.fallback() : route.abort('failed');
+    },
+  );
+  return control;
+}
+
+test('S10 Remove after an Undo whose response and row read were lost still saves the removal', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad] = ['Fictional Soup', 'Fictional Salad'].map(s10Manual);
+  state.drafts[venue.venueId] = [soup!, salad!];
+  await openS10(page);
+  const removeSalad = page.getByRole('button', { name: 'Remove Fictional Salad', exact: true });
+  await removeSalad.click();
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  await page.waitForLoadState('networkidle');
+  const reads = await controlDraftReads(context);
+  // Undo is saved but its response is lost, and the row read that would reconcile it fails.
+  state.delayRemoval = true;
+  state.loseRemovalResponses = 1;
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => state.removalRequests).toBe(2);
+  await removeSalad.click();
+  reads.fail = 1;
+  state.delayRemoval = false;
+  state.releaseRemoval();
+  await expect.poll(() => salad!.removal_version).toBe(2);
+  // The final Remove reads a fresh row instead of trusting the old removed one, and saves.
+  await expect.poll(() => state.removalRequests).toBe(3);
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  await page.waitForLoadState('networkidle');
+  await expect(removeSalad).toHaveCount(0);
+});
+
+test('S10 only the latest successful confirmation read unlocks verification, and a failed one offers a retry', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad, bread] = ['Fictional Soup', 'Fictional Salad', 'Fictional Bread'].map(
+    s10Manual,
+  );
+  for (const dish of [soup!, salad!, bread!])
+    dish.manual_fields = { ...dish.manual_fields!, photoId: crypto.randomUUID() };
+  const draft = s10Manual('Fictional Draft');
+  draft.price_amount = null;
+  draft.manual_fields = { ...draft.manual_fields!, priceAmount: null };
+  state.drafts[venue.venueId] = [soup!, salad!, bread!, draft];
+  await openS10(page);
+  const reads = await controlDraftReads(context);
+  reads.hold = true;
+  const complete = page.getByRole('button', { name: 'Complete verification', exact: true });
+  await page.getByRole('button', { name: 'Remove Fictional Draft', exact: true }).click();
+  await expect.poll(() => reads.held()).toBe(1);
+  // A second Remove drains the queue again: a newer confirmation read starts.
+  await page.getByRole('button', { name: 'Remove Fictional Bread', exact: true }).click();
+  await expect.poll(() => reads.held()).toBe(2);
+  const [older, newer] = reads.release.splice(0);
+  // The older read finishing first must not unlock verification.
+  older!('ok');
+  await page.waitForTimeout(300);
+  await expect(complete).toBeDisabled();
+  // A failed confirmation keeps it locked and offers a retry.
+  newer!('fail');
+  const retry = page.getByRole('button', { name: 'Retry confirming dish changes', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(complete).toBeDisabled();
+  reads.hold = false;
+  await retry.click();
+  await expect(complete).toBeEnabled();
+  await expect(retry).toHaveCount(0);
+  await complete.click();
+  await expect(page.getByRole('heading', { name: 'Menu verified' })).toBeVisible();
+  expect(state.verificationCommands).toHaveLength(2);
+});
+
+test('S10 a failed Undo for one dish keeps the newer Remove notice of another dish', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const [soup, salad, bread] = ['Fictional Soup', 'Fictional Salad', 'Fictional Bread'].map(
+    s10Manual,
+  );
+  state.drafts[venue.venueId] = [soup!, salad!, bread!];
+  await openS10(page);
+  const removeButton = (name: string) =>
+    page.getByRole('button', { name: `Remove ${name}`, exact: true });
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await removeButton('Fictional Salad').click();
+  await expect.poll(() => salad!.removed_at ?? null).not.toBeNull();
+  await page.waitForLoadState('networkidle');
+  // The Salad restore is held, then fails without being saved.
+  let releaseRestore = () => {};
+  let restoreHeld = false;
+  await context.route(
+    (url) => url.pathname.endsWith(`/drafts/${salad!.id}/removal`),
+    async (route) => {
+      restoreHeld = true;
+      await new Promise<void>((resolve) => {
+        releaseRestore = resolve;
+      });
+      await route.abort('failed');
+    },
+  );
+  await undo.click();
+  await expect.poll(() => restoreHeld).toBe(true);
+  // Remove Bread while the Salad Undo is pending: the notice now belongs to Bread.
+  await removeButton('Fictional Bread').click();
+  await expect(page.getByText('Dish removed.', { exact: true })).toBeVisible();
+  releaseRestore();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect.poll(() => bread!.removed_at ?? null).not.toBeNull();
+  await page.waitForLoadState('networkidle');
+  // Salad is still removed on the server and hidden again; Undo still restores Bread.
+  await expect(removeButton('Fictional Salad')).toHaveCount(0);
+  await undo.click();
+  await expect(removeButton('Fictional Bread')).toBeVisible();
+  await expect.poll(() => bread!.removed_at ?? null).toBeNull();
+  expect(salad!.removed_at).not.toBeNull();
+});
+
 test('corrected extracted fields survive review return and a full reload', async ({
   context,
   page,
@@ -7957,6 +8095,8 @@ async function holdReviewSessions(context: BrowserContext, page: Page, limit: nu
   return {
     jobs,
     held: () => waiting.length,
+    // Lets the most recently held request through and keeps the older ones held.
+    releaseNewest: () => waiting.pop()?.(),
     release: () => {
       for (const resolve of waiting.splice(0)) resolve();
       limit = 0;
@@ -8102,6 +8242,109 @@ test('LT-08: direct Menu entry sends one review session per eligible job while r
   ).toHaveCount(2);
   await page.waitForLoadState('networkidle');
   expect([...sessions.jobs].sort()).toEqual([JOB, secondJob].sort());
+});
+
+test('LT-08: a direct Menu load held past a return to Menu does not clear the newer sessions', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  state.jobs[venue.venueId] = [lt08Job(JOB, 'complete')];
+  state.drafts[venue.venueId] = [
+    lt08Draft(JOB, item.candidate.candidate_id, { name: 'Soup', price_amount: '7.00' }),
+  ];
+  const sessions = await holdReviewSessions(context, page, Number.POSITIVE_INFINITY);
+  await signIn(page, 'owner@example.test', false);
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Soup', exact: true })).toBeVisible();
+  // Overview unmounts the menu workspace, so this is a direct Menu load; its batch is held.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect.poll(() => sessions.held()).toBe(1);
+  // Setup <-> Menu keeps the workspace mounted: the return is a new Menu entry with its own batch.
+  await page.getByRole('button', { name: 'Restaurant Setup', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect.poll(() => sessions.held()).toBe(2);
+  // The new entry's response arrives first and opens the review.
+  sessions.releaseNewest();
+  const edit = page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true });
+  await expect(edit).toHaveCount(1);
+  // The old load's late response must not clear these sessions or start a third batch.
+  sessions.release();
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
+  await expect(edit).toHaveCount(1);
+  expect(sessions.jobs).toEqual([JOB, JOB]);
+});
+
+test('LT-08: sessions opened for drafts a Setup save is replacing cannot overwrite the new ones', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const secondJob = '22222222-3333-4444-8555-666666666666';
+  state.jobs[venue.venueId] = [lt08Job(JOB, 'complete')];
+  state.drafts[venue.venueId] = [
+    lt08Draft(JOB, item.candidate.candidate_id, { name: 'Soup', price_amount: '7.00' }),
+  ];
+  const sessions = await holdReviewSessions(context, page, Number.POSITIVE_INFINITY);
+  await signIn(page, undefined, false);
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to PeekaPlate', level: 1 }),
+  ).toBeVisible();
+  // The Setup save reloads the drafts; that read is held while the owner opens Menu.
+  let releaseDrafts = () => {};
+  let holdDrafts = true;
+  let draftsHeld = false;
+  await context.route(
+    (url) => url.pathname.endsWith(`/venues/${venue.venueId}/drafts`),
+    async (route) => {
+      if (holdDrafts && route.request().method() === 'GET') {
+        holdDrafts = false;
+        draftsHeld = true;
+        await new Promise<void>((resolve) => {
+          releaseDrafts = resolve;
+        });
+      }
+      await route.fallback();
+    },
+  );
+  await page.getByRole('button', { name: 'Start: Restaurant details', exact: true }).click();
+  await page.getByRole('textbox', { name: /^Restaurant name/ }).fill('Ember & Stone');
+  await page.getByRole('textbox', { name: /^City/ }).fill('San Francisco');
+  await page.getByRole('textbox', { name: /^Street address/ }).fill('100 Fictional Street');
+  await page.getByRole('textbox', { name: /^Phone number/ }).fill('(555) 234-5678');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => draftsHeld).toBe(true);
+  // A new extraction finished meanwhile: the reload will return a second job.
+  state.jobs[venue.venueId] = [lt08Job(JOB, 'complete'), lt08Job(secondJob, 'complete')];
+  state.drafts[venue.venueId] = [
+    lt08Draft(JOB, item.candidate.candidate_id, { name: 'Soup', price_amount: '7.00' }),
+    lt08Draft(secondJob, item.candidate.candidate_id, { name: 'Bread', price_amount: '4.00' }),
+  ];
+  // Menu opens sessions for the drafts on screen (one job) while the reload is still reading.
+  await page.getByRole('button', { name: 'Go to dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  // Menu may open a batch for the one job on screen, or wait for the reload.
+  await page.waitForTimeout(300);
+  releaseDrafts();
+  await expect.poll(() => sessions.held()).toBeGreaterThanOrEqual(2);
+  // The reload's sessions for both jobs arrive first; any older one-job batch arrives last.
+  sessions.releaseNewest();
+  sessions.releaseNewest();
+  const edit = page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true });
+  await expect(edit).toHaveCount(2);
+  sessions.release();
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
+  await expect(edit).toHaveCount(2);
 });
 
 test('LT-08: leaving Menu stops queued review sessions and ignores late responses', async ({
