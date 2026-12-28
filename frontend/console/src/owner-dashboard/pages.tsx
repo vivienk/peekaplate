@@ -30,9 +30,13 @@ import {
   WK_PREVIEWS,
   WK_TIME,
 } from './data';
-import { type DateRange, presetRange, toUtcWindow, type UtcWindow } from './date-range';
+import { type DateRange, presetRange, toReportRange, type UtcWindow } from './date-range';
 import { DateRangeFilter } from './date-range-filter';
-import { formatOwnerReportCell, formatOwnerReportSeconds } from './report-format';
+import {
+  formatOwnerReportCell,
+  formatOwnerReportSeconds,
+  formatOwnerReportValue,
+} from './report-format';
 import {
   Btn,
   ChartCard,
@@ -44,6 +48,7 @@ import {
   Lab,
   LineChart,
   Note,
+  ScatterChart,
   Spark,
   Thumb,
 } from './ui';
@@ -75,6 +80,7 @@ export interface LiveDashboardInput {
   summaryDay?: boolean;
   summaryToday?: boolean;
   summaryRange?: boolean;
+  summaryPacificRange?: boolean;
   rangeStatus?: string | undefined;
 }
 
@@ -103,6 +109,11 @@ const overviewWindow = (period: { start_time: string; end_time: string }) =>
   `${period.start_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')} – ${period.end_time.replace('T', ' ').replace(/\.000Z$|Z$/, ' UTC')}`;
 const utcDay = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric',
+});
+const pacificDay = new Intl.DateTimeFormat('en-US', {
+  timeZone: OWNER_REPORT_TIME_ZONE,
   month: 'short',
   day: 'numeric',
 });
@@ -223,7 +234,7 @@ export function Overview({
   openDish: (id: string) => void;
   openInsight?: (id: string) => void;
   live?: LiveDashboardInput & { menu: readonly LiveMenuRow[] };
-  /** Called with the applied range as a half-open UTC window, for the report request. */
+  /** Called with the applied range as a half-open report window, for the report request. */
   onDateRangeChange?: (window: UtcWindow, range: DateRange) => void;
   onDateRangeReset?: () => void;
   liveRange?: DateRange | null;
@@ -233,11 +244,22 @@ export function Overview({
   const [dateRange, setDateRange] = useState<DateRange>(() => presetRange('last-7', new Date()));
   const empty = !!live || sim.scn === 'empty';
   const daily = live?.summary?.daily_opens;
-  const dailyLabels = daily?.current.map((bucket) =>
-    live?.summaryRange
-      ? utcDay.format(new Date(bucket.start_time))
-      : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
-  );
+  const unequalDates =
+    live?.summaryPacificRange && daily && daily.current.length !== daily.baseline.length;
+  const pacificDate = (bucket?: { start_time: string }) =>
+    bucket ? pacificDay.format(new Date(bucket.start_time)) : '—';
+  const dailyLabels = unequalDates
+    ? Array.from(
+        { length: Math.max(daily.current.length, daily.baseline.length) },
+        (_, i) => `Day ${i + 1}`,
+      )
+    : daily?.current.map((bucket) =>
+        live?.summaryPacificRange
+          ? pacificDate(bucket)
+          : live?.summaryRange
+            ? utcDay.format(new Date(bucket.start_time))
+            : `${bucket.start_time.slice(11, 16)}–${bucket.end_time.slice(11, 16)} UTC`,
+      );
   const dailyValue = (bucket: NonNullable<OverviewSummary['daily_opens']>['current'][number]) =>
     bucket.opens.value ?? (bucket.opens.status === 'SUPPRESSED' ? 'Not enough visits yet' : 'N/A');
   const batches = live?.summaryBatch && daily ? [...daily.baseline, ...daily.current] : undefined;
@@ -274,7 +296,7 @@ export function Overview({
               maxDays={rangeMaxDays}
               onApply={(range) => {
                 if (!live) setDateRange(range);
-                onDateRangeChange?.(toUtcWindow(range), range);
+                onDateRangeChange?.(toReportRange(range), range);
               }}
             />
           )}
@@ -416,24 +438,40 @@ export function Overview({
             {...(live && {
               sub: live.summaryBatch
                 ? 'Completed five-minute UTC batches. Unavailable measurements are gaps.'
-                : 'UTC days clipped to each reporting period. Unavailable measurements are gaps, not zero.',
+                : unequalDates
+                  ? 'Day 1 is the first San Francisco date in each period. The table lists both dates. Missing dates appear as gaps.'
+                  : live.summaryPacificRange
+                    ? 'San Francisco days clipped to each reporting period. Unavailable measurements are gaps, not zero.'
+                    : 'UTC days clipped to each reporting period. Unavailable measurements are gaps, not zero.',
             })}
             head={
               live?.summaryBatch
                 ? ['UTC batch', 'Dish opens']
                 : live
-                  ? ['UTC bucket', 'Current period', 'Previous period']
+                  ? [
+                      unequalDates
+                        ? 'Current / previous day'
+                        : live.summaryPacificRange
+                          ? 'San Francisco day'
+                          : 'UTC bucket',
+                      'Current period',
+                      'Previous period',
+                    ]
                   : ['Day', 'This week', 'Last week']
             }
             rows={
               batches
                 ? batches.map((bucket) => [overviewWindow(bucket), dailyValue(bucket)])
                 : live
-                  ? (daily?.current.map((bucket, i) => [
-                      dailyLabels![i],
-                      dailyValue(bucket),
-                      daily.baseline[i] ? dailyValue(daily.baseline[i]!) : 'N/A',
-                    ]) ?? [])
+                  ? (dailyLabels?.map((label, i) => {
+                      const current = daily?.current[i];
+                      const previous = daily?.baseline[i];
+                      return [
+                        unequalDates ? `${pacificDate(current)} / ${pacificDate(previous)}` : label,
+                        current ? dailyValue(current) : 'N/A',
+                        previous ? dailyValue(previous) : 'N/A',
+                      ];
+                    }) ?? [])
                   : DAYS.map((d, i) => [d, DAILY_NOW[i], DAILY_PREV[i]])
             }
           >
@@ -448,7 +486,9 @@ export function Overview({
                   batches
                     ? 'Dish opens for the previous and latest completed UTC batches'
                     : live
-                      ? 'Dish opens by clipped UTC day, current period compared with previous period'
+                      ? live.summaryPacificRange
+                        ? 'Dish opens by clipped San Francisco day, current period compared with previous period'
+                        : 'Dish opens by clipped UTC day, current period compared with previous period'
                       : 'Dish opens by day, this week compared with last week'
                 }
                 series={
@@ -460,17 +500,21 @@ export function Overview({
                           values: batches.map((bucket) => bucket.opens.value),
                         },
                       ]
-                    : live && daily
+                    : live && daily && dailyLabels
                       ? [
                           {
                             name: 'Current period',
                             color: 'var(--c1)',
-                            values: daily.current.map((bucket) => bucket.opens.value),
+                            values: dailyLabels.map(
+                              (_, i) => daily.current[i]?.opens.value ?? null,
+                            ),
                           },
                           {
                             name: 'Previous period',
                             color: 'var(--cg)',
-                            values: daily.baseline.map((bucket) => bucket.opens.value),
+                            values: dailyLabels.map(
+                              (_, i) => daily.baseline[i]?.opens.value ?? null,
+                            ),
                             dash: '5 4',
                             label: false,
                           },
@@ -1397,13 +1441,15 @@ function PerfFrame({
         </div>
         <div className="scrollx dtable">{table}</div>
       </section>
-      <div className="tabs" role="group" aria-label="Metric" style={{ margin: 0 }}>
-        {tabs.map(([k, l]) => (
-          <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>
-            {l}
-          </button>
-        ))}
-      </div>
+      {tabs.length > 0 && (
+        <div className="tabs" role="group" aria-label="Metric" style={{ margin: 0 }}>
+          {tabs.map(([k, l]) => (
+            <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>
+              {l}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="ctlrow">
         <div className="dsearch">
           <Icon n="search" s={16} />
@@ -1465,7 +1511,8 @@ export function LivePerf({
   savedMenu?: readonly Pick<LiveMenuRow, 'id' | 'name'>[];
 }) {
   const [q, setQ] = useState('');
-  const [tab, setTab] = useState('open_rate');
+  const [xMetric, setXMetric] = useState('active_sessions');
+  const [yMetric, setYMetric] = useState('open_rate');
   const day =
     report.source === 'production' &&
     isOwnerProductionCalendarVersion(report.report_metadata.calculation_version);
@@ -1485,68 +1532,169 @@ export function LivePerf({
   const search = q.trim().toLowerCase();
   const dishes = report.dishes.filter((d) => d.name.toLowerCase().includes(search));
   const menuMatches = savedMenu.filter((dish) => dish.name.toLowerCase().includes(search));
-  const column = metrics.find(([key]) => key === tab) ?? metrics[0];
+  const xColumn = metrics.find(([key]) => key === xMetric) ?? metrics[0]!;
+  const yColumn =
+    metrics.find(([key]) => key === yMetric && key !== xColumn[0]) ??
+    metrics.find(([key]) => key !== xColumn[0])!;
+
   const metricCopy: Record<Metric, string> = {
     active_sessions: 'Sessions with an eligible dish card exposure.',
     open_rate: 'Share of exposed visits that opened this dish.',
     avg_interaction_time_seconds: 'Average active seconds from completed timed openings.',
     timing_coverage: 'Share of dish openings with usable timing.',
     save_rate: 'Share of exposed visits that directly saved this dish.',
-    engagement_rate: 'Share of eligible opening sessions that engaged with this dish.',
+    engagement_rate:
+      'Share of eligible opening sessions with at least 10 active seconds or a qualifying comparison.',
     portion_previews_shown:
       'Actual 2.5D previews that rendered; photo and camera fallbacks are excluded.',
     comparisons_started:
       'Rendered comparison starts involving this dish. Replacing a dish keeps the same comparison.',
   };
+
   const missing = { value: null, status: 'MISSING' } as const;
+
   const cellFor = (dish: Dish, key: Metric) =>
     key === 'portion_previews_shown' || key === 'comparisons_started'
       ? (dish.display_actions?.[key] ?? missing)
-      : dish.metrics[key];
-  const body =
-    column && dishes.length ? (
+      : (dish.metrics[key] ?? missing);
+
+  type Cell = ReturnType<typeof cellFor>;
+
+  const measured = (cell: Cell): cell is Cell & { value: number } =>
+    (cell.status === 'NORMAL' || cell.status === 'VALID_ZERO') &&
+    typeof cell.value === 'number' &&
+    Number.isFinite(cell.value);
+
+  const statusText = (cell: Cell) => {
+    switch (cell.status) {
+      case 'SUPPRESSED':
+        return 'Not enough visits yet';
+      case 'NOT_MEASURABLE':
+        return 'Not measurable';
+      case 'STALE':
+        return 'Out of date';
+      case 'EVIDENCE_CHECK_FAILED':
+        return 'Could not verify';
+      default:
+        return 'No data';
+    }
+  };
+
+  const cellText = (cell: Cell, kind: 'count' | 'seconds' | 'rate') =>
+    measured(cell) ? formatOwnerReportValue(cell.value, kind) : statusText(cell);
+
+  const entries = dishes.map((dish) => ({
+    dish,
+    x: cellFor(dish, xColumn[0]),
+    y: cellFor(dish, yColumn[0]),
+  }));
+
+  const points = entries.flatMap(({ dish, x, y }) =>
+    measured(x) && measured(y)
+      ? [
+          {
+            id: dish.dish_id,
+            label: dish.name,
+            x: x.value,
+            y: y.value,
+            xText: cellText(x, xColumn[2]),
+            yText: cellText(y, yColumn[2]),
+          },
+        ]
+      : [],
+  );
+
+  const notPlotted = entries.filter(({ x, y }) => !measured(x) || !measured(y));
+
+  const axisControls = (
+    <div className="scatter-controls">
+      <label>
+        X-axis
+        <select
+          aria-label="X-axis"
+          value={xColumn[0]}
+          onChange={(event) => {
+            if (event.target.value !== yColumn[0]) setXMetric(event.target.value);
+          }}
+        >
+          {metrics.map(([key, label]) => (
+            <option key={key} value={key} disabled={key === yColumn[0]}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Y-axis
+        <select
+          aria-label="Y-axis"
+          value={yColumn[0]}
+          onChange={(event) => {
+            if (event.target.value !== xColumn[0]) setYMetric(event.target.value);
+          }}
+        >
+          {metrics.map(([key, label]) => (
+            <option key={key} value={key} disabled={key === xColumn[0]}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+
+  const body = dishes.length ? (
+    <>
+      {axisControls}
       <ChartCard
-        title={column[1]}
-        sub={metricCopy[column[0]]}
-        head={['Dish', column[1]]}
-        rows={dishes.map((d) => [d.name, display(cellFor(d, column[0]), column[2])])}
+        title="Dish performance"
+        sub={`${xColumn[1]}: ${metricCopy[xColumn[0]]} ${yColumn[1]}: ${metricCopy[yColumn[0]]}`}
+        head={['Dish', xColumn[1], yColumn[1]]}
+        rows={entries.map(({ dish, x, y }) => [
+          dish.name,
+          cellText(x, xColumn[2]),
+          cellText(y, yColumn[2]),
+        ])}
       >
-        <HBars
-          legend={false}
-          formatValue={column[2] === 'seconds' ? formatOwnerReportSeconds : String}
-          max={
-            column[2] === 'rate'
-              ? 1
-              : Math.max(1, ...dishes.map((d) => cellFor(d, column[0]).value ?? 0))
-          }
-          segs={[{ name: column[1], color: 'var(--pp-color-orange-600)' }]}
-          rows={dishes.map((d) => {
-            const cell = cellFor(d, column[0]);
-            const visible = cell.status === 'NORMAL' || cell.status === 'VALID_ZERO';
-            return {
-              id: d.dish_id,
-              label: d.name,
-              vals: visible && cell.value !== null ? [cell.value] : [],
-              text: display(cell, column[2]),
-              ...(!visible ? { none: display(cell, column[2]) as string } : {}),
-            };
-          })}
+        <ScatterChart
+          key={`${xColumn[0]}:${yColumn[0]}`}
+          xAxis={{ label: xColumn[1], kind: xColumn[2] }}
+          yAxis={{ label: yColumn[1], kind: yColumn[2] }}
+          points={points}
         />
+        {notPlotted.length > 0 && (
+          <div className="scatter-unavailable">
+            <h4>Not plotted</h4>
+            <ul>
+              {notPlotted.map(({ dish, x, y }) => (
+                <li key={dish.dish_id}>
+                  <b>{dish.name}</b>
+                  {' — '}
+                  {xColumn[1]}: {cellText(x, xColumn[2])}
+                  {' · '}
+                  {yColumn[1]}: {cellText(y, yColumn[2])}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </ChartCard>
-    ) : (
-      <section className="card">
-        <div className="card-h">
-          <h3>{column?.[1] ?? 'Dish measurements'}</h3>
-        </div>
-        <div className="empty">
-          {report.dishes.length
-            ? 'No dishes match your search.'
-            : batch
-              ? 'Dish metrics appear when enough eligible visits are recorded in a completed batch.'
-              : 'No measured dish activity for this period. Choose another date range to see recorded activity.'}
-        </div>
-      </section>
-    );
+    </>
+  ) : (
+    <section className="card">
+      <div className="card-h">
+        <h3>Dish measurements</h3>
+      </div>
+      <div className="empty">
+        {report.dishes.length
+          ? 'No dishes match your search.'
+          : batch
+            ? 'Dish metrics appear when enough eligible visits are recorded in a completed batch.'
+            : 'No measured dish activity for this period. Choose another date range to see recorded activity.'}
+      </div>
+    </section>
+  );
+
   return (
     <PerfFrame
       summary={
@@ -1560,9 +1708,9 @@ export function LivePerf({
       notice={notice}
       q={q}
       setQ={setQ}
-      tab={tab}
-      setTab={setTab}
-      tabs={metrics.map(([key, label]) => [key, label])}
+      tab={xColumn[0]}
+      setTab={setXMetric}
+      tabs={[]}
       body={body}
       table={
         <>

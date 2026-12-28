@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type MenuJob, OwnerMenuApiError } from './api';
 import {
+  cancelOutcomeMessage,
   errorMessage,
   menuProcessingState,
   portionFailureMessage,
@@ -160,3 +161,25 @@ it.each([
   expect(message).toContain('Your unsaved edits are still here');
   expect(message).not.toContain('PRIVATE_PROVIDER_DETAIL');
 });
+
+it.each([
+  [2, 0, false, 'Processing cancelled. Previously saved dishes remain available.'],
+  [
+    0,
+    1,
+    true,
+    'Processing finished before it could be cancelled. The dishes it found are saved as drafts for your review.',
+  ],
+  [0, 1, false, 'Processing finished before it could be cancelled. No dishes were added.'],
+  [
+    1,
+    1,
+    true,
+    'Processing cancelled, but part of your menu had already finished. The dishes it found are saved as drafts for your review.',
+  ],
+])(
+  'reports the cancel outcome: %i cancelled, %i finished first, dishes %s',
+  (cancelled, finished, dishes, copy) => {
+    expect(cancelOutcomeMessage(cancelled, finished, dishes)).toBe(copy);
+  },
+);

@@ -1,4 +1,7 @@
-import { OwnerReportSummarySchema } from '@peekaplate/contracts/owner-report';
+import {
+  OwnerReportPacificRangeSummarySchema,
+  OwnerReportSummarySchema,
+} from '@peekaplate/contracts/owner-report';
 import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
@@ -76,6 +79,63 @@ it('wires validated daily buckets into the authored Overview chart and its acces
   expect(html).toContain('12:00–00:00 UTC');
   expect(html).not.toContain('Last week');
   expect(html).toContain('class="ln"');
+});
+
+it('plots and lists each comparison date when fall-back spans more days than the selection', () => {
+  const day = (start_time: string, end_time: string, value: number) => ({
+    start_time,
+    end_time,
+    opens: { value, status: 'NORMAL' },
+  });
+  const current = [day('2026-11-01T07:00:00Z', '2026-11-02T07:55:00Z', 12)];
+  const baseline = [
+    day('2026-10-31T06:05:00Z', '2026-10-31T07:00:00Z', 3),
+    day('2026-10-31T07:00:00Z', '2026-11-01T07:00:00Z', 6),
+  ];
+  const missing = { value: null, status: 'MISSING' };
+  const totals = (value: number) => ({
+    menu_sessions: missing,
+    dish_opens: { value, status: 'NORMAL' },
+    avg_interaction_time_seconds: missing,
+    portion_previews_shown: missing,
+    verified_orders: missing,
+  });
+  const summary = OwnerReportPacificRangeSummarySchema.parse({
+    periods: {
+      current: { start_time: current[0]!.start_time, end_time: current[0]!.end_time },
+      baseline: { start_time: baseline[0]!.start_time, end_time: baseline[1]!.end_time },
+    },
+    current: totals(12),
+    baseline: totals(9),
+    daily_opens: { current, baseline },
+  });
+  const noop = () => {};
+  const html = renderToStaticMarkup(
+    <Overview
+      live={{
+        restaurantName: 'Synthetic chart cafe',
+        menu: [],
+        summary,
+        summaryRange: true,
+        summaryPacificRange: true,
+      }}
+      go={noop}
+      sim={{ scn: 'empty' }}
+      acts={{}}
+      openDish={noop}
+      openInsight={noop}
+    />,
+  );
+  expect(chart.props?.rows).toEqual([
+    ['Nov 1 / Oct 30', 12, 3],
+    ['— / Oct 31', 'N/A', 6],
+  ]);
+  expect(html).toContain('Day 2');
+  const element = chart.props?.children as React.ReactElement<ComponentProps<typeof LineChart>>;
+  expect(element.props.series.map((series) => series.values)).toEqual([
+    [12, null],
+    [3, 6],
+  ]);
 });
 
 it('breaks the existing chart path at null without plotting a zero or joining across the gap', () => {

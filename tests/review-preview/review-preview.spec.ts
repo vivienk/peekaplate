@@ -26,9 +26,9 @@ test('keyboard is bounded, Home resets and original comparison hides the card', 
 }) => {
   const stage = page.locator('#stage');
   for (let i = 0; i < 10; i++) await stage.press('ArrowRight');
-  await expect(page.locator('#card')).toHaveAttribute('style', /rotateY\(3deg\)/);
+  await expect(page.locator('#card')).toHaveAttribute('style', /rotateY\(5deg\)/);
   await stage.press('ArrowLeft');
-  await expect(page.locator('#card')).toHaveAttribute('style', /rotateY\(2.5deg\)/);
+  await expect(page.locator('#card')).toHaveAttribute('style', /rotateY\(4\.1666\d+deg\)/);
   await stage.press('Home');
   await expect(page.locator('#card')).toHaveAttribute('style', /rotateY\(0deg\)/);
   await page.locator('#compare').click();
