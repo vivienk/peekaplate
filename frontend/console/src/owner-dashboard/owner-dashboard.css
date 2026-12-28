@@ -2716,6 +2716,7 @@
     font-size: 12px;
     line-height: 16px;
     padding: 2px 4px;
+    min-height: 24px; /* WCAG 2.2 minimum target size; this text button was about 20px high */
   }
 
   /* reusable icon container (design review 04): fixed box, no background fill */
@@ -2900,6 +2901,18 @@
   }
   .drf__trigger[aria-expanded="true"] {
     border-color: var(--pp-role-input-border-focus);
+  }
+  /* The chevron turns to point up while the panel is open. */
+  .drf__trigger img {
+    transition: transform 0.15s ease;
+  }
+  .drf__trigger[aria-expanded="true"] img {
+    transform: rotate(180deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .drf__trigger img {
+      transition: none;
+    }
   }
   .drf__preset {
     color: var(--pp-role-on-surface-variant);
