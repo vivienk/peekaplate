@@ -60,7 +60,7 @@ const comparePeriodPrefix =
   /^(?:the )?(?:current|this) and (?:previous|prior|preceding|last|baseline) /;
 const compareWithPrevious = /^how (?:did|do) (?:our |the )?(.+) compare (?:with|to|against)$/;
 const openingQualifier =
-  / (?:(?:were|are) there|did we (?:have|record|see|get)|(?:across|for|in) (?:the|this|my|our)(?: whole)? restaurant)$/;
+  / (?:(?:were|are) there|did (?:we|(?:my|our|the) restaurant) (?:have|record|see|get|log)|(?:across|for|in) (?:the|this|my|our)(?: whole)? restaurant)$/;
 const maxPoints = 20;
 const weeklyVisitLeader =
   /^(?:(?:what(?:s| is| was)?|which (?:is|was)) )?(?:the )?(?:(?:best|(?:most )?popular) (?:dish|food) (?:(?:in|for) )?this week|this week (?:best|(?:most )?popular) (?:dish|food))$|^which dish (?:had|got) (?:the )?most visits this week$/u;
@@ -299,7 +299,7 @@ function interpretDishQuestion(
   if (chart && !usesVisitAlias && query === '@metric')
     return { metric, dishes: report.dishes, chart };
   const singleRank =
-    /^which (?:dish(?:es)?|food|menu items?) (?:had|has|have|got|gets?|recorded) (?:the )?(highest|lowest|most|fewest|more|less|longest|shortest) @metric$/.exec(
+    /^which (?:dish(?:es)?|food|menu items?) (?:had|has|have|got|gets?|recorded|received|receives?) (?:the )?(highest|lowest|most|fewest|more|less|longest|shortest|greatest|smallest)(?: number of)? @metric$/.exec(
       query,
     );
   const groupRank =
@@ -310,6 +310,8 @@ function interpretDishQuestion(
     ? null
     : /^(?:the )?(\d{1,2}|one|two|three|four|five) (highest|lowest) @metric$/.exec(query);
   if (!singleRank && !groupRank && !metricRank) return null;
+  // "Number of" describes counts, not rates or durations.
+  if (singleRank && query.includes(' number of @metric') && !countMetrics.has(metric)) return null;
   const quantity = groupRank?.[2] ?? metricRank?.[1] ?? 'one';
   const size = ranks[quantity] ?? Number(quantity);
   if (!Number.isInteger(size) || size < 1 || size > maxPoints) return null;
@@ -319,7 +321,9 @@ function interpretDishQuestion(
     /^(?:more|less|longest|shortest)$/.test(direction ?? '')
   )
     return null;
-  const order = /^(?:lowest|bottom|fewest|less|shortest)$/.test(direction ?? '') ? 'low' : 'high';
+  const order = /^(?:lowest|bottom|fewest|less|shortest|smallest)$/.test(direction ?? '')
+    ? 'low'
+    : 'high';
   return { metric, dishes: report.dishes, chart, rank: { order, size } };
 }
 
@@ -338,6 +342,13 @@ function datedAnalysisQuestion(question: string) {
       '',
     )
     .replace(reportContextSuffix, '');
+  if (
+    /^how did (?:my|our|the) (?:restaurant|menu) (?:do|perform) (?:(?:in|for|over|during) (?:the )?(?:last|past) [+-]?\d+ days? )?compared (?:to|with|against) the previous period$/.test(
+      subject,
+    )
+  )
+    return { status: 'reported_period', comparison: true } as const;
+
   const overviewSubject = subject
     .replace(readPrefix, '')
     .replace(/^(?:total |restaurant wide )/, '')
@@ -354,6 +365,13 @@ function datedAnalysisQuestion(question: string) {
     )
   )
     return { status: 'reported_period', focus: 'portion_previews_shown' } as const;
+  if (
+    /^how many orders did (?:my|our|the) restaurant receive,? and how much revenue did (?:i|we) generate$/.test(
+      subject,
+    )
+  )
+    return { status: 'reported_period', focus: 'verified_orders' } as const;
+
   if (
     /^(?:verified orders?(?: (?:were |are )?on record)?|verified order counts?)$/.test(
       overviewSubject,
@@ -416,6 +434,34 @@ function readDatedAnalysis(
         : Date.parse(timeWindow.end) > Date.parse(requested.range.end_time)))
   )
     return decline();
+  if ('comparison' in selection) {
+    const baselineWindow = toTimeWindow(summary.periods.baseline);
+    const currentStart = Date.parse(timeWindow.start);
+    const currentEnd = Date.parse(timeWindow.end);
+    const baselineStart = Date.parse(baselineWindow.start);
+    const baselineEnd = Date.parse(baselineWindow.end);
+
+    if (
+      !usablePeriod(baselineWindow, now) ||
+      baselineEnd !== currentStart ||
+      baselineEnd - baselineStart !== currentEnd - currentStart ||
+      !Object.values(summary.current).some(({ value }) => value !== null) ||
+      !Object.values(summary.baseline).some(({ value }) => value !== null)
+    )
+      return decline();
+
+    const parsed = OwnerReportQuestionResultSchema.safeParse({
+      ...base,
+      timeWindow,
+      status: 'reported_period',
+      overview: { period: 'compare', baselineWindow },
+      metrics: summary.current,
+      baselineMetrics: summary.baseline,
+    });
+
+    return parsed.success ? parsed.data : decline();
+  }
+
   const scope = { ...base, timeWindow, overview: { period: 'current' } } as const;
   const days = summary.daily_opens?.current;
   if (
@@ -447,6 +493,11 @@ function describedDishes(query: string, dishes: readonly Dish[]): Dish[] | null 
   )
     return [...dishes];
   const name =
+    /^why does (.+) have the most visits but the lowest open rate,? and what should i do to improve its performance$/.exec(
+      subject,
+    )?.[1] ??
+    /^why does (.+) have (?:a low|the lowest) open rate$/.exec(subject)?.[1] ??
+    /^how can i improve the performance of (.+)$/.exec(subject)?.[1] ??
     /^how did (.+) (?:do|perform)$/.exec(subject)?.[1] ??
     /^(?:performance|activity|metrics|report|summary) (?:for|of|on) (.+)$/.exec(subject)?.[1];
   if (!name) return null;

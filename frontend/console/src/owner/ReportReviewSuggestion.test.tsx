@@ -33,10 +33,57 @@ function report() {
 }
 
 describe('report review suggestions', () => {
+  it('provides actionable description review steps and dish-specific evidence', () => {
+    const value = report();
+    const bowl = value.dishes.find(({ name }) => name === 'Bowl')!;
+    const result = deriveReportReviewSuggestion(value);
+
+    expect(result?.text).toContain('Review the menu description for Bowl');
+    expect(result?.text).toContain('ingredients');
+    expect(result?.text).toContain('key features');
+    expect(result?.evidence).toContain(
+      `${bowl.metrics.active_sessions.value} recorded dish visits`,
+    );
+    expect(result?.evidence).toContain('lowest measured open rate (0%)');
+    expect(result?.evidence).toContain(
+      'This does not establish that the description caused the low open rate.',
+    );
+  });
+
+  it('explains why a specific dish cannot be recommended with incomplete evidence', () => {
+    const value = report();
+    value.report_metadata.coverage.total_dishes_monitored++;
+
+    const result = deriveReportReviewSuggestion(value);
+
+    expect(result?.evidence).toContain(
+      'The available dish measurements do not support identifying a single dish with the lowest open rate.',
+    );
+    expect(result?.evidence).not.toContain('lowest measured open rate');
+  });
+
+  it('does not use a current dish ranking to explain previous-period activity', () => {
+    const value = report();
+
+    value.summary!.current = {
+      ...value.summary!.current,
+      menu_sessions: { status: 'VALID_ZERO', value: 0 },
+      dish_opens: { status: 'VALID_ZERO', value: 0 },
+    };
+
+    const result = deriveReportReviewSuggestion(value);
+
+    expect(result?.period).toContain('Previous restaurant activity period');
+    expect(result?.evidence).toContain(
+      'This suggestion is based on previous-period restaurant activity.',
+    );
+    expect(result?.evidence).not.toContain('lowest measured open rate');
+  });
+
   it('uses visible venue counts, a measured zero and the distinct dish period', () => {
     const result = deriveReportReviewSuggestion(report());
     expect(result?.text).toBe(
-      'Review the menu description for Bowl against the approved dish details.',
+      'Review the menu description for Bowl against the approved dish details. Check whether the wording clearly communicates the approved ingredients and key features.',
     );
     expect(result?.evidence).toContain('92 recorded restaurant visits. 293 recorded dish opens.');
     expect(result?.evidence).toContain('Bowl had the lowest measured open rate (0%).');
@@ -66,7 +113,10 @@ describe('report review suggestions', () => {
       }
       const result = deriveReportReviewSuggestion(value);
       expect(result?.text).toBe('Review the menu descriptions against the approved dish details.');
-      expect(result?.evidence).not.toContain('lowest');
+      expect(result?.evidence).not.toContain('lowest measured open rate');
+      expect(result?.evidence).toContain(
+        'The available dish measurements do not support identifying a single dish with the lowest open rate.',
+      );
       expect(result?.period).not.toContain('Dish measurement period');
     },
   );

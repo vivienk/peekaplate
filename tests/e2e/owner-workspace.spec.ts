@@ -5179,613 +5179,757 @@ for (const withDishVisits of [false, true]) {
   });
 }
 
-test('analytics screens share the confirmed UTC range and drop a delayed superseded report', async ({
-  context,
-  page,
-}) => {
-  const state = await fixture(context, true);
-  state.venues = [venue, otherVenue];
-  state.published = () => true;
-  const requests: Array<{ start: string | null; end: string | null }> = [];
-  const delayed = Promise.withResolvers<void>();
-  const finished = Promise.withResolvers<void>();
-  const historicalDishName = 'Historical Report Bowl';
-  const question = `How many visits did ${historicalDishName} have in this report?`;
-  const averageQuestion = 'Which dish has more avg time in the selected report?';
-  const latestQuestion = 'How did Bowl perform?';
-  const historyQuestion = 'How many openings?';
-  const historicalAverage = 0.001;
-  const normal = (value: number) => ({ value, status: 'NORMAL' as const });
-  const firstDish = UNEEZA_REPORT.dishes[0]!;
-  const historicalDish = {
-    ...firstDish,
-    name: historicalDishName,
-    metrics: { ...firstDish.metrics, avg_interaction_time_seconds: normal(historicalAverage) },
-  };
-  const historicalVisits = historicalDish.metrics.active_sessions.value;
-  const historicalReference = 'signed-analytics-range-reference';
-  const datedReference = 'signed-analytics-question-date-reference';
-  const latestReference = 'signed-analytics-latest-question-reference';
-  const historyReference = 'signed-analytics-history-question-reference';
-  const historyStart = '2025-10-01T00:00:00.000Z';
-  const historyEnd = '2026-10-21T12:00:00.000Z';
-  let historyReads = 0;
-  const datedQuestion = 'How many openings on 2026-10-20?';
-  const normalizedDatedQuestion = 'How many openings';
-  const analysisQuestion = 'Give me an analysis report';
-  const trendQuestion = 'Give me a line graph of dish openings';
-  const followUpTrendQuestion = 'Show dish openings by day';
-  let followUpFailuresRemaining = 2;
-  const followUpPosts: string[] = [];
-  const datedOpens = 7;
-  let trendOpens = datedOpens;
-  let rejectUndatedQuestion = false;
-  let holdLatestAnswer = false;
-  const latestAnswerGate = Promise.withResolvers<void>();
-  const { preparedMenu } = await preparedPublication(context);
-  const publishedMenu = { ...preparedMenu, publishedRevisionId: preparedMenu.menuRevisionId };
-  const privatePlan = 'Review the lunch descriptions with our kitchen team.';
-  let approvalRequests = 0;
-  let savedAction: OwnerInsightAction | undefined;
-  const headers = {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Expose-Headers': 'X-Owner-Report-Range-Max-Days, X-Owner-Report-Ref',
-    'X-Owner-Report-Range-Max-Days': '180',
-  };
-  await context.route(`${api}/venues/${venue.venueId}/prepared-menus`, (route) =>
-    route.request().method() === 'GET'
-      ? route.fulfill({ headers, json: { menus: [publishedMenu] } })
-      : route.fallback(),
-  );
-  await context.route(`${api}/venues/${venue.venueId}/owner-insight-actions*`, async (route) => {
-    const request = route.request();
-    if (request.method() === 'GET') {
-      return route.fulfill({
-        headers,
-        json: { schemaVersion: 1, actions: savedAction ? [savedAction] : [] },
-      });
-    }
-    if (request.method() !== 'POST') return route.fallback();
-    approvalRequests += 1;
-    expect(claims(request.headers().authorization).sub).toBe(ownerId);
-    const { commandId, ...action } = CreateOwnerInsightActionRequestSchema.parse(
-      request.postDataJSON(),
-    );
-    expect(action).toMatchObject({
-      menuId: publishedMenu.menuId,
-      menuRevisionId: publishedMenu.menuRevisionId,
-      category: 'description_update',
-      note: privatePlan,
-    });
-    savedAction = {
-      ...action,
-      note: action.note ?? null,
-      actionId: commandId,
-      venueId: venue.venueId,
-      status: 'planned',
-      version: 1,
-      createdBy: ownerId,
-      updatedBy: ownerId,
-      createdAt: '2026-10-28T12:00:00Z',
-      updatedAt: '2026-10-28T12:00:00Z',
+for (const dateFormat of ['numeric', 'written'] as const) {
+  test(`analytics screens share the confirmed UTC range and drop a delayed superseded report (${dateFormat})`, async ({
+    context,
+    page,
+  }) => {
+    const state = await fixture(context, true);
+    state.venues = [venue, otherVenue];
+    state.published = () => true;
+    const requests: Array<{ start: string | null; end: string | null }> = [];
+    const delayed = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    const historicalDishName = 'Historical Report Bowl';
+    const question = `How many visits did ${historicalDishName} have in this report?`;
+    const averageQuestion = 'Which dish has more avg time in the selected report?';
+    const latestQuestion = 'How did Bowl perform?';
+    const historyQuestion = 'How many openings?';
+    const historicalAverage = 0.001;
+    const normal = (value: number) => ({ value, status: 'NORMAL' as const });
+    const firstDish = UNEEZA_REPORT.dishes[0]!;
+    const historicalDish = {
+      ...firstDish,
+      name: historicalDishName,
+      metrics: { ...firstDish.metrics, avg_interaction_time_seconds: normal(historicalAverage) },
     };
-    await route.fulfill({ status: 201, headers, json: { schemaVersion: 1, action: savedAction } });
-  });
-  const date = (day: number) => `2026-10-${day}T00:00:00.000Z`;
-  const window = (first: number, last: number) => ({
-    start_time: date(first),
-    end_time: date(last),
-  });
-  const missing = { value: null, status: 'MISSING' as const };
-  const trendDays = [
-    { ...window(18, 19), opens: normal(datedOpens) },
-    { ...window(19, 20), opens: missing },
-    { ...window(20, 21), opens: { value: 0, status: 'VALID_ZERO' as const } },
-  ];
-  const metrics = (sessions: number, opens = 32) => ({
-    menu_sessions: normal(sessions),
-    dish_opens: normal(opens),
-    avg_interaction_time_seconds: missing,
-    portion_previews_shown: missing,
-    verified_orders: missing,
-  });
-  await context.route(`${api}/api/v1/venues/*/analytics/dishes*`, async (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    const url = new URL(route.request().url());
-    const start = url.searchParams.get('start_time');
-    const end = url.searchParams.get('end_time');
-    requests.push({ start, end });
-    const report = { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] };
-    if (url.searchParams.get('history') === 'all') {
-      expect(start).toBeNull();
-      expect(end).toBeNull();
-      historyReads += 1;
-      const duration = Date.parse(historyEnd) - Date.parse(historyStart);
-      const current = { start_time: historyStart, end_time: historyEnd };
-      const baseline = { start_time: historyStart, end_time: historyStart };
-      return route.fulfill({
-        headers: { ...headers, 'X-Owner-Report-Ref': historyReference },
-        json: OwnerDishReportSchema.parse({
-          ...report,
-          report_metadata: {
-            ...report.report_metadata,
-            calculation_version: 'owner.lifetime.v1',
-            generated_at: historyEnd,
-            date_window: { ...current, duration_hours: duration / 3_600_000 },
-            freshness: { is_stale: null, last_event_ingested_at: null },
-          },
-          summary: {
-            current: metrics(92, 293),
-            baseline: { ...metrics(0), menu_sessions: missing, dish_opens: missing },
-            periods: { current, baseline },
-          },
-        }),
+    const historicalVisits = historicalDish.metrics.active_sessions.value;
+    const historicalReference = 'signed-analytics-range-reference';
+    const datedReference = 'signed-analytics-question-date-reference';
+    const latestReference = 'signed-analytics-latest-question-reference';
+    const historyReference = 'signed-analytics-history-question-reference';
+    const historyStart = '2025-10-01T00:00:00.000Z';
+    const historyEnd = '2026-10-21T12:00:00.000Z';
+    let historyReads = 0;
+    const datedQuestion =
+      dateFormat === 'numeric'
+        ? 'How many openings on 2026-10-20?'
+        : 'How many openings from October 20, 2026 to October 20, 2026?';
+    const normalizedDatedQuestion = 'How many openings';
+    const comparisonQuestion =
+      'How did my restaurant perform compared to the previous period in this report?';
+    let comparisonMode: 'valid' | 'wrong-metrics' | 'wrong-period' = 'valid';
+    const financialQuestion =
+      'How many orders did my restaurant receive, and how much revenue did I generate in this report?';
+    const analysisQuestion = 'Give me an analysis report';
+    const trendQuestion = 'Give me a line graph of dish openings';
+    const followUpTrendQuestion = 'Show dish openings by day';
+    let followUpFailuresRemaining = 2;
+    const followUpPosts: string[] = [];
+    const datedOpens = 7;
+    let trendOpens = datedOpens;
+    let rejectUndatedQuestion = false;
+    let holdLatestAnswer = false;
+    const latestAnswerGate = Promise.withResolvers<void>();
+    const { preparedMenu } = await preparedPublication(context);
+    const publishedMenu = { ...preparedMenu, publishedRevisionId: preparedMenu.menuRevisionId };
+    const privatePlan = 'Review the lunch descriptions with our kitchen team.';
+    let approvalRequests = 0;
+    let savedAction: OwnerInsightAction | undefined;
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Expose-Headers': 'X-Owner-Report-Range-Max-Days, X-Owner-Report-Ref',
+      'X-Owner-Report-Range-Max-Days': '180',
+    };
+    await context.route(`${api}/venues/${venue.venueId}/prepared-menus`, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ headers, json: { menus: [publishedMenu] } })
+        : route.fallback(),
+    );
+    await context.route(`${api}/venues/${venue.venueId}/owner-insight-actions*`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        return route.fulfill({
+          headers,
+          json: { schemaVersion: 1, actions: savedAction ? [savedAction] : [] },
+        });
+      }
+      if (request.method() !== 'POST') return route.fallback();
+      approvalRequests += 1;
+      expect(claims(request.headers().authorization).sub).toBe(ownerId);
+      const { commandId, ...action } = CreateOwnerInsightActionRequestSchema.parse(
+        request.postDataJSON(),
+      );
+      expect(action).toMatchObject({
+        menuId: publishedMenu.menuId,
+        menuRevisionId: publishedMenu.menuRevisionId,
+        category: 'description_update',
+        note: privatePlan,
       });
-    }
-    if (!start)
-      return route.fulfill({
-        headers: { ...headers, 'X-Owner-Report-Ref': latestReference },
-        json: report,
-      });
-    const first = Number(start.slice(8, 10));
-    const trend = first === 18;
-    const dated = first === 20 || trend;
-    const days = trend ? 3 : dated ? 1 : 2;
-    const last = first + days;
-    if (dated) {
-      expect(report.venue_id).toBe(venue.venueId);
-      expect(end).toBe(date(21));
-    }
-    const wait = first === 24;
-    if (wait) await delayed.promise;
-    try {
+      savedAction = {
+        ...action,
+        note: action.note ?? null,
+        actionId: commandId,
+        venueId: venue.venueId,
+        status: 'planned',
+        version: 1,
+        createdBy: ownerId,
+        updatedBy: ownerId,
+        createdAt: '2026-10-28T12:00:00Z',
+        updatedAt: '2026-10-28T12:00:00Z',
+      };
       await route.fulfill({
-        headers: wait
-          ? headers
-          : { ...headers, 'X-Owner-Report-Ref': dated ? datedReference : historicalReference },
-        json: OwnerDishReportSchema.parse({
-          ...report,
-          dishes: [
-            historicalDish,
-            ...report.dishes.slice(1).map((dish) => ({
-              ...dish,
-              metrics: { ...dish.metrics, avg_interaction_time_seconds: normal(12) },
-            })),
-          ],
-          report_metadata: {
-            ...report.report_metadata,
-            calculation_version: OWNER_REPORT_RANGE_VERSION,
-            generated_at: date(last),
-            date_window: { ...window(first, last), duration_hours: days * 24 },
-            freshness: { last_event_ingested_at: null, is_stale: null },
-          },
-          summary: {
-            periods: { current: window(first, last), baseline: window(first - days, first) },
-            current: dated ? metrics(19, datedOpens) : metrics(wait ? 41 : 63),
-            baseline: metrics(27),
-            daily_opens: {
-              current: trend
-                ? trendDays
-                : Array.from({ length: days }, (_, offset) => ({
-                    ...window(first + offset, first + offset + 1),
-                    opens: normal(dated ? datedOpens : 16),
-                  })),
-              baseline: Array.from({ length: days }, (_, offset) => ({
-                ...window(first - days + offset, first - days + offset + 1),
-                opens: normal(Math.floor(32 / days)),
-              })),
-            },
-          },
-        }),
+        status: 201,
+        headers,
+        json: { schemaVersion: 1, action: savedAction },
       });
-    } finally {
-      if (wait) finished.resolve();
-    }
-  });
-  await context.route(`${api}/api/v1/venues/${venue.venueId}/ai/questions`, async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    const prompt = route.request().postDataJSON().question;
-    const sentReference = route.request().headers()['x-owner-report-ref'];
-    if (
-      prompt === latestQuestion ||
-      (prompt === historyQuestion && sentReference === historyReference)
-    ) {
-      const latest = prompt === latestQuestion;
-      expect(sentReference).toBe(historyReference);
-      if (latest && holdLatestAnswer) await latestAnswerGate.promise;
-      const timeWindow = { start: historyStart, end: historyEnd };
-      return route.fulfill({
+    });
+    const date = (day: number) => `2026-10-${day}T00:00:00.000Z`;
+    const window = (first: number, last: number) => ({
+      start_time: date(first),
+      end_time: date(last),
+    });
+    const missing = { value: null, status: 'MISSING' as const };
+    const trendDays = [
+      { ...window(18, 19), opens: normal(datedOpens) },
+      { ...window(19, 20), opens: missing },
+      { ...window(20, 21), opens: { value: 0, status: 'VALID_ZERO' as const } },
+    ];
+    const metrics = (sessions: number, opens = 32) => ({
+      menu_sessions: normal(sessions),
+      dish_opens: normal(opens),
+      avg_interaction_time_seconds: missing,
+      portion_previews_shown: missing,
+      verified_orders: missing,
+    });
+    await context.route(`${api}/api/v1/venues/*/analytics/dishes*`, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const url = new URL(route.request().url());
+      const start = url.searchParams.get('start_time');
+      const end = url.searchParams.get('end_time');
+      requests.push({ start, end });
+      const report = { ...UNEEZA_REPORT, venue_id: url.pathname.split('/')[4] };
+      if (url.searchParams.get('history') === 'all') {
+        expect(start).toBeNull();
+        expect(end).toBeNull();
+        historyReads += 1;
+        const duration = Date.parse(historyEnd) - Date.parse(historyStart);
+        const current = { start_time: historyStart, end_time: historyEnd };
+        const baseline = { start_time: historyStart, end_time: historyStart };
+        return route.fulfill({
+          headers: { ...headers, 'X-Owner-Report-Ref': historyReference },
+          json: OwnerDishReportSchema.parse({
+            ...report,
+            report_metadata: {
+              ...report.report_metadata,
+              calculation_version: 'owner.lifetime.v1',
+              generated_at: historyEnd,
+              date_window: { ...current, duration_hours: duration / 3_600_000 },
+              freshness: { is_stale: null, last_event_ingested_at: null },
+            },
+            summary: {
+              current: metrics(92, 293),
+              baseline: { ...metrics(0), menu_sessions: missing, dish_opens: missing },
+              periods: { current, baseline },
+            },
+          }),
+        });
+      }
+      if (!start)
+        return route.fulfill({
+          headers: { ...headers, 'X-Owner-Report-Ref': latestReference },
+          json: report,
+        });
+      const first = Number(start.slice(8, 10));
+      const trend = first === 18;
+      const dated = first === 20 || trend;
+      const days = trend ? 3 : dated ? 1 : 2;
+      const last = first + days;
+      if (dated) {
+        expect(report.venue_id).toBe(venue.venueId);
+        expect(end).toBe(date(21));
+      }
+      const wait = first === 24;
+      if (wait) await delayed.promise;
+      try {
+        await route.fulfill({
+          headers: wait
+            ? headers
+            : { ...headers, 'X-Owner-Report-Ref': dated ? datedReference : historicalReference },
+          json: OwnerDishReportSchema.parse({
+            ...report,
+            dishes: [
+              historicalDish,
+              ...report.dishes.slice(1).map((dish) => ({
+                ...dish,
+                metrics: { ...dish.metrics, avg_interaction_time_seconds: normal(12) },
+              })),
+            ],
+            report_metadata: {
+              ...report.report_metadata,
+              calculation_version: OWNER_REPORT_RANGE_VERSION,
+              generated_at: date(last),
+              date_window: { ...window(first, last), duration_hours: days * 24 },
+              freshness: { last_event_ingested_at: null, is_stale: null },
+            },
+            summary: {
+              periods: { current: window(first, last), baseline: window(first - days, first) },
+              current: dated ? metrics(19, datedOpens) : metrics(wait ? 41 : 63),
+              baseline: metrics(27),
+              daily_opens: {
+                current: trend
+                  ? trendDays
+                  : Array.from({ length: days }, (_, offset) => ({
+                      ...window(first + offset, first + offset + 1),
+                      opens: normal(dated ? datedOpens : 16),
+                    })),
+                baseline: Array.from({ length: days }, (_, offset) => ({
+                  ...window(first - days + offset, first - days + offset + 1),
+                  opens: normal(Math.floor(32 / days)),
+                })),
+              },
+            },
+          }),
+        });
+      } finally {
+        if (wait) finished.resolve();
+      }
+    });
+    await context.route(`${api}/api/v1/venues/${venue.venueId}/ai/questions`, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      const prompt = route.request().postDataJSON().question;
+      const sentReference = route.request().headers()['x-owner-report-ref'];
+      if (
+        prompt === latestQuestion ||
+        (prompt === historyQuestion && sentReference === historyReference)
+      ) {
+        const latest = prompt === latestQuestion;
+        expect(sentReference).toBe(historyReference);
+        if (latest && holdLatestAnswer) await latestAnswerGate.promise;
+        const timeWindow = { start: historyStart, end: historyEnd };
+        return route.fulfill({
+          headers,
+          json: {
+            schemaVersion: 'owner-report-question.v1',
+            venueId: venue.venueId,
+            source: UNEEZA_REPORT.source,
+            reportSnapshot: 'a'.repeat(64),
+            ...(latest
+              ? {
+                  status: 'reported_dishes',
+                  timeWindow,
+                  dishIds: [firstDish.dish_id],
+                }
+              : {
+                  status: 'reported_metric',
+                  timeWindow,
+                  overview: { period: 'current' },
+                  chart: false,
+                  metric: 'dish_opens',
+                  points: [{ label: 'Current period', value: 293 }],
+                }),
+          },
+        });
+      }
+      if (prompt === financialQuestion) {
+        expect(sentReference).toBe(historicalReference);
+
+        return route.fulfill({
+          headers,
+          json: {
+            schemaVersion: 'owner-report-question.v1',
+            venueId: venue.venueId,
+            source: UNEEZA_REPORT.source,
+            reportSnapshot: 'a'.repeat(64),
+            status: 'reported_period',
+            timeWindow: { start: date(26), end: date(28) },
+            overview: { period: 'current' },
+            focus: 'verified_orders',
+            metrics: metrics(63),
+          },
+        });
+      }
+
+      if (prompt === comparisonQuestion) {
+        expect(sentReference).toBe(historicalReference);
+
+        const wrongPeriod = comparisonMode === 'wrong-period';
+
+        return route.fulfill({
+          headers,
+          json: {
+            schemaVersion: 'owner-report-question.v1',
+            venueId: venue.venueId,
+            source: UNEEZA_REPORT.source,
+            reportSnapshot: 'a'.repeat(64),
+            status: 'reported_period',
+            timeWindow: wrongPeriod
+              ? { start: date(25), end: date(27) }
+              : { start: date(26), end: date(28) },
+            overview: {
+              period: 'compare',
+              baselineWindow: wrongPeriod
+                ? { start: date(23), end: date(25) }
+                : { start: date(24), end: date(26) },
+            },
+            metrics: metrics(63),
+            baselineMetrics: metrics(comparisonMode === 'wrong-metrics' ? 999 : 27),
+          },
+        });
+      }
+      if ([analysisQuestion, trendQuestion, followUpTrendQuestion].includes(prompt)) {
+        expect(route.request().headers().accept).toContain(
+          'application/vnd.peekaplate.dated-analysis+json',
+        );
+        expect(route.request().headers()['x-owner-report-ref']).toBe(datedReference);
+        if (prompt === followUpTrendQuestion) {
+          followUpPosts.push(sentReference);
+          if (followUpFailuresRemaining > 0) {
+            followUpFailuresRemaining--;
+            return route.fulfill({ status: 500, headers, json: { error: 'internal_error' } });
+          }
+        }
+        await route.fulfill({
+          headers,
+          json: {
+            schemaVersion: 'owner-report-question.v1',
+            venueId: venue.venueId,
+            source: UNEEZA_REPORT.source,
+            reportSnapshot: 'a'.repeat(64),
+            timeWindow: { start: date(prompt === trendQuestion ? 18 : 20), end: date(21) },
+            overview: { period: 'current' },
+            ...(prompt === analysisQuestion
+              ? { status: 'reported_period', metrics: metrics(19, datedOpens) }
+              : {
+                  status: 'reported_trend',
+                  days:
+                    prompt === trendQuestion
+                      ? [{ ...trendDays[0], opens: normal(trendOpens) }, ...trendDays.slice(1)]
+                      : [{ ...window(20, 21), opens: normal(datedOpens) }],
+                }),
+          },
+        });
+        return;
+      }
+      const dated = prompt === normalizedDatedQuestion;
+      expect([question, averageQuestion, normalizedDatedQuestion]).toContain(prompt);
+      expect(route.request().headers()['x-owner-report-ref']).toBe(
+        dated ? datedReference : historicalReference,
+      );
+      if (!dated && rejectUndatedQuestion)
+        return route.fulfill({
+          headers,
+          status: 409,
+          json: { error: 'report_reference_unavailable' },
+        });
+      await route.fulfill({
         headers,
         json: {
           schemaVersion: 'owner-report-question.v1',
           venueId: venue.venueId,
           source: UNEEZA_REPORT.source,
           reportSnapshot: 'a'.repeat(64),
-          ...(latest
+          status: 'reported_metric',
+          chart: false,
+          ...(dated
             ? {
-                status: 'reported_dishes',
-                timeWindow,
-                dishIds: [firstDish.dish_id],
+                timeWindow: { start: date(20), end: date(21) },
+                overview: { period: 'current' },
+                metric: 'dish_opens',
+                points: [{ label: 'Current period', value: datedOpens }],
               }
             : {
-                status: 'reported_metric',
-                timeWindow,
-                overview: { period: 'current' },
-                chart: false,
-                metric: 'dish_opens',
-                points: [{ label: 'Current period', value: 293 }],
+                timeWindow: { start: date(26), end: date(28) },
+                metric:
+                  prompt === averageQuestion ? 'avg_interaction_time_seconds' : 'active_sessions',
+                points: [
+                  {
+                    label: historicalDishName,
+                    value: prompt === averageQuestion ? historicalAverage : historicalVisits,
+                  },
+                ],
               }),
         },
       });
-    }
-    if ([analysisQuestion, trendQuestion, followUpTrendQuestion].includes(prompt)) {
-      expect(route.request().headers().accept).toContain(
-        'application/vnd.peekaplate.dated-analysis+json',
-      );
-      expect(route.request().headers()['x-owner-report-ref']).toBe(datedReference);
-      if (prompt === followUpTrendQuestion) {
-        followUpPosts.push(sentReference);
-        if (followUpFailuresRemaining > 0) {
-          followUpFailuresRemaining--;
-          return route.fulfill({ status: 500, headers, json: { error: 'internal_error' } });
-        }
-      }
-      await route.fulfill({
-        headers,
-        json: {
-          schemaVersion: 'owner-report-question.v1',
-          venueId: venue.venueId,
-          source: UNEEZA_REPORT.source,
-          reportSnapshot: 'a'.repeat(64),
-          timeWindow: { start: date(prompt === trendQuestion ? 18 : 20), end: date(21) },
-          overview: { period: 'current' },
-          ...(prompt === analysisQuestion
-            ? { status: 'reported_period', metrics: metrics(19, datedOpens) }
-            : {
-                status: 'reported_trend',
-                days:
-                  prompt === trendQuestion
-                    ? [{ ...trendDays[0], opens: normal(trendOpens) }, ...trendDays.slice(1)]
-                    : [{ ...window(20, 21), opens: normal(datedOpens) }],
-              }),
-        },
-      });
-      return;
-    }
-    const dated = prompt === normalizedDatedQuestion;
-    expect([question, averageQuestion, normalizedDatedQuestion]).toContain(prompt);
-    expect(route.request().headers()['x-owner-report-ref']).toBe(
-      dated ? datedReference : historicalReference,
-    );
-    if (!dated && rejectUndatedQuestion)
-      return route.fulfill({
-        headers,
-        status: 409,
-        json: { error: 'report_reference_unavailable' },
-      });
-    await route.fulfill({
-      headers,
-      json: {
-        schemaVersion: 'owner-report-question.v1',
-        venueId: venue.venueId,
-        source: UNEEZA_REPORT.source,
-        reportSnapshot: 'a'.repeat(64),
-        status: 'reported_metric',
-        chart: false,
-        ...(dated
-          ? {
-              timeWindow: { start: date(20), end: date(21) },
-              overview: { period: 'current' },
-              metric: 'dish_opens',
-              points: [{ label: 'Current period', value: datedOpens }],
-            }
-          : {
-              timeWindow: { start: date(26), end: date(28) },
-              metric:
-                prompt === averageQuestion ? 'avg_interaction_time_seconds' : 'active_sessions',
-              points: [
-                {
-                  label: historicalDishName,
-                  value: prompt === averageQuestion ? historicalAverage : historicalVisits,
-                },
-              ],
-            }),
-      },
     });
-  });
-  await signIn(page, undefined, false);
-  await openAccount(page);
-  await page.getByLabel('Restaurant', { exact: true }).selectOption(venue.venueId);
-  await page.getByRole('button', { name: 'Overview', exact: true }).click();
-  const latest = page.getByRole('button', { name: 'Latest report', exact: true });
-  await expect(latest).toBeVisible();
-  const dialog = page.getByRole('dialog', { name: 'Choose a date range' });
-  const card = page.locator('.owner-dashboard-content .kpis > .kpi').first();
-  async function choose(first: number) {
-    await dialog.getByLabel('Start date').fill(date(first).slice(0, 10));
-    await dialog.getByLabel('End date').fill(date(first + 1).slice(0, 10));
-  }
-  const before = requests.length;
-  try {
-    await latest.click();
-    await choose(24);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(latest).toBeFocused();
-    expect(requests).toHaveLength(before);
-
-    await latest.click();
-    await choose(24);
-    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect.poll(() => requests.at(-1)).toEqual({ start: date(24), end: date(26) });
-    await expect(card.locator('.v')).toHaveText('N/A');
-    const firstRange = page.getByRole('button', { name: /Custom.*Oct 24/ });
-    await expect(firstRange).toBeFocused();
-    await firstRange.click();
-    await choose(26);
-    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect.poll(() => requests.at(-1)).toEqual({ start: date(26), end: date(28) });
-    await expect(card.locator('.v')).toHaveText('63');
-    await expect(card.locator('.d')).toHaveText('Previous period: 27');
-    await expect(page.getByText(/Previous period: 2026-10-24.*2026-10-26.*UTC/)).toHaveCount(0);
-    const suggestion = page.getByRole('region', { name: 'Suggested action', exact: true });
-    const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
-    await expect(suggestion).toContainText('63');
-    await expect(suggestion).toContainText('32');
-    await askReportQuestion(panel, 'What is the suggested action based on this report?');
-    await expect(panel.getByRole('heading', { name: 'Suggested action' })).toBeVisible();
-    await expect(panel).toContainText('63');
-    await expect(panel).toContainText('32');
-    const approve = suggestion.getByRole('button', { name: 'Approve', exact: true });
-    await expect(approve).toBeEnabled();
-    expect(approvalRequests).toBe(0);
-    await suggestion.getByRole('button', { name: 'Edit wording', exact: true }).click();
-    await suggestion.getByRole('textbox', { name: 'Private review wording' }).fill(privatePlan);
-    expect(approvalRequests).toBe(0);
-    await approve.click();
-    await expect(suggestion.getByText('Private review plan saved in Actions.')).toBeVisible();
-    expect(approvalRequests).toBe(1);
-    const nav = page.getByRole('navigation', { name: 'Workspace' });
-    await nav.getByRole('button', { name: 'Actions', exact: true }).click();
-    await expect(page.getByRole('main').getByText(privatePlan, { exact: true })).toBeVisible();
-    await nav.getByRole('button', { name: 'Overview', exact: true }).click();
-    await expect(suggestion.getByText('Private review plan saved in Actions.')).toBeVisible();
-    expect(approvalRequests).toBe(1);
-    await expect(page.getByText('Oct 26', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Oct 27', { exact: true }).first()).toBeVisible();
-    delayed.resolve();
-    await finished.promise;
-    await expect(card.locator('.v')).toHaveText('63');
-
-    const selectedRange = page.getByRole('button', { name: /Custom.*Oct 26/ });
-    const readsOnOverview = requests.length;
-    await page.getByRole('button', { name: 'Dish performance', exact: true }).first().click();
-    await expect(selectedRange).toBeVisible();
-    const dishRow = page
-      .getByRole('region')
-      .getByRole('row')
-      .filter({ hasText: historicalDishName });
-    await expect(
-      dishRow.getByRole('cell', { name: String(historicalVisits), exact: true }),
-    ).toBeVisible();
-    await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
-    const averageValue = '<0.01 s';
-    await expect(dishRow.getByRole('cell', { name: averageValue, exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Avg time', exact: true }).click();
-    const barName = `${historicalDishName}: Avg time ${averageValue}`;
-    const bar = page.getByRole('img', { name: barName, exact: true }).getByTitle(barName);
-    await expect(bar).toBeVisible();
-    const barWidth = await bar.evaluate((element: HTMLElement) =>
-      Number.parseFloat(element.style.width),
-    );
-    expect(barWidth).toBeCloseTo((100 * historicalAverage) / 12, 7);
-    await page.getByRole('button', { name: 'View as table', exact: true }).click();
-    const timeChart = page
-      .locator('section.card')
-      .filter({ has: page.getByRole('heading', { name: 'Avg time', exact: true }) });
-    await expect(
-      timeChart.getByRole('row').filter({ hasText: historicalDishName }).getByRole('cell', {
-        name: averageValue,
-        exact: true,
-      }),
-    ).toBeVisible();
-    await askReportQuestion(panel, averageQuestion);
-    await expect(panel.getByRole('listitem').filter({ hasText: historicalDishName })).toContainText(
-      averageValue,
-    );
-    await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
-    await expect(selectedRange).toBeVisible();
-    await expect(
-      page.getByRole('heading', { name: 'Dish report from the report API' }),
-    ).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Summary', exact: true })).toContainText('63');
-    await expect(suggestion.locator('.rpt-rec')).not.toBeEmpty();
-    await expect(suggestion.locator('.rpt-why')).toContainText('Why:');
-    await expect(suggestion).toContainText('63');
-    await expect(
-      page.getByRole('region', { name: 'Dish numbers' }).getByRole('cell', {
-        name: historicalDishName,
-        exact: true,
-      }),
-    ).toBeVisible();
-    await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
-    await askReportQuestion(panel, question);
-    await expect(
-      latestChatTurn(panel).getByRole('listitem').filter({ hasText: historicalDishName }),
-    ).toContainText(String(historicalVisits));
-    expect(requests).toHaveLength(readsOnOverview);
-    await nav.getByRole('button', { name: 'Dish performance', exact: true }).click();
-    await askReportQuestion(panel, datedQuestion);
-    const datedValue = panel.getByText(String(datedOpens), { exact: true });
-    const requestedPeriod = panel.getByText(/Requested report period: Oct 20.*2026/);
-    await expect(datedValue).toBeVisible();
-    await expect(requestedPeriod).toBeVisible();
-    await expect(selectedRange).toBeVisible();
-    await expect(panel.getByText(/Chat period: Oct 20/)).toBeVisible();
-    expect(requests.slice(readsOnOverview)).toEqual([{ start: date(20), end: date(21) }]);
-    await nav.getByRole('button', { name: 'Menu', exact: true }).click();
-    await expect(datedValue).toBeVisible();
-    await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue('');
-    await nav.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
-    await expect(datedValue).toBeVisible();
-    await expect(
-      latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
-    ).toBeVisible();
-    await expect(selectedRange).toBeVisible();
-    expect(requests).toHaveLength(readsOnOverview + 1);
-    await askReportQuestion(panel, latestQuestion);
-    await expect(
-      latestChatTurn(panel).getByRole('heading', { name: 'Dish activity' }),
-    ).toBeVisible();
-    await expect(
-      latestChatTurn(panel).getByRole('listitem').filter({ hasText: 'Visits' }),
-    ).toContainText('150');
-    expect(requests.at(-1)).toEqual({ start: null, end: null });
-    await expect(selectedRange).toBeVisible();
-    rejectUndatedQuestion = true;
-    await askReportQuestion(panel, question);
-    const expired = panel.getByRole('alert');
-    await expect(expired).toContainText('The report reference expired or changed');
-    await expect(expired.getByRole('button', { name: 'Reload report' })).toBeInViewport();
-    await expect(datedValue).toBeVisible();
-    await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
-      question,
-    );
-    rejectUndatedQuestion = false;
-    await page.getByRole('button', { name: 'Overview', exact: true }).click();
-    await expect(card.locator('.v')).toHaveText('63');
-
-    await openAccount(page);
-    await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
-    await page.getByRole('button', { name: 'Overview', exact: true }).click();
-    await expect(latest).toBeVisible();
-    await expect(card.locator('.v')).toHaveText('N/A');
-    await expect(datedValue).toHaveCount(0);
-    expect(requests.at(-1)).toEqual({ start: null, end: null });
-
+    await signIn(page, undefined, false);
     await openAccount(page);
     await page.getByLabel('Restaurant', { exact: true }).selectOption(venue.venueId);
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
-    await expect(card.locator('.v')).toHaveText('63');
-    await page.getByRole('button', { name: 'Dish performance', exact: true }).first().click();
-    await selectedRange.click();
-    await choose(24);
-    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect.poll(() => requests.at(-1)).toEqual({ start: date(24), end: date(26) });
-    await expect(firstRange).toBeFocused();
-    await page.getByRole('button', { name: 'Overview', exact: true }).click();
-    await expect(card.locator('.v')).toHaveText('41');
-    // The Oct 24 response has venue activity and omits X-Owner-Report-Ref.
-    await expect(suggestion).toContainText('41');
-    await expect(suggestion).toContainText('32');
-    await expect(approve).toHaveCount(0);
-    await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
-    await expect(suggestion).toContainText('41');
-    await expect(suggestion).toContainText('32');
-    await expect(approve).toHaveCount(0);
-    expect(approvalRequests).toBe(1);
-    await firstRange.click();
-    await dialog.getByText('Latest report', { exact: true }).click();
-    await expect(dialog.getByRole('radio', { name: 'Latest report', exact: true })).toBeChecked();
-    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(latest).toBeFocused();
-    await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
-    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    const latest = page.getByRole('button', { name: 'Latest report', exact: true });
     await expect(latest).toBeVisible();
-    await expect(card.locator('.v')).toHaveText('N/A');
-
-    await page.clock.setFixedTime(new Date('2026-10-21T12:00:00.000Z'));
-    await askReportQuestion(panel, historyQuestion);
-    await expect(latestChatTurn(panel).getByText('293', { exact: true })).toBeVisible();
-    await expect(
-      latestChatTurn(panel).getByText(/Retained history period:.*Oct 1.*2025/),
-    ).toBeVisible();
-    expect(requests.at(-1)).toEqual({ start: null, end: null });
-    expect(historyReads).toBe(2);
-    await expect(latest).toBeVisible();
-    await askReportQuestion(panel, analysisQuestion + ' for yesterday');
-    await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
-    await expect(panel.getByRole('listitem').filter({ hasText: 'Dish opens' })).toContainText('7');
-    await expect(panel.getByRole('listitem').filter({ hasText: 'Verified orders' })).toContainText(
-      'N/A',
-    );
-    await expect(requestedPeriod).toBeVisible();
-    await expect(latest).toBeVisible();
-    await nav.getByRole('button', { name: 'Menu', exact: true }).click();
-    await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
-    await expect(
-      panel.getByRole('button', { name: followUpTrendQuestion + ' on 2026-10-20' }),
-    ).toBeVisible();
-    const followUpText = 'Show that as a line graph';
-    const readsBeforeFollowUp = requests.length;
-    await askReportQuestion(panel, followUpText);
-    const followUpComposer = panel.getByRole('textbox', { name: 'Ask a report question' });
-    for (let retry = 0; retry < 2; retry++) {
-      await expect(followUpComposer).toHaveValue(followUpText);
-      await followUpComposer.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Choose a date range' });
+    const card = page.locator('.owner-dashboard-content .kpis > .kpi').first();
+    async function choose(first: number) {
+      await dialog.getByLabel('Start date').fill(date(first).slice(0, 10));
+      await dialog.getByLabel('End date').fill(date(first + 1).slice(0, 10));
     }
-    await expect(
-      latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by UTC day' }),
-    ).toBeVisible();
-    await expect(latestChatTurn(panel).getByText(/One day has a measurable count/)).toBeVisible();
-    await expect(
-      latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
-    ).toBeVisible();
-    expect(requests.slice(readsBeforeFollowUp)).toEqual(
-      Array.from({ length: 3 }, () => ({ start: date(20), end: date(21) })),
-    );
-    expect(followUpPosts).toEqual([datedReference, datedReference, datedReference]);
-    await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
-    const line = latestChatTurn(panel).getByRole('img', {
-      name: 'Daily dish openings. Unavailable days are shown as gaps.',
-    });
-    await expect(line).toBeVisible();
-    await latestChatTurn(panel).getByText('Daily values', { exact: true }).click();
-    const dailyValue = (date: string) =>
-      latestChatTurn(panel)
-        .getByRole('listitem')
-        .filter({ hasText: date + ' UTC' })
-        .locator('strong');
-    await expect(dailyValue('2026-10-18')).toHaveText('7');
-    await expect(dailyValue('2026-10-19')).toHaveText('N/A');
-    await expect(dailyValue('2026-10-20')).toHaveText('0');
-    trendOpens += 1;
-    await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
-    await expect(
-      latestChatTurn(panel).getByText(
+    const before = requests.length;
+    try {
+      await latest.click();
+      await choose(24);
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(latest).toBeFocused();
+      expect(requests).toHaveLength(before);
+
+      await latest.click();
+      await choose(24);
+      await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect.poll(() => requests.at(-1)).toEqual({ start: date(24), end: date(26) });
+      await expect(card.locator('.v')).toHaveText('N/A');
+      const firstRange = page.getByRole('button', { name: /Custom.*Oct 24/ });
+      await expect(firstRange).toBeFocused();
+      await firstRange.click();
+      await choose(26);
+      await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect.poll(() => requests.at(-1)).toEqual({ start: date(26), end: date(28) });
+      await expect(card.locator('.v')).toHaveText('63');
+      await expect(card.locator('.d')).toHaveText('Previous period: 27');
+      await expect(page.getByText(/Previous period: 2026-10-24.*2026-10-26.*UTC/)).toHaveCount(0);
+      const suggestion = page.getByRole('region', { name: 'Suggested action', exact: true });
+      const panel = page.getByRole('complementary', { name: 'PeekaPlate AI' });
+      await expect(suggestion).toContainText('63');
+      await expect(suggestion).toContainText('32');
+      await askReportQuestion(panel, 'What is the suggested action based on this report?');
+      await expect(panel.getByRole('heading', { name: 'Suggested action' })).toBeVisible();
+      await expect(panel).toContainText('63');
+      await expect(panel).toContainText('32');
+      const approve = suggestion.getByRole('button', { name: 'Approve', exact: true });
+      await expect(approve).toBeEnabled();
+      expect(approvalRequests).toBe(0);
+      await suggestion.getByRole('button', { name: 'Edit wording', exact: true }).click();
+      await suggestion.getByRole('textbox', { name: 'Private review wording' }).fill(privatePlan);
+      expect(approvalRequests).toBe(0);
+      await approve.click();
+      await expect(suggestion.getByText('Private review plan saved in Actions.')).toBeVisible();
+      expect(approvalRequests).toBe(1);
+      const nav = page.getByRole('navigation', { name: 'Workspace' });
+      await nav.getByRole('button', { name: 'Actions', exact: true }).click();
+      await expect(page.getByRole('main').getByText(privatePlan, { exact: true })).toBeVisible();
+      await nav.getByRole('button', { name: 'Overview', exact: true }).click();
+      await expect(suggestion.getByText('Private review plan saved in Actions.')).toBeVisible();
+      expect(approvalRequests).toBe(1);
+      await expect(page.getByText('Oct 26', { exact: true }).first()).toBeVisible();
+      await expect(page.getByText('Oct 27', { exact: true }).first()).toBeVisible();
+      delayed.resolve();
+      await finished.promise;
+      await expect(card.locator('.v')).toHaveText('63');
+
+      const selectedRange = page.getByRole('button', { name: /Custom.*Oct 26/ });
+      const readsOnOverview = requests.length;
+      await page.getByRole('button', { name: 'Dish performance', exact: true }).first().click();
+      await expect(selectedRange).toBeVisible();
+      const dishRow = page
+        .getByRole('region')
+        .getByRole('row')
+        .filter({ hasText: historicalDishName });
+      await expect(
+        dishRow.getByRole('cell', { name: String(historicalVisits), exact: true }),
+      ).toBeVisible();
+      await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
+      const averageValue = '<0.01 s';
+      await expect(dishRow.getByRole('cell', { name: averageValue, exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Avg time', exact: true }).click();
+      const barName = `${historicalDishName}: Avg time ${averageValue}`;
+      const bar = page.getByRole('img', { name: barName, exact: true }).getByTitle(barName);
+      await expect(bar).toBeVisible();
+      const barWidth = await bar.evaluate((element: HTMLElement) =>
+        Number.parseFloat(element.style.width),
+      );
+      expect(barWidth).toBeCloseTo((100 * historicalAverage) / 12, 7);
+      await page.getByRole('button', { name: 'View as table', exact: true }).click();
+      const timeChart = page
+        .locator('section.card')
+        .filter({ has: page.getByRole('heading', { name: 'Avg time', exact: true }) });
+      await expect(
+        timeChart.getByRole('row').filter({ hasText: historicalDishName }).getByRole('cell', {
+          name: averageValue,
+          exact: true,
+        }),
+      ).toBeVisible();
+      await askReportQuestion(panel, averageQuestion);
+      await expect(
+        panel.getByRole('listitem').filter({ hasText: historicalDishName }),
+      ).toContainText(averageValue);
+      await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
+      await expect(selectedRange).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'Dish report from the report API' }),
+      ).toHaveCount(0);
+      await expect(page.getByRole('region', { name: 'Summary', exact: true })).toContainText('63');
+      await expect(suggestion.locator('.rpt-rec')).not.toBeEmpty();
+      await expect(suggestion.locator('.rpt-why')).toContainText('Why:');
+      await expect(suggestion).toContainText('63');
+      await expect(
+        page.getByRole('region', { name: 'Dish numbers' }).getByRole('cell', {
+          name: historicalDishName,
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(panel.getByText(/^Chat period:/)).toHaveCount(0);
+      await askReportQuestion(panel, question);
+      await expect(
+        latestChatTurn(panel).getByRole('listitem').filter({ hasText: historicalDishName }),
+      ).toContainText(String(historicalVisits));
+      expect(requests).toHaveLength(readsOnOverview);
+
+      await askReportQuestion(panel, comparisonQuestion);
+      await expect(
+        latestChatTurn(panel).getByRole('heading', {
+          name: 'Restaurant performance comparison',
+        }),
+      ).toBeVisible();
+      await expect(
+        latestChatTurn(panel).getByRole('heading', { name: 'Current period', exact: true }),
+      ).toBeVisible();
+      await expect(
+        latestChatTurn(panel).getByRole('heading', { name: 'Previous period', exact: true }),
+      ).toBeVisible();
+      await expect(
+        latestChatTurn(panel).getByRole('listitem').filter({ hasText: 'Menu sessions' }).nth(0),
+      ).toContainText('63');
+      await expect(
+        latestChatTurn(panel).getByRole('listitem').filter({ hasText: 'Menu sessions' }).nth(1),
+      ).toContainText('27');
+      await expect(latestChatTurn(panel)).toContainText('Report freshness');
+      await expect(latestChatTurn(panel)).toContainText('Unavailable metrics are not zero');
+
+      comparisonMode = 'wrong-metrics';
+      await askReportQuestion(panel, comparisonQuestion);
+      await expect(latestChatTurn(panel)).toContainText(
         'There is not enough verified evidence in this report to answer that question.',
-      ),
-    ).toBeVisible();
-    await expect(latestChatTurn(panel).getByRole('img')).toHaveCount(0);
-    await expect(panel.getByRole('heading', { name: 'Dish openings by UTC day' })).toHaveCount(2);
-    const chatPeriod = panel.getByText(/^Chat period:/);
-    const priorPeriod = await chatPeriod.innerText();
-    await nav.getByRole('button', { name: 'Overview', exact: true }).click();
-    await expect(latest).toBeVisible();
-    holdLatestAnswer = true;
-    await askReportQuestion(panel, latestQuestion);
-    await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
-    await expect(latestChatTurn(panel).getByRole('status')).toHaveText('Checking the report…');
-    const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
-    await draft.fill('Draft while changing filters');
-    const readsBeforeChangingFilter = requests.length;
-    await latest.click();
-    await choose(17);
-    await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(card.locator('.v')).toHaveText('63');
-    await expect(latestChatTurn(panel).getByRole('status')).toHaveText('Checking the report…');
-    await expect(chatPeriod).toHaveText(priorPeriod);
-    await expect(draft).toHaveValue('Draft while changing filters');
-    expect(requests.slice(readsBeforeChangingFilter)).toEqual([{ start: date(17), end: date(19) }]);
-    latestAnswerGate.resolve();
-    await expect(
-      latestChatTurn(panel).getByRole('heading', { name: 'Dish activity' }),
-    ).toBeVisible();
-    await expect(draft).toHaveValue('Draft while changing filters');
-  } finally {
-    delayed.resolve();
-    latestAnswerGate.resolve();
-  }
-});
+      );
+      await expect(latestChatTurn(panel).getByText('999', { exact: true })).toHaveCount(0);
+
+      comparisonMode = 'wrong-period';
+      await askReportQuestion(panel, comparisonQuestion);
+      await expect(
+        latestChatTurn(panel).getByRole('heading', { name: 'Different report period' }),
+      ).toBeVisible();
+      await expect(
+        latestChatTurn(panel).getByRole('heading', {
+          name: 'Restaurant performance comparison',
+        }),
+      ).toHaveCount(0);
+
+      comparisonMode = 'valid';
+
+      await askReportQuestion(panel, financialQuestion);
+      await expect(latestChatTurn(panel)).toContainText(
+        'Verified order data is not available in this report.',
+      );
+      await expect(latestChatTurn(panel)).toContainText(
+        'This does not mean that zero orders were received.',
+      );
+      await expect(latestChatTurn(panel)).toContainText(
+        'Revenue cannot be determined from this report.',
+      );
+      await expect(
+        latestChatTurn(panel).getByRole('listitem').filter({ hasText: 'Verified orders' }),
+      ).toContainText('N/A');
+
+      await expect(selectedRange).toBeVisible();
+      expect(requests).toHaveLength(readsOnOverview);
+
+      await nav.getByRole('button', { name: 'Dish performance', exact: true }).click();
+      await askReportQuestion(panel, datedQuestion);
+      const datedValue = panel.getByText(String(datedOpens), { exact: true });
+      const requestedPeriod = panel.getByText(/Requested report period: Oct 20.*2026/);
+      await expect(datedValue).toBeVisible();
+      await expect(requestedPeriod).toBeVisible();
+      await expect(selectedRange).toBeVisible();
+      await expect(panel.getByText(/Chat period: Oct 20/)).toBeVisible();
+      expect(requests.slice(readsOnOverview)).toEqual([{ start: date(20), end: date(21) }]);
+      await nav.getByRole('button', { name: 'Menu', exact: true }).click();
+      await expect(datedValue).toBeVisible();
+      await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue('');
+      await nav.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
+      await expect(datedValue).toBeVisible();
+      await expect(
+        latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
+      ).toBeVisible();
+      await expect(selectedRange).toBeVisible();
+      expect(requests).toHaveLength(readsOnOverview + 1);
+      await askReportQuestion(panel, latestQuestion);
+      await expect(
+        latestChatTurn(panel).getByRole('heading', { name: 'Dish activity' }),
+      ).toBeVisible();
+      await expect(
+        latestChatTurn(panel)
+          .locator('.owner-ai__values')
+          .getByRole('listitem')
+          .filter({ hasText: 'Visits' }),
+      ).toContainText('150');
+
+      await expect(
+        latestChatTurn(panel).getByRole('heading', { name: 'Suggested next steps' }),
+      ).toBeVisible();
+
+      await expect(latestChatTurn(panel)).toContainText(
+        'High exposure does not necessarily mean a high open rate.',
+      );
+
+      await expect(latestChatTurn(panel)).toContainText(
+        'These measurements alone cannot establish why diners behaved this way',
+      );
+
+      await expect(latestChatTurn(panel)).toContainText(
+        'These are review suggestions, not proven causes or guaranteed improvements.',
+      );
+
+      await expect(latestChatTurn(panel)).toContainText('Report freshness');
+      expect(requests.at(-1)).toEqual({ start: null, end: null });
+      await expect(selectedRange).toBeVisible();
+      rejectUndatedQuestion = true;
+      await askReportQuestion(panel, question);
+      const expired = panel.getByRole('alert');
+      await expect(expired).toContainText('The report reference expired or changed');
+      await expect(expired.getByRole('button', { name: 'Reload report' })).toBeInViewport();
+      await expect(datedValue).toBeVisible();
+      await expect(panel.getByRole('textbox', { name: 'Ask a report question' })).toHaveValue(
+        question,
+      );
+      rejectUndatedQuestion = false;
+      await page.getByRole('button', { name: 'Overview', exact: true }).click();
+      await expect(card.locator('.v')).toHaveText('63');
+
+      await openAccount(page);
+      await page.getByLabel('Restaurant', { exact: true }).selectOption(otherVenue.venueId);
+      await page.getByRole('button', { name: 'Overview', exact: true }).click();
+      await expect(latest).toBeVisible();
+      await expect(card.locator('.v')).toHaveText('N/A');
+      await expect(datedValue).toHaveCount(0);
+      expect(requests.at(-1)).toEqual({ start: null, end: null });
+
+      await openAccount(page);
+      await page.getByLabel('Restaurant', { exact: true }).selectOption(venue.venueId);
+      await page.getByRole('button', { name: 'Overview', exact: true }).click();
+      await expect(card.locator('.v')).toHaveText('63');
+      await page.getByRole('button', { name: 'Dish performance', exact: true }).first().click();
+      await selectedRange.click();
+      await choose(24);
+      await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect.poll(() => requests.at(-1)).toEqual({ start: date(24), end: date(26) });
+      await expect(firstRange).toBeFocused();
+      await page.getByRole('button', { name: 'Overview', exact: true }).click();
+      await expect(card.locator('.v')).toHaveText('41');
+      // The Oct 24 response has venue activity and omits X-Owner-Report-Ref.
+      await expect(suggestion).toContainText('41');
+      await expect(suggestion).toContainText('32');
+      await expect(approve).toHaveCount(0);
+      await page.getByRole('button', { name: 'AI Insight Report', exact: true }).click();
+      await expect(suggestion).toContainText('41');
+      await expect(suggestion).toContainText('32');
+      await expect(approve).toHaveCount(0);
+      expect(approvalRequests).toBe(1);
+      await firstRange.click();
+      await dialog.getByText('Latest report', { exact: true }).click();
+      await expect(dialog.getByRole('radio', { name: 'Latest report', exact: true })).toBeChecked();
+      await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect(latest).toBeFocused();
+      await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
+      await page.getByRole('button', { name: 'Overview', exact: true }).click();
+      await expect(latest).toBeVisible();
+      await expect(card.locator('.v')).toHaveText('N/A');
+
+      await page.clock.setFixedTime(new Date('2026-10-21T12:00:00.000Z'));
+      await askReportQuestion(panel, historyQuestion);
+      await expect(latestChatTurn(panel).getByText('293', { exact: true })).toBeVisible();
+      await expect(
+        latestChatTurn(panel).getByText(/Retained history period:.*Oct 1.*2025/),
+      ).toBeVisible();
+      expect(requests.at(-1)).toEqual({ start: null, end: null });
+      expect(historyReads).toBe(2);
+      await expect(latest).toBeVisible();
+      await askReportQuestion(panel, analysisQuestion + ' for yesterday');
+      await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
+      await expect(panel.getByRole('listitem').filter({ hasText: 'Dish opens' })).toContainText(
+        '7',
+      );
+      await expect(
+        panel.getByRole('listitem').filter({ hasText: 'Verified orders' }),
+      ).toContainText('N/A');
+      await expect(requestedPeriod).toBeVisible();
+      await expect(latest).toBeVisible();
+      await nav.getByRole('button', { name: 'Menu', exact: true }).click();
+      await expect(panel.getByRole('heading', { name: 'Menu activity report' })).toBeVisible();
+      await expect(
+        panel.getByRole('button', { name: followUpTrendQuestion + ' on 2026-10-20' }),
+      ).toBeVisible();
+      const followUpText = 'Show that as a line graph';
+      const readsBeforeFollowUp = requests.length;
+      await askReportQuestion(panel, followUpText);
+      const followUpComposer = panel.getByRole('textbox', { name: 'Ask a report question' });
+      for (let retry = 0; retry < 2; retry++) {
+        await expect(followUpComposer).toHaveValue(followUpText);
+        await followUpComposer.press('Enter');
+      }
+      await expect(
+        latestChatTurn(panel).getByRole('heading', { name: 'Dish openings by UTC day' }),
+      ).toBeVisible();
+      await expect(latestChatTurn(panel).getByText(/One day has a measurable count/)).toBeVisible();
+      await expect(
+        latestChatTurn(panel).getByText(/Requested report period: Oct 20.*2026/),
+      ).toBeVisible();
+      expect(requests.slice(readsBeforeFollowUp)).toEqual(
+        Array.from({ length: 3 }, () => ({ start: date(20), end: date(21) })),
+      );
+      expect(followUpPosts).toEqual([datedReference, datedReference, datedReference]);
+      await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
+      const line = latestChatTurn(panel).getByRole('img', {
+        name: 'Daily dish openings. Unavailable days are shown as gaps.',
+      });
+      await expect(line).toBeVisible();
+      await latestChatTurn(panel).getByText('Daily values', { exact: true }).click();
+      const dailyValue = (date: string) =>
+        latestChatTurn(panel)
+          .getByRole('listitem')
+          .filter({ hasText: date + ' UTC' })
+          .locator('strong');
+      await expect(dailyValue('2026-10-18')).toHaveText('7');
+      await expect(dailyValue('2026-10-19')).toHaveText('N/A');
+      await expect(dailyValue('2026-10-20')).toHaveText('0');
+      trendOpens += 1;
+      await askReportQuestion(panel, trendQuestion + ' for the last 3 days');
+      await expect(
+        latestChatTurn(panel).getByText(
+          'There is not enough verified evidence in this report to answer that question.',
+        ),
+      ).toBeVisible();
+      await expect(latestChatTurn(panel).getByRole('img')).toHaveCount(0);
+      await expect(panel.getByRole('heading', { name: 'Dish openings by UTC day' })).toHaveCount(2);
+      const chatPeriod = panel.getByText(/^Chat period:/);
+      const priorPeriod = await chatPeriod.innerText();
+      await nav.getByRole('button', { name: 'Overview', exact: true }).click();
+      await expect(latest).toBeVisible();
+      holdLatestAnswer = true;
+      await askReportQuestion(panel, latestQuestion);
+      await expect.poll(() => requests.at(-1)).toEqual({ start: null, end: null });
+      await expect(latestChatTurn(panel).getByRole('status')).toHaveText('Checking the report…');
+      const draft = panel.getByRole('textbox', { name: 'Ask a report question' });
+      await draft.fill('Draft while changing filters');
+      const readsBeforeChangingFilter = requests.length;
+      await latest.click();
+      await choose(17);
+      await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect(card.locator('.v')).toHaveText('63');
+      await expect(latestChatTurn(panel).getByRole('status')).toHaveText('Checking the report…');
+      await expect(chatPeriod).toHaveText(priorPeriod);
+      await expect(draft).toHaveValue('Draft while changing filters');
+      expect(requests.slice(readsBeforeChangingFilter)).toEqual([
+        { start: date(17), end: date(19) },
+      ]);
+      latestAnswerGate.resolve();
+      await expect(
+        latestChatTurn(panel).getByRole('heading', { name: 'Dish activity' }),
+      ).toBeVisible();
+      await expect(draft).toHaveValue('Draft while changing filters');
+    } finally {
+      delayed.resolve();
+      latestAnswerGate.resolve();
+    }
+  });
+}
 
 test('Refresh report rejects a wrong-venue response and recovers with the correct venue', async ({
   context,

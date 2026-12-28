@@ -122,9 +122,16 @@ export const OwnerReportQuestionResultSchema = z
     }),
     z.strictObject({
       ...questionReportScope,
-      overview: z.strictObject({ period: z.literal('current') }),
+      overview: z.discriminatedUnion('period', [
+        z.strictObject({ period: z.literal('current') }),
+        z.strictObject({
+          period: z.literal('compare'),
+          baselineWindow: questionWindow,
+        }),
+      ]),
       status: z.literal('reported_period'),
       metrics: OwnerReportRangeSummarySchema.shape.current,
+      baselineMetrics: OwnerReportRangeSummarySchema.shape.baseline.optional(),
       focus: OwnerReportRangeSummarySchema.shape.current.keyof().optional(),
     }),
     z.strictObject({
@@ -166,10 +173,31 @@ export const OwnerReportQuestionResultSchema = z
         message: 'A weekly summary requires a complete week and visible metrics',
       });
     }
+    if (
+      result.status === 'reported_period' &&
+      (result.overview.period === 'compare') !== Boolean(result.baselineMetrics)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['baselineMetrics'],
+        message: 'Comparison responses require baseline metrics',
+      });
+    }
     if (result.overview?.period === 'compare') {
       const baseline = result.overview.baselineWindow;
       const baselineStart = Date.parse(baseline.start);
       const baselineEnd = Date.parse(baseline.end);
+
+      if (
+        result.status === 'reported_period' &&
+        (baselineEnd !== start || baselineEnd - baselineStart !== end - start)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['overview', 'baselineWindow'],
+          message: 'Comparison periods must be adjacent and equally long',
+        });
+      }
       if (
         baselineStart > baselineEnd ||
         (result.status !== 'abstained' && baselineStart === baselineEnd)

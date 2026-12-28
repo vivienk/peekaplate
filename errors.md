@@ -6921,3 +6921,38 @@ The real database lane passed all 246 integration tests and its local smoke chec
 ### 2026-12-11 — PR #285 review regression (resolved)
 
 The range test reproduced an export ignoring invalid dates. The export now uses the same reader and validation as the report. A dropped response body and a hidden CSV retry warning were reproduced in report-refresh.test.ts and owner-auth-provider.spec.ts. The focused suites pass after separating read errors from invalid JSON and separating the two status messages.
+
+## 2026-12-28 - V1 owner AI response quality
+
+Production QA on December 24 identified unsupported natural-language
+questions, written-date handling limitations, insufficient analytical
+responses and generic Overview review suggestions.
+
+Local regressions reproduced question-recognition and date-resolution
+limitations. The fixes extend supported question patterns, validate
+comparison evidence and improve explanations without introducing
+unsupported causal or financial claims.
+
+Two negative verified-order tests initially failed because their fixtures
+attempted to introduce values forbidden by the V1 TypeScript contract.
+The fixtures now simulate malformed runtime data with Object.assign
+without weakening the production schema.
+
+Browser regressions initially encountered an ambiguous Visits locator
+after adding analytical guidance. Scoping the assertion to the metric
+list resolved the ambiguity.
+
+Biome identified formatting and import-order issues. Safe automatic
+fixes were restricted to the affected files.
+
+Final targeted verification: 175 unit and contract tests, 8 browser
+tests and 21 frozen AI evaluation cases passed. Workspace typecheck,
+repository-wide lint and Git whitespace checks passed.
+
+The evaluation command emitted a Node.js DEP0190 deprecation warning
+but completed successfully. The unrelated tooling warning remains
+outside this ticket.
+
+Production deployment, independent review and hosted acceptance remain
+pending. Different report windows are not treated as proof of incorrect
+metric calculations.

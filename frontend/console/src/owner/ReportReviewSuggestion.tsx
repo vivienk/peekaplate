@@ -88,11 +88,28 @@ export function deriveReportReviewSuggestion(report: OwnerDishReport): ReviewSug
       value !== null &&
       value !== next?.metrics.open_rate.value
     ) {
-      text = `Review the menu description for ${lowest.name} against the approved dish details.`;
+      text = `Review the menu description for ${lowest.name} against the approved dish details. Check whether the wording clearly communicates the approved ingredients and key features.`;
+      const dishVisits = visibleOwnerReportCount(lowest.metrics.active_sessions);
       evidence.push(`${lowest.name} had the lowest measured open rate (${rates.format(value)}).`);
+      if (dishVisits !== null) {
+        evidence.push(`${lowest.name} had ${counts.format(dishVisits)} recorded dish visits.`);
+      }
+      evidence.push(
+        'This does not establish that the description caused the low open rate.',
+        'Monitor subsequent activity before drawing conclusions.',
+      );
       period += ` Dish measurement period: ${formatPeriod(metadata.date_window)}.`;
     }
   }
+  if (isBaseline) {
+    evidence.push('This suggestion is based on previous-period restaurant activity.');
+  } else if (text === 'Review the menu descriptions against the approved dish details.') {
+    evidence.push(
+      'The available dish measurements do not support identifying a single dish with the lowest open rate.',
+      'Review descriptions for clarity and accuracy without assuming they caused the observed activity.',
+    );
+  }
+
   if (metadata.freshness.is_stale === null) evidence.push('Report freshness hasn’t been verified.');
   return {
     text,
