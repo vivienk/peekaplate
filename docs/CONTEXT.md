@@ -13,7 +13,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "contracts",
       "status": "foundation",
-      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. Private portion failures use allowlisted stage codes with a generic legacy fallback. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference.",
+      "summary": "Strict shared tenant, command, publication, observation and owner-report contracts. Private portion failures use allowlisted stage codes with a generic legacy fallback. The production San Francisco day report permits positive single-session metrics under ADR 0019. Legacy scopes retain their original privacy rules. Missing denominators remain unavailable and internal cohort counts stay private. Food and portion evidence remain revision-bound. Serving size parses integer people counts; separate optional photo-bound calibration provides physical dimensions. Owner dietary facts allow up to two distinct public codes and preserve explicit clears. Compositions bind original/reference hashes and mark estimated geometry; optional bounded relative-depth grids are approved and signed with each foreground; model provenance can bind the approved composition and flattened reference. Written dates supported; comparisons match adjacent Pacific days or elapsed duration.",
       "paths": [
         "packages/contracts/src/index.ts",
         "packages/contracts/src/index.test.ts",
@@ -85,7 +85,8 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "packages/contracts/src/portion-angle.test.ts",
         "packages/contracts/src/portion-model.ts",
         "packages/contracts/src/portion-model.test.ts",
-        "docs/adr/0022-approved-estimated-composition.md"
+        "docs/adr/0022-approved-estimated-composition.md",
+        "packages/contracts/src/owner-analysis.test.ts"
       ],
       "adrs": [
         "docs/adr/0003-intent-evidence.md",
@@ -94,7 +95,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "docs/adr/0020-production-today-dish-performance.md"
       ],
       "dependsOn": [],
-      "sourceFingerprint": "501c395d69e4d4ab920780190a850ed4c147cd2cf236f96ded9d202dc77e2956"
+      "sourceFingerprint": "97ecd07ff0b8635b478a83e92a72eb318ad845d3b7a29f689f2777daa83ee7d7"
     },
     {
       "id": "tokens",
@@ -313,7 +314,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "5m auth, S05–S13, keyboard nav. Chat and charts keep gaps. Signed Pacific Today and date ranges. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
+      "summary": "5m auth, S05–S13, keyboard nav. Chat checks comparisons, explains missing orders and keeps gaps. Signed Pacific Today and date ranges. Dish scatter plots measured pairs with definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -534,12 +535,12 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "0ed46b20ea5ecf30ee0ce29463fec102328da771473b221897e11d1e502c717c"
+      "sourceFingerprint": "f50a804a0cc857db007f88b2ae595f3c8bc0a799f63b73a2026ffd7122247259"
     },
     {
       "id": "backend",
       "status": "foundation",
-      "summary": "Worker owns restaurant-scoped menus, publication, observations and reports. Dietary edits require approved revisions. Day aggregates use the first eligible event. Batch freshness awaits queue watermarks. Owner AI needs fresh report references. CI checks templates. Operators supply isolated production bindings. Portion-only origin must match. OCR transport is separate. Composition approvals verify reference-bound layers and legacy reads. Ingredient art uses tenant corrections and verified public labels. Previews preserve accepted state, hide unsaved identities and persist typed failures. PORTION_QUEUE uses 202, atomic claims, separate execution and submission leases, durable result recovery and redacted logs. Provider 401/402/403/429/5xx refund local daily allowance. Approval/export require the active photo. Approval conflicts return 409 and unexpected failures 503. One scoped recovery shares the gateway.",
+      "summary": "Worker owns restaurant-scoped menus, publication, observations and reports. Dietary edits require approved revisions. Day aggregates use the first eligible event. Batch freshness awaits queue watermarks. Owner AI checks fresh references, dates, rankings and comparisons. CI checks templates. Operators supply isolated production bindings. Portion-only origin must match. OCR transport is separate. Composition approvals verify reference-bound layers and legacy reads. Ingredient art uses tenant corrections and verified public labels. Previews preserve accepted state, hide unsaved identities and persist typed failures. PORTION_QUEUE uses 202, atomic claims, separate execution and submission leases, durable result recovery and redacted logs. Provider 401/402/403/429/5xx refund local daily allowance. Approval/export require the active photo. Approval conflicts return 409 and unexpected failures 503. One scoped recovery shares the gateway.",
       "paths": [
         "backend/backfill-observations.mjs",
         "backend/local.mjs",
@@ -845,7 +846,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "database"
       ],
-      "sourceFingerprint": "b51582f1b261a4372ac2dcf95964fd09c8c8ffc2d6cef1fedfef896993ea4dfe"
+      "sourceFingerprint": "2a3d0fcd48706b98f4882c50769958ac272089ba3a924a1d80ea5f5d071fee7b"
     },
     {
       "id": "database",
@@ -1331,19 +1332,6 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
       "next": "Applies to new imports only after the extraction container and API are deployed; existing drafts keep their stored capitals unless the owner edits them."
     },
     {
-      "date": "2026-12-14",
-      "modules": [
-        "backend"
-      ],
-      "summary": "LT-14: dated and live owner reports no longer return 503 when more than 16 publications had traffic. Every publication is still verified against its hash-checked bundle, four reads at a time, as lifetime reports already did.",
-      "files": [
-        "backend/src/owner-report-publications.ts",
-        "backend/src/owner-report.ts",
-        "backend/src/owner-production-report.integration.ts"
-      ],
-      "next": "Confirm the bundle-read count for the largest production venue stays well inside the Worker subrequest limit."
-    },
-    {
       "date": "2026-12-22",
       "modules": [
         "console"
@@ -1418,6 +1406,29 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "frontend/console/vite.config.ts"
       ],
       "next": "Run the diner e2e specs on a machine with ports 5173/5174 free."
+    },
+    {
+      "date": "2026-12-29",
+      "modules": [
+        "contracts",
+        "backend",
+        "console"
+      ],
+      "summary": "Owner AI supports additional ranking, written-date and comparison questions, validates evidence, explains unavailable orders and improves review-only suggestions. Pacific comparisons handle daylight saving changes. Merge verification: 187 unit/contract, 8 browser and 21 frozen evaluation cases passed (216 total). Typecheck and lint passed.",
+      "files": [
+        "backend/src/owner-ai/questions.ts",
+        "backend/src/owner-ai/questions.test.ts",
+        "packages/contracts/src/owner-analysis.ts",
+        "packages/contracts/src/owner-analysis.test.ts",
+        "packages/contracts/src/owner-question-period.ts",
+        "packages/contracts/src/owner-question-period.test.ts",
+        "frontend/console/src/owner/OwnerWorkspace.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.tsx",
+        "frontend/console/src/owner/ReportReviewSuggestion.test.tsx",
+        "tests/e2e/owner-workspace.spec.ts",
+        "docs/owner-ai-responses.md"
+      ],
+      "next": "Complete independent review and CI, then repeat the production QA questions after deployment. Hosted acceptance remains pending."
     }
   ]
 }

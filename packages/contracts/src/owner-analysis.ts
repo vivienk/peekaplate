@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { OwnerReportRangeSummarySchema } from './owner-report';
+import { OwnerReportRangeSummarySchema, ownerReportPacificDayCount } from './owner-report';
 
 export const OwnerAnalysisRequestSchema = z.strictObject({
   dishId: z.uuid(),
@@ -87,6 +87,35 @@ const metricAnswer = {
   chart: z.boolean(),
 };
 
+export function validOwnerComparisonPeriods(
+  current: { start: string; end: string },
+  baseline: { start: string; end: string },
+): boolean {
+  const start = Date.parse(current.start);
+  const end = Date.parse(current.end);
+  const baselineStart = Date.parse(baseline.start);
+  const baselineEnd = Date.parse(baseline.end);
+
+  if (
+    ![start, end, baselineStart, baselineEnd].every(Number.isFinite) ||
+    end <= start ||
+    baselineEnd <= baselineStart ||
+    baselineEnd !== start
+  ) {
+    return false;
+  }
+
+  const currentDays = ownerReportPacificDayCount(new Date(start), new Date(end));
+
+  if (currentDays !== null) {
+    return (
+      ownerReportPacificDayCount(new Date(baselineStart), new Date(baselineEnd)) === currentDays
+    );
+  }
+
+  return baselineEnd - baselineStart === end - start;
+}
+
 export const OwnerReportQuestionResultSchema = z
   .discriminatedUnion('status', [
     z.strictObject({
@@ -122,9 +151,16 @@ export const OwnerReportQuestionResultSchema = z
     }),
     z.strictObject({
       ...questionReportScope,
-      overview: z.strictObject({ period: z.literal('current') }),
+      overview: z.discriminatedUnion('period', [
+        z.strictObject({ period: z.literal('current') }),
+        z.strictObject({
+          period: z.literal('compare'),
+          baselineWindow: questionWindow,
+        }),
+      ]),
       status: z.literal('reported_period'),
       metrics: OwnerReportRangeSummarySchema.shape.current,
+      baselineMetrics: OwnerReportRangeSummarySchema.shape.baseline.optional(),
       focus: OwnerReportRangeSummarySchema.shape.current.keyof().optional(),
     }),
     z.strictObject({
@@ -166,10 +202,32 @@ export const OwnerReportQuestionResultSchema = z
         message: 'A weekly summary requires a complete week and visible metrics',
       });
     }
+    if (
+      result.status === 'reported_period' &&
+      (result.overview.period === 'compare') !== Boolean(result.baselineMetrics)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['baselineMetrics'],
+        message: 'Comparison responses require baseline metrics',
+      });
+    }
     if (result.overview?.period === 'compare') {
       const baseline = result.overview.baselineWindow;
       const baselineStart = Date.parse(baseline.start);
       const baselineEnd = Date.parse(baseline.end);
+
+      if (
+        result.status === 'reported_period' &&
+        !validOwnerComparisonPeriods(result.timeWindow, baseline)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['overview', 'baselineWindow'],
+          message:
+            'Comparison periods must be adjacent with matching calendar days or elapsed duration',
+        });
+      }
       if (
         baselineStart > baselineEnd ||
         (result.status !== 'abstained' && baselineStart === baselineEnd)

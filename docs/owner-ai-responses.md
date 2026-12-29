@@ -233,3 +233,121 @@ local dashboard/backend route on `develop` with a mock provider. It does not con
 or establish real model quality. It covers desktop and mobile requests, CRM
 abstention and failure clearing. The prior single-request live key probe is
 separate from this integrated browser test.
+
+## December 28, 2026 - V1 owner AI response quality
+
+### Production QA findings
+
+Manual testing on December 24 used the designated production QA restaurant
+with synthetic activity and the past-30-days dashboard filter.
+
+Nine representative questions were exercised. Suggested questions generally
+returned recorded metrics, while several custom questions were unsupported
+or insufficiently explained.
+
+Observed improvement areas:
+
+- Natural-language dish ranking questions.
+- Written calendar-date ranges and restaurant-wide opening counts.
+- Restaurant performance comparisons against the previous period.
+- Analytical questions about dish visits and open rates.
+- Clear explanations when verified orders and revenue are unavailable.
+- More actionable and evidence-grounded Overview suggestions.
+
+Different dashboard and chat measurement windows were also observed.
+Different totals alone do not establish an incorrect calculation.
+
+### Implemented improvements
+
+- Recognize additional natural-language ranking and opening-count questions.
+- Support written, numeric and mixed calendar-date formats.
+- Reject invalid and unsupported date ranges.
+- Support restaurant performance comparisons using adjacent periods with
+  matching Pacific calendar-day counts or matching elapsed duration,
+  as appropriate to the report calculation version. Completed Pacific
+  calendar periods account for daylight saving changes.
+- Validate comparison periods and metric values against the selected
+  authorized report before displaying results.
+- Preserve the dashboard filter when questions select independent periods.
+- Explain dish activity without inventing causes or confirming unsupported
+  rankings.
+- Provide practical review suggestions for dish names, photos and
+  descriptions without promising performance improvements.
+- Improve Overview suggestions with recorded dish visits, evidence
+  limitations and explicit previous-period labeling.
+- Explain that unavailable verified orders do not mean zero orders and
+  that menu activity cannot establish revenue.
+
+### Safety and evidence boundaries
+
+The changes retain existing venue authorization, report identity,
+privacy suppression and evidence validation requirements.
+
+Unavailable measurements remain unavailable. Valid zero remains distinct
+from missing data. Unknown freshness is disclosed rather than presented
+as verified freshness.
+
+No POS integration, revenue estimation, causal attribution, automatic
+menu publication or database migration is introduced.
+
+The frozen 21-case AI evaluation oracle remains unchanged.
+
+### Local verification
+
+| Verification | Result |
+| --- | --- |
+| Backend question tests | 99 passed |
+| Analysis contract tests | 6 passed |
+| Date-period resolver tests | 59 passed |
+| Overview suggestion tests | 11 passed |
+| Targeted workspace browser tests | 8 passed |
+| Frozen AI evaluation | 21 passed |
+| Workspace typecheck | PASS |
+| Repository-wide Biome lint | PASS |
+| Git diff whitespace check | PASS |
+
+Total: 204 passing targeted tests and evaluation cases.
+
+Browser tests use controlled report fixtures and do not constitute
+hosted production acceptance.
+
+### Remaining acceptance
+
+Independent code review, required CI checks and post-deployment
+production verification remain pending.
+
+After deployment, repeat the original production questions using the
+same authorized QA restaurant and past-30-days filter. Compare responses
+with the applicable report windows and visible metrics.
+
+Confirm that suggestions remain review-only, unavailable data is not
+invented and dashboard filters remain intact.
+
+Full repository regression testing and live database integration
+verification were not performed as part of these targeted local checks.
+
+
+### Post-merge verification - December 29, 2026
+
+Integrated the latest develop changes while preserving Pacific reporting,
+scatter chart behavior, chat history, retry handling and filter persistence.
+
+Added regression coverage for spring-forward and fall-back comparisons,
+written Pacific dates and legacy UTC date resolution.
+
+| Verification | Result |
+| --- | --- |
+| Backend question tests | 102 passed |
+| Analysis contract tests | 9 passed |
+| Date-period resolver tests | 65 passed |
+| Overview suggestion tests | 11 passed |
+| Targeted workspace browser tests | 8 passed |
+| Frozen AI evaluation | 21 passed |
+| Workspace and DATA-06 typecheck | PASS |
+| Repository-wide Biome lint | PASS (902 files) |
+
+Total: 216 passing targeted tests and evaluation cases after integration.
+
+These results supersede the pre-merge verification counts above.
+Full repository regression testing, independent review, required CI,
+live database verification and hosted production acceptance remain pending.

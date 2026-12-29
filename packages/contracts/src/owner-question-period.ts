@@ -13,7 +13,26 @@ import {
 } from './owner-report';
 
 const dayMs = 86_400_000;
-const dateToken = '\\d{4}-\\d{1,2}-\\d{1,2}';
+const monthNames = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+];
+
+const monthToken =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+
+const writtenDateToken = monthToken + ' \\d{1,2},? \\d{4}';
+const dateToken = '(?:\\d{4}-\\d{1,2}-\\d{1,2}|' + writtenDateToken + ')';
 const isoBetween = new RegExp('(?:^| )between (' + dateToken + ') and (' + dateToken + ')$', 'i');
 const isoRange = new RegExp(
   '(?:^| )(?:(?:from|for|on) )?(' +
@@ -28,8 +47,12 @@ const preset =
   /(?:^| )(?:(?:in|on|for|over|during|from) )?(?:the )?(today|yesterday|this (?:calendar )?week|last (?:calendar )?week|past week|this (?:calendar )?month|last (?:calendar )?month|(?:past|last) [+-]?\d+ days?)$/i;
 const otherTerminalDate =
   /(?:^| )(?:tomorrow|(?:the )?day before yesterday|next (?:day|week|month|year|quarter)|(?:last|past|this|previous) (?:year|quarter)|(?:last|past) [a-z]+ days?|(?:on|for) \d{1,4}\/\d{1,2}(?:\/\d{2,4})?)$/i;
-const unfinishedPeriod =
-  /(?:\b(?:between|from)|(?:\btoday|\byesterday|\bweek|\bmonth|\bdays?|\b\d{4}-\d{1,2}-\d{1,2}) (?:and|or|to|through|until|vs\.?|versus))$/i;
+const unfinishedPeriod = new RegExp(
+  '(?:\\b(?:between|from)|\\b(?:today|yesterday|week|month|days?|' +
+    dateToken +
+    ') (?:and|or|to|through|until|vs\\.?|versus))$',
+  'i',
+);
 const dishReport =
   '(?:dish (?:report|summary|breakdown|performance)|(?:report|summary|breakdown) (?:of|on|for) (?:the )?dishes)';
 const leadingWeekReport = new RegExp(
@@ -50,6 +73,18 @@ type OwnerQuestionPeriod =
 const shift = (date: Date, days: number) => new Date(date.getTime() + days * dayMs);
 
 function parseIsoDay(value: string): Date | null {
+  const written = /^([a-z]+) (\d{1,2}),? (\d{4})$/i.exec(value);
+
+  if (written) {
+    const name = written[1]!.toLowerCase();
+    const month = monthNames.findIndex(
+      (candidate) => candidate === name || candidate.slice(0, 3) === name,
+    );
+
+    if (month < 0) return null;
+
+    value = `${written[3]}-${String(month + 1).padStart(2, '0')}-${written[2]!.padStart(2, '0')}`;
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(value + 'T00:00:00.000Z');
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
@@ -66,6 +101,18 @@ export function resolveOwnerQuestionPeriod(
     .replace(/\s+/g, ' ')
     .replace(/[?!.]+$/, '')
     .trimEnd();
+  // Resolve an explicit rolling period while preserving the comparison intent.
+  const comparison =
+    /^(how did (?:my|our|the) (?:restaurant|menu) (?:do|perform)) ((?:in|for|over|during) (?:the )?(?:last|past) [+-]?\d+ days?) (compared (?:to|with|against) the previous period)$/i.exec(
+      text,
+    );
+  if (comparison) {
+    const resolved = resolveOwnerQuestionPeriod(`${comparison[1]} ${comparison[2]}`, now, timeZone);
+    return resolved?.kind === 'range'
+      ? { ...resolved, question: `${resolved.question} ${comparison[3]}` }
+      : { kind: 'invalid' };
+  }
+
   const iso = isoBetween.exec(text) ?? isoRange.exec(text) ?? isoDay.exec(text);
   const relative = preset.exec(text);
   const prefix = leadingWeekReport.exec(text);
@@ -86,8 +133,12 @@ export function resolveOwnerQuestionPeriod(
   let end = tomorrow;
   let scopedQuestion = subject;
   if (iso) {
-    const firstToken = iso[1]!;
-    const lastToken = iso[2] ?? iso[1]!;
+    const firstDate = parseIsoDay(iso[1]!);
+    const lastDate = parseIsoDay(iso[2] ?? iso[1]!);
+    if (!firstDate || !lastDate) return { kind: 'invalid' };
+
+    const firstToken = firstDate.toISOString().slice(0, 10);
+    const lastToken = lastDate.toISOString().slice(0, 10);
     if (pacific) {
       const first = ownerReportDayMidnight(firstToken);
       const last = ownerReportDayMidnight(lastToken);

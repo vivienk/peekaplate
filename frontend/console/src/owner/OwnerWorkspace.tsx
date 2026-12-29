@@ -1407,9 +1407,31 @@ function reportAnswerEvidence(
     const actual = result.status === 'reported_period' ? result.metrics : result.days;
     const expected =
       result.status === 'reported_period' ? summary.current : summary.daily_opens?.current;
-    return expected && canonicalJson(actual) === canonicalJson(expected)
-      ? { kind: 'verified', window }
-      : { kind: 'unverified' };
+    if (!expected || canonicalJson(actual) !== canonicalJson(expected)) {
+      return { kind: 'unverified' };
+    }
+
+    if (result.status === 'reported_period' && result.overview.period === 'compare') {
+      const baseline = summary.periods.baseline;
+
+      if (!samePeriod(baseline, result.overview.baselineWindow)) {
+        return {
+          kind: 'mismatch',
+          periods: periodPair(baseline, result.overview.baselineWindow, pacific),
+        };
+      }
+
+      if (
+        !result.baselineMetrics ||
+        canonicalJson(result.baselineMetrics) !== canonicalJson(summary.baseline)
+      ) {
+        return { kind: 'unverified' };
+      }
+
+      return { kind: 'verified', window, baseline };
+    }
+
+    return { kind: 'verified', window };
   }
   let baseline: Period | undefined;
   if (overview.period === 'compare') {
@@ -1608,9 +1630,53 @@ function RecordedPeriodAnswer({
     ['portion_previews_shown', '2.5D previews', 'count'],
     ['verified_orders', 'Verified orders', 'count'],
   ] as const;
+  const baselineMetrics = answer.baselineMetrics;
+
+  if (answer.overview.period === 'compare' && baselineMetrics) {
+    return (
+      <>
+        <h3>Restaurant performance comparison</h3>
+        <h4>Current period</h4>
+        <ul className="owner-ai__values">
+          {metrics.map(([key, label, kind]) => (
+            <li key={key}>
+              <span>{label}</span>
+              <strong>{formatOwnerReportCell(answer.metrics[key], kind)}</strong>
+            </li>
+          ))}
+        </ul>
+        <h4>Previous period</h4>
+        <ul className="owner-ai__values">
+          {metrics.map(([key, label, kind]) => (
+            <li key={key}>
+              <span>{label}</span>
+              <strong>{formatOwnerReportCell(baselineMetrics[key], kind)}</strong>
+            </li>
+          ))}
+        </ul>
+        <p>
+          Unavailable metrics are not zero. Menu activity does not establish purchases, revenue or
+          the cause of performance changes.
+        </p>
+      </>
+    );
+  }
+
   return (
     <>
       <h3>Menu activity report</h3>
+      {answer.focus === 'verified_orders' && (
+        <>
+          <p>
+            Verified order data is not available in this report. This does not mean that zero orders
+            were received.
+          </p>
+          <p>
+            Revenue cannot be determined from this report. Restaurant visits and dish openings do
+            not establish purchases or sales revenue.
+          </p>
+        </>
+      )}
       <ul className="owner-ai__values">
         {metrics
           .filter(([key]) => !answer.focus || answer.focus === key)
@@ -1639,6 +1705,18 @@ function ReportedDishesAnswer({ report, dishIds }: { report: OwnerDishReport; di
   return (
     <>
       <h3>Dish activity</h3>
+      {dishIds.length === 1 && (
+        <>
+          <p>
+            Visits measure exposure to the dish, while open rate measures the share of exposed
+            visits that opened it. High exposure does not necessarily mean a high open rate.
+          </p>
+          <p>
+            These measurements alone cannot establish why diners behaved this way or confirm a
+            ranking stated in the question.
+          </p>
+        </>
+      )}
       {report.dishes
         .filter(({ dish_id }) => dishIds.includes(dish_id))
         .map((dish) => (
@@ -1661,6 +1739,22 @@ function ReportedDishesAnswer({ report, dishIds }: { report: OwnerDishReport; di
             </ul>
           </details>
         ))}
+      {dishIds.length === 1 && (
+        <>
+          <h4>Suggested next steps</h4>
+          <ul>
+            <li>Review the dish name, photo and description against the approved dish details.</li>
+            <li>
+              Check whether the description clearly communicates the ingredients and key features.
+            </li>
+            <li>Monitor subsequent visits and open rates before drawing conclusions.</li>
+          </ul>
+          <p>
+            These are review suggestions, not proven causes or guaranteed improvements. Menu
+            activity does not establish purchases or revenue.
+          </p>
+        </>
+      )}
       {report.report_metadata.freshness.is_stale === null && (
         <p>Report freshness hasn’t been verified.</p>
       )}

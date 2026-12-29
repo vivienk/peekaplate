@@ -7148,3 +7148,63 @@ Full test discovery imports the model service and its POSIX `fcntl` file locks. 
 ### 2026-12-27 — Reduced-motion screenshot while opening the camera (#370)
 
 The diner browser check failed in develop run 52173512122 and once in four local repeats. The lazy camera dialog could cover the preview and the compositor rounded some drop-shadow pixels differently between otherwise stationary frames. In `tests/e2e/portion.spec.ts`, hold that module request, check the real arrow key against the centered style and exact layer pixels with the decorative drop shadow excluded, then release the import and verify the camera opens. Runtime behavior is unchanged.
+
+## 2026-12-28 - V1 owner AI response quality
+
+Production QA on December 24 identified unsupported natural-language
+questions, written-date handling limitations, insufficient analytical
+responses and generic Overview review suggestions.
+
+Local regressions reproduced question-recognition and date-resolution
+limitations. The fixes extend supported question patterns, validate
+comparison evidence and improve explanations without introducing
+unsupported causal or financial claims.
+
+Two negative verified-order tests initially failed because their fixtures
+attempted to introduce values forbidden by the V1 TypeScript contract.
+The fixtures now simulate malformed runtime data with Object.assign
+without weakening the production schema.
+
+Browser regressions initially encountered an ambiguous Visits locator
+after adding analytical guidance. Scoping the assertion to the metric
+list resolved the ambiguity.
+
+Biome identified formatting and import-order issues. Safe automatic
+fixes were restricted to the affected files.
+
+Final targeted verification: 175 unit and contract tests, 8 browser
+tests and 21 frozen AI evaluation cases passed. Workspace typecheck,
+repository-wide lint and Git whitespace checks passed.
+
+The evaluation command emitted a Node.js DEP0190 deprecation warning
+but completed successfully. The unrelated tooling warning remains
+outside this ticket.
+
+Production deployment, independent review and hosted acceptance remain
+pending. Different report windows are not treated as proof of incorrect
+metric calculations.
+
+
+## 2026-12-29 - Owner AI merge regression verification
+
+Integration with develop required resolving conflicts in backend AI tests,
+workspace browser tests, context documentation and this error ledger.
+
+Date-resolution regressions exposed missing timezone forwarding and
+incompatible UTC assumptions in Pacific calendar comparisons.
+The resolver now preserves the report timezone and validates written dates.
+
+Completed Pacific comparison periods use matching calendar-day counts
+across daylight saving transitions. Legacy UTC comparisons retain
+matching elapsed-duration validation.
+
+Spring-forward and fall-back regression tests passed. Browser diff review
+confirmed that original AI assertions and upstream browser coverage
+were preserved.
+
+Post-merge verification: 187 unit and contract tests, 8 browser tests
+and 21 frozen AI evaluation cases passed, totaling 216 cases.
+Workspace typecheck and repository lint also passed.
+
+Independent review, required CI, full repository regression testing
+and hosted production acceptance remain pending.

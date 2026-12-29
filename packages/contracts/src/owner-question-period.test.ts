@@ -233,3 +233,154 @@ describe('owner question period', () => {
     });
   });
 });
+
+describe('natural-language calendar dates', () => {
+  const requestTime = new Date('2026-12-24T10:00:00.000Z');
+
+  it.each([
+    ['from November 24, 2026 to December 23, 2026', '2026-11-24', '2026-12-24'],
+    ['between November 24, 2026 and December 23, 2026', '2026-11-24', '2026-12-24'],
+    ['from Nov 24, 2026 through Dec 23, 2026', '2026-11-24', '2026-12-24'],
+    ['on December 23, 2026', '2026-12-23', '2026-12-24'],
+  ])('resolves written calendar dates: %s', (suffix, start, end) => {
+    const subject = 'How many dish opens did my restaurant record';
+
+    expect(resolveOwnerQuestionPeriod(`${subject} ${suffix}?`, requestTime)).toEqual({
+      kind: 'range',
+      question: subject,
+      range: {
+        start_time: pacificMidnight(start),
+        end_time: pacificMidnight(end),
+        time_zone: OWNER_REPORT_TIME_ZONE,
+      },
+    });
+  });
+
+  it.each([
+    'on February 30, 2026',
+    'on December 25, 2026',
+    'from December 23, 2026 to November 24, 2026',
+    'from January 1, 2026 to December 23, 2026',
+    'on February 29, 2026',
+    'on December 0, 2026',
+  ])('rejects invalid written calendar dates: %s', (suffix) => {
+    expect(resolveOwnerQuestionPeriod(`How many dish opens ${suffix}?`, requestTime)).toEqual({
+      kind: 'invalid',
+    });
+  });
+});
+
+describe('written calendar-date range safety', () => {
+  const requestTime = new Date('2026-12-24T10:00:00.000Z');
+
+  it.each(['from November 24, 2026 to 2026-12-23', 'from 2026-11-24 to December 23, 2026'])(
+    'supports mixed calendar-date formats: %s',
+    (suffix) => {
+      expect(resolveOwnerQuestionPeriod(`How many dish opens ${suffix}?`, requestTime)).toEqual({
+        kind: 'range',
+        question: 'How many dish opens',
+        range: {
+          start_time: '2026-11-24T08:00:00.000Z',
+          end_time: '2026-12-24T08:00:00.000Z',
+          time_zone: OWNER_REPORT_TIME_ZONE,
+        },
+      });
+    },
+  );
+
+  it.each([
+    'from November 24, 2026 until December 23, 2026',
+    'between November 24, 2026 or December 23, 2026',
+    'between November 24, 2026 and today',
+  ])('rejects unsupported calendar-date ranges: %s', (suffix) => {
+    expect(resolveOwnerQuestionPeriod(`How many dish opens ${suffix}?`, requestTime)).toEqual({
+      kind: 'invalid',
+    });
+  });
+});
+
+describe('restaurant performance comparison periods', () => {
+  const requestTime = new Date('2026-12-24T10:00:00.000Z');
+
+  it.each([
+    'How did my restaurant perform over the last 30 days compared to the previous period?',
+    'How did our restaurant perform over the past 30 days compared with the previous period?',
+    'How did my menu perform over the last 30 days compared to the previous period?',
+  ])('resolves the requested comparison period: %s', (question) => {
+    expect(resolveOwnerQuestionPeriod(question, requestTime)).toEqual({
+      kind: 'range',
+      question: question.startsWith('How did my menu')
+        ? 'How did my menu perform compared to the previous period'
+        : question.startsWith('How did our restaurant')
+          ? 'How did our restaurant perform compared with the previous period'
+          : 'How did my restaurant perform compared to the previous period',
+      range: {
+        start_time: '2026-11-24T08:00:00.000Z',
+        end_time: '2026-12-24T08:00:00.000Z',
+        time_zone: OWNER_REPORT_TIME_ZONE,
+      },
+    });
+  });
+
+  it.each([
+    'How did my restaurant perform over the last 0 days compared to the previous period?',
+    'How did my restaurant perform over the last 181 days compared to the previous period?',
+  ])('rejects invalid comparison ranges: %s', (question) => {
+    expect(resolveOwnerQuestionPeriod(question, requestTime)).toEqual({
+      kind: 'invalid',
+    });
+  });
+});
+
+describe('written dates and comparison timezone compatibility', () => {
+  const requestTime = new Date('2026-12-24T10:00:00.000Z');
+
+  it('preserves written dates in explicit legacy UTC mode', () => {
+    expect(
+      resolveOwnerQuestionPeriod(
+        'How many dish opens from November 24, 2026 to December 23, 2026?',
+        requestTime,
+        'UTC',
+      ),
+    ).toEqual({
+      kind: 'range',
+      question: 'How many dish opens',
+      range: {
+        start_time: '2026-11-24T00:00:00.000Z',
+        end_time: '2026-12-24T00:00:00.000Z',
+      },
+    });
+  });
+
+  it('preserves explicit UTC mode for rolling comparisons', () => {
+    expect(
+      resolveOwnerQuestionPeriod(
+        'How did my restaurant perform over the last 30 days compared to the previous period?',
+        requestTime,
+        'UTC',
+      ),
+    ).toEqual({
+      kind: 'range',
+      question: 'How did my restaurant perform compared to the previous period',
+      range: {
+        start_time: '2026-11-24T00:00:00.000Z',
+        end_time: '2026-12-24T00:00:00.000Z',
+      },
+    });
+  });
+
+  it.each([
+    ['March 8, 2026', '2026-03-08T08:00:00.000Z', '2026-03-09T07:00:00.000Z'],
+    ['November 1, 2026', '2026-11-01T07:00:00.000Z', '2026-11-02T08:00:00.000Z'],
+  ])('preserves Pacific daylight saving boundaries for %s', (day, start, end) => {
+    expect(resolveOwnerQuestionPeriod('How many dish opens on ' + day + '?', requestTime)).toEqual({
+      kind: 'range',
+      question: 'How many dish opens',
+      range: {
+        start_time: start,
+        end_time: end,
+        time_zone: OWNER_REPORT_TIME_ZONE,
+      },
+    });
+  });
+});
