@@ -86,3 +86,43 @@ describe('restaurant performance comparison contract', () => {
     expect(OwnerReportQuestionResultSchema.safeParse(result).success).toBe(false);
   });
 });
+
+describe('Pacific daylight saving comparisons', () => {
+  it.each([
+    [
+      'spring forward',
+      '2026-03-07T08:00:00.000Z',
+      '2026-03-08T08:00:00.000Z',
+      '2026-03-09T07:00:00.000Z',
+    ],
+    [
+      'fall back',
+      '2026-10-31T07:00:00.000Z',
+      '2026-11-01T07:00:00.000Z',
+      '2026-11-02T08:00:00.000Z',
+    ],
+  ])('accepts adjacent Pacific calendar days during %s', (_, baseline, start, end) => {
+    const result = comparisonResult();
+    result.timeWindow = { start, end };
+    result.overview.baselineWindow = {
+      start: baseline,
+      end: start,
+    };
+
+    expect(OwnerReportQuestionResultSchema.safeParse(result).success).toBe(true);
+  });
+
+  it('rejects an incorrect Pacific baseline across daylight saving', () => {
+    const result = comparisonResult();
+    result.timeWindow = {
+      start: '2026-03-08T08:00:00.000Z',
+      end: '2026-03-09T07:00:00.000Z',
+    };
+    result.overview.baselineWindow = {
+      start: '2026-03-06T08:00:00.000Z',
+      end: '2026-03-08T08:00:00.000Z',
+    };
+
+    expect(OwnerReportQuestionResultSchema.safeParse(result).success).toBe(false);
+  });
+});

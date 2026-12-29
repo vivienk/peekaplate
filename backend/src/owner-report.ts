@@ -5,11 +5,15 @@ import {
   OWNER_PRODUCTION_DAY_VERSION,
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_LIFETIME_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
   OwnerDishReportSchema,
   type OwnerReportLifetimeRequest,
   type OwnerReportSummary,
+  ownerReportMidnight,
+  ownerReportPacificDayCount,
   PRIVACY_FLOOR_SESSIONS,
 } from '@peekaplate/contracts/owner-report';
 import type { Client } from 'pg';
@@ -52,7 +56,13 @@ type ReportOptions = {
   productionToday?: boolean;
   productionDishDayStart?: Date | undefined;
   productionDishLiveStart?: Date | undefined;
-  dateRange?: { start: Date; end: Date; asOf: Date; lifetime?: true };
+  dateRange?: {
+    start: Date;
+    end: Date;
+    asOf: Date;
+    lifetime?: true;
+    timeZone?: typeof OWNER_REPORT_TIME_ZONE;
+  };
   lifetime?: OwnerReportLifetimeRequest;
   lifetimeEvidence?: OwnerReportLiveEvidence;
 };
@@ -113,7 +123,7 @@ export async function readOwnerReport(
     // production provenance checks used by the totals. A replay keeps its signed start.
     const lifetimeEvidence =
       source === 'production' && dateRange?.lifetime
-        ? await readReportEvidence(client, venueId, dateRange.end, options, dateRange.start, true)
+        ? await readReportEvidence(client, venueId, dateRange.end, options, dateRange.start)
         : undefined;
     if (dateRange && lifetimeEvidence && !options.lifetime?.start_time) {
       dateRange = {
@@ -240,7 +250,6 @@ async function readReportEvidence(
   end: Date,
   options: ReportOptions,
   publicationStart: Date,
-  lifetime = false,
 ): Promise<OwnerReportLiveEvidence> {
   if (!options.productionPublications) throw new AuthUnavailableError();
   const { storage, origin } = options.productionPublications;
@@ -252,7 +261,6 @@ async function readReportEvidence(
       venueId,
       end,
       publicationStart,
-      lifetime,
     ),
   };
 }
@@ -321,13 +329,21 @@ async function measureReport(
 ) {
   const dateRange = options.dateRange;
   const lifetime = dateRange?.lifetime === true;
+  const pacificRange = !lifetime && dateRange?.timeZone === OWNER_REPORT_TIME_ZONE;
   const isBatch = !dateRange && (Boolean(day) || durationMs === OWNER_BATCH_MS);
   const productionDay = source === 'production' && day !== undefined;
   const productionToday = productionDay && day.settledBaseline !== undefined;
   const windowStart = new Date(now.getTime() - durationMs);
+  const pacificDays =
+    pacificRange && now.getTime() === ownerReportMidnight(now).getTime()
+      ? ownerReportPacificDayCount(windowStart, now)
+      : null;
+  const pacificBaselineStart = pacificDays
+    ? ownerReportMidnight(windowStart, -pacificDays)
+    : undefined;
   const baselineStart = lifetime
     ? windowStart
-    : (day?.baselineStart ?? new Date(windowStart.getTime() - durationMs));
+    : (day?.baselineStart ?? pacificBaselineStart ?? new Date(windowStart.getTime() - durationMs));
   const dishWindowAvailable = !rangeDishCutover || rangeDishCutover < now;
   const dishStart =
     day?.dishStart ??
@@ -343,7 +359,6 @@ async function measureReport(
           now,
           options,
           productionToday ? windowStart : baselineStart,
-          lifetime,
         )
       : undefined);
   const query = liveEvidence
@@ -377,6 +392,8 @@ async function measureReport(
           rangeDishCutover,
           productionToday && durationMs > 0 && dishStart.getTime() === windowStart.getTime(),
           lifetime,
+          pacificRange ? OWNER_REPORT_TIME_ZONE : undefined,
+          pacificBaselineStart,
         )
       : undefined;
   if (summary && dateRange && rangeDishCutover && liveEvidence && options.includeDisplayActions) {
@@ -450,13 +467,15 @@ async function measureReport(
     now.getTime() - dishStart.getTime(),
     lifetime
       ? OWNER_REPORT_LIFETIME_VERSION
-      : dateRange
-        ? OWNER_REPORT_RANGE_VERSION
-        : productionToday
-          ? OWNER_PRODUCTION_TODAY_VERSION
-          : productionDay
-            ? OWNER_PRODUCTION_DAY_VERSION
-            : undefined,
+      : pacificRange
+        ? OWNER_REPORT_PACIFIC_RANGE_VERSION
+        : dateRange
+          ? OWNER_REPORT_RANGE_VERSION
+          : productionToday
+            ? OWNER_PRODUCTION_TODAY_VERSION
+            : productionDay
+              ? OWNER_PRODUCTION_DAY_VERSION
+              : undefined,
   );
   const batchFreshness =
     isBatch && liveEvidence
@@ -810,10 +829,14 @@ function buildInternalReport(
   version?:
     | typeof OWNER_PRODUCTION_DAY_VERSION
     | typeof OWNER_PRODUCTION_TODAY_VERSION
+    | typeof OWNER_REPORT_PACIFIC_RANGE_VERSION
     | typeof OWNER_REPORT_RANGE_VERSION
     | typeof OWNER_REPORT_LIFETIME_VERSION,
 ) {
-  const range = version === OWNER_REPORT_RANGE_VERSION || version === OWNER_REPORT_LIFETIME_VERSION;
+  const range =
+    version === OWNER_REPORT_RANGE_VERSION ||
+    version === OWNER_REPORT_PACIFIC_RANGE_VERSION ||
+    version === OWNER_REPORT_LIFETIME_VERSION;
   const productionDay = version !== undefined && !range;
   const allowSingleSession = productionDay || range;
   const start = new Date(now.getTime() - durationMs);

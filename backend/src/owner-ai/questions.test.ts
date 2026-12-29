@@ -1,4 +1,6 @@
 import {
+  OWNER_PRODUCTION_TODAY_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
   OwnerDishReportSchema,
 } from '@peekaplate/contracts/owner-report';
@@ -1015,6 +1017,189 @@ describe('orders and revenue questions', () => {
     expect(askDated(question, historicalReport())).toMatchObject({
       status: 'abstained',
       reason: 'unsupported_question',
+    });
+  });
+});
+
+describe('Pacific-range and staging/local Today AI answering (LT-02)', () => {
+  it('answers yesterday, trend, and today questions from owner.sf-range.v1 snapshots', () => {
+    const snapshot = report();
+    const requestTime = new Date('2026-12-01T00:01:00.000Z'); // Nov 30, 4:01 PM PST
+    const current = {
+      start_time: '2026-11-29T08:00:00.000Z',
+      end_time: '2026-11-30T08:00:00.000Z',
+    };
+    const baseline = {
+      start_time: '2026-11-28T08:00:00.000Z',
+      end_time: current.start_time,
+    };
+    const missing = { value: null, status: 'MISSING' as const };
+    const counts = (visits: number, opens: number) => ({
+      menu_sessions: { value: visits, status: 'NORMAL' as const },
+      dish_opens: { value: opens, status: 'NORMAL' as const },
+      avg_interaction_time_seconds: missing,
+      portion_previews_shown: missing,
+      verified_orders: missing,
+    });
+    const pacificYesterday = OwnerDishReportSchema.parse({
+      ...snapshot,
+      source: 'synthetic',
+      report_metadata: {
+        ...snapshot.report_metadata,
+        calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
+        generated_at: current.end_time,
+        date_window: { ...current, duration_hours: 24 },
+        freshness: { is_stale: null, last_event_ingested_at: null },
+      },
+      summary: {
+        periods: { current, baseline },
+        current: counts(19, 11),
+        baseline: counts(15, 9),
+        daily_opens: {
+          current: [{ ...current, opens: { value: 11, status: 'NORMAL' } }],
+          baseline: [{ ...baseline, opens: { value: 9, status: 'NORMAL' } }],
+        },
+      },
+    });
+
+    expect(
+      askDated('How many restaurant visits yesterday?', pacificYesterday, requestTime),
+    ).toMatchObject({
+      status: 'reported_metric',
+      timeWindow: { start: current.start_time, end: current.end_time },
+      points: [{ label: 'Current period', value: 19 }],
+    });
+    expect(
+      askDated('Give me a line graph of dish openings yesterday', pacificYesterday, requestTime),
+    ).toMatchObject({
+      status: 'reported_trend',
+      days: [{ start_time: current.start_time, end_time: current.end_time }],
+    });
+
+    // Today on staging/local owner.sf-range.v1
+    const todayWindow = {
+      start_time: '2026-11-30T08:00:00.000Z',
+      end_time: '2026-11-30T23:55:00.000Z',
+    };
+    const pacificToday = OwnerDishReportSchema.parse({
+      ...pacificYesterday,
+      report_metadata: {
+        ...pacificYesterday.report_metadata,
+        generated_at: todayWindow.end_time,
+        date_window: { ...todayWindow, duration_hours: 15 },
+      },
+      summary: {
+        periods: {
+          current: todayWindow,
+          baseline: { start_time: '2026-11-29T16:05:00.000Z', end_time: todayWindow.start_time },
+        },
+        current: counts(22, 14),
+        baseline: counts(10, 5),
+        daily_opens: {
+          current: [{ ...todayWindow, opens: { value: 14, status: 'NORMAL' } }],
+          baseline: [
+            {
+              start_time: '2026-11-29T16:05:00.000Z',
+              end_time: todayWindow.start_time,
+              opens: { value: 5, status: 'NORMAL' },
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      askDated('What was the open rate for Garden Salad today?', pacificToday, requestTime),
+    ).toMatchObject({
+      status: 'reported_metric',
+      metric: 'open_rate',
+      points: [{ label: 'Garden Salad', value: 0.5 }],
+    });
+    expect(askDated('Give me an analysis report today', pacificToday, requestTime)).toMatchObject({
+      status: 'reported_period',
+      timeWindow: { start: todayWindow.start_time, end: todayWindow.end_time },
+    });
+
+    // Production sf-today.v1 rejects non-matching weekly leader window using Pacific week start.
+    const sfToday = OwnerDishReportSchema.parse({
+      ...snapshot,
+      source: 'production',
+      report_metadata: {
+        ...snapshot.report_metadata,
+        calculation_version: OWNER_PRODUCTION_TODAY_VERSION,
+        generated_at: todayWindow.end_time,
+        date_window: { ...todayWindow, duration_hours: 15 },
+        freshness: { is_stale: false, last_event_ingested_at: todayWindow.end_time },
+      },
+      summary: {
+        periods: { current: todayWindow, baseline: current },
+        current: counts(22, 14),
+        baseline: counts(19, 11),
+      },
+    });
+    expect(askDated('Best dish this week', sfToday, requestTime)).toMatchObject({
+      status: 'reported',
+      points: [
+        { label: 'Avocado Toast', value: 20 },
+        { label: 'Garden Salad', value: 20 },
+      ],
+    });
+  });
+});
+
+describe('Pacific calendar-day performance comparisons', () => {
+  it.each([
+    [
+      'spring forward',
+      '2026-03-07T08:00:00.000Z',
+      '2026-03-08T08:00:00.000Z',
+      '2026-03-09T07:00:00.000Z',
+      23,
+    ],
+    [
+      'fall back',
+      '2026-10-31T07:00:00.000Z',
+      '2026-11-01T07:00:00.000Z',
+      '2026-11-02T08:00:00.000Z',
+      25,
+    ],
+  ])('compares signed Pacific reports during %s', (_, previous, start, end, hours) => {
+    const snapshot = historicalReport();
+    const current = { start_time: start, end_time: end };
+    const baseline = { start_time: previous, end_time: start };
+    const summary = snapshot.summary!;
+
+    const signed = OwnerDishReportSchema.parse({
+      ...snapshot,
+      source: 'synthetic',
+      report_metadata: {
+        ...snapshot.report_metadata,
+        calculation_version: OWNER_REPORT_PACIFIC_RANGE_VERSION,
+        generated_at: end,
+        date_window: { ...current, duration_hours: hours },
+      },
+      summary: {
+        ...summary,
+        periods: { current, baseline },
+        daily_opens: {
+          current: [{ ...current, opens: summary.current.dish_opens }],
+          baseline: [{ ...baseline, opens: summary.baseline.dish_opens }],
+        },
+      },
+    });
+
+    const requestTime = new Date(Date.parse(end) + 3_600_000);
+    const question =
+      'How did my restaurant perform over the last 1 day compared to the previous period?';
+
+    expect(askDated(question, signed, requestTime)).toMatchObject({
+      status: 'reported_period',
+      timeWindow: { start, end },
+      overview: {
+        period: 'compare',
+        baselineWindow: { start: previous, end: start },
+      },
+      metrics: summary.current,
+      baselineMetrics: summary.baseline,
     });
   });
 });

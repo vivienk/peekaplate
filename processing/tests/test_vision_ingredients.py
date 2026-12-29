@@ -243,3 +243,38 @@ class VisionIngredientTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VisionAllCapsTests(unittest.TestCase):
+    def test_all_caps_name_and_category_are_stored_in_readable_case_with_exact_evidence(self):
+        dish = V4Dish.model_validate({
+            "page_number": 1, "name": "LEMON PEA SOUP", "category": "STARTERS",
+            "box": [100, 100, 200, 400],
+        })
+        report = _report([dish])
+        self.assertEqual((report.drafts[0].name, report.drafts[0].category), ("Lemon Pea Soup", "Starters"))
+        exported = prepare_review_candidates(report)
+        original = exported.candidates[0].original
+        self.assertEqual((original.name, original.category), ("Lemon Pea Soup", "Starters"))
+        # The printed text stays the evidence: the source text and its spans are unchanged.
+        self.assertIn("LEMON PEA SOUP", original.source_text)
+        segments = {s.segment_id: s for s in exported.segments}
+        passages = [segments[s.segment_id].text[s.start:s.end] for s in exported.candidates[0].evidence]
+        self.assertEqual("\n".join(passages), original.source_text)
+
+    def test_retry_keeps_pre_rollout_ids_and_a_160_character_name_is_not_dropped(self):
+        long_name = "ẞ" + "A" * 159  # title case would turn ẞ into SS: 161 characters
+        dishes = [
+            V4Dish.model_validate({"page_number": 1, "name": "LEMON PEA SOUP", "category": "STARTERS", "box": [100, 100, 200, 400]}),
+            V4Dish.model_validate({"page_number": 1, "name": long_name, "category": "STARTERS", "box": [250, 100, 350, 400]}),
+        ]
+        report = _report(dishes)
+        self.assertEqual(report.errors, [])
+        self.assertEqual([d.name for d in report.drafts], ["Lemon Pea Soup", long_name])
+        # IDs hash the printed draft, as before readable labels, so an accepted row survives a retry.
+        printed = [d.model_copy(update={"name": n, "category": "STARTERS"}) for d, n in zip(report.drafts, ["LEMON PEA SOUP", long_name])]
+        pre_rollout = [
+            "draft:" + hashlib.sha256(f"{report.source.sha256}:{i}:{d.model_dump_json()}".encode()).hexdigest()[:32]
+            for i, d in enumerate(printed)
+        ]
+        self.assertEqual([e.draft_id for e in report.evidence], pre_rollout)

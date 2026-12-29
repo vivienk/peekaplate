@@ -262,8 +262,10 @@ Different totals alone do not establish an incorrect calculation.
 - Recognize additional natural-language ranking and opening-count questions.
 - Support written, numeric and mixed calendar-date formats.
 - Reject invalid and unsupported date ranges.
-- Support restaurant performance comparisons using adjacent periods of
-  equal duration.
+- Support restaurant performance comparisons using adjacent periods with
+  matching Pacific calendar-day counts or matching elapsed duration,
+  as appropriate to the report calculation version. Completed Pacific
+  calendar periods account for daylight saving changes.
 - Validate comparison periods and metric values against the selected
   authorized report before displaying results.
 - Preserve the dashboard filter when questions select independent periods.
@@ -323,3 +325,29 @@ invented and dashboard filters remain intact.
 
 Full repository regression testing and live database integration
 verification were not performed as part of these targeted local checks.
+
+
+### Post-merge verification - December 29, 2026
+
+Integrated the latest develop changes while preserving Pacific reporting,
+scatter chart behavior, chat history, retry handling and filter persistence.
+
+Added regression coverage for spring-forward and fall-back comparisons,
+written Pacific dates and legacy UTC date resolution.
+
+| Verification | Result |
+| --- | --- |
+| Backend question tests | 102 passed |
+| Analysis contract tests | 9 passed |
+| Date-period resolver tests | 65 passed |
+| Overview suggestion tests | 11 passed |
+| Targeted workspace browser tests | 8 passed |
+| Frozen AI evaluation | 21 passed |
+| Workspace and DATA-06 typecheck | PASS |
+| Repository-wide Biome lint | PASS (902 files) |
+
+Total: 216 passing targeted tests and evaluation cases after integration.
+
+These results supersede the pre-merge verification counts above.
+Full repository regression testing, independent review, required CI,
+live database verification and hosted production acceptance remain pending.

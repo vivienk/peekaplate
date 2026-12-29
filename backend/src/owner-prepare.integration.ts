@@ -1100,6 +1100,42 @@ describe.skipIf(!runtimeUrl || !adminUrl)('owner-prepared menus (real database)'
     await expect(prepare(venue)).rejects.toMatchObject({ code: 'nothing_to_prepare' });
   });
 
+  it('publishes categories that differ only in case as one diner tab (LT-13)', async () => {
+    const venue = await newVenue();
+    const first = await manualDish(venue, {
+      ...full,
+      name: 'Fictional Upper Main',
+      category: 'MAINS',
+    });
+    const soup = await manualDish(venue, { ...full, name: 'Fictional Soup', category: 'Soups' });
+    const second = await manualDish(venue, {
+      ...full,
+      name: 'Fictional Title Main',
+      category: 'Mains',
+    });
+    const third = await manualDish(venue, {
+      ...full,
+      name: 'Fictional Lower Main',
+      category: ' mains ',
+    });
+    const prepared = await prepare(venue);
+    expect(prepared.completeDishes).toBe(4);
+    const bundle = await bundleOf(venue, prepared.menuRevisionId);
+    // One tab per category regardless of case; which spelling names it follows draft order.
+    expect(bundle.categories).toHaveLength(2);
+    const mains = bundle.categories.find((category) => category.name !== 'Soups')!;
+    expect(['MAINS', 'Mains', 'mains']).toContain(mains.name);
+    expect(mains.dishes.map((dish) => dish.dish_id).sort()).toEqual(
+      [
+        await preparedDishId(venue, first),
+        await preparedDishId(venue, second),
+        await preparedDishId(venue, third),
+      ].sort(),
+    );
+    const soups = bundle.categories.find((category) => category.name === 'Soups')!;
+    expect(soups.dishes.map((dish) => dish.dish_id)).toEqual([await preparedDishId(venue, soup)]);
+  });
+
   it('refuses while any active dish is unverified, and an editor cannot prepare', async () => {
     const venue = await newVenue();
     await manualDish(venue, full);

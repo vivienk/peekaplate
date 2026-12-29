@@ -100,6 +100,16 @@ export function OwnerShell({
                   <button
                     type="button"
                     className="owner-nav__item"
+                    onFocus={({ currentTarget }) => {
+                      // Native Tab navigation may leave a partially visible phone tab clipped.
+                      const strip = currentTarget.closest('ul');
+                      if (
+                        currentTarget.matches(':focus-visible') &&
+                        strip &&
+                        strip.scrollWidth > strip.clientWidth
+                      )
+                        currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' });
+                    }}
                     title={OWNER_PAGE_LABELS[item.id]}
                     aria-current={current === item.id ? 'page' : undefined}
                     aria-disabled={open ? undefined : true}

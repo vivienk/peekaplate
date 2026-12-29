@@ -74,6 +74,11 @@
   padding-block: var(--pp-space-40);
 }
 
+/* Figma S01: the Create account heading is semibold. */
+.pp-auth__card--create .pp-auth__title {
+  font-weight: var(--pp-font-weight-semibold);
+}
+
 /* Logo and wordmark (H5/Bold, color/primary), 48 above the heading. A logotype has no contrast
  * requirement (WCAG 1.4.3). */
 .pp-auth__brand {
@@ -341,6 +346,7 @@
 }
 
 .pp-auth-terms__label {
+  max-width: 27rem;
   color: var(--pp-auth-text-secondary);
   font-size: var(--pp-font-size-paragraph-2);
   line-height: var(--pp-line-height-paragraph-1);
@@ -504,7 +510,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--pp-space-2);
+  gap: var(--pp-space-6);
   margin: 1.25rem 0 0;
   color: var(--pp-auth-text-secondary);
   font-size: var(--pp-font-size-paragraph-1);

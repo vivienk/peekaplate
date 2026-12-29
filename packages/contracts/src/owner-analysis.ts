@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { OwnerReportRangeSummarySchema } from './owner-report';
+import { OwnerReportRangeSummarySchema, ownerReportPacificDayCount } from './owner-report';
 
 export const OwnerAnalysisRequestSchema = z.strictObject({
   dishId: z.uuid(),
@@ -86,6 +86,35 @@ const metricAnswer = {
   points: z.array(answerPoint).min(1).max(20),
   chart: z.boolean(),
 };
+
+export function validOwnerComparisonPeriods(
+  current: { start: string; end: string },
+  baseline: { start: string; end: string },
+): boolean {
+  const start = Date.parse(current.start);
+  const end = Date.parse(current.end);
+  const baselineStart = Date.parse(baseline.start);
+  const baselineEnd = Date.parse(baseline.end);
+
+  if (
+    ![start, end, baselineStart, baselineEnd].every(Number.isFinite) ||
+    end <= start ||
+    baselineEnd <= baselineStart ||
+    baselineEnd !== start
+  ) {
+    return false;
+  }
+
+  const currentDays = ownerReportPacificDayCount(new Date(start), new Date(end));
+
+  if (currentDays !== null) {
+    return (
+      ownerReportPacificDayCount(new Date(baselineStart), new Date(baselineEnd)) === currentDays
+    );
+  }
+
+  return baselineEnd - baselineStart === end - start;
+}
 
 export const OwnerReportQuestionResultSchema = z
   .discriminatedUnion('status', [
@@ -190,12 +219,13 @@ export const OwnerReportQuestionResultSchema = z
 
       if (
         result.status === 'reported_period' &&
-        (baselineEnd !== start || baselineEnd - baselineStart !== end - start)
+        !validOwnerComparisonPeriods(result.timeWindow, baseline)
       ) {
         context.addIssue({
           code: 'custom',
           path: ['overview', 'baselineWindow'],
-          message: 'Comparison periods must be adjacent and equally long',
+          message:
+            'Comparison periods must be adjacent with matching calendar days or elapsed duration',
         });
       }
       if (

@@ -1,15 +1,22 @@
 import {
   type OwnerReportQuestionResult,
   OwnerReportQuestionResultSchema,
+  validOwnerComparisonPeriods,
 } from '@peekaplate/contracts/owner-analysis';
 import { resolveOwnerQuestionPeriod } from '@peekaplate/contracts/owner-question-period';
 import {
+  isOwnerPacificDisplayVersion,
+  isOwnerRangeVersion,
   OWNER_PRODUCTION_TODAY_VERSION,
   OWNER_REPORT_LIFETIME_VERSION,
+  OWNER_REPORT_PACIFIC_RANGE_VERSION,
   OWNER_REPORT_RANGE_VERSION,
+  OWNER_REPORT_TIME_ZONE,
   type OwnerDishReport,
+  ownerCompletedPacificWeek,
   ownerCompletedUtcWeek,
   ownerReportMidnight,
+  ownerReportWeekStart,
   visibleOwnerReportCount,
 } from '@peekaplate/contracts/owner-report';
 
@@ -113,6 +120,33 @@ function questionParts(question: string) {
   };
 }
 
+function isPacificTodaySummary(report: OwnerDishReport, now: Date): boolean {
+  const { report_metadata: metadata, summary } = report;
+  if (!summary || !isOwnerPacificDisplayVersion(metadata.calculation_version)) return false;
+  const start = ownerReportMidnight(now).getTime();
+  const next = ownerReportMidnight(now, 1).getTime();
+  return (
+    Date.parse(summary.periods.current.start_time) === start &&
+    Date.parse(summary.periods.current.end_time) <= next
+  );
+}
+
+function isPacificTodayDishWindow(report: OwnerDishReport, now: Date): boolean {
+  const metadata = report.report_metadata;
+  const todayStart = ownerReportMidnight(now).getTime();
+  if (
+    report.source === 'production' &&
+    metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION
+  ) {
+    return ownerReportMidnight(new Date(metadata.date_window.start_time)).getTime() === todayStart;
+  }
+  return (
+    metadata.calculation_version === OWNER_REPORT_PACIFIC_RANGE_VERSION &&
+    isPacificTodaySummary(report, now) &&
+    ownerReportMidnight(new Date(metadata.date_window.start_time)).getTime() === todayStart
+  );
+}
+
 function useMatchingHistoricalWindow(
   parts: ReturnType<typeof questionParts>,
   report: OwnerDishReport,
@@ -120,23 +154,31 @@ function useMatchingHistoricalWindow(
 ): ReturnType<typeof questionParts> {
   const match = historicalWindow.exec(parts.query);
   const current = report.summary?.periods.current;
-  if (
-    !match ||
-    !current ||
-    report.report_metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION
-  )
-    return parts;
+  const version = report.report_metadata.calculation_version;
+  if (!match || !current || !isOwnerRangeVersion(version)) return parts;
 
   const period = match[1];
-  const end = new Date(now);
-  end.setUTCHours(0, 0, 0, 0);
+  const pacific = version === OWNER_REPORT_PACIFIC_RANGE_VERSION;
+  const end = pacific
+    ? ownerReportMidnight(now)
+    : (() => {
+        const utcEnd = new Date(now);
+        utcEnd.setUTCHours(0, 0, 0, 0);
+        return utcEnd;
+      })();
   const expected =
     period === 'yesterday'
       ? {
-          start_time: new Date(end.getTime() - 86_400_000).toISOString(),
+          start_time: (pacific
+            ? ownerReportMidnight(now, -1)
+            : new Date(end.getTime() - 86_400_000)
+          ).toISOString(),
           end_time: end.toISOString(),
         }
-      : ownerCompletedUtcWeek(period === 'last week' ? 'last-week' : 'last-7', now);
+      : (pacific ? ownerCompletedPacificWeek : ownerCompletedUtcWeek)(
+          period === 'last week' ? 'last-week' : 'last-7',
+          now,
+        );
   if (
     Date.parse(current.start_time) !== Date.parse(expected.start_time) ||
     Date.parse(current.end_time) !== Date.parse(expected.end_time)
@@ -149,9 +191,14 @@ function useMatchingHistoricalWindow(
 
 function recordedWeeklyLeaders(report: OwnerDishReport, now: Date): Answer['points'] {
   const metadata = report.report_metadata;
-  const weekStart = new Date(now);
-  weekStart.setUTCHours(0, 0, 0, 0);
-  weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+  const weekStart = isOwnerPacificDisplayVersion(metadata.calculation_version)
+    ? ownerReportWeekStart(now)
+    : (() => {
+        const start = new Date(now);
+        start.setUTCHours(0, 0, 0, 0);
+        start.setUTCDate(start.getUTCDate() - start.getUTCDay());
+        return start;
+      })();
   const { start_time, end_time } = metadata.date_window;
   if (
     metadata.report_status !== 'NORMAL' ||
@@ -217,12 +264,7 @@ function interpretDishQuestion(
   report: OwnerDishReport,
   now: Date,
 ): Selection | null {
-  if (
-    report.source === 'production' &&
-    report.report_metadata.calculation_version === OWNER_PRODUCTION_TODAY_VERSION &&
-    ownerReportMidnight(new Date(report.report_metadata.date_window.start_time)).getTime() ===
-      ownerReportMidnight(now).getTime()
-  ) {
+  if (isPacificTodayDishWindow(report, now)) {
     query = query.replace(/ (?:for )?today$/, '');
   }
 
@@ -403,13 +445,17 @@ function readDatedAnalysis(
   now: Date,
   base: Pick<Refusal, 'schemaVersion' | 'venueId' | 'source' | 'reportSnapshot' | 'timeWindow'>,
 ): OwnerReportQuestionResult | null {
-  const requested = resolveOwnerQuestionPeriod(question, now);
+  const { summary, report_metadata: metadata } = report;
+  const requested = resolveOwnerQuestionPeriod(
+    question,
+    now,
+    metadata.calculation_version === OWNER_REPORT_RANGE_VERSION ? 'UTC' : OWNER_REPORT_TIME_ZONE,
+  );
   const selection = datedAnalysisQuestion(
-    requested?.kind === 'range' ? requested.question : question,
+    requested?.kind === 'range' || requested?.kind === 'today' ? requested.question : question,
   );
   if (!selection) return null;
   const { status } = selection;
-  const { summary, report_metadata: metadata } = report;
   const decline = () =>
     OwnerReportQuestionResultSchema.parse({
       ...base,
@@ -426,6 +472,7 @@ function readDatedAnalysis(
     return decline();
   const timeWindow = toTimeWindow(summary.periods.current);
   if (!usablePeriod(timeWindow, now) || requested?.kind === 'invalid') return decline();
+  if (requested?.kind === 'today' && !isPacificTodaySummary(report, now)) return decline();
   if (
     requested?.kind === 'range' &&
     (Date.parse(timeWindow.start) !== Date.parse(requested.range.start_time) ||
@@ -444,7 +491,9 @@ function readDatedAnalysis(
     if (
       !usablePeriod(baselineWindow, now) ||
       baselineEnd !== currentStart ||
-      baselineEnd - baselineStart !== currentEnd - currentStart ||
+      (metadata.calculation_version === OWNER_REPORT_PACIFIC_RANGE_VERSION
+        ? !validOwnerComparisonPeriods(timeWindow, baselineWindow)
+        : baselineEnd - baselineStart !== currentEnd - currentStart) ||
       !Object.values(summary.current).some(({ value }) => value !== null) ||
       !Object.values(summary.baseline).some(({ value }) => value !== null)
     )
@@ -466,7 +515,7 @@ function readDatedAnalysis(
   const days = summary.daily_opens?.current;
   if (
     status === 'reported_trend' &&
-    (metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
+    (!isOwnerRangeVersion(metadata.calculation_version) ||
       !days?.some(({ opens }) => visibleOwnerReportCount(opens) !== null))
   )
     return decline();
@@ -513,15 +562,19 @@ function reportedWeek(
 ) {
   const { summary, report_metadata: metadata } = report;
   const presets = period === 'last' ? (['last-week'] as const) : (['last-week', 'last-7'] as const);
+  const version = metadata.calculation_version;
   if (
     !summary ||
-    metadata.calculation_version !== OWNER_REPORT_RANGE_VERSION ||
+    !isOwnerRangeVersion(version) ||
     metadata.report_status === 'ERROR' ||
     metadata.report_status === 'STALE' ||
     metadata.freshness.is_stale === true ||
     Date.parse(metadata.generated_at) > now.getTime() ||
     !presets.some((preset) => {
-      const range = ownerCompletedUtcWeek(preset, now);
+      const range =
+        version === OWNER_REPORT_PACIFIC_RANGE_VERSION
+          ? ownerCompletedPacificWeek(preset, now)
+          : ownerCompletedUtcWeek(preset, now);
       return (
         Date.parse(range.start_time) === Date.parse(summary.periods.current.start_time) &&
         Date.parse(range.end_time) === Date.parse(summary.periods.current.end_time)
@@ -676,6 +729,15 @@ export function answerOwnerReportQuestion(
     return recorded.success ? recorded.data : abstain('unusable_evidence');
   }
   if (includeRecordedReport) parts = useMatchingHistoricalWindow(parts, report, now);
+  if (isPacificTodaySummary(report, now)) {
+    const queryWithoutToday = parts.query.replace(/ (?:for )?today$/, '');
+    if (
+      queryWithoutToday !== parts.query &&
+      overviewSelection({ ...parts, query: queryWithoutToday })
+    ) {
+      parts = { ...parts, query: queryWithoutToday, explicitCurrentWindow: true };
+    }
+  }
   const freshness = metadata.freshness.is_stale;
   const status =
     freshness === false
