@@ -1298,11 +1298,46 @@ describe.skipIf(!runtimeUrl || !adminUrl)('Owner menu workspace database', () =>
     );
     expect(cancel.status).toBe(409);
     expect(await cancel.json()).toMatchObject({ error: 'job_not_cancellable' });
+    const cancelGroup = await app.request(
+      `https://test/venues/${venue}/menus/upload-groups/${group.id}/cancel`,
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer synthetic', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commandId: crypto.randomUUID() }),
+      },
+      env,
+    );
+    expect(cancelGroup.status).toBe(200);
     const status = await admin.query<{ status: string }>(
       'SELECT status FROM app_private.menu_ingestion_jobs WHERE id=$1',
       [job.id],
     );
     expect(status.rows[0]?.status).toBe('incomplete');
+    expect((await request()).status).toBe(200);
+    // A legacy group cancellation can leave persisted dishes behind. Reading the menu
+    // alone must not resume them, and recovery must refer to a saved draft in this job.
+    await admin.query("UPDATE app_private.menu_ingestion_jobs SET status='cancelled' WHERE id=$1", [
+      job.id,
+    ]);
+    expect((await request()).status).toBe(409);
+    const recover = (recoverDraftId: string, commandId: string) =>
+      app.request(
+        `https://test/venues/${venue}/menus/jobs/${job.id}/review-session`,
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer synthetic', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ commandId, recoverDraftId }),
+        },
+        env,
+      );
+    const saved = await admin.query<{ id: string }>(
+      'SELECT id FROM app_private.dish_drafts WHERE tenant_id=$1 AND job_id=$2 AND NOT preview_only ORDER BY draft_index',
+      [venue, job.id],
+    );
+    const recoveryId = crypto.randomUUID();
+    expect((await recover(crypto.randomUUID(), recoveryId)).status).toBe(409);
+    expect((await recover(saved.rows[0]!.id, recoveryId)).status).toBe(200);
+    expect((await recover(saved.rows[0]!.id, recoveryId)).status).toBe(200);
     expect((await request()).status).toBe(200);
     await admin.query("UPDATE app_private.menu_ingestion_jobs SET status='complete' WHERE id=$1", [
       job.id,

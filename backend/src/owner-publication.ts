@@ -1,5 +1,7 @@
 import {
+  PREPARED_MENU_PAGE_SIZE,
   type PreparedMenu,
+  type PreparedMenuKey,
   PreparedMenuSchema,
   verifyPublicMenuContentBytes,
 } from '@peekaplate/contracts';
@@ -11,14 +13,29 @@ import { beginAuthorizedOwner } from './publication-command';
 /** The Worker's own origin and bucket, for owner-prepared menus it stores itself (Part A). */
 export type OwnHost = { origin: string; read(key: string): Promise<Uint8Array | null> };
 
-// Admission stays operator-owned. These reads never grant publication authority or create a bundle.
+export type PreparedMenuSelection = { exact: PreparedMenuKey } | { after: PreparedMenuKey };
+
+// The extra row only signals a next page. The HTTP boundary returns at most
+// PREPARED_MENU_PAGE_SIZE rows. Exact previews never depend on list position.
 export async function listPreparedMenus(
   client: Client,
   actorId: string,
   venueId: string,
+  selection?: PreparedMenuSelection,
 ): Promise<PreparedMenu[]> {
   await beginAuthorizedOwner(client, actorId, venueId);
   try {
+    const exact = selection && 'exact' in selection;
+    const key = selection && (exact ? selection.exact : selection.after);
+    const filter = !key
+      ? ''
+      : exact
+        ? 'AND subject.menu_id=$2 AND subject.menu_revision_id=$3'
+        : `AND (subject.created_at,subject.menu_id,subject.menu_revision_id) < (
+          SELECT anchor.created_at,anchor.menu_id,anchor.menu_revision_id
+          FROM app_private.menu_review_subject anchor
+          WHERE anchor.tenant_id=$1 AND anchor.menu_id=$2 AND anchor.menu_revision_id=$3
+        )`;
     const result = await client.query(
       `SELECT subject.tenant_id AS "venueId", subject.menu_id AS "menuId",
          subject.menu_revision_id AS "menuRevisionId", subject.content_approval_id AS "contentApprovalId",
@@ -31,10 +48,11 @@ export async function listPreparedMenus(
        LEFT JOIN app_private.menu_review_current review ON review.tenant_id=subject.tenant_id AND review.menu_id=subject.menu_id
        LEFT JOIN app_private.menu_publication_current publication ON publication.tenant_id=subject.tenant_id AND publication.menu_id=subject.menu_id
        LEFT JOIN app_private.menu_approval approved ON approved.tenant_id=publication.tenant_id AND approved.menu_id=publication.menu_id AND approved.approval_id=publication.approval_id
-       WHERE subject.tenant_id=$1 ORDER BY subject.created_at DESC,subject.menu_id,subject.menu_revision_id LIMIT 101`,
-      [venueId],
+       WHERE subject.tenant_id=$1 ${filter}
+       ORDER BY subject.created_at DESC,subject.menu_id DESC,subject.menu_revision_id DESC
+       LIMIT ${exact ? 1 : PREPARED_MENU_PAGE_SIZE + 1}`,
+      key ? [venueId, key.menuId, key.menuRevisionId] : [venueId],
     );
-    if (result.rows.length > 100) throw new AuthUnavailableError();
     const menus = result.rows.map((row) => PreparedMenuSchema.parse(row));
     await client.query('COMMIT');
     return menus;

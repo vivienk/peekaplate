@@ -109,6 +109,7 @@ export function renderDishDetail(
   onPortionShown?: () => void,
 ): () => void {
   const image = dishPhoto(dish, 'detail');
+  const canPreview = Boolean(image || (import.meta.env.DEV && dish.cameraSample));
   const imageMarkup = image
     ? `<img class="pp-detail__image" src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" />`
     : `<div class="pp-detail__image pp-detail__image--missing" aria-hidden="true"></div>`;
@@ -186,7 +187,7 @@ export function renderDishDetail(
         </div>
 
         <div class="pp-detail__actions">
-          <button class="pp-btn pp-btn--primary pp-detail__portion" type="button">View Portion</button>
+          ${canPreview ? '<button class="pp-btn pp-btn--primary pp-detail__portion" type="button">View Portion</button>' : ''}
           ${fromCompare ? '' : `<button class="pp-btn pp-btn--outlined pp-detail__compare" type="button"${onCompare ? '' : ' disabled'}>Compare <span aria-hidden="true">→</span></button>`}
         </div>
         ${onCompare || fromCompare ? '' : '<p class="pp-notice">Compare is not available yet.</p>'}

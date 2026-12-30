@@ -940,8 +940,18 @@ describe('observation.v2 HTTP boundary', () => {
         .fn()
         .mockResolvedValue({ allowed: false, retryAfterSeconds: 3 }),
       enqueueObservation,
-    }).fetch(request([event()]));
+    }).fetch(
+      request([event()], {
+        headers: {
+          Authorization: 'Bearer signed',
+          'Content-Type': 'application/json',
+          Origin: 'http://127.0.0.1:5173',
+        },
+      }),
+    );
     expect(limited.status).toBe(429);
+    expect(limited.headers.get('Access-Control-Allow-Origin')).toBe('http://127.0.0.1:5173');
+    expect(limited.headers.get('Access-Control-Expose-Headers')).toContain('Retry-After');
     expect(limited.headers.get('Retry-After')).toBe('3');
 
     const tooMany = await app.fetch(request(Array.from({ length: 26 }, event)));

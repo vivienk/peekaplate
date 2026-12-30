@@ -1,6 +1,5 @@
 """Private, resumable cutout → Tripo → validated GLB review pipeline (no publication)."""
 import argparse
-import fcntl
 import hashlib
 import io
 import json
@@ -16,6 +15,7 @@ from uuid import UUID
 from PIL import Image
 
 from peekaplate_processing.errors import ExtractionError
+from peekaplate_processing.job_lock import lock_job
 from peekaplate_processing.tripo import MAX_GLB_BYTES, MODEL, TripoClient, TripoRejected, identifier
 
 MAX_IMAGE_BYTES = 10_000_000
@@ -209,7 +209,7 @@ def run(directory, client, *, timeout=600, interval=5, clock=time.monotonic, sle
     # Advisory process lock released even on crashes. Concurrent starts cannot submit twice.
     with (directory / '.run.lock').open('a') as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_job(lock)
         except BlockingIOError:
             raise ExtractionError('This job is already running in another process.') from None
         job = json.loads(read(directory / 'job.json', MAX_JSON_BYTES))

@@ -106,6 +106,30 @@ function setup(limit = '20') {
   };
 }
 describe('private angle generation', () => {
+  it('reconciles a lost cache acknowledgement without paying for a second reference', async () => {
+    const s = setup();
+    const put = s.bucket.put.getMockImplementation()!;
+    s.bucket.put.mockImplementationOnce(async (...args) => {
+      await put(...args);
+      throw new Error('acknowledgement lost');
+    });
+    const first = await angleRoute(s.request(), s.env);
+    expect(first.status).toBe(200);
+    expect(Buffer.from(await first.arrayBuffer())).toEqual(output);
+    s.restart();
+    const replay = await angleRoute(s.request(), s.env);
+    expect(Buffer.from(await replay.arrayBuffer())).toEqual(output);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an ambiguous image write locked when readback does not match', async () => {
+    const s = setup();
+    s.bucket.put.mockRejectedValueOnce(new Error('cache write unavailable'));
+    s.bucket.get.mockResolvedValue({ body: png, httpMetadata: { contentType: 'image/png' } });
+    expect((await angleRoute(s.request(), s.env)).status).toBe(502);
+    expect((await angleRoute(s.request(), s.env)).status).toBe(409);
+    expect(s.provider).toHaveBeenCalledTimes(1);
+  });
   it('authenticates before spending and sends the exact source with a fixed prompt', async () => {
     const s = setup();
     expect((await angleRoute(s.request('a', png, 'wrong'), s.env)).status).toBe(401);

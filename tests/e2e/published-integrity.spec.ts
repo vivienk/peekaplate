@@ -11,7 +11,10 @@ const digest = createHash('sha256').update(bytes).digest('hex');
 const publication = '44444444-4444-4444-8444-444444444444';
 const routePath = `/venues/${content.venue_id}/menus/${content.menu_id}`;
 
-async function open(page: Page, state: { kind: 'valid' | 'tampered' | 'withdrawn' }) {
+async function open(
+  page: Page,
+  state: { kind: 'valid' | 'tampered' | 'withdrawn'; publicationId?: string },
+) {
   await page.clock.install();
   await page.route('**/src/menu/menuScreen.ts*', async (route) => {
     const response = await route.fetch();
@@ -31,7 +34,7 @@ async function open(page: Page, state: { kind: 'valid' | 'tampered' | 'withdrawn
         venueId: content.venue_id,
         menuId: content.menu_id,
         menuRevisionId: content.menu_revision_id,
-        publicationId: publication,
+        publicationId: state.publicationId ?? publication,
         publicationHash: 'a'.repeat(64),
         availabilityVersion: 1,
         tier: 'T0',
@@ -62,6 +65,77 @@ test('the real verifier accepts exact bytes and displays approved content', asyn
   ).toBeVisible();
   await expect(page.locator('.pp-card__open').first()).toBeVisible();
   await expect(page.getByText('Fixture data', { exact: true })).toHaveCount(0);
+});
+
+for (const blocked of ['failed', 'pending'] as const) {
+  test(`menu loads when analytics delivery is ${blocked}`, async ({ page }) => {
+    let requested = false;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/src/tracking/delivery.ts*', async (route) => {
+      requested = true;
+      if (blocked === 'pending') await waiting;
+      await route.abort();
+    });
+    try {
+      await open(page, { kind: 'valid' });
+      await expect.poll(() => requested).toBe(true);
+      await expect(page.locator('.pp-card__open').first()).toBeVisible();
+      await page.locator('.pp-card__open').first().click();
+      await expect(page.locator('.pp-detail__name')).toHaveText('Charred Leeks');
+    } finally {
+      release();
+    }
+  });
+}
+
+test('a changed pointer stops the old stream before verifying the bundle and offers a retry on a mismatch', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state: { kind: 'valid' | 'tampered'; publicationId: string } = {
+    kind: 'valid',
+    publicationId: publication,
+  };
+  await open(page, state);
+  await expect(page.locator('.pp-card__open').first()).toBeVisible();
+  const tracking = () =>
+    page.evaluate(async () =>
+      (await import(/* @vite-ignore */ '/src/tracking/index.ts')).isLiveTracking(),
+    );
+  expect(await tracking()).toBe(true);
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  await page.route(
+    'https://bundle.example.test/bundle.json',
+    async (route) => {
+      held = true;
+      await waiting;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  state.kind = 'tampered';
+  state.publicationId = crypto.randomUUID();
+  try {
+    await page.clock.fastForward(25 * 60_000 + 1000);
+    await expect.poll(() => held).toBe(true);
+    expect(await tracking()).toBe(false);
+  } finally {
+    release();
+  }
+  await expect(page.getByText('We could not load the menu. Please try again.')).toBeVisible();
+  await expect(page.locator('.pp-card__open')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('menu-refresh-retry.png') });
+  state.kind = 'valid';
+  await page.getByRole('button', { name: /try again|retry/i }).click();
+  await expect(page.locator('.pp-card__open').first()).toBeVisible();
+  expect(await tracking()).toBe(true);
 });
 
 test('tampered bytes never render dish content', async ({ page }) => {

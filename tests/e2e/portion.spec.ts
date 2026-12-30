@@ -24,6 +24,7 @@ type Mode =
   | 'dimensions'
   | 'slow'
   | 'no-photo'
+  | 'text-only'
   | 'original-missing'
   | 'branding'
   | 'measured-serving'
@@ -47,6 +48,12 @@ async function openMenu(page: Page, mode: Mode = 'valid') {
   for (const category of content.categories)
     for (const dish of category.dishes) {
       if (!dish.complete || mode === 'missing' || mode === 'no-photo') continue;
+      if (mode === 'text-only') {
+        dish.images = null;
+        delete dish.portion;
+        delete dish.portion_model;
+        continue;
+      }
       if (model) {
         dish.portion_model = {
           schema_version: 1,
@@ -329,6 +336,41 @@ test('a static card still loads its verified image without IntersectionObserver'
   await page.addInitScript(() => Reflect.deleteProperty(window, 'IntersectionObserver'));
   await openMenu(page);
   await expect(page.locator('.pp-card__image[data-dish-image="cutout"]').first()).toBeVisible();
+});
+
+test('text-only dishes omit the portion control and keep dish details available', async ({
+  page,
+}) => {
+  await openMenu(page, 'text-only');
+  await page.locator('.pp-card__open').first().click();
+  await expect(page.locator('.pp-detail__name')).toHaveText('Charred Leeks');
+  await expect(page.getByRole('button', { name: 'View Portion', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
+});
+
+test('a stalled renderer import falls back to the approved model and ignores the late renderer', async ({
+  page,
+}) => {
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  await page.route('**/src/menu/portionRenderer.ts*', async (route) => {
+    held = true;
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await openMenu(page, 'model-cutout');
+    await openPortion(page);
+    await expect.poll(() => held).toBe(true);
+    await expect(page.locator('.pp-ar')).toHaveAttribute('data-visual', '3d', { timeout: 9500 });
+  } finally {
+    release();
+  }
+  await expect(page.locator('.pp-portion__css')).toHaveCount(0);
+  await expect(page.locator('.pp-detail')).toHaveAttribute('data-portion-state', 'ready');
 });
 
 test('a published model context loss returns to the verified cutout', async ({ page }) => {

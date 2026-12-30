@@ -1,5 +1,5 @@
 import { appendFile, readFile } from 'node:fs/promises';
-import { basename, relative, resolve } from 'node:path';
+import { basename, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Reads Playwright JSON reports written in CI. Tests that passed only on retry become warning
@@ -25,7 +25,9 @@ export function collectTests(report, workspace = process.cwd()) {
     for (const spec of suite.specs ?? []) {
       for (const test of spec.tests ?? []) {
         tests.push({
-          file: relative(workspace, resolve(rootDir, spec.file ?? suite.file ?? '')),
+          file: relative(workspace, resolve(rootDir, spec.file ?? suite.file ?? ''))
+            .split(sep)
+            .join('/'),
           line: spec.line,
           title: [...titles, spec.title].join(' › '),
           project: test.projectName ?? '',

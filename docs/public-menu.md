@@ -71,6 +71,12 @@ Only the revision referenced by the current approved publication may be displaye
 
 ### Publication change and queued observations
 
+Menu loading proceeds independently of the optional delivery module. Each tab
+selects events for its publication before applying the batch size and byte limits.
+Suspending one publication leaves other tabs' events in the outbox. Withdrawing
+consent still clears the shared queue. A valid pointer with a different publication
+ID suspends collection before the browser downloads the replacement bundle.
+
 Every queued observation keeps its original event ID, `publication_revision_id`, dish identity and original publication token relationship. It is never relabelled to a newer publication.
 
 - While the original token remains valid, the diner may send queued events for that publication.
@@ -81,6 +87,9 @@ Every queued observation keeps its original event ID, `publication_revision_id`,
 Jeffin's DIN-03 adapter owns runtime parsing and the fixture/live mapping. Ehab's re-read/outbox path owns the pre-expiry check, original-event preservation and publication transition. Harshita's DIN-03 surface owns the loading/error/menu-replacement states. RES-02 owns this shared contract and the server-side original-publication token-renewal boundary; DIN-03 must not ship renewal by substituting a current-publication token. The current public-read endpoint does not yet implement that renewal operation, so this remains a named backend dependency rather than completed behavior.
 
 ### CORS ownership
+
+The observation endpoint exposes `Retry-After` to allowed origins. A 429 pauses
+timer, full-batch and page-hide flushes until at least the indicated time.
 
 This contract does not approve deployment origins. An authorized deployment administrator must record the exact staging and production diner origins and configure both the Worker response and immutable-object host with a bounded allowlist and `Vary: Origin`. Repository CODEOWNERS are `@vivienk` and `@hemu77` (Sai Hemanth Kilaru); one of them must confirm the environment-level allowlist.
 

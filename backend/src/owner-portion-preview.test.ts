@@ -308,6 +308,63 @@ describe('private portion service transport', () => {
     await processOnce(fixture({}, true));
     expect(fetcher).toHaveBeenCalledOnce();
   });
+  it('retries a transient photo read before invoking the processor once', async () => {
+    const base = fixture();
+    const get = base.bucket.get!.bind(base.bucket);
+    let reads = 0;
+    base.bucket.get = async (key: string) => {
+      if (key === base.sourceKey && ++reads === 1) throw new Error('temporary read failure');
+      return get(key);
+    };
+    const fetcher = vi.fn(async () => Response.json(readyPayload()));
+    vi.stubGlobal('fetch', fetcher);
+    expect((await processOnce({ ...base, composition: {} })).status).toBe('needs_review');
+    expect(reads).toBe(2);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads and approves a ready original after automatic generation failed', async () => {
+    const app = portionApp();
+    const base = fixture({ APP_ENV: 'local', OWNER_WORKFLOW_ENABLED: 'true' });
+    base.env.INGESTION_REPORTS_BUCKET = base.bucket;
+    const url = `https://test/venues/${id(1)}/drafts/${id(2)}/photos/${id(3)}/portion`;
+    const headers = { Authorization: 'Bearer staff-token', 'Content-Type': 'application/json' };
+    const ready = readyPayload();
+    Object.assign(ready.portion.composition, {
+      normalization: 'original',
+      reference_sha256: sourceHash,
+    });
+    const fetcher = vi.fn(async () => Response.json(ready));
+    fetcher.mockResolvedValueOnce(Response.json(noCutout));
+    vi.stubGlobal('fetch', fetcher);
+    const send = (suffix: string) =>
+      app.request(url + suffix, { headers, method: 'POST' }, base.env);
+    expect((await send('?reference=generated')).status).toBe(200);
+    const posted = await send('?angle=original');
+    const token = ((await posted.json()) as { portionReview: { reviewToken: string } })
+      .portionReview.reviewToken;
+    expect(token).toBeTruthy();
+    const read = async (suffix = '') =>
+      (await app.request(url + suffix, { headers }, base.env)).json();
+    expect(await read()).toMatchObject({
+      portionReview: { status: 'needs_review', reviewToken: token },
+    });
+    expect(await read('?reference=generated')).toMatchObject({
+      portionReview: { status: 'failed' },
+    });
+    const approval = await app.request(
+      url + '/approve',
+      {
+        headers,
+        method: 'POST',
+        body: JSON.stringify({ expectedPortionSha256: token, surfaceReviewToken: token }),
+      },
+      base.env,
+    );
+    expect(approval.status).toBe(200);
+    expect(await read()).toMatchObject({ portionReview: { approved: true, reviewToken: token } });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it('does not reuse an original-angle cache for explicit automatic generation', async () => {
     const input = fixture();
     const original = readyPayload();
@@ -4240,7 +4297,7 @@ describe('portion background queue', () => {
     expect(claimed.record).toMatchObject({ status: 'processing', phase: 'dispatching' });
   });
 
-  it('carries prior interrupted identity across replacement dispatch so a late durable result never triggers a second processor call (same-angle and angle=original)', async () => {
+  it.each(['dispatch', 'submission'])('recovers an earlier result during %s', async (timing) => {
     for (const retryComposition of [{}, { useOriginalAngle: true }] as const) {
       vi.useFakeTimers();
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -4318,6 +4375,14 @@ describe('portion background queue', () => {
 
         const origPut = base.bucket.put.bind(base.bucket);
         base.bucket.put = async (k: string, value: unknown, options?: unknown) => {
+          if (timing === 'submission' && k === recordKey && typeof value === 'string') {
+            const next = JSON.parse(value);
+            if (next.phase === 'submitted' && next.dispatch_id !== claimed1.dispatchId) {
+              releaseWorkerDurableWrite();
+              await run1;
+              expect(await base.bucket.get!(durablePath1)).toBeTruthy();
+            }
+          }
           if (k === durablePath1) {
             workerPausedBeforeDurableWrite();
             await workerDurableWriteGate;
@@ -4374,9 +4439,11 @@ describe('portion background queue', () => {
         await retryAtClaimPut;
 
         // Step 4: Worker 1 persists durable needs_review (loses record.json CAS against interrupted marker).
-        releaseWorkerDurableWrite();
-        await run1;
-        expect(fetcher).toHaveBeenCalledTimes(1);
+        if (timing === 'dispatch') {
+          releaseWorkerDurableWrite();
+          await run1;
+          expect(fetcher).toHaveBeenCalledTimes(1);
+        }
 
         // Step 5: Retry POST replaces processing_interrupted with dispatching carrying prior_interrupted_*.
         releaseRetryClaimPut();
@@ -6418,9 +6485,18 @@ describe('portion background queue', () => {
       const origGet = base.bucket.get!.bind(base.bucket);
       let sourceRead = false;
       let preSubmitReads = 0;
+      let postSubmitReads = 0;
       base.bucket.get = async (k: string) => {
         if (k === base.sourceKey) sourceRead = true;
         if (k === priorResultPath && sourceRead) {
+          const marker = await origGet(`${slotPrefix}/record.json`);
+          if (
+            marker &&
+            JSON.parse(new TextDecoder().decode(await marker.arrayBuffer())).phase === 'submitted'
+          ) {
+            postSubmitReads++;
+            return origGet(k);
+          }
           preSubmitReads += 1;
           if (preSubmitReads <= 2) {
             throw new Error('r2_transient_prior_read');
@@ -6444,6 +6520,7 @@ describe('portion background queue', () => {
           dispatchId: claimed.dispatchId,
         });
         expect(preSubmitReads).toBe(3);
+        expect(postSubmitReads).toBe(1);
         expect(fetchSpy).toHaveBeenCalledTimes(1);
         expect(result).toMatchObject({
           status: 'needs_review',

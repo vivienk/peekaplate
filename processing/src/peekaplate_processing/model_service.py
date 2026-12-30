@@ -3,7 +3,6 @@
 The trusted calling backend owns end-user authorization. Never expose this token
 to a browser. No production publication or diner routes are registered here.
 """
-import fcntl
 import hmac
 import json
 import os
@@ -21,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from peekaplate_processing.generate_model import (
     MAX_IMAGE_BYTES, MAX_JSON_BYTES, TERMINAL, atomic, digest, prepare, read, run, validate_glb,
 )
+from peekaplate_processing.job_lock import lock_job
 from peekaplate_processing.tripo import MAX_GLB_BYTES, TripoClient
 
 
@@ -120,7 +120,7 @@ def create_app(settings=None, *, client_factory=None, runner=run):
         handle = None
         try:
             handle = (path / '.service.lock').open('a')
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_job(handle)
             attempt_status(path, 'scheduled')
             background.add_task(work, path, handle)
         except BlockingIOError:
@@ -160,7 +160,7 @@ def create_app(settings=None, *, client_factory=None, runner=run):
         try:
             # Serialize create-only preparation across all local service processes.
             with (jobs / '.create.lock').open('a') as handle:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_job(handle)
                 path = job_path(payload.job_id)
                 if path.exists():
                     job = load(path)

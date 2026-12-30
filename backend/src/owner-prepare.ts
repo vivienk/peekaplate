@@ -51,7 +51,7 @@ import { loadApprovedDishSources } from './bundle-producer/repository';
 import { type MenuBundleRequest, MenuBundleRequestSchema } from './bundle-producer/request';
 import { IngestionError } from './ingestion/repository';
 import { exportApprovedPrivatePortion, previewKey } from './owner-portion-preview';
-import { type PublicMenuRecord, readPublicMenu } from './public-menu';
+import { otherPreparedMenus, type PublicMenuRecord, readPublicMenu } from './public-menu';
 import { beginAuthorizedOwner } from './publication-command';
 
 export const PREPARED_BUNDLE_PATH = '/public/prepared-bundles';
@@ -763,17 +763,18 @@ async function* publishedSnapshots(
   storage: Pick<PreparedStorage, 'get'>,
   venueId: string,
 ) {
-  const menus = await inPublicRead(client, venueId, () =>
-    client.query<{ menu_id: string }>(
-      `SELECT menu_id FROM app_private.menu_publication_current
-      WHERE tenant_id=$1 AND status='published' ORDER BY menu_id LIMIT 101`,
-      [venueId],
-    ),
-  );
-  if (menus.rows.length > 100) return;
-  for (const menu of menus.rows) {
-    const snapshot = await readPublishedSnapshot(client, storage, venueId, menu.menu_id);
-    if (snapshot) yield snapshot;
+  // Preparation derives one stable menu ID per venue. Read that primary key
+  // first, regardless of the number/order of unrelated public menus.
+  const ownerId = await ownerMenuId(venueId);
+  const current = await readPublicMenu(client, venueId, ownerId);
+  if (current) {
+    const snapshot = await verifyPublishedSnapshot(storage, current);
+    if (snapshot) yield { ...snapshot, publicationId: current.publicationId };
+  }
+  // Older, separately admitted bundles still need their own verified pointer.
+  for await (const menu of otherPreparedMenus(client, venueId, ownerId, PREPARED_BUNDLE_PATH)) {
+    const snapshot = await verifyPublishedSnapshot(storage, menu);
+    if (snapshot) yield { ...snapshot, publicationId: menu.publicationId };
   }
 }
 
@@ -1059,6 +1060,47 @@ export async function readPreparedPreviewAsset(
   return assetBytes(storage, row);
 }
 
+async function readPublishedAsset(
+  client: Client,
+  storage: PreparedStorage,
+  venueId: string,
+  assetId: string,
+  file: string,
+): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+  for await (const { content, origin, publicationId } of publishedSnapshots(
+    client,
+    storage,
+    venueId,
+  )) {
+    const url = `${origin}${PREPARED_ASSET_PATH}/${venueId}/${assetId}/${file}`;
+    const matches =
+      assetId === 'logo'
+        ? content.restaurant.logo?.url === url
+        : content.categories.some((category) =>
+            category.dishes.some(
+              (dish) =>
+                dish.complete &&
+                (dish.images?.card.url === url ||
+                  dish.images?.detail.url === url ||
+                  dish.portion_angle?.url === url ||
+                  dish.portion?.layers.some((layer) => layer.url === url)),
+            ),
+          );
+    if (!matches) continue;
+    const row = await inPublicRead(client, venueId, async () => {
+      // The pointer may have moved while we fetched and verified the object.
+      const current = await client.query(
+        `SELECT 1 FROM app_private.menu_publication_current
+        WHERE tenant_id=$1 AND menu_id=$2 AND publication_id=$3 AND status='published'`,
+        [venueId, content.menu_id, publicationId],
+      );
+      return current.rows.length ? snapshotAsset(client, content, origin, assetId, file) : null;
+    });
+    if (row) return assetBytes(storage, row);
+  }
+  return null;
+}
+
 /** Public: selected photo bytes from an exact currently published snapshot. */
 export async function readPreparedAsset(
   client: Client,
@@ -1066,14 +1108,8 @@ export async function readPreparedAsset(
   venueId: string,
   photoId: string,
   hash: string,
-): Promise<{ bytes: Uint8Array; contentType: string } | null> {
-  for await (const snapshot of publishedSnapshots(client, storage, venueId)) {
-    const row = await inPublicRead(client, venueId, () =>
-      snapshotAsset(client, snapshot.content, snapshot.origin, photoId, hash),
-    );
-    if (row) return assetBytes(storage, row);
-  }
-  return null;
+) {
+  return readPublishedAsset(client, storage, venueId, photoId, hash);
 }
 
 /**
@@ -1086,11 +1122,5 @@ export async function readPreparedLogo(
   hash: string,
   extension: string,
 ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
-  for await (const snapshot of publishedSnapshots(client, storage, venueId)) {
-    const row = await inPublicRead(client, venueId, () =>
-      snapshotAsset(client, snapshot.content, snapshot.origin, 'logo', `${hash}.${extension}`),
-    );
-    if (row) return assetBytes(storage, row);
-  }
-  return null;
+  return readPublishedAsset(client, storage, venueId, 'logo', `${hash}.${extension}`);
 }

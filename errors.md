@@ -7148,3 +7148,11 @@ Full test discovery imports the model service and its POSIX `fcntl` file locks. 
 ### 2026-12-27 — Reduced-motion screenshot while opening the camera (#370)
 
 The diner browser check failed in develop run 52173512122 and once in four local repeats. The lazy camera dialog could cover the preview and the compositor rounded some drop-shadow pixels differently between otherwise stationary frames. In `tests/e2e/portion.spec.ts`, hold that module request, check the real arrow key against the centered style and exact layer pixels with the decorative drop shadow excluded, then release the import and verify the camera opens. Runtime behavior is unchanged.
+
+### 2026-12-30 — Cross-platform verification and menu refresh
+
+Native Windows could not import the POSIX locks or match Playwright report paths. `processing/src/peekaplate_processing/job_lock.py` now selects file locking by platform. `processing/tests/test_angle_retry.py` exercises contention and release. `scripts/playwright-summary.mjs` normalizes path separators before grouping tests. The symlink test skips only when Windows denies fixture creation.
+
+During the menu refresh fix, clearing the current view before verifying a replacement also closed an open dish or comparison on a successful update. `frontend/diner/src/menu/menuScreen.ts` suspends capture during verification, preserves navigation on success and offers retry on failure. The refresh and invalid-replacement browser cases exercise both outcomes.
+
+The database browser transport and the Vite suites both bind ports 5173 and 5174. Concurrent runs caused `EADDRINUSE` in `backend/src/dish.integration.ts`. Running them sequentially passed all 259 database tests. Refresh the context map after the last browser test edit to avoid stale console fingerprints during `pnpm check`.

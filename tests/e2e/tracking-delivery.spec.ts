@@ -13,6 +13,7 @@ async function start(page: Page, mode: 'live' | 'fixture' | 'denied' = 'live') {
       const tracking = await import(/* @vite-ignore */ '/src/tracking/index.ts');
       const { createLiveDeliver } = await import(/* @vite-ignore */ '/src/tracking/delivery.ts');
       const captures: unknown[] = [];
+      const outcomes: number[] = [];
       const token = {
         value: 'synthetic-review-token',
         expiresAt: Date.now() + 60_000,
@@ -24,18 +25,22 @@ async function start(page: Page, mode: 'live' | 'fixture' | 'denied' = 'live') {
       });
       if (mode !== 'fixture')
         tracking.enableLiveTracking(
-          createLiveDeliver({
-            endpoint,
-            fetch: window.fetch.bind(window),
-            now: () => Date.now(),
-            token: () => token,
-          }),
+          createLiveDeliver(
+            {
+              endpoint,
+              fetch: window.fetch.bind(window),
+              now: () => Date.now(),
+              token: () => token,
+            },
+            { onResult: (result: { requests: number }) => outcomes.push(result.requests) },
+          ),
         );
       tracking.setTrackingAllowed(mode !== 'denied');
       Object.assign(window, {
         reviewTracking: tracking,
         reviewCaptures: captures,
         reviewToken: token,
+        reviewOutcomes: outcomes,
       });
     },
     { publication: PUBLICATION, endpoint: ENDPOINT, mode },
@@ -159,11 +164,24 @@ test('withdrawal stops child requests after a 413 and clears the durable batch',
   expect(requests).toBe(1);
 });
 
-test('an expired token discards the batch without a request', async ({ page }) => {
+const outcomes = (page: Page) =>
+  page.evaluate(() => (window as unknown as { reviewOutcomes: number[] }).reviewOutcomes);
+
+test('an expired token leaves the original event queued until renewal', async ({ page }) => {
   let requests = 0;
   await page.route(ENDPOINT, async (route) => {
     requests++;
-    await route.abort();
+    const [event] = route.request().postDataJSON().events;
+    expect(event.publication_revision_id).toBe(PUBLICATION);
+    await route.fulfill({
+      json: {
+        contract: 'observation-receipt.v1',
+        request_id: crypto.randomUUID(),
+        receipts: [
+          { event_id: event.event_id, status: 'accepted', reason_code: null, retryable: false },
+        ],
+      },
+    });
   });
   await start(page);
   await track(page);
@@ -172,8 +190,47 @@ test('an expired token discards the batch without a request', async ({ page }) =
     (window as unknown as { reviewToken: { expiresAt: number } }).reviewToken.expiresAt = 0;
   });
   await hide(page);
-  await expect.poll(() => stored(page)).toBe(0);
+  await expect.poll(() => outcomes(page)).toContain(0);
+  expect(await stored(page)).toBe(1);
   expect(requests).toBe(0);
+  await page.evaluate(() => {
+    (window as unknown as { reviewToken: { expiresAt: number } }).reviewToken.expiresAt =
+      Date.now() + 60000;
+  });
+  await hide(page);
+  await expect.poll(() => stored(page)).toBe(0);
+  expect(requests).toBe(1);
+});
+
+test('a rate limit holds the timer and pagehide triggers until Retry-After', async ({ page }) => {
+  let requests = 0;
+  await page.route(ENDPOINT, (route) => {
+    requests++;
+    if (requests === 1) return route.fulfill({ status: 429, headers: { 'Retry-After': '10' } });
+    const [event] = route.request().postDataJSON().events;
+    return route.fulfill({
+      json: {
+        contract: 'observation-receipt.v1',
+        request_id: crypto.randomUUID(),
+        receipts: [
+          { event_id: event.event_id, status: 'accepted', reason_code: null, retryable: false },
+        ],
+      },
+    });
+  });
+  await page.clock.install();
+  await start(page);
+  await track(page);
+  await expect.poll(() => stored(page)).toBe(1);
+  await hide(page);
+  await expect.poll(() => outcomes(page)).toEqual([1]);
+  await page.clock.runFor(8000);
+  await hide(page);
+  expect(await stored(page)).toBe(1);
+  expect(requests).toBe(1);
+  await page.clock.runFor(2100);
+  await expect.poll(() => stored(page)).toBe(0);
+  expect(requests).toBe(2);
 });
 
 test('a stalled browser request times out and retries the unchanged observation', async ({

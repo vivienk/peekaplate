@@ -12,6 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from .errors import ExtractionError
+from .job_lock import lock_job
 from .spatial import open_layer_image
 from .sources import MAX_SOURCE_BYTES
 
@@ -103,7 +104,6 @@ class CachedAngleProvider:
         self.provider, self.root = provider, root
 
     def normalize(self, data, request_id):
-        import fcntl
         import hashlib
         if not self.provider:
             raise AngleUnavailable(definite=True)
@@ -111,7 +111,7 @@ class CachedAngleProvider:
         directory = self.root / request_id
         directory.mkdir(exist_ok=True)
         with (directory / 'lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_job(lock, wait=True)
             record = directory / 'attempt.json'
             output = directory / 'reference.image'
             if record.exists():

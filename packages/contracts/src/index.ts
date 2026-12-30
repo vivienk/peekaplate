@@ -430,7 +430,23 @@ export const PreparedMenuSchema = z.strictObject({
   publicationVersion: commandVersion,
   publishedRevisionId: uuid.nullable(),
 });
-export const PreparedMenusSchema = z.strictObject({ menus: z.array(PreparedMenuSchema).max(100) });
+export const PreparedMenuKeySchema = PreparedMenuSchema.pick({
+  menuId: true,
+  menuRevisionId: true,
+});
+export type PreparedMenuKey = z.infer<typeof PreparedMenuKeySchema>;
+export const PREPARED_MENU_PAGE_SIZE = 100;
+export const PreparedMenusSchema = z
+  .strictObject({
+    menus: z.array(PreparedMenuSchema).max(PREPARED_MENU_PAGE_SIZE),
+    next: PreparedMenuKeySchema.optional(),
+  })
+  .refine(
+    ({ menus, next }) =>
+      !next ||
+      (menus.at(-1)?.menuId === next.menuId &&
+        menus.at(-1)?.menuRevisionId === next.menuRevisionId),
+  );
 export const PreparedMenuPreviewSchema = z
   .strictObject({
     menu: PreparedMenuSchema,

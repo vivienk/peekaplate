@@ -336,6 +336,29 @@
   gap: var(--pp-space-24);
 }
 
+.review-import-status {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--pp-space-4) var(--pp-space-12);
+  padding: var(--pp-space-8) var(--pp-space-16);
+  border-radius: var(--pp-radius-12);
+  background: var(--pp-color-info-50);
+  color: var(--pp-color-info-900);
+  font-size: var(--pp-font-size-paragraph-2);
+  line-height: var(--pp-line-height-paragraph-2);
+  text-align: center;
+}
+.review-import-status p {
+  margin: 0;
+}
+.review-import-status .pp-button {
+  color: inherit;
+  text-decoration: underline;
+}
+
 /* "Menu verified" pop-up (Figma): centred card, orange check, title, one line, one full-width pill.
  * Sizes are read from the Figma screenshot, not the frame; confirm with design. */
 .review-verified {

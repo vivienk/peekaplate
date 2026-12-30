@@ -124,17 +124,23 @@ async function findPublishedMenu(
   getAccessToken: ReviewOptions['getAccessToken'],
   signal: AbortSignal,
 ): Promise<MenuTarget | null> {
-  const menus = await createOwnerMenuClient({
+  const client = createOwnerMenuClient({
     baseUrl: apiBase,
     getToken: getAccessToken,
     signal,
-  }).listPreparedMenus(venueId);
-  const published = menus.filter(
-    ({ menuRevisionId, publishedRevisionId }) => menuRevisionId === publishedRevisionId,
-  );
-  if (published.length !== 1) return null;
-  const { menuId, menuRevisionId } = published[0]!;
-  return { menuId, menuRevisionId };
+  });
+  let published: MenuTarget | null = null;
+  let cursor: MenuTarget | undefined;
+  do {
+    const page = await client.listPreparedMenus(venueId, cursor);
+    for (const { menuId, menuRevisionId, publishedRevisionId } of page.menus) {
+      if (menuRevisionId !== publishedRevisionId) continue;
+      if (published) return null;
+      published = { menuId, menuRevisionId };
+    }
+    cursor = page.next;
+  } while (cursor);
+  return published;
 }
 
 export function useReportReviewSuggestion({

@@ -16,7 +16,9 @@ a fixed preservation prompt, one source image, one output and 512px resolution.
 the provider. Replays, concurrent duplicates, in-flight and ambiguous calls never
 spend twice, including across process restarts; see [Owner retries](#owner-retries)
 for failures with a known outcome. Different bytes with the same ID fail closed. A global
-`PORTION_ANGLE_DAILY_LIMIT` defaults to 20 attempts per UTC day (valid range 1–100).
+`PORTION_ANGLE_DAILY_LIMIT` defaults to 20 retained reservations per UTC day
+(valid range 1–100). Provider HTTP 401, 402, 403, 429 and 5xx release the daily
+reservation. A 5xx still locks that request ID because billing is uncertain.
 Successful images remain in private R2 under `portion-angle-references/` for seven
 days, with daily cleanup and durable tombstones. Provider responses and redirects
 are bounded and never expose provider error bodies. The existing processor checks
@@ -178,9 +180,14 @@ Concurrent requests see processing. A retry can replace a stale marker only if
 its ETag still matches.
 
 - A known failure is marked `refused` when the request never left the Worker,
-  the provider answered a non-408 4xx status, returned a complete but malformed payload, echoed the input, failed an image container check, or the private cache write failed.
+  the provider answered a non-408 4xx status, returned a complete but malformed payload,
+  echoed the input or failed an image container check.
   An owner can retry that outcome. After seven days, normal receipts marked
   `expired_ready` or `expired_refused` also allow regeneration.
+- Once the gateway receives a valid image, a failed cache-write acknowledgement
+  triggers a bounded read of that exact private object. Matching bytes and media
+  type allow the gateway to finish the ready receipt. Missing or different bytes
+  keep the attempt locked. A receipt failure also cannot authorize a second call.
 - Redirects and HTTP 408 and 5xx provider responses, a timeout or network error after sending, a dropped HTTP 200 response body, a legacy failure, an in-flight attempt and an
   undifferentiated `expired` receipt remain blocked with HTTP 409 even after cleanup.
   Expiry cannot prove whether the call was billed. A mapped operator recovery

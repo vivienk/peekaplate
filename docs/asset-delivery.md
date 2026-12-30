@@ -312,7 +312,14 @@ without being cut off by `ctx.waitUntil`:
   `PENDING_PORTION_TTL_MS` lease from `submitted_at` (so slow source reads before
   submission do not truncate the post-submission lease). If the `submitted` write
   commits in R2 and throws, the worker reconciles the committed `submitted` ETag
-  and proceeds directly to the processor call. Once the processor succeeds, the
+  before continuing. Transient reads of source or alternate photos get up to
+  three tries within the executing lease. Missing or corrupt bytes fail immediately.
+  A replacement checks prior validated results again after submission, then
+  rechecks ownership and lease coverage before calling the processor. A late
+  result wins without a second call. The 320-second processor deadline includes
+  busy waits. Insufficient lease coverage or an unresolved prior-result lookup
+  returns the attempt to a reclaimable state when the conditional write succeeds.
+  Once the processor succeeds, the
   `needs_review` conditional write retries up to 3 attempts with commit/ETag
   reconciliation and never overwrites a completed preview with terminal `failed`
   on transient R2 outages (throwing a retryable `PortionProcessingError` instead).

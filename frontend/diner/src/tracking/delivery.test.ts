@@ -160,7 +160,7 @@ describe('deliver', () => {
       now: () => now,
     });
     expect(server.calls).toHaveLength(1);
-    expect(result.counts.expired).toBe(2);
+    expect(result).toMatchObject({ done: [], retry: [id(1), id(2)] });
   });
 
   it('honours an HTTP-date Retry-After', async () => {
@@ -358,25 +358,25 @@ describe('deliver', () => {
     }
   });
 
-  it('never relabels: events from another publication are dropped unsent and counted', async () => {
+  it('leaves other publications queued without relabelling or pausing this one', async () => {
     const server = fakeServer(accepted);
     const result = await deliver(
       [envelope(1), envelope(2, {}, OTHER_PUBLICATION)],
       options(server.fetch),
     );
-    expect(result.done).toEqual([id(2), id(1)]);
-    expect(result.counts).toMatchObject({ expired: 1, accepted: 1 });
+    expect(result).toMatchObject({ done: [id(1)], retry: [], counts: { accepted: 1 } });
     expect(server.calls).toHaveLength(1);
     expect(server.calls[0]?.events.map((e) => e.event_id)).toEqual([id(1)]);
   });
 
-  it('drops events unsent once the menu token has expired', async () => {
+  it('keeps events pending until a token for the same publication is renewed', async () => {
     const server = fakeServer(accepted);
     const expired: MenuToken = { ...TOKEN, expiresAt: NOW };
     const result = await deliver([envelope(1), envelope(2)], options(server.fetch, expired));
-    expect(result.done).toEqual([id(1), id(2)]);
-    expect(result.counts.expired).toBe(2);
+    expect(result).toMatchObject({ done: [], retry: [id(1), id(2)] });
     expect(server.calls).toHaveLength(0);
+    const renewed = await deliver([envelope(1), envelope(2)], options(server.fetch));
+    expect(renewed.done).toEqual([id(1), id(2)]);
   });
 
   it('keeps everything and sends nothing before a menu token exists', async () => {
@@ -422,7 +422,6 @@ function result(over: Partial<DeliveryResult>): DeliveryResult {
     counts: {
       accepted: 0,
       rejected: 0,
-      expired: 0,
       unauthorized: 0,
       clientInvalid: 0,
       payloadTooLarge: 0,
@@ -478,7 +477,7 @@ describe('createRetryPause', () => {
 });
 
 describe('development log of terminal counts', () => {
-  it('logs counts only, including events discarded unsent, never IDs or the token', async () => {
+  it('logs only terminal outcomes, never pending events, IDs or the token', async () => {
     const logs: Array<[string, unknown]> = [];
     const server = fakeServer(accepted);
     const send = createLiveDeliver(options(server.fetch), {
@@ -492,7 +491,6 @@ describe('development log of terminal counts', () => {
         {
           accepted: 1,
           rejected: 0,
-          expired: 1,
           unauthorized: 0,
           clientInvalid: 0,
           payloadTooLarge: 0,

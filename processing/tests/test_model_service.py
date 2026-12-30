@@ -190,7 +190,12 @@ class ModelServiceTests(unittest.TestCase):
 
     def test_registry_symlink_is_not_followed(self):
         shutil.rmtree(self.source)
-        self.source.symlink_to(self.root, target_is_directory=True)
+        try:
+            self.source.symlink_to(self.root, target_is_directory=True)
+        except OSError as error:
+            if getattr(error, 'winerror', None) == 1314:
+                self.skipTest('Creating the symlink fixture requires Windows Developer Mode or symlink privilege')
+            raise
         self.assertEqual(self.post().status_code, 404)
         self.assertEqual(self.provider.uploads, 0)
 

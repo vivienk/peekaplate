@@ -88,12 +88,49 @@ export async function readPublicMenu(
   venueId: string,
   menuId: string,
 ): Promise<PublicMenuRecord | undefined> {
+  return (await readPublishedRows(client, venueId, { menuId }))[0];
+}
+
+// Page only other Worker-hosted publications. A keyset keeps the next read
+// independent of rows inserted/withdrawn before the cursor.
+export async function* otherPreparedMenus(
+  client: Client,
+  venueId: string,
+  ownerId: string,
+  path: string,
+) {
+  let after: string | null = null;
+  for (;;) {
+    const rows: PublicMenuRecord[] = await readPublishedRows(client, venueId, {
+      ownerId,
+      after,
+      path,
+    });
+    for (const row of rows) yield row;
+    if (rows.length < PAGE_SIZE) return;
+    after = rows[rows.length - 1]!.menuId;
+  }
+}
+
+const PAGE_SIZE = 32;
+async function readPublishedRows(
+  client: Client,
+  venueId: string,
+  selection: { menuId: string } | { ownerId: string; after: string | null; path: string },
+): Promise<PublicMenuRecord[]> {
   let started = false;
   try {
     await client.query('BEGIN READ ONLY');
     started = true;
     await client.query("SET LOCAL statement_timeout = '5s'");
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [venueId]);
+    const exact = 'menuId' in selection;
+    const scope = exact
+      ? 'publication.menu_id = $2'
+      : `publication.menu_id <> $2
+      AND ($3::uuid IS NULL OR publication.menu_id > $3::uuid)
+      AND bundle.bundle_url LIKE $4
+      ORDER BY publication.menu_id LIMIT ${PAGE_SIZE}`;
     const result = await client.query<PublicMenuRecord>(
       `SELECT
          1 AS "schemaVersion",
@@ -119,13 +156,15 @@ export async function readPublicMenu(
         AND bundle.menu_id = approval.menu_id
         AND bundle.menu_revision_id = approval.menu_revision_id
        WHERE publication.tenant_id = $1
-         AND publication.menu_id = $2
-         AND publication.status = 'published'`,
-      [venueId, menuId],
+         AND publication.status = 'published'
+         AND ${scope}`,
+      exact
+        ? [venueId, selection.menuId]
+        : [venueId, selection.ownerId, selection.after, `%${selection.path}/${venueId}/%`],
     );
     await client.query('COMMIT');
     started = false;
-    return result.rows[0];
+    return result.rows;
   } catch (error) {
     if (started) await client.query('ROLLBACK');
     throw error;

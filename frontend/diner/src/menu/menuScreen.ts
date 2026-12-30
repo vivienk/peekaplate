@@ -30,11 +30,13 @@ import {
   newExposureId,
   newOpeningId,
   onTrackingAllowedChange,
+  resumeLiveTracking,
   setTrackingAllowed,
   startOpeningClock,
   suspendLiveTracking,
   track,
 } from '../tracking';
+import type { Deliver } from '../tracking/batcher';
 import type { MenuToken } from '../tracking/delivery';
 import { completeDishes, FIXTURE_NOTICE } from './adapter';
 import { menuMode } from './config';
@@ -915,8 +917,7 @@ export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource
   stopRouting = () => window.removeEventListener('hashchange', onRouteChange);
 
   // Called by the re-read timer when a new publication replaced the old one. The swap is a single
-  // assignment. The list is redrawn only if it is on screen; an open dish detail stays as it is
-  // and going back shows the new menu.
+  // assignment. Open details and comparisons keep their navigation context.
   const swapMenu = (next: Menu) => {
     exposureIds.clear();
     currentMenu = next;
@@ -939,8 +940,6 @@ export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource
       window.scrollTo(0, scrollY);
       return;
     }
-    // Only the list is redrawn. An open dish detail or Saved screen stays as it is, and going back
-    // shows the new menu.
     if (view !== 'menu') return;
     const scrollY = window.scrollY;
     const focused = document.activeElement;
@@ -1030,71 +1029,101 @@ export function mountMenuScreen(container: HTMLElement, draftSource?: MenuSource
     const loading: Promise<MenuLoadResult> = draftSource
       ? draftSource.load(controller.signal)
       : mode === 'live'
-        ? Promise.all([import('./published'), import('../tracking/delivery')]).then(
-            async ([published, delivery]): Promise<MenuLoadResult> => {
-              const apiBase = import.meta.env.VITE_PUBLIC_API_URL;
-              if (!apiBase) return { status: 'error' };
-              const route = await resolveMenuRoute(window.location.pathname, {
-                apiBase,
-                signal: controller.signal,
-              });
-              controller.signal.throwIfAborted();
-              if (!route) return { status: 'unavailable' };
-              const source = published.createPublishedMenuSource({
-                apiBase,
-                ...route,
-                onDelivery: (info) => {
-                  if (controller.signal.aborted) return;
-                  menuToken = {
-                    value: info.token,
-                    expiresAt: info.expiresAt,
-                    publicationRevisionId: info.publicationId,
-                  };
-                  // Every verified load, first or re-read, re-arms the timer for the new expiry.
-                  activeRefresher?.schedule(info.expiresAt);
-                  // The owner’s post-publish phone preview loads this URL in an iframe.
-                  if (
-                    liveTrackingOn ||
-                    (production &&
-                      (location.origin !== PRODUCTION_DINER_ORIGIN || window.top !== window))
-                  ) {
-                    return;
-                  }
-                  liveTrackingOn = true;
-                  enableLiveTracking(
-                    delivery.createLiveDeliver({
+        ? import('./published').then(async (published): Promise<MenuLoadResult> => {
+            const apiBase = import.meta.env.VITE_PUBLIC_API_URL;
+            if (!apiBase) return { status: 'error' };
+            const route = await resolveMenuRoute(window.location.pathname, {
+              apiBase,
+              signal: controller.signal,
+            });
+            controller.signal.throwIfAborted();
+            if (!route) return { status: 'unavailable' };
+            let replacing = false;
+            const suspend = () => {
+              menuToken = null;
+              void suspendLiveTracking();
+              cleanupExposure();
+              stopDetailTracking();
+            };
+            const source = published.createPublishedMenuSource({
+              apiBase,
+              ...route,
+              onPointer: (id) => {
+                if (currentMenu && id !== currentMenu.publicationRevisionId) {
+                  replacing = true;
+                  suspend();
+                }
+              },
+              onDelivery: (info) => {
+                if (controller.signal.aborted) return;
+                replacing = false;
+                menuToken = {
+                  value: info.token,
+                  expiresAt: info.expiresAt,
+                  publicationRevisionId: info.publicationId,
+                };
+                // Every verified load, first or re-read, re-arms the timer for the new expiry.
+                activeRefresher?.schedule(info.expiresAt);
+                if (liveTrackingOn) {
+                  resumeLiveTracking();
+                  return;
+                }
+                // The owner’s post-publish phone preview loads this URL in an iframe.
+                if (
+                  production &&
+                  (location.origin !== PRODUCTION_DINER_ORIGIN || window.top !== window)
+                ) {
+                  return;
+                }
+                liveTrackingOn = true;
+                // The screen can queue its first exposure immediately. A missing
+                // or slow optional sender cannot hold up any menu request.
+                let sender: Deliver | undefined;
+                const dispatch: Deliver = async (batch) => (sender ? sender(batch) : []);
+                dispatch.publication = () => menuToken?.publicationRevisionId;
+                void import('../tracking/delivery')
+                  .then((delivery) => {
+                    if (controller.signal.aborted) return;
+                    sender = delivery.createLiveDeliver({
                       endpoint: `${apiBase.replace(/\/+$/, '')}/observations`,
                       fetch: (input, init) => fetch(input, init),
                       now: () => Date.now(),
                       token: () => menuToken,
                       canSend: () => !controller.signal.aborted && isLiveTracking(),
-                    }),
-                    () =>
-                      menuToken && !controller.signal.aborted
-                        ? {
-                            venueId: route.venueId,
-                            publicationRevisionId: menuToken.publicationRevisionId,
-                          }
-                        : undefined,
-                  );
-                  if (production) setTrackingAllowed(true);
-                },
-              });
-              activeRefresher = createMenuRefresher({
-                source: { load: () => source.load(controller.signal) },
-                getCurrent: () => currentMenu,
-                onSwap: swapMenu,
-                // The publication is gone. The menu on screen stays, but nothing more is delivered.
-                onStop: () => {
-                  menuToken = null;
-                  controller.abort();
-                  liveTrackingOn = false;
-                  void suspendLiveTracking();
-                },
-              });
-              return source.load(controller.signal);
-            },
-          )
+                    });
+                  })
+                  .catch(() => {});
+                enableLiveTracking(dispatch, () =>
+                  menuToken && !controller.signal.aborted
+                    ? {
+                        venueId: route.venueId,
+                        publicationRevisionId: menuToken.publicationRevisionId,
+                      }
+                    : undefined,
+                );
+                if (production) setTrackingAllowed(true);
+              },
+            });
+            activeRefresher = createMenuRefresher({
+              source: { load: () => source.load(controller.signal) },
+              getCurrent: () => currentMenu,
+              onSwap: swapMenu,
+              isSuperseded: () => replacing,
+              onStop: () => {
+                controller.abort();
+                liveTrackingOn = false;
+                suspend();
+                if (replacing) {
+                  switchScreen('menu');
+                  currentMenu = null;
+                  exposureIds.clear();
+                  renderFailure(container, 'error', handleRetry);
+                  focusAfterRetry(container, false);
+                }
+              },
+            });
+            return source.load(controller.signal);
+          })
         : createFixtureMenuSource(scenario, delayMs === undefined ? {} : { delayMs }).load();
 
     const handleRetry = () => {

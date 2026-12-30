@@ -312,9 +312,11 @@ no model requests. The PDF's text is readable through the web reader; local
 PyMuPDF verification of that external file is pending a download because the
 agent terminal cannot resolve its host.
 
-Run the full suite on Linux, including WSL on Windows. The model service uses
-Python’s `fcntl` module for file locks, which native Windows lacks. Keep Node.js
-24 on `PATH` for the preview and keyboard tests that run JavaScript.
+The model and angle jobs use `fcntl.flock` on Linux and `msvcrt.locking` on
+native Windows. On Windows, the registry symlink test needs permission to create
+a symlink and reports a skip if that privilege is missing. Linux CI runs that
+test with a real symlink. Keep Node.js 24 on `PATH` for the preview and keyboard
+tests that run JavaScript.
 The `service` and `cutout` extras are needed for the HTTP
 boundary and portion depth (OpenCV) tests. From `processing/`:
 

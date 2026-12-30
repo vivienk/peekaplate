@@ -9,6 +9,53 @@ const headers = { Authorization: 'Bearer synthetic-only' };
 const env = { APP_ENV: 'staging' };
 
 describe('prepared menu HTTP boundary', () => {
+  it('pages past 100 and requests an exact older revision independently of history', async () => {
+    const rows = Array.from({ length: 101 }, (_, i) => ({
+      venueId,
+      menuId: actorId,
+      menuRevisionId: crypto.randomUUID(),
+      contentApprovalId: crypto.randomUUID(),
+      assetApprovalId: crypto.randomUUID(),
+      contentHash: 'a'.repeat(64),
+      assetManifestHash: 'b'.repeat(64),
+      bundleUrl: 'https://api.example.test/approved',
+      reviewVersion: 1,
+      publicationVersion: 0,
+      publishedRevisionId: null,
+    }));
+    const cursor = { menuId: actorId, menuRevisionId: rows[99]!.menuRevisionId };
+    const listPreparedMenus = vi
+      .fn()
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce(rows.slice(100))
+      .mockResolvedValueOnce([]);
+    const app = createApp({
+      verify: async () => actorId,
+      execute: vi.fn(),
+      listPreparedMenus,
+      fetchPreparedMenu: vi.fn(),
+    });
+    const first = await app.request(path, { headers }, env);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ menus: rows.slice(0, 100), next: cursor });
+    const second = await app.request(`${path}?${new URLSearchParams(cursor)}`, { headers }, env);
+    expect(await second.json()).toEqual({ menus: rows.slice(100) });
+    expect(listPreparedMenus).toHaveBeenLastCalledWith(actorId, venueId, env, { after: cursor });
+    const exact = { menuId: actorId, menuRevisionId: rows[100]!.menuRevisionId };
+    expect(
+      (await app.request(`${path}/${actorId}/${exact.menuRevisionId}`, { headers }, env)).status,
+    ).toBe(404);
+    expect(listPreparedMenus).toHaveBeenLastCalledWith(actorId, venueId, env, { exact });
+    for (const suffix of [
+      '?menuId=' + actorId,
+      '?menuId=bad&menuRevisionId=' + venueId,
+      `?${new URLSearchParams(cursor)}&menuId=${actorId}`,
+    ]) {
+      expect((await app.request(path + suffix, { headers }, env)).status).toBe(400);
+    }
+    expect(listPreparedMenus).toHaveBeenCalledTimes(3);
+  });
+
   it('authenticates and never fetches content on denial, missing admission or production', async () => {
     const listPreparedMenus = vi.fn(async () => []);
     const fetchPreparedMenu = vi.fn();

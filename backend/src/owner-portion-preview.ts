@@ -48,6 +48,27 @@ function objectBytes(object: StoredObject | null, expectedSize: number, expected
   });
 }
 
+async function readProcessorInput(
+  bucket: Bucket,
+  key: string,
+  size: number,
+  digest: string,
+  progress?: PortionProgress,
+) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await objectBytes(await bucket.get!(key), size, digest);
+    } catch (error) {
+      if (
+        attempt >= 3 ||
+        (progress && !processingFresh(progress)) ||
+        (error instanceof Error && ['source_unavailable', 'source_corrupt'].includes(error.message))
+      )
+        throw error;
+    }
+  }
+}
+
 export type PrivatePreview = {
   status: 'needs_review' | 'failed';
   photo_sha256: string;
@@ -798,6 +819,22 @@ function failureFor(
   if (stage === 'processor' && error instanceof TypeError)
     return new PortionProcessingError('processor_unreachable', 'service_unavailable', stage);
   return new PortionProcessingError(code, 'processing_failed', stage);
+}
+
+// A failed automatic attempt must not hide an explicitly prepared original.
+// Explicit generated reads and selected alternate photos never use this fallback.
+export async function preferredCompositionKey(bucket: Bucket, generated: string, original: string) {
+  const latest = (await readPreviewSlot(bucket, generated))?.value;
+  if (!latest) return original;
+  if (latest.status === 'failed') {
+    const previous = await readPrivatePortion(bucket, original);
+    if (
+      previous?.status === 'needs_review' &&
+      previous.portion?.composition?.normalization === 'original'
+    )
+      return original;
+  }
+  return generated;
 }
 
 export async function readPrivatePortion(
@@ -2040,15 +2077,23 @@ export async function processPrivateDishPhoto(input: {
       throw new Error('invalid_portion_service_url');
     }
     stage = 'source';
-    const photo = await objectBytes(await bucket.get(sourceKey), sourceSize, sourceHash);
+    const photo = await readProcessorInput(
+      bucket,
+      sourceKey,
+      sourceSize,
+      sourceHash,
+      claimedProgress,
+    );
     let reference: Uint8Array | undefined;
     if (composition?.reference_photo_id) {
       if (!composition.referenceHash || !composition.referenceKey || !composition.referenceSize)
         throw new Error('reference_unavailable');
-      reference = await objectBytes(
-        await bucket.get(composition.referenceKey),
+      reference = await readProcessorInput(
+        bucket,
+        composition.referenceKey,
         composition.referenceSize,
         composition.referenceHash,
+        claimedProgress,
       );
     }
     const body = composition
@@ -2382,6 +2427,22 @@ export async function processPrivateDishPhoto(input: {
           remainingExecutionLeaseSeconds(originalExecutingProgress),
         );
       }
+      // A previous worker can finish while the submitted write is in flight. Recover
+      // that validated result before the first fetch, using the new marker ETag.
+      let recoveryFailed = false;
+      if (priorInterruptedRefs.length) {
+        try {
+          const recovered = await recoverPriorInterruptedResult();
+          if (recovered) return recovered;
+          const owner = await readPreviewSlot(bucket, key);
+          if (owner?.value.status === 'needs_review') return checkReady(owner.value);
+          if (owner?.etag !== claimEtag) recoveryFailed = true;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'another_angle_already_processed')
+            throw error;
+          recoveryFailed = true;
+        }
+      }
       // Recheck the original executing lease and persisted submitted lease after the
       // submitted CAS or readback reconciliation, before invoking the processor. If the
       // awaited PUT crossed the executing deadline or left less than PROCESSOR_TIMEOUT_MS
@@ -2391,7 +2452,11 @@ export async function processPrivateDishPhoto(input: {
         !claimedProgress.submitted_at ||
         PENDING_PORTION_TTL_MS - (Date.now() - Date.parse(claimedProgress.submitted_at)) <
           PROCESSOR_TIMEOUT_MS;
-      if (!processingFresh(originalExecutingProgress) || submittedLeaseInsufficient) {
+      if (
+        recoveryFailed ||
+        !processingFresh(originalExecutingProgress) ||
+        submittedLeaseInsufficient
+      ) {
         const canRollbackToQueued = Boolean(
           activeDispatchId &&
             Date.now() - Date.parse(originalExecutingProgress.started_at) <
@@ -2474,7 +2539,7 @@ export async function processPrivateDishPhoto(input: {
             ? remainingExecutionLeaseSeconds(originalExecutingProgress)
             : undefined;
         throw new PortionProcessingError(
-          'execution_lease_expired',
+          recoveryFailed ? 'prior_result_recovery_failed' : 'execution_lease_expired',
           'service_unavailable',
           'storage',
           undefined,

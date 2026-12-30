@@ -1,4 +1,3 @@
-import fcntl
 import io
 import json
 import struct
@@ -13,6 +12,7 @@ from PIL import Image, ImageDraw
 
 from peekaplate_processing.errors import ExtractionError
 from peekaplate_processing.generate_model import OPTIONS, digest, prepare, run, validate_glb, main
+from peekaplate_processing.job_lock import lock_job
 from peekaplate_processing.tripo import TripoClient, TripoRejected
 
 
@@ -262,9 +262,11 @@ class ModelPipelineTests(unittest.TestCase):
     def test_lock_prevents_concurrent_generation(self):
         self.prepare()
         with (self.jobdir / '.run.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_job(lock)
             with self.assertRaisesRegex(ExtractionError, 'already running'):
                 run(self.jobdir, FakeClient())
+        with (self.jobdir / '.run.lock').open('a') as reopened:
+            lock_job(reopened)
 
     def test_rejects_external_resources_and_truncated_glb(self):
         for data in [triangle_glb(external=True), triangle_glb()[:-1], b'glTF' + b'\0' * 40]:

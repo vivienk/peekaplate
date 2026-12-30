@@ -313,7 +313,20 @@ export class PortionAngleGenerator extends DurableObject<AngleEnv> {
           throw new Error('Invalid image');
       } else logoDimensions(bytes, outputMime);
       failureCode = 'cache_write_failed';
-      await bucket.put(cacheKey, bytes, { httpMetadata: { contentType: outputMime } });
+      // The provider already returned a valid image. A missing acknowledgement cannot
+      // authorize another generation, even if writing the SQLite receipt also fails.
+      outcomeKnown = false;
+      try {
+        await bucket.put(cacheKey, bytes, { httpMetadata: { contentType: outputMime } });
+      } catch (writeError) {
+        const stored = await bucket.get(cacheKey);
+        if (
+          !stored ||
+          stored.httpMetadata?.contentType !== outputMime ||
+          !(await boundedBytes(new Response(stored.body).body, bytes.length)).equals(bytes)
+        )
+          throw writeError;
+      }
       sql.exec(
         "UPDATE attempts SET status = 'ready', media_type = ? WHERE id = ?",
         outputMime,
