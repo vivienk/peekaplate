@@ -77,6 +77,29 @@ afterEach(() => {
 });
 
 describe('batching', () => {
+  it('selects this publication before applying the batch limits', async () => {
+    const outbox = await createOutbox(memoryOutboxStore(), { now: Date.now });
+    for (let i = 0; i < 30; i++) await outbox.add(envelope());
+    const event = {
+      ...envelope(),
+      publication_revision_id: 'a5000000-0000-4000-8000-000000000002',
+    };
+    await outbox.add(event);
+    const deliver = vi.fn(async (batch: Envelope[]) => batch.map((item) => item.event_id));
+    const batcher = createBatcher(outbox, {
+      deliver,
+      triggers: fakeTriggers().triggers,
+      publication: () => event.publication_revision_id,
+    });
+    batcher.added();
+    await settle();
+    expect(deliver).not.toHaveBeenCalled();
+    await batcher.flush();
+    expect(deliver).toHaveBeenCalledWith([event]);
+    expect(await outbox.pending()).toHaveLength(30);
+    batcher.stop();
+  });
+
   it('sends batches of at most 25 events, oldest first, on a timer', async () => {
     const { batches, outbox } = await setup(30);
     await vi.advanceTimersByTimeAsync(FLUSH_EVERY_MS);

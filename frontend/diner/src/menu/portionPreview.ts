@@ -249,7 +249,6 @@ export function bindPortionPreview(
       await photo.decode();
       if (controller.signal.aborted) return;
       const hasAlternative = Boolean(approvedModel);
-      if (hasAlternative) clearTimeout(timer);
       let renderManifest = hasValidCutout && parsed.success ? parsed.data : undefined;
       if (
         (import.meta.env.DEV || import.meta.env.VITE_PORTION_DEMO) &&
@@ -288,8 +287,21 @@ export function bindPortionPreview(
         if (hasAlternative)
           controller.signal.addEventListener('abort', abortCutout, { once: true });
         try {
-          const { mount } = await import('./portionRenderer');
+          // The renderer module itself can stall. Include it in the cutout
+          // deadline so the approved model can still open without it.
+          const loading = import('./portionRenderer');
+          const { mount } = hasAlternative
+            ? await Promise.race([
+                loading,
+                new Promise<never>((_, reject) =>
+                  cutout.signal.addEventListener('abort', () => reject(cutout.signal.reason), {
+                    once: true,
+                  }),
+                ),
+              ])
+            : await loading;
           if (controller.signal.aborted || disposed) return;
+          cutout.signal.throwIfAborted();
           const mounted = await mount(
             stage,
             renderManifest,

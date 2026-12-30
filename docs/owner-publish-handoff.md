@@ -72,6 +72,14 @@ a claim that new provider extraction has run.
 
 ## Automatic preparation from Review and publish (Part A)
 
+Queued and running imports block **Complete verification**. **Check import status**
+reloads the saved rows and jobs. Cancelling an upload group preserves incomplete
+jobs with saved drafts. For a previously cancelled partial photo or PDF, opening
+a saved dish sends its `recoverDraftId` on the review-session request. The server
+checks the venue, job, saved candidate and original report before restoring
+review access. The transaction leaves the draft and OCR attempt count unchanged.
+The console reuses one review command ID per job and extraction attempt.
+
 S11 "Complete verification" stays verification-only. Opening **Review and publish** (S13), and
 its **Prepare again** button, call `POST /venues/:venueId/prepared-menus/prepare` (owner-only,
 local/staging) before listing prepared menus. It reuses the existing command and producer
@@ -116,6 +124,9 @@ publication/approval/bundle join. `/public/prepared-bundles/...` and its selecte
 URLs return 404 before publication and after withdrawal, and `Cache-Control: no-store`.
 Photo/logo membership is checked against the hash-verified snapshot; another private upload,
 a newer profile selection or a tampered stored bundle cannot authorize bytes.
+Public asset reads check the stable owner menu ID first. Other Worker-hosted
+menus are read in keyset pages. The API rechecks the current publication ID
+after reading the bundle and before looking up the requested asset.
 The owner previews unexposed images through authenticated
 `/venues/:venue/prepared-menus/:menu/:revision/assets/:asset/:file` reads. The controller
 uses short-lived blob URLs in a presentation copy and revokes them on leaving or changing
@@ -149,11 +160,13 @@ it does not establish acceptance of subsequent ingredient-proposal changes.
 
 ## Read API and safety
 
-- `GET /venues/:venueId/prepared-menus` lists at most 100 admitted revisions with
-  exact approval identities, hashes and current review/publication versions.
+- `GET /venues/:venueId/prepared-menus` lists up to 100 admitted revisions per
+  page, newest first. When present, pass the two fields of `next` as query
+  parameters `menuId` and `menuRevisionId` to read the following page.
+  **Show older menus** reads the next page without preparing or publishing.
 - `GET /venues/:venueId/prepared-menus/:menuId/:revisionId` previews that exact
-  revision, never a fallback/latest revision. Both routes are local/staging-only,
-  require current owner membership and return `Cache-Control: no-store`.
+  revision directly, regardless of its page. Both routes require the enabled
+  owner workflow and current owner membership, and return `Cache-Control: no-store`.
 - The authorization transaction ends before reading bundle bytes. The existing
   staging diner Pages host and the exact Worker-owned prepared-bundle path are
   accepted through their respective validators; credentials, URL

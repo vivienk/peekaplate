@@ -1,4 +1,9 @@
-import type { MenuApproval, PreparedMenu, PreparedMenuPreview } from '@peekaplate/contracts';
+import type {
+  MenuApproval,
+  PreparedMenu,
+  PreparedMenuKey,
+  PreparedMenuPreview,
+} from '@peekaplate/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { ActionButton, ErrorBanner } from '../auth/parts';
 import {
@@ -10,6 +15,13 @@ import {
 import { DraftMenu } from '../publish/DraftMenu';
 import { MenuPreview } from '../publish/MenuPreview';
 import './owner-publish.css';
+
+// Deduplicate choices only. Automatic preview still requires exactly one match in the raw response.
+function distinctChoices(menus: PreparedMenu[]) {
+  return [
+    ...new Map(menus.map((menu) => [`${menu.menuId}:${menu.menuRevisionId}`, menu])).values(),
+  ];
+}
 
 // S13 owner menu preview and publish (S6-FE-14; Figma 3123:12796 / 3123:12319, Publish
 // Confirmation 3123:12795). Presentation is the official S13 (publish/MenuPreview.tsx); the data and
@@ -45,6 +57,7 @@ export function OwnerPublish({
     null,
   );
   const [menus, setMenus] = useState<PreparedMenu[]>([]);
+  const [nextPage, setNextPage] = useState<PreparedMenuKey>();
   const [preview, setPreview] = useState<PreparedMenuPreview | null>(null);
   const [presentation, setPresentation] = useState<PreparedMenuPreview | null>(null);
   const [previewAssetUrls, setPreviewAssetUrls] = useState<Record<string, string>>({});
@@ -97,13 +110,15 @@ export function OwnerPublish({
         );
     }
     if (!valid()) return;
-    const next = await client.listPreparedMenus(venueId);
+    const { menus: next, next: cursor } = await client.listPreparedMenus(venueId);
     if (!valid()) return;
-    setMenus(next);
+    setNextPage(cursor);
+    setMenus(distinctChoices(next));
     const matches = next.filter(
       (menu) => menu.menuId === prepared?.menuId && menu.menuRevisionId === prepared.menuRevisionId,
     );
     if (matches.length === 1) await loadPreview(client, valid, matches[0]!);
+    else if (prepared && cursor && matches.length === 0) await loadPreview(client, valid, prepared);
   }
 
   useEffect(() => {
@@ -158,7 +173,7 @@ export function OwnerPublish({
     }
   }
 
-  async function loadPreview(client: OwnerMenuClient, valid: () => boolean, menu: PreparedMenu) {
+  async function loadPreview(client: OwnerMenuClient, valid: () => boolean, menu: PreparedMenuKey) {
     setPreview(null);
     setPresentation(null);
     setMissingPortionAsset(false);
@@ -310,6 +325,23 @@ export function OwnerPublish({
                   </ActionButton>
                 </li>
               ))}
+              {nextPage && (
+                <li>
+                  <ActionButton
+                    variant="outlined"
+                    onClick={() =>
+                      void run(async (client, valid) => {
+                        const page = await client.listPreparedMenus(venueId, nextPage);
+                        if (!valid()) return;
+                        setMenus((previous) => distinctChoices([...previous, ...page.menus]));
+                        setNextPage(page.next);
+                      })
+                    }
+                  >
+                    Show older menus
+                  </ActionButton>
+                </li>
+              )}
             </ul>
           )}
           <div className="pp-onboard__actions">

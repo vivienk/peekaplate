@@ -4,7 +4,7 @@
 // "Complete verification" shows the "Menu verified" pop-up (verification does not publish), and its
 // "Go to dashboard" button hands over to the parent, which opens S12 (first dashboard), where step 3
 // (Review and publish) comes next.
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../../ui';
 import { ICONS } from '../icons';
 import {
@@ -19,6 +19,7 @@ import {
 
 export interface ReviewDishesProps {
   verificationUnavailable?: string | undefined;
+  importStatus?: ReactNode;
   restaurantName: string;
   state: ReviewState;
   /** Opens the empty S09 form. */
@@ -165,6 +166,7 @@ export function ReviewDishes({
   onSaveAndExit,
   onCompleteVerification,
   verificationUnavailable,
+  importStatus,
   completing = false,
   completeError = null,
   verified = false,
@@ -415,6 +417,7 @@ export function ReviewDishes({
         )}
 
         <div className="review-footer">
+          {importStatus && <div className="review-import-status">{importStatus}</div>}
           {ready ? (
             <>
               <Button variant="outline" className="owner-button" onClick={onSaveAndExit}>

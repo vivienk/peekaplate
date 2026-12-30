@@ -205,6 +205,13 @@ export class QueueConsumer {
     }
   }
 
+  private async archiveConflict(key: string, bytes: Uint8Array, checksum: string) {
+    const result = await this.deps.r2Storage.putRawPayload(key, bytes, checksum);
+    if (result.status === 'already_exists' && result.existingChecksum !== checksum) {
+      throw new Error(`R2 conflict archive key ${key} already exists with conflicting checksum`);
+    }
+  }
+
   /**
    * Processes a single observation message according to the strict architectural sequence:
    * 1. Validate envelope variant ('observation.v2' or 'observation_conflict.v1').
@@ -311,7 +318,7 @@ export class QueueConsumer {
             occurredAt,
             checksum,
           );
-          await this.deps.r2Storage.putRawPayload(conflictArchiveKey, rawBytes, checksum);
+          await this.archiveConflict(conflictArchiveKey, rawBytes, checksum);
 
           this.trace('db.recordConflict', { tenantId, eventId });
           const conflictOutcome = await this.deps.repository.recordConflict({
@@ -405,7 +412,7 @@ export class QueueConsumer {
 
         // Write conflicting payload to its own distinct, deterministic R2 key
         const conflictArchiveKey = buildConflictArchiveKey(tenantId, eventId, occurredAt, checksum);
-        await this.deps.r2Storage.putRawPayload(conflictArchiveKey, rawBytes, checksum);
+        await this.archiveConflict(conflictArchiveKey, rawBytes, checksum);
 
         this.trace('db.recordConflict', { tenantId, eventId });
         const conflictOutcome = await this.deps.repository.recordConflict({
@@ -630,26 +637,7 @@ export class QueueConsumer {
       // 1. Archive copy to R2 first (Create-only)
       try {
         this.trace('r2.put', { copyArchiveKey: copy.archiveKey, checksum: copy.checksum });
-        const r2Result = await this.deps.r2Storage.putRawPayload(
-          copy.archiveKey,
-          copy.bytes,
-          copy.checksum,
-        );
-        if (r2Result.status === 'already_exists') {
-          if (r2Result.existingChecksum && r2Result.existingChecksum !== copy.checksum) {
-            this.log('error', 'R2 conflict archive key exists with conflicting checksum', {
-              copyArchiveKey: copy.archiveKey,
-              existingChecksum: r2Result.existingChecksum,
-              incomingChecksum: copy.checksum,
-            });
-            return {
-              status: 'retry',
-              error: new Error(
-                `R2 conflict archive key ${copy.archiveKey} already exists with conflicting checksum`,
-              ),
-            };
-          }
-        }
+        await this.archiveConflict(copy.archiveKey, copy.bytes, copy.checksum);
       } catch (err: unknown) {
         const error = err instanceof Error ? err : new Error(String(err));
         this.log('error', 'R2 conflict copy archive write failed, triggering retry', {

@@ -59,6 +59,7 @@ function createPipeline(storePromise: Promise<OutboxStore>, deliver: Deliver): P
     const outbox = await createOutbox(store, { now, warn: (message) => devWarn(message) });
     const batcher = createBatcher(outbox, {
       deliver: (batch) => (retired ? Promise.resolve([]) : deliver(batch)),
+      publication: deliver.publication,
       triggers: browserBatchTriggers(),
     });
     activeBatcher = batcher;
@@ -138,6 +139,7 @@ onTrackingAllowedChange((allowed) => {
 });
 const consentedDeliver: Deliver = async (batch) =>
   isLiveTracking() && isTrackingAllowed() ? liveDeliver(batch) : [];
+consentedDeliver.publication = () => liveDeliver.publication?.();
 
 // The PostHog side of the shared dispatch. Jeffin's adapter (packages/analytics,
 // createPostHogAdapter) returns exactly this shape. The event ID and optional public menu scope
@@ -231,8 +233,14 @@ export function suspendLiveTracking(): Promise<void> {
   try {
     postHog?.setConsent(false);
   } catch {}
-  if (mode === 'live') clearLivePipeline();
+  // This tab's publication ended. Only a privacy withdrawal may erase the
+  // shared outbox, which can contain unrelated events from other tabs.
   return clearing;
+}
+
+// Resume the same visit's sender only after a replacement bundle verifies.
+export function resumeLiveTracking(): void {
+  if (mode === 'live' && liveSuspended) enableLiveTracking(liveDeliver, getPostHogScope);
 }
 
 // Opens the durable outbox once live tracking is on and allowed, so events kept from an earlier
@@ -282,6 +290,13 @@ export function track(eventName: string, payload: TrackPayload): void {
     if (import.meta.env.MODE === 'production' && mode !== 'live') return;
     // Apply the live privacy gate before assigning a sequence number.
     if (mode === 'live' && (liveSuspended || !isTrackingAllowed())) return;
+    // A still-open detail can refer to an older menu after a valid refresh.
+    if (
+      mode === 'live' &&
+      liveDeliver.publication &&
+      liveDeliver.publication() !== payload.publication_revision_id
+    )
+      return;
     const now = () => Date.now();
     const uuid = () => crypto.randomUUID();
     identity ??= createIdentity({

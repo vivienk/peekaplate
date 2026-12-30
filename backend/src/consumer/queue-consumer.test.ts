@@ -342,6 +342,22 @@ describe('QueueConsumer', () => {
     expect(repository.conflicts.size).toBe(0);
   });
 
+  it('retries an ordinary conflict without recording or replacing mismatched archive evidence', async () => {
+    const original = createValidObservationMsg();
+    expect((await consumer.processMessage(original)).status).toBe('acknowledged');
+    const changed = createValidObservationMsg({ payload: { ...original.payload, position: 2 } });
+    const key = buildConflictArchiveKey(
+      T1,
+      E1,
+      computeSyncChecksum(toCanonicalObservation(changed)),
+    );
+    const bytes = new TextEncoder().encode('different evidence');
+    r2Storage.setExisting(key, bytes, 'f'.repeat(64));
+    expect(await consumer.processMessage(changed)).toMatchObject({ status: 'retry' });
+    expect(repository.conflicts.size).toBe(0);
+    expect((await r2Storage.getRawPayload(key))?.rawBytes).toEqual(bytes);
+  });
+
   it('Case C: Same event ID with different content is quarantined in conflict table with distinct R2 key', async () => {
     const originalMsg = createValidObservationMsg({
       payload: {

@@ -84,6 +84,8 @@ export type PublishedSourceOptions = {
   venueId: string;
   menuId: string;
   fetcher?: typeof fetch;
+  // Stop collecting old exposures as soon as the response identifies a replacement.
+  onPointer?: (publicationId: string) => void;
   // Called after a successful load, so the caller can hand the token to the tracking layer.
   onDelivery?: (info: { token: string; expiresAt: number; publicationId: string }) => void;
 };
@@ -111,6 +113,8 @@ export function createPublishedMenuSource(options: PublishedSourceOptions): Menu
         if (response.venueId !== options.venueId || response.menuId !== options.menuId) {
           return { status: 'error' };
         }
+        signal?.throwIfAborted();
+        options.onPointer?.(response.publicationId);
 
         // 2. The immutable bundle. Public, so no credentials are sent.
         const bundleRes = await doFetch(response.bundle.url, {

@@ -332,7 +332,10 @@ describe('owner menu client', () => {
     const ok = client([
       { status: 200, body: { drafts: [{ ...row, review_corrections: corrections }] } },
     ]);
-    expect((await ok.api.listDrafts(VENUE))[0]?.review_corrections).toEqual(corrections);
+    expect((await ok.api.listDrafts(VENUE))[0]).toMatchObject({
+      candidate_id: row.draft_id,
+      review_corrections: corrections,
+    });
     const bad = client([
       { status: 200, body: { drafts: [{ ...row, review_corrections: { description: 'x' } }] } },
     ]);

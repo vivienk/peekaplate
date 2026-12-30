@@ -18,6 +18,7 @@ export async function bootstrapMenuReview(
   commandId: string,
   read: ReviewArtifactReader,
   appEnv: string | undefined,
+  recoverDraftId?: string,
 ) {
   const job = await withOwnerMenuTransaction(client, actor, venue, () =>
     getIngestionJob(client, venue, jobId, { inTransaction: true }),
@@ -48,7 +49,11 @@ export async function bootstrapMenuReview(
       jobReportKey: job.result_storage_key,
     });
   }
-  if (!['complete', 'incomplete'].includes(job.status) || !job.result_storage_key)
+  const recovering =
+    job.status === 'cancelled' &&
+    recoverDraftId !== undefined &&
+    (job.source_type === 'photo' || job.source_type === 'pdf');
+  if ((!recovering && !['complete', 'incomplete'].includes(job.status)) || !job.result_storage_key)
     throw new IngestionError('review_not_ready', 409);
   const pattern = new RegExp(
     `^reports/${venue}/${jobId}/attempts/[0-9a-f-]{36}/extraction\\.json$`,
@@ -71,7 +76,7 @@ export async function bootstrapMenuReview(
     throw new IngestionError('review_batch_too_large', 413);
   if (
     input.extractionResult.source.sha256 !== job.source_hash ||
-    input.extractionResult.status !== job.status
+    input.extractionResult.status !== (recovering ? 'incomplete' : job.status)
   )
     throw new IngestionError('artifact_scope_mismatch', 409);
   // Reuse an existing producer-bound payload so historical optional-null formatting stays stable.
@@ -87,5 +92,6 @@ export async function bootstrapMenuReview(
   await verifyReviewArtifact({ appEnv, venueId: venue, input, read });
   return upsertExtractionReviewSession(client, actor, venue, input, {
     jobReportKey: job.result_storage_key,
+    ...(recovering ? { recoverDraftId } : {}),
   });
 }

@@ -33,6 +33,8 @@ import {
   type OwnerInsightActionListQuery,
   OwnerInsightActionListQuerySchema,
   OwnerWorkspaceResponseSchema,
+  PREPARED_MENU_PAGE_SIZE,
+  PreparedMenuKeySchema,
   PreparedMenuPreviewSchema,
   PreparedMenusSchema,
   type PublicMenuContentBundle,
@@ -152,7 +154,12 @@ import {
   readPreparedLogo,
   readPreparedPreviewAsset,
 } from './owner-prepare';
-import { fetchPreparedMenu, listPreparedMenus, type OwnHost } from './owner-publication';
+import {
+  fetchPreparedMenu,
+  listPreparedMenus,
+  type OwnHost,
+  type PreparedMenuSelection,
+} from './owner-publication';
 import { type OwnerReportSource, readOwnerReport as queryOwnerReport } from './owner-report';
 import { ownerReportDishDayStart, ownerReportDishLiveStart } from './owner-report-batches';
 import {
@@ -394,6 +401,7 @@ type Dependencies = {
     actorId: string,
     venueId: string,
     env: Bindings,
+    selection?: PreparedMenuSelection,
   ) => ReturnType<typeof listPreparedMenus>;
   fetchPreparedMenu?: typeof fetchPreparedMenu;
   prepareOwnerMenu?: (
@@ -898,8 +906,8 @@ const dependencies: Dependencies = {
     withDatabase(env, (client) => resolveRestaurantLink(client, slug)),
   readDinerLink: (actorId, venueId, menuId, env) =>
     withDatabase(env, (client) => readDinerLink(client, actorId, venueId, menuId)),
-  listPreparedMenus: (actorId, venueId, env) =>
-    withDatabase(env, (client) => listPreparedMenus(client, actorId, venueId)),
+  listPreparedMenus: (actorId, venueId, env, selection) =>
+    withDatabase(env, (client) => listPreparedMenus(client, actorId, venueId, selection)),
   fetchPreparedMenu,
   prepareOwnerMenu: (actorId, venueId, origin, env) =>
     withDatabase(env, (client) =>
@@ -1553,6 +1561,7 @@ export function createApp(services: Dependencies = dependencies) {
       origin: (origin, c) => allowedDinerOrigin(origin, c.env),
       allowMethods: ['POST', 'OPTIONS'],
       allowHeaders: ['Authorization', 'Content-Type'],
+      exposeHeaders: ['Retry-After'],
       maxAge: 86400,
     }),
   );
@@ -1922,15 +1931,41 @@ export function createApp(services: Dependencies = dependencies) {
         return c.json({ error: 'unauthorized' }, 401);
       const actorId = await services.verify(authorization, c.env ?? {});
       const venue = VenueScopeSchema.safeParse({ venueId: c.req.param('venueId') });
-      if (!venue.success || new URL(c.req.url).search)
+      const menuId = c.req.param('menuId');
+      const params = new URL(c.req.url).searchParams;
+      if (!venue.success || (menuId && params.size) || (params.size && params.size !== 2))
         return c.json({ error: 'invalid_request' }, 400);
       if (!services.listPreparedMenus || !services.fetchPreparedMenu)
         throw new AuthUnavailableError();
-      const menus = await services.listPreparedMenus(actorId, venue.data.venueId, c.env ?? {});
-      const menuId = c.req.param('menuId');
-      if (!menuId) return c.json(PreparedMenusSchema.parse({ menus }));
-      const menu = menus.find(
-        (row) => row.menuId === menuId && row.menuRevisionId === c.req.param('revisionId'),
+      const scope = venue.data.venueId;
+      const env = c.env ?? {};
+      if (!menuId) {
+        const cursor = params.size
+          ? PreparedMenuKeySchema.safeParse(Object.fromEntries(params))
+          : null;
+        if (cursor && !cursor.success) return c.json({ error: 'invalid_request' }, 400);
+        const rows = cursor
+          ? await services.listPreparedMenus(actorId, scope, env, { after: cursor.data })
+          : await services.listPreparedMenus(actorId, scope, env);
+        const menus = rows.slice(0, PREPARED_MENU_PAGE_SIZE);
+        const last = menus.at(-1);
+        const next =
+          last && rows.length > menus.length
+            ? { menuId: last.menuId, menuRevisionId: last.menuRevisionId }
+            : undefined;
+        return c.json(PreparedMenusSchema.parse({ menus, next }));
+      }
+      const key = PreparedMenuKeySchema.safeParse({
+        menuId,
+        menuRevisionId: c.req.param('revisionId'),
+      });
+      if (!key.success) return c.json({ error: 'invalid_request' }, 400);
+      const rows = await services.listPreparedMenus(actorId, scope, env, { exact: key.data });
+      const menu = rows.find(
+        (row) =>
+          row.venueId === scope &&
+          row.menuId === menuId &&
+          row.menuRevisionId === key.data.menuRevisionId,
       );
       if (!menu) return c.json({ error: 'not_found' }, 404);
       // The database connection/authorization transaction has ended before the bounded public fetch.

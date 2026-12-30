@@ -99,7 +99,7 @@ async function startTracking(
   );
 }
 
-const trackMenuViewed = (page: Page, count = 1) =>
+const trackMenuViewed = (page: Page, count = 1, publication = PUBLICATION) =>
   page.evaluate(
     ({ count, publication }) => {
       const { tracking } = window as unknown as {
@@ -109,7 +109,7 @@ const trackMenuViewed = (page: Page, count = 1) =>
         tracking.track('menu_viewed', { publication_revision_id: publication, entry_source: 'qr' });
       }
     },
-    { count, publication: PUBLICATION },
+    { count, publication },
   );
 
 // What the durable outbox holds right now, read straight from IndexedDB.
@@ -135,6 +135,80 @@ const hidePage = (page: Page) =>
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
+
+for (const reverse of [false, true]) {
+  test(`two tabs deliver only their own publication in ${reverse ? 'reverse' : 'forward'} order`, async ({
+    page,
+    context,
+  }) => {
+    const endpoint = new URL('test-receipts', DINER).href;
+    const sent: string[] = [];
+    await context.route(endpoint, (route) => {
+      const { events } = route.request().postDataJSON() as {
+        events: { publication_revision_id: string; event_id: string }[];
+      };
+      const token = route.request().headers().authorization;
+      expect(events.every((e) => token === `Bearer test-${e.publication_revision_id}`)).toBe(true);
+      sent.push(...events.map((e) => e.publication_revision_id));
+      return route.fulfill({
+        json: {
+          contract: 'observation-receipt.v1',
+          request_id: crypto.randomUUID(),
+          receipts: events.map((e) => ({
+            event_id: e.event_id,
+            status: 'accepted',
+            reason_code: null,
+            retryable: false,
+          })),
+        },
+      });
+    });
+    const other = await context.newPage();
+    const tabs = [
+      { tab: page, publication: PUBLICATION },
+      { tab: other, publication: crypto.randomUUID() },
+    ] as const;
+    for (const { tab, publication } of tabs) {
+      await tab.goto(PAGE);
+      await tab.evaluate(
+        async ({ publication, endpoint }) => {
+          const tracking = await import(/* @vite-ignore */ '/src/tracking/index.ts');
+          const { createLiveDeliver } = await import(
+            /* @vite-ignore */ '/src/tracking/delivery.ts'
+          );
+          const token = {
+            value: `test-${publication}`,
+            expiresAt: Date.now() + 60000,
+            publicationRevisionId: publication,
+          };
+          tracking.enableLiveTracking(
+            createLiveDeliver({
+              endpoint,
+              fetch: window.fetch.bind(window),
+              now: Date.now,
+              token: () => token,
+            }),
+          );
+          tracking.setTrackingAllowed(true);
+          Object.assign(window, { tracking });
+        },
+        { publication, endpoint },
+      );
+    }
+    await trackMenuViewed(page);
+    await expect.poll(() => storedEvents(page)).toBe(1);
+    await trackMenuViewed(other, 1, tabs[1].publication);
+    await expect.poll(() => storedEvents(page)).toBe(2);
+    const first = tabs[reverse ? 1 : 0],
+      second = tabs[reverse ? 0 : 1];
+    await hidePage(first.tab);
+    await expect.poll(() => storedEvents(second.tab), { timeout: 2500 }).toBe(1);
+    expect(sent).toEqual([first.publication]);
+    await hidePage(second.tab);
+    await expect.poll(() => storedEvents(first.tab)).toBe(0);
+    expect(sent).toEqual([first.publication, second.publication]);
+  });
+}
 
 test('live mode with the consent gate off (the default) queues and sends nothing', async ({
   page,

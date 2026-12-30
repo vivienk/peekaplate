@@ -471,8 +471,18 @@ async function fixture(context: BrowserContext, reportReady = false) {
       if (/^menus\/jobs\/[^/]+\/review-session$/.test(path)) {
         state.reviewStarted = true;
         const job = state.jobs[id]?.find((value) => value.id === path.split('/')[2]);
+        const { commandId, recoverDraftId } = request.postDataJSON();
+        if (
+          job?.status === 'cancelled' &&
+          state.drafts[id]?.some((draft) => draft.id === recoverDraftId && draft.job_id === job.id)
+        )
+          job.status = 'incomplete';
         if (job && !['complete', 'incomplete'].includes(job.status))
           return route.fulfill({ status: 409, json: { error: 'review_not_ready' }, headers });
+        const key = `review:${path}:${job?.attempt_count}`;
+        if (state.receipts.has(commandId) && state.receipts.get(commandId) !== key)
+          return route.fulfill({ status: 409, json: { error: 'command_conflict' }, headers });
+        state.receipts.set(commandId, key);
         if (state.reviewServiceStatus !== 200)
           return route.fulfill({
             status: state.reviewServiceStatus,
@@ -928,6 +938,7 @@ async function preparedPublication(
     publicPhotoReads: 0,
     prepareFailure: false as false | 'unavailable' | 'menu_not_verified' | 'not_found',
     historicalFirst: false,
+    pagedHistory: false,
     preparedMatch: 'exact' as 'exact' | 'missing' | 'ambiguous',
     previewRequests: [] as string[],
     preparedMenu: menu,
@@ -1022,6 +1033,19 @@ async function preparedPublication(
             menu_id: selected.menuId,
             menu_revision_id: selected.menuRevisionId,
           },
+        },
+        headers,
+      });
+    }
+    if (state.pagedHistory && !new URL(route.request().url()).search) {
+      const history = Array.from({ length: 100 }, () => ({
+        ...menu,
+        menuRevisionId: crypto.randomUUID(),
+      }));
+      return route.fulfill({
+        json: {
+          menus: history,
+          next: { menuId: menu.menuId, menuRevisionId: history[99]!.menuRevisionId },
         },
         headers,
       });
@@ -1302,6 +1326,27 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('older prepared menus can be opened after a full page without approving or publishing', async ({
+  page,
+  context,
+}) => {
+  await fixture(context);
+  const state = await preparedPublication(context);
+  state.prepareFailure = 'not_found';
+  state.pagedHistory = true;
+  await signIn(page);
+  await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Preview prepared menu/ })).toHaveCount(100);
+  await page.getByRole('button', { name: 'Show older menus' }).click();
+  await page.getByRole('button', { name: 'Preview prepared menu 101', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Preview your menu', exact: true })).toBeVisible();
+  expect(state.previewRequests).toEqual([
+    `/venues/${venue.venueId}/prepared-menus/${state.preparedMenu.menuId}/${state.preparedMenu.menuRevisionId}`,
+  ]);
+  expect(state.approvals).toEqual([]);
+  expect(state.publishes).toEqual([]);
+});
+
 test('preparation opens its exact snapshot after an older published entry without a chooser or publication', async ({
   context,
   page,
@@ -1335,7 +1380,9 @@ for (const outcome of ['not_found', 'missing', 'ambiguous'] as const) {
     await signIn(page);
     await page.getByRole('button', { name: 'Review and publish', exact: true }).click();
     await expect(page.getByRole('list', { name: 'Prepared menus' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Preview prepared menu/ }).first()).toBeVisible();
+    const choices = page.getByRole('button', { name: /Preview prepared menu/ });
+    await expect(choices.first()).toBeVisible();
+    await expect(choices).toHaveCount(1);
     await expect(page.locator('.pp-menu-preview__phone')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Publish Menu', exact: true })).toHaveCount(0);
     expect(state.previewRequests).toEqual([]);
@@ -3805,6 +3852,7 @@ test('authored S10 verifies actual saved drafts without publication and preserve
   second.manual_fields!.name = second.name;
   state.drafts[venue.venueId]!.push(second);
   state.verificationStatus = 409;
+  state.jobs[venue.venueId] = [lt08Job(JOB, 'running')];
   await signIn(page, undefined, false);
   await page
     .getByRole('listitem')
@@ -3813,6 +3861,26 @@ test('authored S10 verifies actual saved drafts without publication and preserve
     .click();
   await expect(page.locator('.review-table')).toBeVisible();
   await expect(page.getByRole('main')).toHaveCount(1);
+
+  const verifyMenu = page.getByRole('button', { name: 'Complete verification', exact: true });
+  await expect(verifyMenu).toBeDisabled();
+  const checkImport = page
+    .locator('.review-footer')
+    .getByRole('button', { name: 'Check import status' });
+  await expect(checkImport).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('verification-wait.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(checkImport).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({
+    path: test.info().outputPath('verification-mobile.png'),
+    fullPage: true,
+  });
+  state.jobs[venue.venueId] = [];
+  await checkImport.click();
+  await expect(checkImport).toBeHidden();
+  await expect(verifyMenu).toBeEnabled();
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // The background refresh after a remove no longer locks the list (Adam's slow-delete finding):
   // while it is still running, the next remove and Undo work straight away.
@@ -8068,6 +8136,68 @@ test('LT-08: cold Overview shows saved corrections with no review session; Menu 
   await page.waitForLoadState('networkidle');
   // One session per complete/incomplete job with reviewable extracted dishes.
   expect([...sessionJobs].sort()).toEqual([JOB, secondJob].sort());
+});
+
+test('a replacement OCR attempt gets its own stable review command without a remount', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const item = state.review.items[0]!;
+  const job = lt08Job(JOB, 'incomplete');
+  state.jobs[venue.venueId] = [job];
+  state.drafts[venue.venueId] = [
+    lt08Draft(JOB, item.candidate.candidate_id, { name: 'Sample soup', price_amount: '7.00' }),
+  ];
+  const ids: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/review-session') && request.method() === 'POST')
+      ids.push(request.postDataJSON().commandId);
+  });
+  await signIn(page);
+  await expect.poll(() => ids.length).toBeGreaterThan(0);
+  await page.getByText('Saved sources (1)', { exact: true }).click();
+  await page.getByRole('button', { name: 'Retry source', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Processing your menu' })).toBeVisible();
+  const before = ids.length;
+  job.status = 'complete';
+  job.attempt_count++;
+  await page.getByRole('button', { name: 'View saved dishes', exact: true }).click();
+  await page.getByRole('button', { name: 'Reload saved work', exact: true }).click();
+  await expect.poll(() => ids.length).toBeGreaterThan(before);
+  expect(ids[before]).not.toBe(ids[0]);
+  await page.getByRole('button', { name: `Edit ${item.effective.name}`, exact: true }).click();
+  await expect.poll(() => ids.length).toBeGreaterThan(before + 1);
+  expect(new Set(ids.slice(before)).size).toBe(1);
+});
+
+test('an owner can reopen a saved partial draft without restarting cancelled OCR', async ({
+  page,
+  context,
+}) => {
+  const state = await fixture(context);
+  const job = lt08Job(JOB, 'cancelled');
+  const candidate = state.review.items[0]!.candidate.candidate_id;
+  const draft = lt08Draft(JOB, candidate, {
+    candidate_id: null,
+    draft_id: candidate,
+    name: 'Saved soup',
+    price_amount: '7.00',
+  });
+  state.jobs[venue.venueId] = [job];
+  state.drafts[venue.venueId] = [draft];
+  await signIn(page);
+  const edit = page.getByRole('button', { name: 'Edit Saved soup', exact: true });
+  await expect(edit).toBeVisible();
+  expect(state.reviewStarted).toBe(false);
+  const recovery = page.waitForRequest(
+    (r) => r.url().endsWith('/review-session') && r.method() === 'POST',
+  );
+  await edit.click();
+  expect((await recovery).postDataJSON().recoverDraftId).toBe(draft.id);
+  await expect(page.getByRole('heading', { name: 'Edit dish', exact: true })).toBeVisible();
+  expect(job.status).toBe('incomplete');
+  expect(job.attempt_count).toBe(1);
 });
 
 test('LT-08: direct Menu entry sends one review session per eligible job while responses are held', async ({

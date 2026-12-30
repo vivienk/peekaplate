@@ -8,6 +8,7 @@ import {
   MenuJobActionSchema,
   MenuUploadGroupScopeSchema,
   MenuUrlIntakeSchema,
+  OpenMenuReviewSchema,
   RejectDraftPhotoSchema,
   SaveOwnerDishDraftSchema,
   SaveRestaurantProfileSchema,
@@ -54,6 +55,7 @@ import {
   PortionProcessingError,
   portionFailureLog,
   portionHash,
+  preferredCompositionKey,
   previewKey,
   privatePreviewImage,
   privatePreviewSurface,
@@ -356,8 +358,14 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         throw new PortionProcessingError('preview_lookup', 'processing_failed', 'storage');
       }
     };
-    if (automaticReference || (!generating && !photo.reference && (await stored(generatedKey))))
-      key = generatedKey;
+    if (automaticReference) key = generatedKey;
+    else if (!generating && !photo.reference) {
+      try {
+        key = await preferredCompositionKey(bucket, generatedKey, key);
+      } catch {
+        throw new PortionProcessingError('preview_lookup', 'processing_failed', 'storage');
+      }
+    }
     // Preserve historical review/export reads until a new composition exists.
     // A selected alternate never inherits the original photo's legacy approval.
     if (!generating && !automaticReference && !(await stored(key))) {
@@ -873,7 +881,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
   app.post('/venues/:venueId/menus/jobs/:jobId/review-session', async (c) => {
     const { actor, venue } = await identity(c);
     const scope = JobScopeSchema.safeParse(c.req.param());
-    const input = MenuJobActionSchema.safeParse(await json(c));
+    const input = OpenMenuReviewSchema.safeParse(await json(c));
     if (!scope.success || !input.success) return c.json({ error: 'invalid_request' }, 400);
     const bucket = c.env.INGESTION_REPORTS_BUCKET;
     // Source-bound HTML review sessions are built from persisted originals;
@@ -891,6 +899,7 @@ export function registerOwnerMenuRoutes(app: Hono<{ Bindings: Bindings }>, servi
         input.data.commandId,
         read,
         c.env.APP_ENV,
+        input.data.recoverDraftId,
       ),
     );
     return c.json(session);

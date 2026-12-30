@@ -121,6 +121,9 @@ export const CreateMenuUploadGroupSchema = z
     (value) => !value.files.some((file) => file.sourceType === 'pdf') || value.files.length === 1,
   );
 export const MenuJobActionSchema = z.strictObject({ commandId: z.uuid() });
+export const OpenMenuReviewSchema = MenuJobActionSchema.extend({
+  recoverDraftId: z.uuid().optional(),
+});
 export const MenuUrlIntakeSchema = z.strictObject({
   url: z.url().max(2048),
   idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),

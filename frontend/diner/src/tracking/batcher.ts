@@ -12,7 +12,10 @@ export const BATCH_MAX_BYTES = 32 * 1024;
 export const FLUSH_EVERY_MS = 5_000;
 
 // Returns the event_ids that were handled (accepted or permanently rejected).
-export type Deliver = (batch: Envelope[]) => Promise<string[]>;
+export type Deliver = ((batch: Envelope[]) => Promise<string[]>) & {
+  // Live senders can see only their token's publication in the shared outbox.
+  publication?: () => string | undefined;
+};
 
 export type BatchTriggers = {
   isOnline(): boolean;
@@ -70,9 +73,19 @@ export function createBatcher(
   {
     deliver,
     triggers,
+    publication = deliver.publication,
     now = () => Date.now(),
-  }: { deliver: Deliver; triggers: BatchTriggers; now?: () => number },
+  }: {
+    deliver: Deliver;
+    triggers: BatchTriggers;
+    publication?: Deliver['publication'];
+    now?: () => number;
+  },
 ) {
+  function eligible(pending: Envelope[]) {
+    const id = publication?.();
+    return id ? pending.filter((event) => event.publication_revision_id === id) : pending;
+  }
   let flushing = false;
   let stopped = false;
   // Retry pause (agreed with Ehab and Jeffin, 3 Nov): TRK-01.3 delivery calls pauseUntil after a
@@ -85,7 +98,7 @@ export function createBatcher(
     if (stopped || flushing || !triggers.isOnline() || now() < pausedUntil) return;
     flushing = true;
     try {
-      const batch = nextBatch(await outbox.pending());
+      const batch = nextBatch(eligible(await outbox.pending()));
       if (stopped || !triggers.isOnline() || now() < pausedUntil || batch.length === 0) return;
       const handled = await deliver(batch);
       if (stopped) return;
@@ -113,7 +126,7 @@ export function createBatcher(
       void outbox
         .pending()
         .then((pending) => {
-          if (!stopped && isFull(pending)) run();
+          if (!stopped && isFull(eligible(pending))) run();
         })
         .catch(() => {});
     },

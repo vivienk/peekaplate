@@ -1,7 +1,7 @@
 // Re-reads the published menu before its token expires (DIN-03). The first load arms the timer
 // through schedule(); each successful re-read calls schedule() again, so there is no other polling.
-// A new publication replaces the menu in one step. A 404, invalid data or a failed read keeps the
-// current menu.
+// A verified replacement swaps in one step. A failed read may keep the menu
+// only while the pointer has not identified a different publication.
 import type { Menu, MenuLoadResult, MenuSource } from './types';
 
 // How long before the 30-minute token expires the re-read starts. Proposed, not yet agreed.
@@ -18,7 +18,8 @@ export type MenuRefresherOptions = {
   getCurrent: () => Menu | null;
   // Replaces the displayed menu with the new one. Called only with a fully validated menu.
   onSwap: (menu: Menu) => void;
-  // The publication is gone (404): the current menu stays and event collection must stop.
+  isSuperseded?: () => boolean;
+  // A withdrawal, expiry or unverified replacement ends this stream.
   onStop: () => void;
   now?: () => number;
 };
@@ -86,7 +87,7 @@ export function createMenuRefresher(options: MenuRefresherOptions): MenuRefreshe
         return 'swapped';
       }
 
-      if (result.status === 'unavailable') {
+      if (result.status === 'unavailable' || options.isSuperseded?.()) {
         stopCollection();
         return 'stopped';
       }

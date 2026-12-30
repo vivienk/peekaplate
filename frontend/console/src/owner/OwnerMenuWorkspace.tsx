@@ -66,6 +66,12 @@ import './review/review.css';
 import { useHeadingFocus } from '../onboarding/useHeadingFocus';
 
 type Active = { client: OwnerMenuClient; controller: AbortController };
+const importing = (job: MenuJob) => job.status === 'queued' || job.status === 'running';
+// Retries of the same result reuse the receipt. A new OCR attempt has new artifact bytes.
+const reviewIdentity = (jobs: readonly MenuJob[], jobId: string) => [
+  jobId,
+  jobs.find((job) => job.id === jobId)?.attempt_count,
+];
 // Views that build forms and commands from review sessions. LT-08: only these open sessions;
 // edit builds its extracted form from its own session call and waits only on the first load.
 const SESSION_VIEWS: readonly string[] = ['list', 'review', 'publish'];
@@ -1572,9 +1578,11 @@ export function OwnerMenuWorkspace({
       } else
         setError(
           reason instanceof OwnerMenuApiError
-            ? reason.status === 409
-              ? 'Saved data changed. Your edits are still here but have not been saved. Keep this tab open while you compare with the latest saved dish in another tab.'
-              : errorMessage(reason.code)
+            ? reason.code === 'review_not_ready' || reason.code === 'extraction_conflict'
+              ? 'This import has no matching review yet. Reload saved work to check again.'
+              : reason.status === 409
+                ? 'Saved data changed. Your edits are still here but have not been saved. Keep this tab open while you compare with the latest saved dish in another tab.'
+                : errorMessage(reason.code)
             : 'We could not complete that request. Try again.',
         );
     },
@@ -1590,7 +1598,7 @@ export function OwnerMenuWorkspace({
       if (!fresh()) return;
       const { metadata, jobs: nextJobs, drafts: nextDrafts } = base;
       const sessions = reviewJobIds(nextDrafts, nextJobs);
-      const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
+      const jobsActive = nextJobs.some(importing);
       // A reload while editing keeps sessions that are already open fresh.
       const wantReviews =
         SESSION_VIEWS.includes(viewRef.current) ||
@@ -1618,6 +1626,7 @@ export function OwnerMenuWorkspace({
         // Publish the rows and their identity together for Menu entry effects.
         committedDrafts.current = { generation, drafts: nextDrafts, jobs: nextJobs };
         setJobs(nextJobs);
+        if (jobsActive) setVerified(false);
         setDrafts(nextDrafts);
         if (initialDetails.current) {
           initialDetails.current = false;
@@ -1668,7 +1677,7 @@ export function OwnerMenuWorkspace({
           active.client,
           venueId,
           sessions.ids,
-          (jobId) => command('review-session', jobId),
+          (jobId) => command('review-session', reviewIdentity(nextJobs, jobId)),
           () => fresh() && inEntry(),
         );
       } finally {
@@ -1737,7 +1746,7 @@ export function OwnerMenuWorkspace({
     const fresh = () =>
       current(active) && generation === readGeneration.current && entry === menuEntry.current;
     const sessions = reviewJobIds(nextDrafts, nextJobs);
-    const jobsActive = nextJobs.some((job) => ['queued', 'running'].includes(job.status));
+    const jobsActive = nextJobs.some(importing);
     const finish = (
       opened: Record<string, ExtractionReviewSessionResponse>,
       unavailable: boolean,
@@ -1761,7 +1770,7 @@ export function OwnerMenuWorkspace({
       active.client,
       venueId,
       sessions.ids,
-      (jobId) => command('review-session', jobId),
+      (jobId) => command('review-session', reviewIdentity(nextJobs, jobId)),
       () => fresh() && sessionsOpening.current === claim,
     )
       .then((opened) => {
@@ -2222,6 +2231,7 @@ export function OwnerMenuWorkspace({
       }
     });
   const editManual = (draft?: DishDraft) => {
+    setError(null);
     const form = draft
       ? dishFromManualDraft(draft)
       : { ...emptyManualDish(), priceCurrency: 'USD' };
@@ -2333,14 +2343,18 @@ export function OwnerMenuWorkspace({
       editManual(draft);
       return;
     }
-    if (!draft.job_id) return;
+    const jobId = draft.job_id;
+    if (!jobId) return;
     void run(async (active) => {
       const generation = viewGeneration.current;
+      const recover = jobs.some((job) => job.id === jobId && job.status === 'cancelled');
       const session = await active.client.openReviewSession(
         venueId,
-        draft.job_id!,
-        command('review-session', draft.job_id),
+        jobId,
+        command('review-session', reviewIdentity(jobs, jobId)),
+        recover ? draft.id : undefined,
       );
+      if (recover && current(active) && generation === viewGeneration.current) await load(active);
       const item = session.items.find(
         (value) => value.candidate.candidate_id === draft.candidate_id,
       );
@@ -2560,16 +2574,19 @@ export function OwnerMenuWorkspace({
     const dish = draftToReviewDish(draft, session?.extractionResult.extraction_id, item);
     return reviewedIds.has(draft.id) ? { ...dish, reviewed: true } : dish;
   });
+  const activeJobs = jobs.filter(importing);
   const reviewNotice = reviewUnavailable ? (
     <p role="status">
-      Some extracted reviews could not be loaded. Other saved dishes remain available. Reload after
-      processing or recovery.
+      Some extracted reviews could not be loaded. Other saved dishes remain available.{' '}
+      {jobs.some((job) => job.status === 'cancelled' && job.draft_count > 0)
+        ? 'Open a saved dish from a cancelled import to recover its review without restarting OCR.'
+        : 'Reload after processing or recovery.'}
     </p>
   ) : null;
   const completeVerification = () =>
     void run(async (active) => {
       // Remove/Undo must reach the server, and its rows be confirmed, before verification.
-      if (mutating || removalsPending.current > 0) return;
+      if (mutating || removalsPending.current > 0 || activeJobs.length > 0) return;
       const approved = (draft: (typeof reviewDrafts)[number]) =>
         draft.review_status === 'accepted' && draft.verification_status === 'verified';
       if (
@@ -2596,6 +2613,7 @@ export function OwnerMenuWorkspace({
       }
       const confirmed = await load(active);
       if (!current(active) || generation !== viewGeneration.current) return;
+      if (committedDrafts.current?.jobs.some(importing)) return;
       if (
         !confirmed ||
         confirmed.filter(
@@ -2638,7 +2656,6 @@ export function OwnerMenuWorkspace({
       renderShell(loading)
     );
   }
-  const activeJobs = jobs.filter((job) => ['queued', 'running'].includes(job.status));
   const item = editing?.session?.items.find(
     (value) => value.candidate.candidate_id === editing.form.source?.candidateId,
   );
@@ -2693,7 +2710,6 @@ export function OwnerMenuWorkspace({
       </>
     ) : view === 'review' ? (
       <>
-        {reviewNotice}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {confirmationFailed && (
@@ -2708,6 +2724,21 @@ export function OwnerMenuWorkspace({
         )}
         <ReviewDishes
           restaurantName={shownName}
+          importStatus={
+            reviewNotice || activeJobs.length > 0 ? (
+              <>
+                {reviewNotice}
+                {activeJobs.length > 0 && (
+                  <>
+                    <span role="status">You can verify your menu once the import finishes.</span>
+                    <Button variant="text" disabled={busy} onClick={reload}>
+                      Check import status
+                    </Button>
+                  </>
+                )}
+              </>
+            ) : null
+          }
           state={{
             ...initialReview(reviewDishes),
             removed: removed ? { dish: removed.dish, index: removed.index } : null,
@@ -2848,8 +2879,14 @@ export function OwnerMenuWorkspace({
           onCancel={() => setView('sources')}
           onSaveAndExit={() => setView('overview')}
           onCompleteVerification={completeVerification}
-          verificationUnavailable={mutating ? 'Saving your dish changes…' : undefined}
-          verified={verified}
+          verificationUnavailable={
+            mutating
+              ? 'Saving your dish changes…'
+              : activeJobs.length
+                ? 'An import is still processing.'
+                : undefined
+          }
+          verified={verified && activeJobs.length === 0}
           onGoToDashboard={() => {
             setVerified(false);
             setView('overview');

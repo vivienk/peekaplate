@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { type PlateCalibration, PublicPortionSchema } from '@peekaplate/contracts';
 import type { Client } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
@@ -20,6 +21,7 @@ import {
   PREPARED_BUNDLE_PATH,
   type PreparedStorage,
   prepareOwnerMenu,
+  readPreparedAsset,
   readPreparedBundle,
   selectApprovedPortionSource,
 } from './owner-prepare';
@@ -312,6 +314,69 @@ describe('prepared menu categories (LT-13)', () => {
 });
 
 describe('S13 preview reads owner-prepared bundles from its own bucket', () => {
+  it.each(['first', 'last', 'revoked', 'missing'])(
+    'checks the exact owner menu among 101 publications (%s)',
+    async (position) => {
+      const req = await request([{ dish_id: soupId }]);
+      const data = readFileSync('frontend/diner/src/menu/fixture-assets/portion-demo/photo.jpg');
+      const digest = createHash('sha256').update(data).digest('hex');
+      const built = await produceMenuBundle(req, new Map([[soupId, source()]]), new Map(), {
+        ownerPhotos: new Map([
+          [soupId, photo({ sha256: digest, url: assetUrl(origin, venue, photoId, digest) })],
+        ]),
+        missingPhoto: 'text_only',
+      });
+      const owner = {
+        venueId: venue,
+        menuId: req.menu_id,
+        publicationId: crypto.randomUUID(),
+        menuRevisionId: built.menuRevisionId,
+        bundle: { url: built.bundleUrl, contentHash: built.contentHash },
+      };
+      const menus = Array.from({ length: 100 }, () => ({ menu_id: crypto.randomUUID() }));
+      menus.splice(position === 'first' ? 0 : 100, 0, { menu_id: req.menu_id });
+      const key = `menu-assets/${venue}/${photoId}/${digest}`;
+      const query = vi.fn(async (sql: string, params?: string[]) => {
+        if (sql.includes('SELECT menu_id FROM app_private.menu_publication_current'))
+          return { rows: menus };
+        if (
+          sql.includes('publication.menu_id AS') &&
+          params?.[1] === req.menu_id &&
+          !sql.includes('ORDER BY')
+        )
+          return { rows: [owner] };
+        if (sql.includes('SELECT 1 FROM app_private.menu_publication_current'))
+          return { rows: params?.[2] === owner.publicationId ? [{}] : [] };
+        if (sql.includes('FROM app_private.dish_draft_photo'))
+          return {
+            rows: position === 'revoked' ? [] : [{ storage_key: key, content_type: 'image/jpeg' }],
+          };
+        return { rows: [] };
+      });
+      const storage = {
+        put: vi.fn(),
+        get: vi.fn(async (path: string) => ({
+          arrayBuffer: async () => Uint8Array.from(path === key ? data : built.bytes).buffer,
+        })),
+      };
+      const result = await readPreparedAsset(
+        { query } as unknown as Client,
+        storage,
+        venue,
+        photoId,
+        position === 'missing' ? hash : digest,
+      );
+      if (position === 'revoked' || position === 'missing') expect(result).toBeNull();
+      else expect(result?.bytes).toEqual(new Uint8Array(data));
+      expect(storage.get.mock.calls.map(([path]) => path)).toEqual([
+        `prepared-menus/${venue}/${req.menu_id}/${built.menuRevisionId}.json`,
+        ...(position === 'first' || position === 'last' ? [key] : []),
+      ]);
+      expect(query.mock.calls.length).toBeLessThanOrEqual(17);
+      expect(storage.put).not.toHaveBeenCalled();
+    },
+  );
+
   it('reads the stored bytes without fetching and accepts its own photo and logo addresses', async () => {
     const req = await request([{ dish_id: soupId }]);
     req.restaurant.logo = {

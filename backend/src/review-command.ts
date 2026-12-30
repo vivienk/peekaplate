@@ -265,7 +265,7 @@ export async function upsertExtractionReviewSession(
   actorId: string,
   venueId: string,
   input: UpsertExtractionReviewSessionRequest,
-  options?: { jobReportKey: string },
+  options?: { jobReportKey: string; recoverDraftId?: string },
 ): Promise<ExtractionReviewSessionResponse> {
   let started = false;
   try {
@@ -296,6 +296,28 @@ export async function upsertExtractionReviewSession(
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [venueId]);
 
     if (options) {
+      // Only an explicit edit of a retained dish may reopen a cancelled partial result.
+      // Restore reviewability in this transaction, without dispatching or rewriting drafts.
+      if (options.recoverDraftId && input.extractionResult.status === 'incomplete') {
+        await client.query(
+          `UPDATE app_private.menu_ingestion_jobs AS j SET status='incomplete'
+           WHERE j.tenant_id=$1 AND j.id=$2 AND j.status='cancelled'
+             AND j.result_storage_key=$3 AND j.source_hash=$4
+             AND EXISTS (SELECT 1 FROM app_private.dish_drafts d
+               WHERE d.tenant_id=j.tenant_id AND d.job_id=j.id AND d.id=$5
+                 AND NOT d.preview_only AND d.removed_at IS NULL
+                 AND d.review_status NOT IN ('superseded','rejected')
+                 AND COALESCE(d.candidate_id,d.draft_id)::text = ANY($6::text[]))`,
+          [
+            venueId,
+            input.jobId,
+            options.jobReportKey,
+            input.extractionResult.source.sha256,
+            options.recoverDraftId,
+            input.extractionResult.candidates.map((c) => c.candidate_id),
+          ],
+        );
+      }
       const current = await client.query(
         `SELECT id FROM app_private.menu_ingestion_jobs WHERE tenant_id=$1 AND id=$2
          AND status IN ('complete','incomplete') AND result_storage_key=$3 AND source_hash=$4 FOR UPDATE`,

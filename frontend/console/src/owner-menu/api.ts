@@ -23,6 +23,7 @@ import {
   OwnerDishFieldsSchema,
   PhotoVerificationStatusSchema,
   type PortionFailureReason,
+  type PreparedMenuKey,
   PreparedMenuPreviewSchema,
   PreparedMenusSchema,
   type PublishMenu,
@@ -247,6 +248,9 @@ const draft = (value: unknown): DishDraft => {
   )
     throw new Error('draft');
   if (row.origin === 'manual') OwnerDishFieldsSchema.parse(row.manual_fields);
+  // Older OCR rows kept the review candidate identity in draft_id. The review
+  // commands and the Overview correction query use the same fallback.
+  else if (row.job_id && row.candidate_id == null) return { ...row, candidate_id: row.draft_id };
   return row;
 };
 const parsePhoto = (value: unknown): DraftPhoto => {
@@ -536,11 +540,10 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
         },
       );
     },
-    async listPreparedMenus(venueId: string) {
-      return request(
-        venuePath(venueId, '/prepared-menus'),
-        { method: 'GET' },
-        (body) => PreparedMenusSchema.parse(body).menus,
+    async listPreparedMenus(venueId: string, after?: PreparedMenuKey) {
+      const query = after ? '?' + new URLSearchParams(after) : '';
+      return request(venuePath(venueId, '/prepared-menus' + query), { method: 'GET' }, (body) =>
+        PreparedMenusSchema.parse(body),
       );
     },
     // Part A: turn the owner's verified dishes into a prepared menu for S13 (never publishes).
@@ -942,10 +945,11 @@ export function createOwnerMenuClient(options: OwnerMenuClientOptions) {
       venueId: string,
       jobId: string,
       commandId: string,
+      recoverDraftId?: string,
     ): Promise<ExtractionReviewSessionResponse> {
       return request(
         venuePath(venueId, `/menus/jobs/${encodeURIComponent(jobId)}/review-session`),
-        json('POST', { commandId }),
+        json('POST', { commandId, recoverDraftId }),
         (body) => {
           const session = ExtractionReviewSessionResponseSchema.parse(body);
           if (session.venueId !== venueId) throw new Error('review scope');

@@ -426,8 +426,12 @@ export async function cancelUploadGroup(
     );
     if (!receipt.rows[0]) {
       await client.query(
-        `UPDATE app_private.menu_ingestion_jobs SET status='cancelled',claim_token=NULL,locked_at=NULL,locked_by=NULL,lease_generation=lease_generation+1,finished_at=now()
-        WHERE tenant_id=$1 AND upload_group_id=$2 AND status IN('queued','running','incomplete')`,
+        `UPDATE app_private.menu_ingestion_jobs AS j SET status='cancelled',claim_token=NULL,locked_at=NULL,locked_by=NULL,lease_generation=lease_generation+1,finished_at=now()
+        WHERE tenant_id=$1 AND upload_group_id=$2 AND status IN('queued','running','incomplete')
+          AND (status <> 'incomplete' OR NOT EXISTS (
+            SELECT 1 FROM app_private.dish_drafts d
+            WHERE d.tenant_id=j.tenant_id AND d.job_id=j.id AND NOT d.preview_only
+          ))`,
         [venue, groupId],
       );
       await client.query(

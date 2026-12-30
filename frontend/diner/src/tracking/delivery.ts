@@ -36,21 +36,20 @@ export type QueuedEnvelope = Readonly<
 export type TerminalCounts = {
   accepted: number;
   rejected: number;
-  expired: number;
   unauthorized: number;
   clientInvalid: number;
   payloadTooLarge: number;
 };
 
 export type DeliveryResult = {
-  // event_ids that leave the outbox: delivered, rejected for good, or expired.
+  // event_ids that leave the outbox after delivery or terminal rejection.
   done: string[];
   // event_ids that stay queued and are retried later with the same event_id and payload.
   retry: string[];
   // Server-requested wait from Retry-After (429), when given.
   retryAfterMs: number | null;
   // HTTP requests made. Zero means nothing reached the network (no token yet, or every event was
-  // dropped unsent), so a retry left over is not a failed send.
+  // waiting for a matching token), so a retry left over is not a failed send.
   requests: number;
   counts: TerminalCounts;
 };
@@ -69,7 +68,6 @@ function emptyCounts(): TerminalCounts {
   return {
     accepted: 0,
     rejected: 0,
-    expired: 0,
     unauthorized: 0,
     clientInvalid: 0,
     payloadTooLarge: 0,
@@ -132,8 +130,7 @@ async function sendBatch(
     options.now() >= token.expiresAt ||
     batch.some((event) => event.publication_revision_id !== token.publicationRevisionId)
   ) {
-    result.done.push(...ids);
-    result.counts.expired += ids.length;
+    result.retry.push(...ids);
     return;
   }
   const body = requestBody(batch);
@@ -222,10 +219,8 @@ async function splitOrDropOversized(
   for (const half of splitInHalf(batch)) await sendBatch(half, options, result);
 }
 
-// Sends the given queued events with the current menu token. An event is sent only under a valid
-// token for its own publication, so it is never relabelled: after a publication change or once the
-// token has expired, it is dropped without a request and counted. With no token yet, nothing is
-// sent and everything waits.
+// A different tab can own another publication in this same IndexedDB outbox.
+// Only a matching token can send its events. Outbox age and size limits still apply.
 export async function deliver(
   events: readonly QueuedEnvelope[],
   options: DeliveryOptions,
@@ -243,16 +238,9 @@ export async function deliver(
     return result;
   }
 
-  const tokenValid = options.now() < token.expiresAt;
-  const sendable: QueuedEnvelope[] = [];
-  for (const event of events) {
-    if (tokenValid && event.publication_revision_id === token.publicationRevisionId) {
-      sendable.push(event);
-    } else {
-      result.done.push(event.event_id);
-      result.counts.expired++;
-    }
-  }
+  const sendable = events.filter(
+    (event) => event.publication_revision_id === token.publicationRevisionId,
+  );
 
   for (let start = 0; start < sendable.length; start += MAX_BATCH_EVENTS) {
     await sendBatch(sendable.slice(start, start + MAX_BATCH_EVENTS), options, result);
@@ -321,8 +309,7 @@ export function createRetryPause({
 
 const DEV_LOG_LABEL = '[track] delivery counts';
 
-// The local development log (AC 6): counts of events that left the outbox, by outcome, including
-// those discarded unsent after a publication change or token expiry. Counts only: never event_ids,
+// The local development log (AC 6): counts of events that left the outbox, by outcome. Never event_ids,
 // payloads, session IDs or the token. Silent in production builds and when nothing ended.
 export function logTerminalCounts(
   result: DeliveryResult,
@@ -346,7 +333,7 @@ export function createLiveDeliver(
   { onResult, log, ...pauseOptions }: LiveDeliverOptions = {},
 ): Deliver {
   const backOff = createRetryPause(pauseOptions);
-  return async (batch) => {
+  const send: Deliver = async (batch) => {
     let withdrawn = false;
     const stop = onTrackingAllowedChange((allowed) => {
       if (!allowed) withdrawn = true;
@@ -367,4 +354,6 @@ export function createLiveDeliver(
       stop();
     }
   };
+  send.publication = () => options.token()?.publicationRevisionId;
+  return send;
 }

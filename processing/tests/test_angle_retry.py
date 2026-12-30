@@ -5,6 +5,7 @@ import socket
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
@@ -65,6 +66,30 @@ class CachedAngleRetryTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_concurrent_angle_requests_wait_and_reuse_one_result(self):
+        started, release = threading.Event(), threading.Event()
+
+        def generate(*_):
+            started.set()
+            self.assertTrue(release.wait(5))
+            return b'reference'
+
+        provider = Mock()
+        provider.normalize.side_effect = generate
+        cached = CachedAngleProvider(provider, self.root)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(cached.normalize, b'photo', KEY)
+            try:
+                self.assertTrue(started.wait(5))
+                second = pool.submit(cached.normalize, b'photo', KEY)
+                with self.assertRaises(TimeoutError):
+                    second.result(timeout=0.1)
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=5), b'reference')
+            self.assertEqual(second.result(timeout=5), b'reference')
+        provider.normalize.assert_called_once()
 
     def test_definite_failure_clears_the_local_marker_so_a_retry_reaches_the_gateway(self):
         provider = Mock()
