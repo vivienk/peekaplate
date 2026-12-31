@@ -4415,6 +4415,88 @@ test('A cancel request that fails stays on processing and can be tried again', a
   expect(job.status).toBe('cancelled');
 });
 
+for (const mixed of ['settled then failed', 'cancelled then error'] as const) {
+  test(`Cancel reconciles two files (${mixed})`, async ({ context, page }) => {
+    const state = await fixture(context);
+    await page.clock.install();
+    await signIn(page);
+    await page.getByRole('button', { name: 'Add menu sources', exact: true }).click();
+    await page.getByText('Upload photos/PDF', { exact: true }).click();
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page
+      .locator('input[type=file]')
+      .first()
+      .setInputFiles([
+        { name: 'menu.png', mimeType: 'image/png', buffer: Buffer.from('synthetic image one') },
+        { name: 'menu-two.png', mimeType: 'image/png', buffer: Buffer.from('synthetic image two') },
+      ]);
+    await expect
+      .poll(() => state.jobs[venue.venueId]?.every((job) => job.source_uploaded))
+      .toBe(true);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Processing your menu' })).toBeVisible();
+    const [first, second] = state.jobs[venue.venueId]!;
+    const item = state.review.items[0]!;
+    const finish = (job: typeof first) => {
+      const id = crypto.randomUUID();
+      job!.status = 'complete';
+      job!.draft_count = 1;
+      state.drafts[venue.venueId] = [
+        {
+          id,
+          draft_id: id,
+          job_id: job!.id,
+          candidate_id: item.candidate.candidate_id,
+          origin: 'extracted',
+          draft_version: 1,
+          name: item.effective.name,
+          category: null,
+          description: null,
+          price_amount: null,
+          price_currency: null,
+          ingredients: null,
+          source_text: 'Synthetic source',
+          review_warnings: [],
+          review_status: 'pending',
+        },
+      ];
+    };
+    const settled = mixed === 'settled then failed';
+    if (settled) finish(first);
+    else first!.status = 'running';
+    second!.status = 'running';
+    await page.clock.runFor(5000);
+    await expect(page.getByText('Processing the uploaded source')).toBeVisible();
+    await page.route('**/menus/jobs/*/cancel', async (route) => {
+      if (route.request().method() !== 'POST' || !route.request().url().includes(second!.id))
+        return route.fallback();
+      if (settled) second!.status = 'failed';
+      return route.fulfill({
+        status: settled ? 409 : 503,
+        json: { error: settled ? 'job_not_cancellable' : 'unavailable' },
+        headers: { 'Access-Control-Allow-Origin': new URL(page.url()).origin },
+      });
+    });
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    if (!settled) {
+      await expect(page.getByRole('alert')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Processing your menu' })).toBeVisible();
+      expect(first!.status).toBe('cancelled');
+      finish(second);
+      await page.clock.runFor(5000);
+    }
+    await expect(page.getByRole('heading', { name: 'Your dishes', exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        settled
+          ? 'Processing finished before it could be cancelled. The dishes it found are saved as drafts for your review.'
+          : 'Processing cancelled, but part of your menu had already finished. The dishes it found are saved as drafts for your review.',
+        { exact: true },
+      ),
+    ).toBeVisible();
+  });
+}
+
 for (const partial of [false, true]) {
   test(`OCR upload opens stored candidates for correction (${partial ? 'partial' : 'complete'})`, async ({
     context,
