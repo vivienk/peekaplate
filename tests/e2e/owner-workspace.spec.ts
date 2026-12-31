@@ -4538,6 +4538,82 @@ test('completing verification does not prepare or approve anything', async ({ co
   ).toEqual([]);
 });
 
+// #343 follow-up: preparation rejects an unverified menu, so Step 3 opens the dish review until the
+// menu is verified and only then opens preparation.
+test('Setup step 3 reviews an unverified menu and prepares it once verified', async ({
+  context,
+  page,
+}) => {
+  const state = await fixture(context);
+  const publication = await preparedPublication(context);
+  const id = crypto.randomUUID();
+  state.profiles[venue.venueId] = {
+    version: 1,
+    status: 'verified',
+    fields: {
+      name: 'Ember & Stone',
+      city: 'San Francisco',
+      street: '100 Fictional Street',
+      line2: '',
+      phone: '5552345678',
+      email: '',
+      photoId: null,
+    },
+  };
+  state.drafts[venue.venueId] = [
+    {
+      id,
+      draft_id: id,
+      job_id: null,
+      origin: 'manual',
+      draft_version: 1,
+      name: 'Fictional Lentil Soup',
+      category: 'Soup',
+      description: 'Slow cooked lentil soup with herbs.',
+      price_amount: '9.50',
+      price_currency: 'CAD',
+      ingredients: ['lentils'],
+      source_text: null,
+      review_warnings: [],
+      review_status: 'pending',
+      verification_status: 'not_verified',
+      manual_fields: {
+        name: 'Fictional Lentil Soup',
+        category: 'Soup',
+        description: 'Slow cooked lentil soup with herbs.',
+        priceAmount: '9.50',
+        priceCurrency: 'CAD',
+        servingSize: '1 bowl',
+        servingCount: 1,
+        ingredients: { status: 'confirmed', items: ['lentils'] },
+        allergens: { status: 'confirmed', items: [] },
+        photoId: crypto.randomUUID(),
+      },
+    },
+  ];
+  await signIn(page, undefined, false);
+  const progressAction = page.getByRole('button', { name: 'Review and publish', exact: true });
+  const stepAction = page.getByRole('button', { name: 'Start: Review and publish', exact: true });
+  await expect(page.getByText(/^Ready to review your menu\./)).toBeVisible();
+  for (const action of [progressAction, stepAction]) {
+    await action.click();
+    await expect(
+      page.getByRole('button', { name: 'Complete verification', exact: true }),
+    ).toBeVisible();
+    expect(publication.prepares).toBe(0);
+    if (action === progressAction)
+      await page.getByRole('button', { name: 'Save and Exit', exact: true }).click();
+  }
+
+  await page.getByRole('button', { name: 'Complete verification', exact: true }).click();
+  await page.getByRole('button', { name: 'Go to dashboard', exact: true }).click();
+  await expect(page.getByText(/^Ready to publish\./)).toBeVisible();
+  await stepAction.click();
+  await expect(page.getByRole('heading', { name: 'Preview your menu', exact: true })).toBeVisible();
+  expect(publication.prepares).toBe(1);
+  expect(publication.publishes).toEqual([]);
+});
+
 test('Review and publish prepares the menu, shows a failure and retries with Prepare again', async ({
   context,
   page,
