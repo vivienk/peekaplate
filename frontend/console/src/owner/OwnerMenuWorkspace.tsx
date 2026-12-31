@@ -3215,8 +3215,10 @@ export function OwnerMenuWorkspace({
         }}
         onOpenStep={(step) => {
           if (step === 'details') setView('details');
-          if (step === 'publish' && canPublish) setView('publish');
-          if (step === 'menu') {
+          // Preparation rejects an unverified menu, so step 3 opens the dish review until then.
+          const needsReview = step === 'publish' && setup?.menuVerified !== true;
+          if (step === 'publish' && canPublish && !needsReview) setView('publish');
+          if (step === 'menu' || needsReview) {
             setVerified(false);
             setView(drafts.length > 0 ? 'review' : 'sources');
           }

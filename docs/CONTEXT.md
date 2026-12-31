@@ -313,7 +313,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
     {
       "id": "console",
       "status": "foundation",
-      "summary": "5m auth, S05–S13, keyboard nav. Chat and charts keep gaps. Signed Pacific Today and date ranges. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
+      "summary": "5m auth, S05–S13, keyboard nav. Chat and charts keep gaps. Signed Pacific Today and date ranges. Dish scatter plots measured pairs with metric definitions, keyboard/touch controls, fitted labels and a table. Menu edits recheck allergens, persist dismissals and separate serving count, photo measurements and dietary facts. Depth review uses diner geometry and a rendered token-bound surface. Approval conflicts name only the matching card. Menu opens sessions once per committed job. Overview reads corrected drafts. Remove and Undo queue immediately. Verification waits for saved rows. OCR Cancel shows progress and reconciles mixed outcomes. S05 creates the restaurant, S13 verifies links and QR. Setup step 3 reviews first. Generate explains photo rights, replaced by a different-photo hint during review. 2.5D runs apart from saves. Reopening reads saved alternate and generated previews concurrently for up to 340s and keeps the alternate until explicit switch and save. Reopen to approve.",
       "paths": [
         "frontend/console/src/main.tsx",
         "frontend/console/src/style.css",
@@ -534,7 +534,7 @@ The append-only `errors.md` operational ledger is deliberately outside source fi
         "contracts",
         "tokens"
       ],
-      "sourceFingerprint": "0ed46b20ea5ecf30ee0ce29463fec102328da771473b221897e11d1e502c717c"
+      "sourceFingerprint": "ea9ca485e3c0322a77a60db74ff14e3fe3450a7f8357f89810b919d4c23c5124"
     },
     {
       "id": "backend",
