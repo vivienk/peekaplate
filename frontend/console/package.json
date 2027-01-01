@@ -10,19 +10,19 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@fontsource/inter": "5.3.0",
+    "@fontsource/inter": "5.3.2",
     "@peekaplate/analytics": "workspace:*",
     "@peekaplate/contracts": "workspace:*",
     "@peekaplate/tokens": "workspace:*",
     "@peekaplate/ui": "workspace:*",
-    "@supabase/supabase-js": "2.119.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "@supabase/supabase-js": "2.121.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.2",
-    "vite": "8.3.4"
+    "@vitejs/plugin-react": "6.4.0",
+    "vite": "8.4.6"
   }
 }
